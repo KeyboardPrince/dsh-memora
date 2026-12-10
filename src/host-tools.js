@@ -1,0 +1,488 @@
+/**
+ * Host wiring for the 5 core model tools (`mind_*`):
+ *
+ * - `mind_project_note_write` — read/write workspace `MEMORY.md`
+ * - `mind_global_note_write` — read/write global `MEMORY.md`
+ * - `mind_identity_write` — read/write `IDENTITY.md` (write requires `user_requested: true`)
+ * - `mind_soul_write` — read/write `SOUL.md` (write requires `user_requested: true`)
+ * - `mind_memory_search` — hybrid keyword + vector search over verbatim raws
+ *
+ * @module @local/dsh-mind/host-tools
+ */
+
+import { gateMemoryWrite } from './define-tool.js'
+import { resolveSoulHome } from './identity.js'
+import { searchMuseNotes } from './muse-files.js'
+import {
+	museGlobalMemoryTool,
+	museIdentityWriteTool,
+	museSoulWriteTool,
+	museWorkspaceMemoryTool,
+	recordDocWrite,
+	recordSecretBlocked,
+	writeModeSubtitle,
+} from './muse-tools.js'
+import { searchRaws } from './retrieve.js'
+import { scopeForRoot } from './scope.js'
+
+/**
+ * Register the model's 5 memory & persona tools on `scope` and mirror them onto new agents.
+ *
+ * @param ctx - plugin context.
+ * @param scope - injected `tools` scope.
+ * @param deps - host dependencies and state handles.
+ */
+export function registerModelTools(ctx, scope, deps) {
+	const {
+		defineTool,
+		memoryEnabled,
+		modelToolStatus,
+		modelToolRegistrations,
+		projectRootForSession,
+		getStore,
+		embedQuery,
+		isAccepting,
+		logSafely,
+		errorForWarning,
+		onIdentitySaved,
+	} = deps
+
+	const defineMemoryTool = (definition, isWrite) =>
+		defineTool(gateMemoryWrite(definition, memoryEnabled, isWrite))
+	/** Any of the three write shapes counts as a write, so the switch can gate them too. */
+	const isWrite = (args) => {
+		const a = args ?? {}
+		return (
+			(a.text !== undefined && a.text !== null) ||
+			(a.old_text !== undefined && a.old_text !== null) ||
+			(a.new_text !== undefined && a.new_text !== null) ||
+			(a.append !== undefined && a.append !== null)
+		)
+	}
+
+	const DAY_MS = 86_400_000
+
+	const pad2 = (n) => String(n).padStart(2, '0')
+	/** `YYYY-MM-DD HH:mm` in local time, or null when the row carries no timestamp. */
+	const formatRowDate = (ts) => {
+		if (!Number.isFinite(ts)) return null
+		const d = new Date(ts)
+		return (
+			d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+			' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+		)
+	}
+	const searchRowOf = (row) => ({
+		id: row.id,
+		role: row.role,
+		text: row.text,
+		ts: Number.isFinite(row.ts) ? row.ts : null,
+		date: formatRowDate(row.ts),
+	})
+
+	/** How much of one neighbouring turn is kept beside a hit. */
+	const NEIGHBOR_MAX_CHARS = 200
+
+	const clipNeighbor = (text) => {
+		const chars = Array.from(String(text ?? ''))
+		return chars.length > NEIGHBOR_MAX_CHARS ? chars.slice(0, NEIGHBOR_MAX_CHARS).join('') : chars.join('')
+	}
+
+	/**
+	 * Attach the turn before and after each hit, from the hit's own session.
+	 *
+	 * A quote read alone is a fragment of a conversation, so every kept hit
+	 * carries its neighbours — except the ones already among the hits, which the
+	 * model can read in the result itself.
+	 */
+	const withNeighbors = (store, rows, anchors) => {
+		const keptIds = new Set(rows.map((row) => row.id))
+		return rows.map((row) => {
+			const anchor = anchors.get(row.id)
+			if (anchor === undefined) return row
+			const { prev, next } = store.getRawNeighbors(anchor.sessionId, anchor.seq)
+			const context = {}
+			if (prev !== null && !keptIds.has(prev.id)) context.prev = { role: prev.role, text: clipNeighbor(prev.text) }
+			if (next !== null && !keptIds.has(next.id)) context.next = { role: next.role, text: clipNeighbor(next.text) }
+			return Object.keys(context).length === 0 ? row : { ...row, context }
+		})
+	}
+
+	const registerModelToolIn = (targetScope, toolName, factory, label) => {
+		targetScope.effect(() => {
+			const unregister = factory(targetScope.tools)
+			modelToolStatus.set(toolName, { ok: true })
+			return () => {
+				modelToolStatus.set(toolName, { ok: false, reason: '已注销' })
+				if (typeof unregister === 'function') unregister()
+			}
+		}, label)
+	}
+
+	const registerModelTool = (name, factory, label) => {
+		modelToolRegistrations.push([name, factory, label])
+		try {
+			registerModelToolIn(scope, name, factory, label)
+		} catch (error) {
+			const reason = errorForWarning(error)
+			modelToolStatus.set(name, { ok: false, reason })
+			logSafely(ctx.logger, 'warn', 'dsh-mind: 工具没有注册上：' + name + '：' + reason)
+		}
+	}
+
+	const output = {
+		schema: { type: 'json' },
+		render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+	}
+
+	const REASON_DESCRIPTION =
+		'可选：用 6～12 字概括这次改了什么（例如「记住目标统一用中文」），会显示在右侧栏的近期动态里。'
+
+	/**
+	 * Record one document-tool call in the activity stream.
+	 *
+	 * Reads never reach this: a tool only reports `wrote: true` when it really
+	 * changed a file. A guard refusal records the rule label only.
+	 */
+	const trackDocWrite = (result, args, target, fallbackTitle) => {
+		if (!result || typeof result !== 'object') return
+		const store = getStore()
+		if (result.ok !== true || result.wrote !== true) {
+			if (result.code === 'secret_refused') recordSecretBlocked(store, target, result.secret)
+			return
+		}
+		const reason = typeof args?.reason === 'string' ? args.reason.trim() : ''
+		recordDocWrite(store, {
+			actor: 'model',
+			kind: 'doc_write',
+			target,
+			title: reason !== '' ? reason : fallbackTitle,
+			subtitle: writeModeSubtitle(result.mode, args?.section),
+			mode: result.mode,
+			file: result.file,
+			scopeKey: result.scopeKey ?? '',
+			section: args?.section,
+			oldText: args?.old_text,
+			newText: args?.new_text,
+			appendText: args?.append,
+			charCount: result.charCount,
+			prevCharCount: result.prevCharCount,
+			truncatedInPrompt: result.truncatedInPrompt,
+		})
+	}
+
+	registerModelTool(
+		'mind_project_note_write',
+		(tools) =>
+			tools.register(
+				defineMemoryTool(
+					{
+						name: 'mind_project_note_write',
+						description:
+							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的长期记忆（这是什么 / 当前状态 / 关键约定与踩坑）。' +
+							'对话里出现值得长期记住的项目进展、结论或约定时，主动调用更新；也可以不带任何写入参数只读。' +
+							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+						parameters: {
+							text: { type: 'string', description: '本项目 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
+							old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
+							new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+							append: { type: 'string', description: '要追加的正文。' },
+							section: { type: 'string', description: '可选小节标题（如「## 当前状态」）：追加到该小节末尾，不存在则新建该小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							reason: { type: 'string', description: REASON_DESCRIPTION },
+						},
+						output,
+						async execute(args, exec) {
+							const session = exec?.agent?.session
+							const root = projectRootForSession(session)
+							const projectScope = root ? scopeForRoot(root) : null
+							const result = museWorkspaceMemoryTool(
+								resolveSoulHome(),
+								{ projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' },
+								args,
+							)
+							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
+							const target = topic
+								? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic
+								: 'ws:' + (projectScope?.key ?? '')
+							const fallbackTitle = topic ? '更新了本项目专题 ' + topic + '.md' : '更新了本项目 MEMORY.md'
+							trackDocWrite(result, args, target, fallbackTitle)
+							return result
+						},
+					},
+					isWrite,
+				),
+			),
+		'dsh-mind: 项目记忆工具',
+	)
+
+	registerModelTool(
+		'mind_global_note_write',
+		(tools) =>
+			tools.register(
+				defineMemoryTool(
+					{
+						name: 'mind_global_note_write',
+						description:
+							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目记忆」放跨工作区的重要结论与长期安排。' +
+							'单个工作区的细节写「本项目记忆」。不带任何写入参数 = 读取当前全体记忆与各工作区记忆摘要。' +
+							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目记忆」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+						parameters: {
+							text: { type: 'string', description: '全体 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
+							old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
+							new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+							append: { type: 'string', description: '要追加的正文。' },
+							section: { type: 'string', description: '可选小节标题（如「## 关于你」）：追加到该小节末尾，不存在则新建该小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							reason: { type: 'string', description: REASON_DESCRIPTION },
+						},
+						output,
+						async execute(args) {
+							const result = museGlobalMemoryTool(resolveSoulHome(), args)
+							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
+							const target = topic ? 'topic:global:' + topic : 'global-memory'
+							const fallbackTitle = topic ? '更新了全局专题 ' + topic + '.md' : '更新了全体 MEMORY.md'
+							trackDocWrite(result, args, target, fallbackTitle)
+							return result
+						},
+					},
+					isWrite,
+				),
+			),
+		'dsh-mind: 全体记忆工具',
+	)
+
+	registerModelTool(
+		'mind_identity_write',
+		(tools) =>
+			tools.register(
+				defineTool({
+					name: 'mind_identity_write',
+					description:
+						'读取或按用户明确要求更新 IDENTITY.md（你的名字、对用户的称呼、角色设定、风格气质、Emoji）。' +
+						'平时绝不可主动修改；只有当用户明确吩咐你修改名字、称呼或角色身份时，才带上 user_requested: true 写入。' +
+						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
+					parameters: {
+						text: { type: 'string', description: '更新后的 IDENTITY.md 全文。省略 = 不走整篇覆写。' },
+						old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
+						new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+						user_requested: { type: 'boolean', description: '仅当用户明确要求修改身份时置 true，否则拒绝写入。' },
+						reason: { type: 'string', description: REASON_DESCRIPTION },
+					},
+					output,
+					async execute(args) {
+						const result = museIdentityWriteTool(resolveSoulHome(), args, { onSaved: onIdentitySaved })
+						trackDocWrite(result, args, 'identity', '更新了 IDENTITY.md')
+						return result
+					},
+				}),
+			),
+		'dsh-mind: 身份文件工具',
+	)
+
+	registerModelTool(
+		'mind_soul_write',
+		(tools) =>
+			tools.register(
+				defineTool({
+					name: 'mind_soul_write',
+					description:
+						'读取或按用户明确要求更新 SOUL.md（核心原则、行为边界、语言与表达规范）。' +
+						'平时绝不可主动修改；只有当用户明确吩咐你修改原则、规矩或表达风格时，才带上 user_requested: true 写入。' +
+						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
+					parameters: {
+						text: { type: 'string', description: '更新后的 SOUL.md 全文。省略 = 不走整篇覆写。' },
+						old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
+						new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+						user_requested: { type: 'boolean', description: '仅当用户明确要求修改原则/风格时置 true，否则拒绝写入。' },
+						reason: { type: 'string', description: REASON_DESCRIPTION },
+					},
+					output,
+					async execute(args) {
+						const result = museSoulWriteTool(resolveSoulHome(), args, { onSaved: onIdentitySaved })
+						trackDocWrite(result, args, 'soul', '更新了 SOUL.md')
+						return result
+					},
+				}),
+			),
+		'dsh-mind: 原则文件工具',
+	)
+
+	registerModelTool(
+		'mind_memory_search',
+		(tools) =>
+			tools.register(
+				defineTool({
+					name: 'mind_memory_search',
+					description:
+						'在本地原话库中按关键词与语义搜索历史对话原话，用于追溯用户或助手以前具体说过什么。' +
+						'query 尽量写简短的核心名词、实体或主题词（例如「下拉菜单」「数据库备份」），比整句更容易命中；多个词用空格隔开时要求同一条原话里都出现。' +
+						'每条结果都带 ts（毫秒时间戳）与 date（YYYY-MM-DD HH:mm），用来判断新旧结论的先后；传 days 可只看最近几天的原话。' +
+						'命中会附带 context：同一会话里紧邻的前一句（prev）与后一句（next），用来读懂这句话的来龙去脉，不要断章取义；已被本次命中覆盖的邻句不会重复出现。',
+					parameters: {
+						query: { type: 'string', description: '要搜的核心关键词或短语，尽量简短精确。' },
+						scope: {
+							type: 'string',
+							description: '检索范围：auto（默认，先查当前工作区，无命中时自动回退全局）或 all（跨所有工作区搜索）。',
+						},
+						days: {
+							type: 'integer',
+							description: '可选：只返回最近这么多天内的原话（例如 7 = 最近 7 天）。',
+						},
+					},
+					output,
+					async execute(args, exec) {
+						const session = exec?.agent?.session
+						const query = typeof args.query === 'string' ? args.query.trim() : ''
+						if (query === '') return { ok: false, code: 'empty_query', message: '没有搜索词。' }
+						const daysRaw = args?.days
+						const days = Number.isInteger(daysRaw) ? daysRaw : Number.parseInt(String(daysRaw ?? ''), 10)
+						if (daysRaw !== undefined && daysRaw !== null && (!Number.isInteger(days) || days <= 0)) {
+							return { ok: false, code: 'invalid_days', message: 'days 必须是正整数（表示最近多少天）。' }
+						}
+						const since = Number.isInteger(days) && days > 0 ? Date.now() - days * DAY_MS : null
+						const store = getStore()
+						const root = projectRootForSession(session)
+						const projectScope = root ? scopeForRoot(root) : null
+						const wantAll = args?.scope === 'all'
+						const primaryScope = wantAll || !projectScope ? undefined : projectScope
+						const queryVector = typeof embedQuery === 'function' ? await embedQuery(query).catch(() => null) : null
+						// `since` is pushed straight into SQL/index queries so `days` never
+						// gets crowded out by older matches.
+						const limit = 8
+
+						const result = searchRaws(store, { query, scope: primaryScope, since: since ?? undefined, queryVector, limit })
+						const rows = []
+						const anchors = new Map()
+						const pushRow = (row) => {
+							if (rows.some((item) => item.id === row.id)) return
+							rows.push(searchRowOf(row))
+							anchors.set(row.id, { sessionId: row.sessionId, seq: row.seq })
+						}
+						result.rows.forEach(pushRow)
+						let fallbackScope = null
+						if (primaryScope && rows.length === 0) {
+							const globalRes = searchRaws(store, { query, scope: undefined, since: since ?? undefined, queryVector, limit })
+							for (const row of globalRes.rows) {
+								pushRow(row)
+								fallbackScope = 'all'
+							}
+						}
+						const kept = rows.slice(0, limit)
+						const answered = withNeighbors(store, kept, anchors)
+						const notes =
+							since === null
+								? searchMuseNotes(resolveSoulHome(), {
+										query,
+										scopeKey: projectScope?.key,
+										allWorkspaces: wantAll || fallbackScope === 'all',
+										limit: 4,
+									})
+								: []
+						const digests =
+							typeof store.searchToolDigests === 'function'
+								? store
+										.searchToolDigests({
+											query,
+											scope: fallbackScope === 'all' ? undefined : primaryScope,
+											since: since ?? undefined,
+											limit: 3,
+										})
+										.map((d) => ({
+											id: d.id,
+											summary: d.summary,
+											entities: d.entities,
+											ts: d.ts,
+											date: formatRowDate(d.ts),
+										}))
+								: []
+						const facts =
+							typeof store.searchFacts === 'function'
+								? store
+										.searchFacts({
+											query,
+											scope: fallbackScope === 'all' ? undefined : primaryScope,
+											limit: 4,
+										})
+										.map((f) => ({
+											id: f.id,
+											subject: f.subject,
+											predicate: f.predicate,
+											object: f.object,
+											summary: f.summary,
+											validFrom: f.validFrom,
+											date: formatRowDate(f.validFrom),
+											active: f.active,
+										}))
+								: []
+
+						const totalHits = kept.length + notes.length + digests.length + facts.length
+
+						// A search is a real memory action, so the stream records it —
+						// the query and a bounded hit preview, never the whole answer.
+						try {
+							store.recordActivity({
+								actor: 'model',
+								kind: 'search',
+								title: '检索原话「' + query + '」',
+								subtitle:
+									'命中 ' + totalHits + ' 条' + (since === null ? '' : ' · 最近 ' + days + ' 天'),
+								target: '',
+								detail: {
+									query,
+									scope: wantAll ? 'all' : 'auto',
+									days: since === null ? null : days,
+									hits: totalHits,
+									rows: kept.slice(0, 5).map((row) => ({
+										id: row.id,
+										role: row.role,
+										text: String(row.text ?? '').slice(0, 160),
+										date: row.date,
+									})),
+								},
+							})
+						} catch {
+							// The stream is best-effort; the search result still answers.
+						}
+
+						if (totalHits === 0) {
+							return {
+								ok: true,
+								query,
+								hits: 0,
+								message: since === null ? '原话库里没找到相关记录。' : '最近 ' + days + ' 天内没找到相关原话。',
+								hint: '可尝试换用更短的核心名词或实体词重试。',
+							}
+						}
+						const payload = {
+							ok: true,
+							query,
+							hits: totalHits,
+							...(fallbackScope ? { fallbackScope } : {}),
+							rows: answered,
+							...(notes.length > 0 ? { notes } : {}),
+							...(facts.length > 0 ? { facts } : {}),
+							...(digests.length > 0 ? { digests } : {}),
+						}
+						return payload
+					},
+				}),
+			),
+		'dsh-mind: 原话检索工具',
+	)
+
+	ctx.on('agent/created', async (first) => {
+		if (!isAccepting()) return
+		// Accept both an `{ agent }` payload and a bare positional agent.
+		const agent = first && typeof first === 'object' && 'agent' in first ? first.agent : first
+		const agentScope = agent?.ctx
+		if (agentScope === undefined || agentScope === null || typeof agentScope.tools?.register !== 'function') return
+		for (const [toolName, factory, label] of modelToolRegistrations) {
+			try {
+				registerModelToolIn(agentScope, toolName, factory, label)
+			} catch (error) {
+				logSafely(ctx.logger, 'warn', 'dsh-mind: agent 工具没有注册上：' + toolName + '：' + errorForWarning(error))
+			}
+		}
+	})
+}

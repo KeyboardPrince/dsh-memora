@@ -1,0 +1,11 @@
+node_modules/
+
+# 本地私有插件、只装一个可选依赖：锁文件是机器状态，不是这个仓库的约定
+package-lock.json
+
+
+# 视觉验证产物（harness.html / 验证脚本 / 结果 json），随时可重拍，不入库
+.scratch/ui-shots/
+.scratch/curated-memory-*.json
+
+bench/logs/

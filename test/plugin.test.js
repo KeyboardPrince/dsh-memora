@@ -1,0 +1,830 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { apply, Config, inject, name, STANDING_SECTION } from '../index.js'
+import { MUSE_PRECEDENCE_TEXT, resetIdentityCache } from '../src/identity.js'
+import { createPanelHandler, PANEL_ROUTE, writePanelSettings } from '../src/panel.js'
+import { readMuseFile, resolveMusePaths, resolveWorkspaceMemoryLocation, writeMuseFile } from '../src/muse-files.js'
+import { MUSE_MAINTAIN_NOTICE } from '../src/muse-tools.js'
+import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
+import { openStore } from '../src/store.js'
+
+const origHome = process.env.DSH_HOME
+const origWorker = process.env.SOUL_EMBED_WORKER
+const origPackage = process.env.SOUL_EMBED_PACKAGE
+const tempDirs = []
+
+test.after(() => {
+	if (origHome === undefined) delete process.env.DSH_HOME
+	else process.env.DSH_HOME = origHome
+	if (origWorker === undefined) delete process.env.SOUL_EMBED_WORKER
+	else process.env.SOUL_EMBED_WORKER = origWorker
+	if (origPackage === undefined) delete process.env.SOUL_EMBED_PACKAGE
+	else process.env.SOUL_EMBED_PACKAGE = origPackage
+	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
+})
+
+function temporaryHome() {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-plugin-'))
+	tempDirs.push(dir)
+	process.env.DSH_HOME = dir
+	process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-missing.js')
+	resetIdentityCache()
+	return dir
+}
+
+function fakeContext() {
+	const sections = []
+	const listeners = new Map()
+	const injections = []
+	const effects = []
+	const warnings = []
+	const ctx = {
+		logger: { warn: (m) => warnings.push(m), error: (m) => warnings.push(m) },
+		systemPrompt: {
+			section(def) {
+				sections.push(def)
+				return () => {}
+			},
+		},
+		on(event, fn) {
+			const list = listeners.get(event) ?? []
+			list.push(fn)
+			listeners.set(event, list)
+			return () => {}
+		},
+		effect(fn, label) {
+			const dispose = fn()
+			effects.push({ label, dispose: typeof dispose === 'function' ? dispose : () => {} })
+			return dispose
+		},
+		inject(deps, callback) {
+			injections.push({ deps, callback })
+		},
+		get() {
+			return undefined
+		},
+	}
+	const disposeAll = () => {
+		for (const e of effects) e.dispose()
+	}
+	return { ctx, sections, listeners, injections, effects, warnings, disposeAll }
+}
+
+function toolScope(injections) {
+	const guards = []
+	const definitions = []
+	const inj = injections.find((i) => i.deps.includes('tools'))
+	if (!inj) return { guards, definitions }
+	inj.callback({
+		tools: {
+			guard(fn) {
+				guards.push(fn)
+				return () => {}
+			},
+			register(def) {
+				definitions.push(def)
+				return () => {}
+			},
+		},
+		effect(fn) {
+			return fn()
+		},
+		logger: { warn() {} },
+	})
+	return { guards, definitions }
+}
+
+async function assemble(listeners, context = {}) {
+	const list = listeners.get('system-prompt/assemble') ?? []
+	for (const fn of list) {
+		await fn({}, context, async () => {})
+	}
+}
+
+function fakeSession(id, extra = {}) {
+	return { id, header: {}, ...extra }
+}
+
+function userMessageEvent(seq, text) {
+	return {
+		type: 'user/message',
+		seq,
+		time: Date.now(),
+		data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+	}
+}
+
+function assistantMessageEvent(seq, content) {
+	return { type: 'assistant/message', seq, time: Date.now(), data: { message: { content } } }
+}
+
+function turnEndEvent(seq) {
+	return { type: 'turn/end', seq, time: Date.now() }
+}
+
+function playSession(listeners, session, events) {
+	const list = listeners.get('session/event') ?? []
+	for (const event of events) {
+		for (const fn of list) fn({ session, event })
+	}
+}
+
+test('plugin exports name, dependencies, and config schema', () => {
+	assert.equal(name, 'dsh-memora')
+	assert.deepEqual(inject, ['systemPrompt', 'workingDirectory'])
+	assert.deepEqual(Config['~standard'].validate(undefined), { value: {} })
+	assert.ok(Array.isArray(Config['~standard'].validate({ unknownKey: 1 }).issues))
+})
+
+test('registers only connection and tools services, with zero slash commands and zero tool guards', () => {
+	temporaryHome()
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		assert.deepEqual(
+			injections.map((i) => i.deps),
+			[['connection'], ['tools']],
+		)
+		const { guards, definitions } = toolScope(injections)
+		assert.equal(guards.length, 0, 'no tool red-line guard is registered')
+		assert.deepEqual(
+			definitions.map((d) => d.name).sort(),
+			[
+				'mind_global_note_write',
+				'mind_identity_write',
+				'mind_memory_search',
+				'mind_project_note_write',
+				'mind_soul_write',
+			],
+		)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('injects IDENTITY.md, SOUL.md, global MEMORY.md, and workspace MEMORY.md into prompt sections', async () => {
+	const home = temporaryHome()
+	const repo = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-'))
+	mkdirSync(join(repo, '.git'), { recursive: true })
+	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	try {
+		const paths = resolveMusePaths(home)
+		writeMuseFile(paths.identity, '# IDENTITY\n- **Name**: 小助手\n')
+		writeMuseFile(paths.soul, '# 核心原则\n简短直接。\n\n## 语言与表达\n- 先给结论。\n')
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n喜欢极简。\n')
+
+		ctx.get = () => ({ get: () => repo })
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+
+		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
+		const session = fakeSession('s1', { header: { cwd: repo } })
+		const res = await projTool.execute({ text: '# 本项目记忆\n使用 node --test。\n' }, { agent: { session } })
+		assert.equal(res.ok, true)
+
+		await assemble(listeners, { agent: { session } })
+		const head = sections.find((s) => s.name === 'soul:identity').text({ agent: { session } })
+		const tail = sections.find((s) => s.name === 'soul:identity-tail').text({ agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+
+		assert.match(head, /小助手/)
+		assert.match(head, /简短直接/)
+		assert.match(tail, /先给结论/)
+		assert.match(standing, /喜欢极简/)
+		assert.match(standing, /node --test/)
+		assert.match(standing, /mind_memory_search/)
+		assert.match(standing, /仅在用户明确要求时修改/)
+	} finally {
+		disposeAll()
+		rmSync(repo, { recursive: true, force: true })
+	}
+})
+
+test('mind_identity_write and mind_soul_write are separate tools gated by user_requested', async () => {
+	const home = temporaryHome()
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const idTool = definitions.find((d) => d.name === 'mind_identity_write')
+		const soulTool = definitions.find((d) => d.name === 'mind_soul_write')
+
+		assert.equal((await idTool.execute({ text: '# IDENTITY\n- **Name**: 改名' })).code, 'user_request_required')
+		assert.equal((await soulTool.execute({ text: '# 原则\n改规矩' })).code, 'user_request_required')
+
+		const okId = await idTool.execute({ text: '# IDENTITY\n- **Name**: 明日香\n', user_requested: true })
+		const okSoul = await soulTool.execute({ text: '# 核心原则\n绝不废话。\n', user_requested: true })
+		assert.equal(okId.ok, true)
+		assert.equal(okId.file, 'IDENTITY.md')
+		assert.equal(okSoul.ok, true)
+		assert.equal(okSoul.file, 'SOUL.md')
+		assert.equal(existsSync(resolveMusePaths(home).identity), true)
+		assert.equal(existsSync(resolveMusePaths(home).soul), true)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('turn ingestion records meaningful raws, filters junk/chatter, blocks secrets, and mind_memory_search finds them', async () => {
+	const home = temporaryHome()
+	const { ctx, listeners, injections, warnings, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+
+		const session = fakeSession('s-ingest')
+		playSession(listeners, session, [
+			userMessageEvent(1, '改吧'),
+			userMessageEvent(2, '请帮我把下拉菜单的宽度固定成 240px'),
+			userMessageEvent(3, '秘密 token sk-test-1234567890abcdef1234567890'),
+			assistantMessageEvent(4, [{ type: 'text', text: '正在查看代码，马上改。' }]),
+			assistantMessageEvent(5, [{ type: 'text', text: '已将下拉菜单宽度固定为 240px。' }]),
+			turnEndEvent(6),
+		])
+
+		const dbPath = join(home, 'mind', 'mind.db')
+		const store = openStore(dbPath)
+		const texts = store.listRaw({ limit: 20 }).map((r) => r.text)
+		store.close()
+		assert.deepEqual(texts.sort(), ['已将下拉菜单宽度固定为 240px。', '请帮我把下拉菜单的宽度固定成 240px'])
+		assert.ok(warnings.some((w) => w.includes('原话密钥拦截')))
+		assert.equal(warnings.some((w) => w.includes('sk-test-1234567890abcdef1234567890')), false)
+
+		const hit = await searchTool.execute({ query: '下拉菜单' }, { agent: { session } })
+		assert.equal(hit.ok, true)
+		assert.ok(hit.hits >= 1)
+		assert.ok(hit.rows.some((r) => r.text.includes('240px')))
+	} finally {
+		disposeAll()
+	}
+})
+
+test('mind_memory_search stamps every hit with ts and date, and days narrows to recent quotes', async () => {
+	const home = temporaryHome()
+	// Keep every quote forever, or the open-time housekeeping would recycle the old one.
+	writePanelSettings({ rawKeepDays: 0 }, home)
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const recentId = store.insertRaw({ text: '最近把下拉菜单宽度定成 240px', role: 'user', ts: Date.now() })
+		const oldId = store.insertRaw({ text: '很久以前聊过下拉菜单的默认值', role: 'user', ts: Date.now() - 30 * 86_400_000 })
+		store.close()
+
+		const all = await searchTool.execute({ query: '下拉菜单', scope: 'all' }, { agent: { session: fakeSession('s-date') } })
+		assert.equal(all.ok, true)
+		assert.ok(all.rows.some((row) => row.id === recentId))
+		assert.ok(all.rows.some((row) => row.id === oldId))
+		for (const row of all.rows) {
+			assert.equal(typeof row.ts, 'number')
+			assert.match(row.date, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+		}
+
+		const recent = await searchTool.execute({ query: '下拉菜单', scope: 'all', days: 7 }, { agent: { session: fakeSession('s-date') } })
+		assert.equal(recent.ok, true)
+		assert.deepEqual(recent.rows.map((row) => row.id), [recentId])
+
+		const bad = await searchTool.execute({ query: '下拉菜单', days: 0 }, { agent: { session: fakeSession('s-date') } })
+		assert.equal(bad.ok, false)
+		assert.equal(bad.code, 'invalid_days')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('a vector leg that cannot load is logged through the callback the embedder actually reads', async () => {
+	temporaryHome()
+	delete process.env.SOUL_EMBED_WORKER
+	process.env.SOUL_EMBED_PACKAGE = 'dsh-mind-no-such-embedding-package'
+	const { ctx, warnings, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const deadline = Date.now() + 30000
+		while (Date.now() < deadline && !warnings.some((w) => w.includes('向量路未启用'))) {
+			await new Promise((resolve) => setTimeout(resolve, 50))
+		}
+		assert.ok(
+			warnings.some((w) => w.includes('dsh-mind: 向量路未启用：')),
+			'the unavailable reason reaches the logger',
+		)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('memory switch off disables standing injection, turn ingestion, and memory writes', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ enabled: false }, home)
+	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const session = fakeSession('s-off')
+
+		playSession(listeners, session, [userMessageEvent(1, '关闭期间不要记录这句话'), turnEndEvent(2)])
+		assert.equal(existsSync(join(home, 'mind', 'mind.db')), false)
+
+		await assemble(listeners, { agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		assert.equal(standing, '')
+
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const denied = await globalTool.execute({ text: '# 全体记忆\n不允许写' }, { agent: { session } })
+		assert.equal(denied.ok, false)
+
+		// A partial edit is a write too, so the switch gates it the same way.
+		const partial = await globalTool.execute({ old_text: 'x', new_text: 'y' }, { agent: { session } })
+		assert.equal(partial.ok, false)
+		assert.equal(partial.code, 'memory_off')
+		const appended = await globalTool.execute({ append: '- 新条目' }, { agent: { session } })
+		assert.equal(appended.code, 'memory_off')
+		const reading = await globalTool.execute({}, { agent: { session } })
+		assert.equal(reading.ok, true, 'reading stays available while the switch is off')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('a model write records its reason as the activity title, and a read records nothing', async () => {
+	const home = temporaryHome()
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+		const session = fakeSession('s-reason')
+
+		assert.ok('reason' in globalTool.parameters.properties, 'a write tool offers reason')
+		assert.equal('reason' in searchTool.parameters.properties, false, 'a search never asks for one')
+
+		const withReason = await globalTool.execute(
+			{ text: '# 全体记忆\n用中文回复。\n', reason: '  记住目标统一用中文  ' },
+			{ agent: { session } },
+		)
+		assert.equal(withReason.ok, true)
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const write = store.listActivity({ limit: 1 })[0]
+		store.close()
+		assert.equal(write.title, '记住目标统一用中文', 'the trimmed reason becomes the title')
+		assert.equal(write.actor, 'model')
+		assert.equal(write.kind, 'doc_write')
+		assert.equal(write.detail.mode, 'text')
+
+		const appended = await globalTool.execute({ append: '- 一条新偏好' }, { agent: { session } })
+		assert.equal(appended.ok, true)
+		const store2 = openStore(join(home, 'mind', 'mind.db'))
+		const fallback = store2.listActivity({ limit: 1 })[0]
+		const countBefore = store2.listActivity({ limit: 50 }).length
+		store2.close()
+		assert.equal(fallback.title, '更新了全体 MEMORY.md', 'without a reason the template title is used')
+		assert.equal(fallback.subtitle, '追加到末尾')
+		assert.equal(fallback.detail.appendText, '- 一条新偏好')
+
+		const reading = await globalTool.execute({}, { agent: { session } })
+		assert.equal(reading.ok, true)
+		const store3 = openStore(join(home, 'mind', 'mind.db'))
+		const countAfter = store3.listActivity({ limit: 50 }).length
+		store3.close()
+		assert.equal(countAfter, countBefore, 'a read-only call is not a memory action')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('a write the secret guardrail refuses becomes a guard entry that never stores the text', async () => {
+	const home = temporaryHome()
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const session = fakeSession('s-guard')
+
+		const refused = await globalTool.execute(
+			{ text: '# 全体记忆\nkey sk-1234567890abcdefghijklmnop' },
+			{ agent: { session } },
+		)
+		assert.equal(refused.ok, false)
+		assert.equal(refused.code, 'secret_refused')
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const entry = store.listActivity({ limit: 1 })[0]
+		store.close()
+		assert.equal(entry.kind, 'secret_blocked')
+		assert.equal(entry.actor, 'guard')
+		assert.equal(entry.title, '拦截了敏感密钥')
+		assert.equal(entry.target, 'global-memory')
+		assert.deepEqual(Object.keys(entry.detail).sort(), ['rule', 'target'])
+		assert.equal(JSON.stringify(entry).includes('sk-1234567890abcdefghijklmnop'), false)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('turn ingestion records a guard entry when a raw insert trips the secret guardrail', () => {
+	const home = temporaryHome()
+	const { ctx, listeners, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const session = fakeSession('s-ingest-guard')
+		playSession(listeners, session, [
+			userMessageEvent(1, '秘密 token sk-test-1234567890abcdef1234567890'),
+			turnEndEvent(2),
+		])
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const entry = store.listActivity({ limit: 1 })[0]
+		store.close()
+		assert.equal(entry.kind, 'secret_blocked')
+		assert.equal(entry.actor, 'guard')
+		assert.equal(entry.target, 'raw')
+		assert.equal(JSON.stringify(entry).includes('sk-test-'), false)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('mind_memory_search records the query and a bounded hit preview as one activity', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ rawKeepDays: 0 }, home)
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+
+		const seed = openStore(join(home, 'mind', 'mind.db'))
+		seed.insertRaw({ text: '把下拉菜单宽度固定成 240px', role: 'user', ts: Date.now() })
+		seed.close()
+
+		const hit = await searchTool.execute(
+			{ query: '下拉菜单', scope: 'all', days: 7 },
+			{ agent: { session: fakeSession('s-act') } },
+		)
+		assert.equal(hit.ok, true)
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const entry = store.listActivity({ limit: 1 })[0]
+		store.close()
+		assert.equal(entry.kind, 'search')
+		assert.equal(entry.actor, 'model')
+		assert.equal(entry.title, '检索原话「下拉菜单」')
+		assert.match(entry.subtitle, /命中 1 条 · 最近 7 天/)
+		assert.equal(entry.detail.query, '下拉菜单')
+		assert.equal(entry.detail.days, 7)
+		assert.equal(entry.detail.rows.length, 1)
+		assert.match(entry.detail.rows[0].text, /240px/)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('the maintenance notice keeps only the three trigger rules and stays short', () => {
+	const cjk = [...MUSE_MAINTAIN_NOTICE].filter((ch) => /[\u4e00-\u9fff]/.test(ch)).length
+	assert.ok(cjk >= 60 && cjk <= 80, 'the notice is 60～80 字, not a second copy of the tool schemas (' + cjk + ')')
+	assert.equal(MUSE_MAINTAIN_NOTICE.includes('\n'), false, 'it is one paragraph')
+	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_search/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /MEMORY\.md/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /仅在用户明确要求时修改/)
+	// The operation details already live in each tool's own description / schema.
+	assert.doesNotMatch(MUSE_MAINTAIN_NOTICE, /old_text|new_text|append|section|user_requested|mind_identity_write|mind_soul_write/)
+})
+
+test('mind_memory_search attaches the adjacent turn of the same session and never repeats a hit', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ rawKeepDays: 0 }, home)
+	const { ctx, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const question = store.insertRaw({ text: '备份路径放哪里？', role: 'user', sessionId: 's-ctx', seq: 1, ts: Date.now() })
+		const answer = store.insertRaw({ text: '备份路径改到 D 盘', role: 'assistant', sessionId: 's-ctx', seq: 2, ts: Date.now() })
+		store.insertRaw({
+			text: '好的，这就改。' + '甲'.repeat(400),
+			role: 'user',
+			sessionId: 's-ctx',
+			seq: 3,
+			ts: Date.now(),
+		})
+		store.insertRaw({ text: '另一个会话的备份路径', role: 'user', sessionId: 's-other', seq: 1, ts: Date.now() })
+		store.insertRaw({ text: '另一个会话的后一句', role: 'assistant', sessionId: 's-other', seq: 2, ts: Date.now() })
+		store.close()
+
+		// Both turns match, so each one is the other's neighbour: no context at all.
+		const hit = await searchTool.execute({ query: '备份 路径', scope: 'all' }, { agent: { session: fakeSession('s-ctx') } })
+		assert.equal(hit.ok, true)
+		const asked = hit.rows.find((row) => row.id === question)
+		const answered = hit.rows.find((row) => row.id === answer)
+		assert.ok(asked && answered, 'both turns match the query')
+		assert.equal(asked.context, undefined, 'the first turn of a session has no predecessor, and its successor is a hit')
+		assert.equal(answered.context.prev, undefined, 'a neighbour already among the hits is not repeated')
+		assert.equal(answered.context.next.text.length, 200, 'a neighbour is clipped to 200 characters')
+
+		const foreign = hit.rows.find((row) => row.text === '另一个会话的备份路径')
+		assert.equal(foreign.context.next.text, '另一个会话的后一句', 'a neighbour comes from the hit’s own session')
+
+		// A lone hit carries the turn before and the turn after it, clipped.
+		const single = await searchTool.execute({ query: 'D 盘', scope: 'all' }, { agent: { session: fakeSession('s-ctx') } })
+		const only = single.rows.find((row) => row.id === answer)
+		assert.equal(only.context.prev.role, 'user')
+		assert.equal(only.context.prev.text, '备份路径放哪里？', 'the question the answer was answering')
+		assert.equal(only.context.next.role, 'user')
+		assert.match(only.context.next.text, /^好的，这就改。/)
+		assert.equal(only.context.next.text.length, 200, 'a neighbour is clipped to 200 characters')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('the prompt carries one condensed precedence rule and no separate answer-quality paragraph', () => {
+	temporaryHome()
+	const { ctx, sections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const session = fakeSession('s-rule')
+		assert.equal(
+			sections.some((s) => s.name === 'soul:answer-quality'),
+			false,
+			'the answer-quality section is gone',
+		)
+		const texts = sections.map((s) => s.text({ agent: { session } }))
+		assert.equal(
+			texts.some((text) => text.includes('回答时只依据对话历史与插件注入的记忆/背景')),
+			false,
+			'the old answer-quality wording is gone',
+		)
+
+		const precedence = sections.filter((s) => s.name === 'soul:precedence')
+		assert.equal(precedence.length, 1)
+		const rule = precedence[0].text({ agent: { session } })
+		assert.equal(rule, MUSE_PRECEDENCE_TEXT)
+		assert.equal(rule.includes('\n'), false, 'the rule is a single paragraph')
+		assert.ok(
+			[...rule.replace(/\s/g, '')].length <= 120,
+			'the condensed rule stays within 120 characters',
+		)
+		assert.match(rule, /【dsh-mind 规则】/)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('two agents assembling in sequence never read each other\'s memory delta or recall block', async () => {
+	const home = temporaryHome()
+	const repoA = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-a-'))
+	const repoB = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-b-'))
+	mkdirSync(join(repoA, '.git'), { recursive: true })
+	mkdirSync(join(repoB, '.git'), { recursive: true })
+	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	try {
+		const paths = resolveMusePaths(home)
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n共享基线。\n')
+		// Each agent reports its own working directory through the injected service.
+		ctx.get = () => ({ get: (session) => session?.header?.cwd })
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
+		const sessionA = fakeSession('s-alpha', { header: { cwd: repoA } })
+		const sessionB = fakeSession('s-beta', { header: { cwd: repoB } })
+		const agentA = { agent: { session: sessionA } }
+		const agentB = { agent: { session: sessionB } }
+
+		assert.equal((await projTool.execute({ text: '# 本项目记忆\nALPHA-BASE\n' }, agentA)).ok, true)
+		assert.equal((await projTool.execute({ text: '# 本项目记忆\nBETA-BASE\n' }, agentB)).ok, true)
+
+		// First assembly freezes each session's standing snapshot.
+		await assemble(listeners, agentA)
+		await assemble(listeners, agentB)
+
+		// Mid-session edits now produce a per-session delta carrying its own marker.
+		assert.equal((await projTool.execute({ append: '- ALPHA-DELTA-MARKER' }, agentA)).ok, true)
+		assert.equal((await projTool.execute({ append: '- BETA-DELTA-MARKER' }, agentB)).ok, true)
+
+		// Both sessions also have a live prompt so the recall leg runs for each.
+		playSession(listeners, sessionA, [userMessageEvent(1, '上次数据库备份路径放哪了')])
+		playSession(listeners, sessionB, [userMessageEvent(1, '上次部署脚本改过什么')])
+
+		// A assembles first, B last: a shared slot would leave B's block in place.
+		await assemble(listeners, agentA)
+		await assemble(listeners, agentB)
+
+		const deltaSection = sections.find((s) => s.name === 'soul:memory-delta')
+		const recallSection = sections.find((s) => s.name === 'soul:recall')
+		const deltaA = deltaSection.text(agentA)
+		const deltaB = deltaSection.text(agentB)
+		const recallA = recallSection.text(agentA)
+		const recallB = recallSection.text(agentB)
+
+		assert.match(deltaA, /ALPHA-DELTA-MARKER/, 'A keeps its own delta')
+		assert.equal(deltaA.includes('BETA-DELTA-MARKER'), false, 'A never sees B\'s delta')
+		assert.match(deltaB, /BETA-DELTA-MARKER/, 'B keeps its own delta')
+		assert.equal(deltaB.includes('ALPHA-DELTA-MARKER'), false, 'B never sees A\'s delta')
+		assert.equal(recallA.includes('BETA'), false, 'A never sees B\'s recall block')
+		assert.equal(recallB.includes('ALPHA'), false, 'B never sees A\'s recall block')
+	} finally {
+		disposeAll()
+		rmSync(repoA, { recursive: true, force: true })
+		rmSync(repoB, { recursive: true, force: true })
+	}
+})
+
+
+test('a model topic write records the topic shard as its target and reverts there', async () => {
+	const home = temporaryHome()
+	const repo = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-topic-'))
+	mkdirSync(join(repo, '.git'), { recursive: true })
+	const { ctx, injections, disposeAll } = fakeContext()
+	let store = null
+	try {
+		const paths = resolveMusePaths(home)
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n基线。\n')
+		ctx.get = () => ({ get: () => repo })
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
+		const session = fakeSession('s-topic', { header: { cwd: repo } })
+		const agent = { agent: { session } }
+
+		// Seed both shards so an append can be reverted without emptying the file.
+		assert.equal((await globalTool.execute({ text: '# deploy\n\n- 部署基线\n', topic: 'deploy' }, agent)).ok, true)
+		assert.equal((await projTool.execute({ text: '# db\n\n- 数据库基线\n', topic: 'db' }, agent)).ok, true)
+
+		const globalBefore = readMuseFile(paths.globalMemory).content
+		const projLoc = resolveWorkspaceMemoryLocation(home, { projectRoot: repo })
+		const projBefore = readMuseFile(projLoc.path).content
+
+		const gAppend = await globalTool.execute({ append: '- 规则A', topic: 'deploy' }, agent)
+		assert.equal(gAppend.ok, true)
+		assert.equal(gAppend.topic, 'deploy')
+		const pAppend = await projTool.execute({ append: '- 规则B', topic: 'db' }, agent)
+		assert.equal(pAppend.ok, true)
+		assert.equal(pAppend.topic, 'db')
+
+		store = openStore(join(home, 'mind', 'mind.db'))
+		const activities = store.listActivity({ limit: 20 })
+		const globalEntry = activities.find((a) => a.detail?.appendText === '- 规则A')
+		const projEntry = activities.find((a) => a.detail?.appendText === '- 规则B')
+		assert.ok(globalEntry, 'the global topic append is recorded')
+		assert.ok(projEntry, 'the project topic append is recorded')
+		assert.equal(globalEntry.target, 'topic:global:deploy')
+		assert.equal(projEntry.target, 'topic:ws:' + projLoc.scopeKey + ':db')
+
+		const handler = createPanelHandler({
+			getStore: () => store,
+			home,
+			resolveSessionCwd: () => repo,
+			embeddingStatus: () => ({ state: 'ready', reason: null }),
+		})
+		const post = async (data) => {
+			const res = await handler(
+				new Request('http://host' + PANEL_ROUTE, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(data),
+				}),
+			)
+			return { status: res.status, body: await res.json() }
+		}
+
+		const revertedGlobal = await post({ op: 'revert-activity', id: globalEntry.id })
+		assert.equal(revertedGlobal.status, 200)
+		const revertedProj = await post({ op: 'revert-activity', id: projEntry.id })
+		assert.equal(revertedProj.status, 200)
+
+		const globalShard = readMuseFile(join(paths.root, 'topics', 'deploy.md')).content
+		assert.equal(globalShard.includes('- 规则A'), false, 'the global shard lost the appended line')
+		assert.match(globalShard, /部署基线/)
+
+		const projShard = readMuseFile(join(dirname(projLoc.path), 'topics', 'db.md')).content
+		assert.equal(projShard.includes('- 规则B'), false, 'the project shard lost the appended line')
+		assert.match(projShard, /数据库基线/)
+
+		assert.equal(readMuseFile(paths.globalMemory).content, globalBefore, 'the main MEMORY.md is untouched')
+		assert.equal(readMuseFile(projLoc.path).content, projBefore, 'the project MEMORY.md is untouched')
+	} finally {
+		if (store !== null) store.close()
+		disposeAll()
+		rmSync(repo, { recursive: true, force: true })
+	}
+})
+
+
+test('a first ensureMuseReady failure is retried on the next assembly', async () => {
+	const home = temporaryHome()
+	writeFileSync(join(home, 'mind'), 'not a directory', 'utf8')
+	const { ctx, listeners, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const session = fakeSession('s-retry')
+		await assemble(listeners, { agent: { session } })
+		assert.equal(existsSync(join(home, 'mind', 'SOUL.md')), false, 'the blocked first attempt seeds nothing')
+
+		rmSync(join(home, 'mind'))
+		await assemble(listeners, { agent: { session } })
+		assert.equal(existsSync(join(home, 'mind', 'SOUL.md')), true, 'the retry seeds the Markdown files')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('the host positional (session, event) shape ingests quotes and unfreezes standing memory on compaction', async () => {
+	const home = temporaryHome()
+	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+
+		const session = fakeSession('s-positional')
+		const playHostShape = (event) => {
+			for (const fn of listeners.get('session/event') ?? []) fn(session, event)
+		}
+		playHostShape(userMessageEvent(1, '把侧边栏宽度固定成 320px'))
+		playHostShape(assistantMessageEvent(2, [{ type: 'text', text: '已固定为 320px。' }]))
+		playHostShape(turnEndEvent(3))
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const texts = store.listRaw({ limit: 20 }).map((r) => r.text)
+		store.close()
+		assert.deepEqual(texts.sort(), ['已固定为 320px。', '把侧边栏宽度固定成 320px'])
+
+		const hit = await searchTool.execute({ query: '侧边栏' }, { agent: { session } })
+		assert.equal(hit.ok, true)
+		assert.ok(hit.rows.some((row) => row.text.includes('320px')))
+
+		// Compaction through the same positional shape must drop the frozen standing snapshot.
+		const paths = resolveMusePaths(home)
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n')
+		const context = { agent: { session } }
+		const standing = () => sections.find((s) => s.name === STANDING_SECTION).text(context)
+		const delta = () => sections.find((s) => s.name === MEMORY_DELTA_SECTION).text(context)
+		await assemble(listeners, context)
+		assert.match(standing(), /偏好中文回复/)
+		assert.equal(delta(), '')
+
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n- 回答尽量带代码示例\n')
+		await assemble(listeners, context)
+		assert.equal(standing().includes('回答尽量带代码示例'), false, 'the prefix stays frozen until compaction')
+		assert.match(delta(), /回答尽量带代码示例/)
+
+		playHostShape({ type: 'session/compacted', seq: 4, time: Date.now() })
+		await assemble(listeners, context)
+		assert.match(standing(), /回答尽量带代码示例/, 'compaction rebuilds the static snapshot')
+		assert.equal(delta(), '')
+	} finally {
+		disposeAll()
+	}
+})
+
+
+test('agent/created registers the model tools for both the object and the positional agent shape', async () => {
+	temporaryHome()
+	const { ctx, listeners, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const { definitions } = toolScope(injections)
+		const expected = definitions.map((d) => d.name).sort()
+		const list = listeners.get('agent/created') ?? []
+		assert.equal(list.length, 1, 'the plugin subscribes to agent/created once')
+
+		const fakeAgent = (registered) => ({
+			ctx: {
+				tools: {
+					register(def) {
+						registered.push(def)
+						return () => {}
+					},
+				},
+				effect(fn) {
+					return fn()
+				},
+				logger: { warn() {} },
+			},
+		})
+
+		const positional = []
+		await list[0](fakeAgent(positional))
+		assert.deepEqual(positional.map((d) => d.name).sort(), expected, 'a bare positional agent registers every tool')
+
+		const wrapped = []
+		await list[0]({ agent: fakeAgent(wrapped) })
+		assert.deepEqual(wrapped.map((d) => d.name).sort(), expected, 'an { agent } payload registers every tool')
+	} finally {
+		disposeAll()
+	}
+})
+
+

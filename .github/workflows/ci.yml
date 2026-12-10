@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lint, locale sync & DSH UI spec check
+        run: node scripts/check-syntax.mjs
+
+      - name: Run unit & panel tests
+        run: node scripts/run-tests.mjs
+
+      - name: Run 6-track memory evaluation
+        run: node scripts/eval-memory.mjs

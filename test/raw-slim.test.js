@@ -1,0 +1,124 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { apply } from '../index.js'
+import { resetIdentityCache } from '../src/identity.js'
+import { isJunkRaw } from '../src/noise.js'
+import { createPanelHandler, PANEL_ROUTE, readPanelSettings, writePanelSettings } from '../src/panel.js'
+import { openStore } from '../src/store.js'
+
+const origHome = process.env.DSH_HOME
+const origWorker = process.env.SOUL_EMBED_WORKER
+const tempDirs = []
+
+test.after(() => {
+	if (origHome === undefined) delete process.env.DSH_HOME
+	else process.env.DSH_HOME = origHome
+	if (origWorker === undefined) delete process.env.SOUL_EMBED_WORKER
+	else process.env.SOUL_EMBED_WORKER = origWorker
+	for (const d of tempDirs) rmSync(d, { recursive: true, force: true })
+})
+
+function makeHome() {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-raw-slim-'))
+	tempDirs.push(dir)
+	process.env.DSH_HOME = dir
+	process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-missing.js')
+	resetIdentityCache()
+	return dir
+}
+
+function makeFakeHost() {
+	const listeners = new Map()
+	const effects = []
+	const ctx = {
+		logger: { warn() {}, error() {} },
+		systemPrompt: { section: () => () => {} },
+		on(event, fn) {
+			const list = listeners.get(event) ?? []
+			list.push(fn)
+			listeners.set(event, list)
+			return () => {}
+		},
+		effect(fn) {
+			const dispose = fn()
+			effects.push(typeof dispose === 'function' ? dispose : () => {})
+			return dispose
+		},
+		inject() {},
+		get() { return undefined },
+	}
+	return {
+		ctx,
+		emit(session, events) {
+			for (const event of events) {
+				for (const fn of listeners.get('session/event') ?? []) fn({ session, event })
+			}
+		},
+		dispose() {
+			for (const d of effects) d()
+		},
+	}
+}
+
+test('isJunkRaw filters pure acknowledgements and keeps actionable short commands', () => {
+	for (const junk of ['好的', '改吧', '行了', '明白了', '嗯好', '算了']) {
+		assert.equal(isJunkRaw(junk), true, junk + ' should be junk')
+	}
+	for (const keep of ['做2', '动手吧', '开工', '没问题就修吧']) {
+		assert.equal(isJunkRaw(keep), false, keep + ' should be kept')
+	}
+})
+
+test('rawSlim drops junk user messages and collapses intermediate assistant chatter by default', () => {
+	const home = makeHome()
+	const host = makeFakeHost()
+	try {
+		apply(host.ctx)
+		const session = { id: 's-slim', header: {} }
+		host.emit(session, [
+			{ type: 'user/message', seq: 1, time: 1000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '改吧' }] } },
+			{ type: 'user/message', seq: 2, time: 1001, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '把四个默认预设去掉' }] } },
+			{ type: 'assistant/message', seq: 3, time: 1002, data: { message: { content: [{ type: 'text', text: '我先查一下配置文件。' }] } } },
+			{ type: 'assistant/message', seq: 4, time: 1003, data: { message: { content: [{ type: 'text', text: '已经把四个默认预设去掉了。' }] } } },
+			{ type: 'turn/end', seq: 5, time: 1004 },
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		store.close()
+		assert.deepEqual(
+			rows.sort((a, b) => a.role.localeCompare(b.role)),
+			[
+				{ role: 'assistant', text: '已经把四个默认预设去掉了。' },
+				{ role: 'user', text: '把四个默认预设去掉' },
+			],
+		)
+	} finally {
+		host.dispose()
+	}
+})
+
+test('panel set-raw-slim toggles rawSlim without disturbing other settings', async () => {
+	const home = makeHome()
+	writePanelSettings({ enabled: true, trashDays: 10 }, home)
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const handler = createPanelHandler({ getStore: () => store, home })
+		const res = await handler(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'set-raw-slim', rawSlim: false }),
+			}),
+		)
+		const body = await res.json()
+		assert.equal(body.ok, true)
+		assert.equal(readPanelSettings(home).rawSlim, false)
+		assert.equal(readPanelSettings(home).trashDays, 10)
+	} finally {
+		store.close()
+	}
+})

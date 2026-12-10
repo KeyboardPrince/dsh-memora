@@ -1,0 +1,78 @@
+{
+  "name": "dsh-memora",
+  "version": "1.0.0",
+  "description": "Cross-session memory and persona for DeepSeek Harness: transparent Markdown docs + L1 topic shards, bi-temporal fact timeline & local entity graph, FTS5 + vector hybrid search, secret guardrails, and native DSH workbench + right-sidebar inspector.",
+  "license": "MIT",
+  "author": "KeyboardPrince",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KeyboardPrince/dsh-memora.git"
+  },
+  "homepage": "https://github.com/KeyboardPrince/dsh-memora#readme",
+  "bugs": {
+    "url": "https://github.com/KeyboardPrince/dsh-memora/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "mind",
+    "memora",
+    "memory",
+    "persona",
+    "soul"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/screenshots/*",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "lint": "node scripts/check-syntax.mjs",
+    "eval": "node scripts/eval-memory.mjs",
+    "bench": "node scripts/bench-memory.mjs",
+    "sync-locale": "node scripts/sync-locale.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.2.2-rc.1": "compatible"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "sqlite-vec": "^0.1.7"
+  }
+}
