@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { apply, Config, inject, name, STANDING_SECTION } from '../index.js'
+import { localDefineTool } from '../src/define-tool.js'
 import { MUSE_PRECEDENCE_TEXT, resetIdentityCache } from '../src/identity.js'
 import { createPanelHandler, PANEL_ROUTE, writePanelSettings } from '../src/panel.js'
 import { readMuseFile, resolveMusePaths, resolveWorkspaceMemoryLocation, writeMuseFile } from '../src/muse-files.js'
@@ -813,6 +814,47 @@ test('a tool that fails to register rolls the whole scope back and never throws'
 			false,
 			'a partial mount never advertises the notice',
 		)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('the local converter projects the author-only json output schema onto the registry subset', () => {
+	const definition = localDefineTool({
+		name: 'mind_probe',
+		description: 'probe',
+		parameters: { text: { type: 'string' }, topic: { type: 'string', required: true } },
+		output: { schema: { type: 'json', description: 'any JSON' }, render: () => [] },
+		execute: async () => ({ ok: true }),
+	})
+	assert.deepEqual(
+		definition.output.schema,
+		{ description: 'any JSON' },
+		'type: json is compiled away before the definition reaches tools.register',
+	)
+	assert.equal(typeof definition.output.render, 'function', 'render survives the projection')
+	assert.deepEqual(
+		definition.parameters,
+		{
+			type: 'object',
+			properties: { text: { type: 'string' }, topic: { type: 'string' } },
+			additionalProperties: false,
+			required: ['topic'],
+		},
+		'parameters stay a plain object-rooted schema',
+	)
+})
+
+test('every registered mind_* tool carries an output schema the host registry accepts', () => {
+	temporaryHome()
+	const { ctx, definitions, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		assert.equal(definitions.length, 5)
+		for (const def of definitions) {
+			assert.equal(typeof def.output?.render, 'function', def.name + ' renders its result')
+			assert.equal('type' in (def.output?.schema ?? {}), false, def.name + ' never ships the author-only json type')
+		}
 	} finally {
 		disposeAll()
 	}

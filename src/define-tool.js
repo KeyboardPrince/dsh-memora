@@ -26,6 +26,25 @@ function parameterSchema(name, spec) {
 }
 
 /**
+ * Project an author-side output schema onto the raw subset the registry enforces.
+ *
+ * The host's JSON Schema subset has no author-only `json` type: the official
+ * `defineTool` compiles that node into an annotation-only schema before the
+ * definition reaches `tools.register`. A profile-installed plugin cannot resolve
+ * `@deepseek-ai/dsh-tools`, so this converter has to do the same projection —
+ * otherwise `register` rejects every tool with `JsonSchemaError[UNSUPPORTED_SCHEMA]`.
+ *
+ * @param schema - the authored `output.schema`.
+ * @returns the same schema with `type: 'json'` dropped, other shapes untouched.
+ */
+function projectOutputSchema(schema) {
+	if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return schema
+	if (schema.type !== 'json') return schema
+	const { type, ...annotations } = schema
+	return annotations
+}
+
+/**
  * The local converter: a spec with per-parameter `required` flags in, the
  * registry-ready JSON-Schema form out.
  *
@@ -45,7 +64,12 @@ export function localDefineTool(options) {
 	}
 	const parameters = { type: 'object', properties, additionalProperties: false }
 	if (required.length) parameters.required = required
-	return { ...options, parameters }
+	const definition = { ...options, parameters }
+	const output = options.output
+	if (output !== null && typeof output === 'object' && !Array.isArray(output)) {
+		definition.output = { ...output, schema: projectOutputSchema(output.schema) }
+	}
+	return definition
 }
 
 /**
