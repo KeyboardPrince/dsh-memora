@@ -806,6 +806,7 @@ export function apply(ctx, config = {}) {
 								embedder.warm()
 								return embedder.status()
 							},
+							toolStatus: () => toolTracker.snapshot(),
 							onIdentitySaved: () => {
 								resetIdentityCache()
 								refreshIdentity()

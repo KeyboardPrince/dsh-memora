@@ -497,7 +497,11 @@ function fullState(overrides) {
     settings: { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30 },
     muse,
     vector: { state: 'ready' },
-    status: { vector: 'on', db: 'ok' },
+    status: {
+      vector: 'on',
+      db: 'ok',
+      tools: { live: true, okCount: 5, total: 5, globalError: null, failures: {} },
+    },
     stats: { total: 2, raws: 2, trash: 0 },
     engine: { raws: 12, embeddedRaws: 12, chunks: 18, digests: 4, activeFacts: 5, supersededFacts: 2, totalFacts: 7, nodes: 9, edges: 14, topics: 2 },
     identity: { persona: '', card: { name: '明日香' } },
@@ -1439,6 +1443,33 @@ test('an approximate semantic page keeps a load-more button without a bogus rema
   assert.ok(more, 'the load-more button still renders for an approximate total')
   assert.equal(textOf(more), '加载更多')
   assert.equal(textOf(more).indexOf('还有'), -1, 'no bogus remaining count is shown')
+})
+
+test('the settings page reports whether the memory tools reached the model', async () => {
+  const live = await mount()
+  const t = live.props.t
+  click(byText(live.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
+  live.tree = await rerender(live)
+  assert.ok(
+    textOf(live.tree).includes(t('mind_set_tools_ok', { 0: 5, 1: 5 })),
+    'a complete mount reads as registered',
+  )
+
+  const off = await mount({
+    get: () =>
+      fullState({
+        status: {
+          vector: 'on',
+          db: 'ok',
+          tools: { live: false, okCount: 0, total: 5, globalError: 'ctx.tools.register 不可用', failures: {} },
+        },
+      }),
+  })
+  click(byText(off.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
+  off.tree = await rerender(off)
+  const text = textOf(off.tree)
+  assert.ok(text.includes(t('mind_set_tools_off', { 0: 0, 1: 5 })), 'a missing tools service is reported')
+  assert.ok(text.includes('ctx.tools.register 不可用'), 'the reason reaches the settings page')
 })
 
 test('the settings page mirrors a saved rawSlim of false, and one click turns slimming back on', async () => {

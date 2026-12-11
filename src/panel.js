@@ -95,6 +95,17 @@ function projectFromCwd(cwd) {
 	}
 }
 
+/** The memory-tool mount state the host reports, or null when the host cannot answer. */
+function toolStateOf(toolStatus) {
+	if (typeof toolStatus !== 'function') return null
+	try {
+		const value = toolStatus()
+		return value !== null && typeof value === 'object' ? value : null
+	} catch {
+		return null
+	}
+}
+
 function vectorStateOf(embeddingStatus) {
 	if (typeof embeddingStatus !== 'function') return { state: EMBED_UNAVAILABLE, ready: false }
 	try {
@@ -463,7 +474,7 @@ export function panelFailureMessage(error) {
  * Create the fetch handler for `/api/dsh-mind/memory`.
  */
 export function createPanelHandler(options = {}) {
-	const { getStore, home, resolveSessionCwd, embeddingStatus, embedQuery, onIdentitySaved } = options
+	const { getStore, home, resolveSessionCwd, embeddingStatus, embedQuery, onIdentitySaved, toolStatus } = options
 
 	const resolveCwd = (inputCwd) => {
 		if (typeof inputCwd === 'string' && inputCwd.trim() !== '') return inputCwd
@@ -495,7 +506,7 @@ export function createPanelHandler(options = {}) {
 			vector,
 			raw,
 			engine,
-			status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok' },
+			status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 			stats: {
 				total: raw.counts.all,
 				raws: raw.counts.all,
@@ -534,7 +545,7 @@ export function createPanelHandler(options = {}) {
 					muse,
 					vector,
 					engine: engineStatsOf(store, muse),
-					status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok' },
+					status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 				})
 			}
 			if (view === 'topic') {
