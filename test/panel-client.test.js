@@ -416,6 +416,17 @@ function fullState(overrides) {
           { topic: '踩坑记录', path: '/home/user/.dsh/mind/workspaces/demo-abc/topics/踩坑记录.md', updatedAt: NOW - 400, chars: 18 },
         ],
       },
+      {
+        scopeKey: 'empty-xyz',
+        workspaceName: 'empty',
+        path: '/home/user/.dsh/mind/workspaces/empty-xyz/MEMORY.md',
+        updatedAt: NOW - 900,
+        content: '',
+        template: '',
+        exists: true,
+        active: false,
+        topics: [],
+      },
     ],
     legacyProjectSoul: null,
     activity: [
@@ -1287,6 +1298,9 @@ test('L1 topic shards load on demand, navigate via internal links, create and de
 
 test('the topic rows read as sub-items: bare topic name, no hash and no .md suffix, path on hover', async () => {
   const session = await mount()
+  const caret = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)[0]
+  click(caret)
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
   const rows = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0)
   assert.equal(rows.length, 2, 'global + workspace topic rows')
   for (const row of rows) {
@@ -1295,6 +1309,101 @@ test('the topic rows read as sub-items: bare topic name, no hash and no .md suff
     assert.match(textOf(row), /专题分片/, 'meta row still says 专题分片')
     assert.match(String(row.props.title), /\.md$/, 'the full path sits on the title attribute')
   }
+})
+
+test('workspace topic shards start collapsed and the caret expands them', async () => {
+  const session = await mount()
+  const topicRows = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0)
+  const carets = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  assert.equal(topicRows().length, 1, 'only the global shard row shows while the workspace group is collapsed')
+  const caret = carets()[0]
+  assert.ok(caret, 'the workspace row carries a caret')
+  assert.equal(caret.props['aria-expanded'], 'false', 'the group starts collapsed')
+  click(caret)
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  assert.equal(topicRows().length, 2, 'the caret expands the workspace shards')
+  assert.equal(carets()[0].props['aria-expanded'], 'true', 'the caret reports the expanded state')
+})
+
+test('a group holding the open shard starts expanded and collapsing it selects the workspace MEMORY.md', async () => {
+  const session = await mount()
+  const carets = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  const shardRows = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0 && textOf(n).indexOf('踩坑记录') >= 0)
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(shardRows()[0])
+  session.tree = await rerender(session)
+  assert.equal(carets()[0].props['aria-expanded'], 'true', 'the group holding the open shard is expanded')
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  assert.equal(shardRows().length, 0, 'collapsing hides the shard rows')
+  const active = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0 && n.props.className.indexOf('active') >= 0)[0]
+  assert.ok(active, 'something stays selected')
+  assert.match(textOf(active), /demo/, 'the selection moved to the workspace MEMORY.md')
+})
+
+test('a manually collapsed group reopens when one of its shards is opened from the command palette', async () => {
+  const session = await mount()
+  const carets = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  const shardRows = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0 && textOf(n).indexOf('踩坑记录') >= 0)
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  assert.equal(carets()[0].props['aria-expanded'], 'false', 'the group is manually collapsed')
+
+  click(byClass(session.tree, 'soul-cmdk-btn'))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const cmdInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-cmdk-input')[0]
+  assert.ok(cmdInput, 'command palette input mounts')
+  cmdInput.props.onChange({ target: { value: '踩坑记录' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const option = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'option' && textOf(n).indexOf('踩坑记录') >= 0)[0]
+  assert.ok(option, 'the palette lists the workspace shard')
+  click(option)
+  session.tree = await rerender(session)
+  assert.equal(shardRows().length, 1, 'the collapsed group reopens for the shard opened from outside')
+  assert.equal(carets()[0].props['aria-expanded'], 'true')
+})
+
+test('filtering forces every topic group open and hides the caret', async () => {
+  const session = await mount()
+  const t = session.props.t
+  const filterInput = findAll(session.tree, (n) => n.type === 'input' && n.props.placeholder === t('mind_doc_filter_placeholder'))[0]
+  assert.ok(filterInput, 'the filter box mounts')
+  filterInput.props.onChange({ target: { value: '踩坑记录' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const shardRows = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0 && textOf(n).indexOf('踩坑记录') >= 0)
+  assert.equal(shardRows.length, 1, 'the matching shard shows without expanding anything by hand')
+  assert.equal(findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0).length, 0, 'no caret while filtering')
+})
+
+test('a workspace without topic shards renders no caret', async () => {
+  const session = await mount()
+  const carets = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  assert.equal(carets.length, 1, 'only the workspace that owns shards gets a caret')
+})
+
+test('a collapsed group with an unsaved shard keeps a dirty dot on the workspace row', async () => {
+  const session = await mount()
+  const t = session.props.t
+  const carets = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  const shardRows = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0 && textOf(n).indexOf('踩坑记录') >= 0)
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(shardRows()[0])
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_mode_edit')))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const editor = findAll(session.tree, (n) => n.type === 'textarea')[0]
+  assert.ok(editor, 'the shard editor is a textarea in edit mode')
+  editor.props.onChange({ target: { value: '# 踩坑记录\n改过\n' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(carets()[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const wsRow = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0 && textOf(n).indexOf('demo') >= 0)[0]
+  assert.ok(wsRow, 'the workspace row is listed')
+  assert.ok(findAll(wsRow, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-dot-dirty') >= 0).length > 0, 'the collapsed group still advertises the unsaved shard')
 })
 
 test('one-click consolidation opens dry-run preview first and applies only on confirmation', async () => {
