@@ -412,7 +412,9 @@ function fullState(overrides) {
         template: '',
         exists: true,
         active: true,
-        topics: [],
+        topics: [
+          { topic: '踩坑记录', path: '/home/user/.dsh/mind/workspaces/demo-abc/topics/踩坑记录.md', updatedAt: NOW - 400, chars: 18 },
+        ],
       },
     ],
     legacyProjectSoul: null,
@@ -1281,6 +1283,18 @@ test('L1 topic shards load on demand, navigate via internal links, create and de
   const created = session.calls.find((c) => c.body && c.body.op === 'topic-save')
   assert.ok(created)
   assert.equal(created.body.topic, '数据库选型')
+})
+
+test('the topic rows read as sub-items: bare topic name, no hash and no .md suffix, path on hover', async () => {
+  const session = await mount()
+  const rows = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0)
+  assert.equal(rows.length, 2, 'global + workspace topic rows')
+  for (const row of rows) {
+    assert.equal(textOf(row).indexOf('#') < 0, true, 'no hash prefix')
+    assert.equal(textOf(row).indexOf('.md') < 0, true, 'no .md suffix')
+    assert.match(textOf(row), /专题分片/, 'meta row still says 专题分片')
+    assert.match(String(row.props.title), /\.md$/, 'the full path sits on the title attribute')
+  }
 })
 
 test('one-click consolidation opens dry-run preview first and applies only on confirmation', async () => {

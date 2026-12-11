@@ -489,7 +489,6 @@ window.__ModuleLoader__.load({
       '.soul-wb-ws-add-topic{position:absolute;right:6px;top:6px;width:22px;height:22px;padding:0;border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink3);cursor:pointer;display:grid;place-items:center;opacity:0;transition:opacity var(--soul-motion) var(--soul-ease),background-color var(--soul-motion) var(--soul-ease),color var(--soul-motion) var(--soul-ease)}',
       '.soul-wb-ws-row-wrap:hover .soul-wb-ws-add-topic,.soul-wb-ws-add-topic:focus-visible{opacity:1}',
       '.soul-wb-ws-add-topic:hover{background:var(--soul-hover);color:var(--soul-ink)}',
-      '.soul-wb-topic-hash{color:var(--soul-ink3);font-family:var(--soul-code);font-size:12px;flex:none}',
       '.soul-wb-dot-live{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--soul-ok);flex:none}',
       '.soul-wb-dot-dirty{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--soul-warn);flex:none}',
       '.soul-wb-nav-empty{padding:var(--soul-s8) var(--soul-s10);font:var(--dsw-font-xxs-12);color:var(--soul-ink3);line-height:1.6}',
@@ -1850,11 +1849,11 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'soul-wb-nav-item topic' + (active ? ' active' : ''),
                     'aria-current': active ? 'page' : undefined,
+                    title: tp.path,
                     onClick: function () { p.onSelect(key) },
                   },
                     h('div', { className: 'soul-wb-nav-row' },
-                      h('span', { className: 'soul-wb-topic-hash', 'aria-hidden': 'true' }, '#'),
-                      h('span', { className: 'soul-wb-nav-name' }, tp.topic + '.md'),
+                      h('span', { className: 'soul-wb-nav-name' }, tp.topic),
                       dirty ? h('span', { className: 'soul-wb-dot-dirty', title: t('muse_unsaved') }) : null),
                     h('div', { className: 'soul-wb-nav-meta' },
                       h('span', null, t('mind_topics_label')),
@@ -1910,11 +1909,11 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         className: 'soul-wb-nav-item topic' + (tActive ? ' active' : ''),
                         'aria-current': tActive ? 'page' : undefined,
+                        title: tp.path,
                         onClick: function () { p.onSelect(tKey) },
                       },
                         h('div', { className: 'soul-wb-nav-row' },
-                          h('span', { className: 'soul-wb-topic-hash', 'aria-hidden': 'true' }, '#'),
-                          h('span', { className: 'soul-wb-nav-name' }, tp.topic + '.md'),
+                          h('span', { className: 'soul-wb-nav-name' }, tp.topic),
                           tDirty ? h('span', { className: 'soul-wb-dot-dirty', title: t('muse_unsaved') }) : null),
                         h('div', { className: 'soul-wb-nav-meta' },
                           h('span', null, t('mind_topics_label')),
@@ -4109,13 +4108,13 @@ window.__ModuleLoader__.load({
           list.push({ id: 'doc-soul', group: docGrp, label: 'SOUL.md', sub: t('muse_card_soul'), keywords: 'soul 原则 风格', run: function () { navigate({ route: 'memory', docKey: 'soul' }) } })
           list.push({ id: 'doc-gm', group: docGrp, label: 'MEMORY.md', sub: t('muse_card_global'), keywords: 'memory global 全体 记忆', run: function () { navigate({ route: 'memory', docKey: 'global-memory' }) } })
           ;(Array.isArray(m.globalTopics) ? m.globalTopics : []).forEach(function (tp) {
-            list.push({ id: 'tp-g-' + tp.topic, group: docGrp, label: '#' + tp.topic + '.md', sub: t('mind_topic_scope_global'), keywords: 'topic 专题 ' + tp.topic, run: function () { navigate({ route: 'memory', docKey: 'topic:global:' + tp.topic }) } })
+            list.push({ id: 'tp-g-' + tp.topic, group: docGrp, label: tp.topic, sub: t('mind_topic_scope_global'), keywords: 'topic 专题 ' + tp.topic, run: function () { navigate({ route: 'memory', docKey: 'topic:global:' + tp.topic }) } })
           })
           ;(Array.isArray(m.workspaces) ? m.workspaces : []).forEach(function (w) {
             var wName = w.workspaceName || w.scopeKey
             list.push({ id: 'doc-ws-' + w.scopeKey, group: docGrp, label: wName + ' / MEMORY.md', sub: t('mind_group_workspaces'), keywords: 'workspace project ' + wName, run: function () { navigate({ route: 'memory', docKey: 'ws:' + w.scopeKey }) } })
             ;(Array.isArray(w.topics) ? w.topics : []).forEach(function (tp) {
-              list.push({ id: 'tp-w-' + w.scopeKey + '-' + tp.topic, group: docGrp, label: wName + ' / #' + tp.topic + '.md', sub: t('mind_topics_label'), keywords: 'topic ' + wName + ' ' + tp.topic, run: function () { navigate({ route: 'memory', docKey: 'topic:ws:' + w.scopeKey + ':' + tp.topic }) } })
+              list.push({ id: 'tp-w-' + w.scopeKey + '-' + tp.topic, group: docGrp, label: wName + ' / ' + tp.topic, sub: t('mind_topics_label'), keywords: 'topic ' + wName + ' ' + tp.topic, run: function () { navigate({ route: 'memory', docKey: 'topic:ws:' + w.scopeKey + ':' + tp.topic }) } })
             })
           })
         }
