@@ -7,6 +7,12 @@
  * - `mind_soul_write` — read/write `SOUL.md` (write requires `user_requested: true`)
  * - `mind_memory_search` — hybrid keyword + vector search over verbatim raws
  *
+ * The tools are built once (`createModelToolRegistrations`) and mounted
+ * atomically into any scope that exposes `tools.register`
+ * (`mountModelToolsInScope`). A live mount count per scope drives
+ * `createToolStatusTracker`, so the prompt only advertises the maintenance
+ * notice to an agent that really has every tool.
+ *
  * @module @local/dsh-mind/host-tools
  */
 
@@ -26,26 +32,95 @@ import { searchRaws } from './retrieve.js'
 import { scopeForRoot } from './scope.js'
 
 /**
- * Register the model's 5 memory & persona tools on `scope` and mirror them onto new agents.
+ * Track which tools are mounted in which scope, and why a mount failed.
  *
- * @param ctx - plugin context.
- * @param scope - injected `tools` scope.
- * @param deps - host dependencies and state handles.
+ * @param expectedCount - how many tools a complete mount registers.
+ * @returns the tracker: `markMounted` / `markUnmounted` / `markFailed` /
+ *   `setGlobalError` / `isLiveFor(agent)` / `snapshot()`.
  */
-export function registerModelTools(ctx, scope, deps) {
-	const {
-		defineTool,
-		memoryEnabled,
-		modelToolStatus,
-		modelToolRegistrations,
-		projectRootForSession,
-		getStore,
-		embedQuery,
-		isAccepting,
-		logSafely,
-		errorForWarning,
-		onIdentitySaved,
-	} = deps
+export function createToolStatusTracker(expectedCount) {
+	const total = Number.isInteger(expectedCount) && expectedCount > 0 ? expectedCount : 0
+	const globalMounted = new Set()
+	const agentMounted = new Map()
+	const failures = new Map()
+	let globalError = null
+
+	const scopeKeyOf = (scopeKey) => (typeof scopeKey === 'string' && scopeKey !== '' ? scopeKey : String(scopeKey))
+
+	const agentKeyOf = (agent) => {
+		if (agent === null || agent === undefined) return null
+		if (typeof agent === 'string') return agent === '' ? null : agent
+		if (typeof agent === 'object') {
+			const id = agent.id
+			if (typeof id === 'string' && id !== '') return id
+			return agent
+		}
+		return agent
+	}
+
+	return {
+		total,
+		markMounted(scopeKind, scopeKey, toolName) {
+			if (scopeKind === 'agent') {
+				const key = scopeKeyOf(scopeKey)
+				const mounted = agentMounted.get(key) ?? new Set()
+				mounted.add(toolName)
+				agentMounted.set(key, mounted)
+				return
+			}
+			globalMounted.add(toolName)
+		},
+		markUnmounted(scopeKind, scopeKey, toolName) {
+			if (scopeKind === 'agent') {
+				const key = scopeKeyOf(scopeKey)
+				const mounted = agentMounted.get(key)
+				if (mounted === undefined) return
+				mounted.delete(toolName)
+				if (mounted.size === 0) agentMounted.delete(key)
+				return
+			}
+			globalMounted.delete(toolName)
+		},
+		markFailed(toolName, reason) {
+			failures.set(String(toolName), String(reason ?? ''))
+		},
+		setGlobalError(reason) {
+			globalError = reason === null || reason === undefined || reason === '' ? null : String(reason)
+		},
+		/**
+		 * A partial mount never counts as live: advertising the notice to an
+		 * agent that is missing one tool would send the model to a tool that
+		 * is not there.
+		 */
+		isLiveFor(agent) {
+			if (total === 0) return false
+			if (globalMounted.size === total) return true
+			const key = agentKeyOf(agent)
+			if (key === null) return false
+			const mounted = agentMounted.get(key)
+			return mounted !== undefined && mounted.size === total
+		},
+		snapshot() {
+			const okCount = globalMounted.size
+			return {
+				live: total > 0 && okCount === total,
+				okCount,
+				total,
+				globalError,
+				failures: Object.fromEntries(failures),
+			}
+		},
+	}
+}
+
+/**
+ * Build the 5 `mind_*` tool registrations without touching any host scope.
+ *
+ * @param deps - `{ defineTool, memoryEnabled, projectRootForSession, getStore, embedQuery, onIdentitySaved }`.
+ * @returns `[toolName, factory, label]` triples; `factory(tools)` registers one tool and returns its unregister.
+ */
+export function createModelToolRegistrations(deps) {
+	const { defineTool, memoryEnabled, projectRootForSession, getStore, embedQuery, onIdentitySaved } = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
 		defineTool(gateMemoryWrite(definition, memoryEnabled, isWrite))
@@ -67,10 +142,7 @@ export function registerModelTools(ctx, scope, deps) {
 	const formatRowDate = (ts) => {
 		if (!Number.isFinite(ts)) return null
 		const d = new Date(ts)
-		return (
-			d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
-			' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
-		)
+		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
 	}
 	const searchRowOf = (row) => ({
 		id: row.id,
@@ -106,28 +178,6 @@ export function registerModelTools(ctx, scope, deps) {
 			if (next !== null && !keptIds.has(next.id)) context.next = { role: next.role, text: clipNeighbor(next.text) }
 			return Object.keys(context).length === 0 ? row : { ...row, context }
 		})
-	}
-
-	const registerModelToolIn = (targetScope, toolName, factory, label) => {
-		targetScope.effect(() => {
-			const unregister = factory(targetScope.tools)
-			modelToolStatus.set(toolName, { ok: true })
-			return () => {
-				modelToolStatus.set(toolName, { ok: false, reason: '已注销' })
-				if (typeof unregister === 'function') unregister()
-			}
-		}, label)
-	}
-
-	const registerModelTool = (name, factory, label) => {
-		modelToolRegistrations.push([name, factory, label])
-		try {
-			registerModelToolIn(scope, name, factory, label)
-		} catch (error) {
-			const reason = errorForWarning(error)
-			modelToolStatus.set(name, { ok: false, reason })
-			logSafely(ctx.logger, 'warn', 'dsh-mind: 工具没有注册上：' + name + '：' + reason)
-		}
 	}
 
 	const output = {
@@ -171,7 +221,12 @@ export function registerModelTools(ctx, scope, deps) {
 		})
 	}
 
-	registerModelTool(
+	const registrations = []
+	const add = (toolName, factory, label) => {
+		registrations.push([toolName, factory, label])
+	}
+
+	add(
 		'mind_project_note_write',
 		(tools) =>
 			tools.register(
@@ -213,10 +268,10 @@ export function registerModelTools(ctx, scope, deps) {
 					isWrite,
 				),
 			),
-		'dsh-mind: 项目记忆工具',
+		'dsh-memora: 项目记忆工具',
 	)
 
-	registerModelTool(
+	add(
 		'mind_global_note_write',
 		(tools) =>
 			tools.register(
@@ -249,10 +304,10 @@ export function registerModelTools(ctx, scope, deps) {
 					isWrite,
 				),
 			),
-		'dsh-mind: 全体记忆工具',
+		'dsh-memora: 全体记忆工具',
 	)
 
-	registerModelTool(
+	add(
 		'mind_identity_write',
 		(tools) =>
 			tools.register(
@@ -277,10 +332,10 @@ export function registerModelTools(ctx, scope, deps) {
 					},
 				}),
 			),
-		'dsh-mind: 身份文件工具',
+		'dsh-memora: 身份文件工具',
 	)
 
-	registerModelTool(
+	add(
 		'mind_soul_write',
 		(tools) =>
 			tools.register(
@@ -305,10 +360,10 @@ export function registerModelTools(ctx, scope, deps) {
 					},
 				}),
 			),
-		'dsh-mind: 原则文件工具',
+		'dsh-memora: 原则文件工具',
 	)
 
-	registerModelTool(
+	add(
 		'mind_memory_search',
 		(tools) =>
 			tools.register(
@@ -468,21 +523,95 @@ export function registerModelTools(ctx, scope, deps) {
 					},
 				}),
 			),
-		'dsh-mind: 原话检索工具',
+		'dsh-memora: 原话检索工具',
 	)
 
-	ctx.on('agent/created', async (first) => {
-		if (!isAccepting()) return
-		// Accept both an `{ agent }` payload and a bare positional agent.
-		const agent = first && typeof first === 'object' && 'agent' in first ? first.agent : first
-		const agentScope = agent?.ctx
-		if (agentScope === undefined || agentScope === null || typeof agentScope.tools?.register !== 'function') return
-		for (const [toolName, factory, label] of modelToolRegistrations) {
+	return registrations
+}
+
+/**
+ * Mount every registration into one scope, all or nothing.
+ *
+ * A tool that fails to register rolls the whole scope back, records why, and
+ * never throws: one bad mount must not take the plugin (and with it raw
+ * ingestion and standing injection) down.
+ *
+ * @param targetScope - a plugin context or an `agent.ctx`, exposing `effect` and `tools.register`.
+ * @param registrations - triples from `createModelToolRegistrations`.
+ * @param tracker - the status tracker from `createToolStatusTracker`.
+ * @param options - `{ scopeKind, scopeKey, label, logger, logSafely, errorForWarning, getStore, onDispose }`.
+ * @returns whatever `targetScope.effect` returns (the disposer).
+ */
+export function mountModelToolsInScope(targetScope, registrations, tracker, options = {}) {
+	const {
+		scopeKind = 'global',
+		scopeKey = 'root',
+		label = 'dsh-memora: tools',
+		logger,
+		logSafely,
+		errorForWarning,
+		getStore,
+		onDispose,
+	} = options
+
+	return targetScope.effect(() => {
+		const offs = []
+		const mounted = []
+		try {
+			for (const [toolName, factory] of registrations) {
+				offs.push(factory(targetScope.tools))
+				mounted.push(toolName)
+				tracker.markMounted(scopeKind, scopeKey, toolName)
+			}
+		} catch (error) {
+			// The tool that threw is the one right after the ones that already registered.
+			const failedName = registrations[offs.length]?.[0] ?? registrations[0]?.[0] ?? 'unknown'
+			for (let i = offs.length - 1; i >= 0; i -= 1) {
+				try {
+					if (typeof offs[i] === 'function') offs[i]()
+				} catch {
+					// A half-registered tool must not block the rollback of the rest.
+				}
+			}
+			for (const toolName of mounted) tracker.markUnmounted(scopeKind, scopeKey, toolName)
+			offs.length = 0
+			mounted.length = 0
+
+
+			const reason = typeof errorForWarning === 'function' ? errorForWarning(error) : String(error?.message ?? error)
+			tracker.markFailed(failedName, reason)
+			if (typeof logSafely === 'function') {
+				logSafely(logger, 'warn', 'dsh-memora: 工具没有注册上：' + failedName + '：' + reason)
+			}
 			try {
-				registerModelToolIn(agentScope, toolName, factory, label)
-			} catch (error) {
-				logSafely(ctx.logger, 'warn', 'dsh-mind: agent 工具没有注册上：' + toolName + '：' + errorForWarning(error))
+				const store = typeof getStore === 'function' ? getStore() : null
+				store?.recordActivity?.({
+					actor: 'plugin',
+					kind: 'tool_register_failed',
+					title: '记忆工具注册失败：' + failedName,
+					subtitle: reason,
+					target: scopeKind + ':' + scopeKey,
+					detail: { scopeKind, scopeKey, tool: failedName },
+				})
+			} catch {
+				// The activity stream is best-effort; the tracker already holds the reason.
 			}
 		}
-	})
+
+		return () => {
+			for (let i = offs.length - 1; i >= 0; i -= 1) {
+				try {
+					if (typeof offs[i] === 'function') offs[i]()
+				} catch {
+					// Unregistering is best-effort on teardown.
+				}
+			}
+			for (const toolName of mounted) tracker.markUnmounted(scopeKind, scopeKey, toolName)
+			try {
+				onDispose?.()
+			} catch {
+				// The outer map cleanup is best-effort too.
+			}
+		}
+	}, label)
 }

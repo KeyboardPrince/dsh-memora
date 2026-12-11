@@ -62,6 +62,7 @@ function fakeContext() {
 	const listeners = new Map()
 	const injections = []
 	const effects = []
+	const definitions = []
 	const ctx = {
 		logger: { warn() {}, error() {} },
 		systemPrompt: {
@@ -87,23 +88,6 @@ function fakeContext() {
 		get() {
 			return undefined
 		},
-	}
-	return {
-		ctx,
-		sections,
-		listeners,
-		injections,
-		disposeAll: () => {
-			for (const e of effects) e.dispose()
-		},
-	}
-}
-
-function toolScope(injections) {
-	const definitions = []
-	const inj = injections.find((i) => i.deps.includes('tools'))
-	if (!inj) return definitions
-	inj.callback({
 		tools: {
 			guard: () => () => {},
 			register(def) {
@@ -111,10 +95,17 @@ function toolScope(injections) {
 				return () => {}
 			},
 		},
-		effect: (fn) => fn(),
-		logger: { warn() {} },
-	})
-	return definitions
+	}
+	return {
+		ctx,
+		sections,
+		listeners,
+		injections,
+		definitions,
+		disposeAll: () => {
+			for (const e of effects) e.dispose()
+		},
+	}
 }
 
 async function assemble(listeners, context = {}) {
@@ -179,13 +170,12 @@ test('KV-Cache snapshot cache freezes static prefix and emits compact delta unti
 
 test('plugin end-to-end freezes STANDING_SECTION across mid-session writes and emits soul:memory-delta', async () => {
 	const home = temporaryHome()
-	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		const paths = resolveMusePaths(home)
 		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n')
 		apply(ctx)
-		const defs = toolScope(injections)
-		const globalTool = defs.find((d) => d.name === 'mind_global_note_write')
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
 		const session = { id: 's-kv', header: {} }
 
 		// Turn 1: freezes standing snapshot.
@@ -374,11 +364,10 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 
 	// Full plugin turn ingestion + mind_memory_search lookup.
 	const home = temporaryHome()
-	const { ctx, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const defs = toolScope(injections)
-		const searchTool = defs.find((d) => d.name === 'mind_memory_search')
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 		const session = { id: 's-digest', header: {} }
 
 		emitEvents(listeners, session, [

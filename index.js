@@ -21,7 +21,11 @@ import { migrateLegacySoulDir, resolveSoulDbPath, resolveSoulDir } from './src/d
 import { resolveDefineTool } from './src/define-tool.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
-import { registerModelTools } from './src/host-tools.js'
+import {
+	createModelToolRegistrations,
+	createToolStatusTracker,
+	mountModelToolsInScope,
+} from './src/host-tools.js'
 import {
 	IDENTITY_SECTION,
 	IDENTITY_SECTION_ORDER,
@@ -72,7 +76,7 @@ const defineTool = await resolveDefineTool()
 export const name = 'dsh-memora'
 
 /** Services this plugin reads. */
-export const inject = ['systemPrompt', 'workingDirectory']
+export const inject = ['systemPrompt', 'workingDirectory', 'tools']
 
 /** Prompt section carrying standing MEMORY.md content. */
 export const STANDING_SECTION = 'soul:standing'
@@ -695,8 +699,33 @@ export function apply(ctx, config = {}) {
 		'dsh-mind: ' + IDENTITY_TAIL_SECTION,
 	)
 
-	const modelToolStatus = new Map()
-	const modelToolRegistrations = []
+	const modelToolRegistrations = createModelToolRegistrations({
+		defineTool,
+		memoryEnabled,
+		projectRootForSession,
+		getStore,
+		embedQuery,
+		onIdentitySaved: () => {
+			resetIdentityCache()
+			refreshIdentity()
+		},
+	})
+	const toolTracker = createToolStatusTracker(modelToolRegistrations.length)
+
+	if (ctx.tools && typeof ctx.tools.register === 'function') {
+		mountModelToolsInScope(ctx, modelToolRegistrations, toolTracker, {
+			scopeKind: 'global',
+			scopeKey: 'root',
+			label: 'dsh-memora: tools (global)',
+			logger: ctx.logger,
+			logSafely,
+			errorForWarning,
+			getStore,
+		})
+	} else {
+		toolTracker.setGlobalError('ctx.tools.register 不可用')
+		logSafely(ctx.logger, 'warn', 'dsh-memora: ctx.tools.register 不可用，记忆工具未注册')
+	}
 
 	ctx.effect(
 		() =>
@@ -715,7 +744,7 @@ export function apply(ctx, config = {}) {
 					} else {
 						body = agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
 					}
-					const toolsLive = modelToolStatus.size > 0 && [...modelToolStatus.values()].some((s) => s.ok === true)
+					const toolsLive = toolTracker.isLiveFor(agent)
 					const notice = toolsLive ? MUSE_MAINTAIN_NOTICE : ''
 					if (body && notice) return body + '\n\n' + notice
 					return body || notice
@@ -787,25 +816,6 @@ export function apply(ctx, config = {}) {
 			} catch (error) {
 				logSafely(ctx.logger, 'warn', 'dsh-mind: 面板路由没有注册上：' + errorForWarning(error))
 			}
-		})
-
-		ctx.inject(['tools'], (scope) => {
-			registerModelTools(ctx, scope, {
-				defineTool,
-				memoryEnabled,
-				modelToolStatus,
-				modelToolRegistrations,
-				projectRootForSession,
-				getStore,
-				embedQuery,
-				isAccepting: () => accepting,
-				logSafely,
-				errorForWarning,
-				onIdentitySaved: () => {
-					resetIdentityCache()
-					refreshIdentity()
-				},
-			})
 		})
 	}
 }

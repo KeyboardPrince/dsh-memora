@@ -42,6 +42,8 @@ function fakeContext() {
 	const injections = []
 	const effects = []
 	const warnings = []
+	const definitions = []
+	const guards = []
 	const ctx = {
 		logger: { warn: (m) => warnings.push(m), error: (m) => warnings.push(m) },
 		systemPrompt: {
@@ -67,19 +69,6 @@ function fakeContext() {
 		get() {
 			return undefined
 		},
-	}
-	const disposeAll = () => {
-		for (const e of effects) e.dispose()
-	}
-	return { ctx, sections, listeners, injections, effects, warnings, disposeAll }
-}
-
-function toolScope(injections) {
-	const guards = []
-	const definitions = []
-	const inj = injections.find((i) => i.deps.includes('tools'))
-	if (!inj) return { guards, definitions }
-	inj.callback({
 		tools: {
 			guard(fn) {
 				guards.push(fn)
@@ -90,12 +79,11 @@ function toolScope(injections) {
 				return () => {}
 			},
 		},
-		effect(fn) {
-			return fn()
-		},
-		logger: { warn() {} },
-	})
-	return { guards, definitions }
+	}
+	const disposeAll = () => {
+		for (const e of effects) e.dispose()
+	}
+	return { ctx, sections, listeners, injections, effects, warnings, definitions, guards, disposeAll }
 }
 
 async function assemble(listeners, context = {}) {
@@ -135,21 +123,20 @@ function playSession(listeners, session, events) {
 
 test('plugin exports name, dependencies, and config schema', () => {
 	assert.equal(name, 'dsh-memora')
-	assert.deepEqual(inject, ['systemPrompt', 'workingDirectory'])
+	assert.deepEqual(inject, ['systemPrompt', 'workingDirectory', 'tools'])
 	assert.deepEqual(Config['~standard'].validate(undefined), { value: {} })
 	assert.ok(Array.isArray(Config['~standard'].validate({ unknownKey: 1 }).issues))
 })
 
 test('registers only connection and tools services, with zero slash commands and zero tool guards', () => {
 	temporaryHome()
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, injections, definitions, guards, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
 		assert.deepEqual(
 			injections.map((i) => i.deps),
-			[['connection'], ['tools']],
+			[['connection']],
 		)
-		const { guards, definitions } = toolScope(injections)
 		assert.equal(guards.length, 0, 'no tool red-line guard is registered')
 		assert.deepEqual(
 			definitions.map((d) => d.name).sort(),
@@ -170,7 +157,7 @@ test('injects IDENTITY.md, SOUL.md, global MEMORY.md, and workspace MEMORY.md in
 	const home = temporaryHome()
 	const repo = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-'))
 	mkdirSync(join(repo, '.git'), { recursive: true })
-	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		const paths = resolveMusePaths(home)
 		writeMuseFile(paths.identity, '# IDENTITY\n- **Name**: 小助手\n')
@@ -179,7 +166,6 @@ test('injects IDENTITY.md, SOUL.md, global MEMORY.md, and workspace MEMORY.md in
 
 		ctx.get = () => ({ get: () => repo })
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 
 		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
 		const session = fakeSession('s1', { header: { cwd: repo } })
@@ -206,10 +192,9 @@ test('injects IDENTITY.md, SOUL.md, global MEMORY.md, and workspace MEMORY.md in
 
 test('mind_identity_write and mind_soul_write are separate tools gated by user_requested', async () => {
 	const home = temporaryHome()
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const idTool = definitions.find((d) => d.name === 'mind_identity_write')
 		const soulTool = definitions.find((d) => d.name === 'mind_soul_write')
 
@@ -231,10 +216,9 @@ test('mind_identity_write and mind_soul_write are separate tools gated by user_r
 
 test('turn ingestion records meaningful raws, filters junk/chatter, blocks secrets, and mind_memory_search finds them', async () => {
 	const home = temporaryHome()
-	const { ctx, listeners, injections, warnings, disposeAll } = fakeContext()
+	const { ctx, listeners, definitions, warnings, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 
 		const session = fakeSession('s-ingest')
@@ -268,10 +252,9 @@ test('mind_memory_search stamps every hit with ts and date, and days narrows to 
 	const home = temporaryHome()
 	// Keep every quote forever, or the open-time housekeeping would recycle the old one.
 	writePanelSettings({ rawKeepDays: 0 }, home)
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 
 		const store = openStore(join(home, 'mind', 'mind.db'))
@@ -323,10 +306,9 @@ test('a vector leg that cannot load is logged through the callback the embedder 
 test('memory switch off disables standing injection, turn ingestion, and memory writes', async () => {
 	const home = temporaryHome()
 	writePanelSettings({ enabled: false }, home)
-	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const session = fakeSession('s-off')
 
 		playSession(listeners, session, [userMessageEvent(1, '关闭期间不要记录这句话'), turnEndEvent(2)])
@@ -355,10 +337,9 @@ test('memory switch off disables standing injection, turn ingestion, and memory 
 
 test('a model write records its reason as the activity title, and a read records nothing', async () => {
 	const home = temporaryHome()
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 		const session = fakeSession('s-reason')
@@ -402,10 +383,9 @@ test('a model write records its reason as the activity title, and a read records
 
 test('a write the secret guardrail refuses becomes a guard entry that never stores the text', async () => {
 	const home = temporaryHome()
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
 		const session = fakeSession('s-guard')
 
@@ -456,10 +436,9 @@ test('turn ingestion records a guard entry when a raw insert trips the secret gu
 test('mind_memory_search records the query and a bounded hit preview as one activity', async () => {
 	const home = temporaryHome()
 	writePanelSettings({ rawKeepDays: 0 }, home)
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 
 		const seed = openStore(join(home, 'mind', 'mind.db'))
@@ -502,10 +481,9 @@ test('the maintenance notice keeps only the three trigger rules and stays short'
 test('mind_memory_search attaches the adjacent turn of the same session and never repeats a hit', async () => {
 	const home = temporaryHome()
 	writePanelSettings({ rawKeepDays: 0 }, home)
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 
 		const store = openStore(join(home, 'mind', 'mind.db'))
@@ -587,14 +565,13 @@ test('two agents assembling in sequence never read each other\'s memory delta or
 	const repoB = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-b-'))
 	mkdirSync(join(repoA, '.git'), { recursive: true })
 	mkdirSync(join(repoB, '.git'), { recursive: true })
-	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		const paths = resolveMusePaths(home)
 		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n共享基线。\n')
 		// Each agent reports its own working directory through the injected service.
 		ctx.get = () => ({ get: (session) => session?.header?.cwd })
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
 		const sessionA = fakeSession('s-alpha', { header: { cwd: repoA } })
 		const sessionB = fakeSession('s-beta', { header: { cwd: repoB } })
@@ -645,14 +622,13 @@ test('a model topic write records the topic shard as its target and reverts ther
 	const home = temporaryHome()
 	const repo = mkdtempSync(join(tmpdir(), 'dsh-mind-repo-topic-'))
 	mkdirSync(join(repo, '.git'), { recursive: true })
-	const { ctx, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, disposeAll } = fakeContext()
 	let store = null
 	try {
 		const paths = resolveMusePaths(home)
 		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n基线。\n')
 		ctx.get = () => ({ get: () => repo })
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
 		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
 		const session = fakeSession('s-topic', { header: { cwd: repo } })
@@ -742,10 +718,9 @@ test('a first ensureMuseReady failure is retried on the next assembly', async ()
 
 test('the host positional (session, event) shape ingests quotes and unfreezes standing memory on compaction', async () => {
 	const home = temporaryHome()
-	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 
 		const session = fakeSession('s-positional')
@@ -789,42 +764,75 @@ test('the host positional (session, event) shape ingests quotes and unfreezes st
 	}
 })
 
-
-test('agent/created registers the model tools for both the object and the positional agent shape', async () => {
+test('the 5 mind_* tools mount on the top-level ctx.tools, so every agent sees the maintenance notice', () => {
 	temporaryHome()
-	const { ctx, listeners, injections, disposeAll } = fakeContext()
+	const { ctx, definitions, sections, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		const { definitions } = toolScope(injections)
-		const expected = definitions.map((d) => d.name).sort()
-		const list = listeners.get('agent/created') ?? []
-		assert.equal(list.length, 1, 'the plugin subscribes to agent/created once')
-
-		const fakeAgent = (registered) => ({
-			ctx: {
-				tools: {
-					register(def) {
-						registered.push(def)
-						return () => {}
-					},
-				},
-				effect(fn) {
-					return fn()
-				},
-				logger: { warn() {} },
-			},
-		})
-
-		const positional = []
-		await list[0](fakeAgent(positional))
-		assert.deepEqual(positional.map((d) => d.name).sort(), expected, 'a bare positional agent registers every tool')
-
-		const wrapped = []
-		await list[0]({ agent: fakeAgent(wrapped) })
-		assert.deepEqual(wrapped.map((d) => d.name).sort(), expected, 'an { agent } payload registers every tool')
+		assert.deepEqual(
+			definitions.map((d) => d.name).sort(),
+			[
+				'mind_global_note_write',
+				'mind_identity_write',
+				'mind_memory_search',
+				'mind_project_note_write',
+				'mind_soul_write',
+			],
+			'registration no longer waits for a ctx.inject([tools]) callback',
+		)
+		const standing = sections.find((s) => s.name === STANDING_SECTION)
+		const agent = { agent: { session: fakeSession('s-global') } }
+		assert.match(standing.text(agent), /mind_memory_search/, 'a complete mount advertises the notice')
 	} finally {
 		disposeAll()
 	}
 })
+
+test('a tool that fails to register rolls the whole scope back and never throws', () => {
+	temporaryHome()
+	const { ctx, sections, warnings, disposeAll } = fakeContext()
+	const unregistered = []
+	let calls = 0
+	ctx.tools.register = (def) => {
+		calls += 1
+		if (calls === 3) throw new Error('tool "' + def.name + '" is already registered in this scope')
+		return () => unregistered.push(def.name)
+	}
+	try {
+		assert.doesNotThrow(() => apply(ctx), 'a bad mount must not take the plugin down')
+		assert.deepEqual(
+			unregistered.sort(),
+			['mind_global_note_write', 'mind_project_note_write'],
+			'the two tools registered before the failure are rolled back',
+		)
+		assert.ok(warnings.some((w) => w.includes('工具没有注册上')), 'the failure reaches the logger')
+		const standing = sections.find((s) => s.name === STANDING_SECTION)
+		const agent = { agent: { session: fakeSession('s-rollback') } }
+		assert.equal(
+			standing.text(agent).includes('mind_memory_search'),
+			false,
+			'a partial mount never advertises the notice',
+		)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('a host without ctx.tools still starts the plugin and never advertises the notice', () => {
+	temporaryHome()
+	const { ctx, sections, warnings, disposeAll } = fakeContext()
+	delete ctx.tools
+	try {
+		assert.doesNotThrow(() => apply(ctx), 'a host without a tools service must not break ingestion')
+		assert.ok(warnings.some((w) => w.includes('ctx.tools.register 不可用')), 'the missing service is reported')
+		const standing = sections.find((s) => s.name === STANDING_SECTION)
+		const agent = { agent: { session: fakeSession('s-no-tools') } }
+		assert.equal(standing.text(agent).includes('mind_memory_search'), false)
+	} finally {
+		disposeAll()
+	}
+})
+
+
 
 
