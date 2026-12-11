@@ -296,7 +296,7 @@ test('a vector leg that cannot load is logged through the callback the embedder 
 			await new Promise((resolve) => setTimeout(resolve, 50))
 		}
 		assert.ok(
-			warnings.some((w) => w.includes('dsh-mind: 向量路未启用：')),
+			warnings.some((w) => w.includes('dsh-memora: 向量路未启用：')),
 			'the unavailable reason reaches the logger',
 		)
 	} finally {
@@ -551,10 +551,10 @@ test('the prompt carries one condensed precedence rule and no separate answer-qu
 		assert.equal(rule, MUSE_PRECEDENCE_TEXT)
 		assert.equal(rule.includes('\n'), false, 'the rule is a single paragraph')
 		assert.ok(
-			[...rule.replace(/\s/g, '')].length <= 120,
-			'the condensed rule stays within 120 characters',
+			[...rule.replace(/\s/g, '')].length <= 122,
+			'the condensed rule stays within 122 characters (the dsh-memora name costs two more than dsh-mind)',
 		)
-		assert.match(rule, /【dsh-mind 规则】/)
+		assert.match(rule, /【dsh-memora 规则】/)
 	} finally {
 		disposeAll()
 	}

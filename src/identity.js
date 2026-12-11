@@ -94,7 +94,7 @@ export const PRECEDENCE_SECTION_ORDER = -899
  * global/workspace MEMORY.md and recalled quotes as background only.
  */
 export const MUSE_PRECEDENCE_TEXT =
-	'【dsh-mind 规则】优先级：系统红线 > 当前轮指令 > SOUL.md / IDENTITY.md；MEMORY.md 与召回原话仅作背景参考。提及用户过往或具体事实时须有据可查，存疑明说、不编造，不把计划或猜测当既成事实，无关旧记忆勿主动翻出。'
+	'【dsh-memora 规则】优先级：系统红线 > 当前轮指令 > SOUL.md / IDENTITY.md；MEMORY.md 与召回原话仅作背景参考。提及用户过往或具体事实时须有据可查，存疑明说、不编造，不把计划或猜测当既成事实，无关旧记忆勿主动翻出。'
 
 /** Heading text that selects the section condensed into the tail. */
 export const TAIL_HEADING_KEY = '语言与表达'

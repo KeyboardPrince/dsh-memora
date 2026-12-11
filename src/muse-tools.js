@@ -34,7 +34,7 @@ import { tokenizeForIndex } from './tokenize.js'
 
 /** Prompt guidance telling the conversation model how to maintain Mind Markdown files. */
 export const MUSE_MAINTAIN_NOTICE =
-	'【dsh-mind 维护】全体/项目 MEMORY.md 已注入背景；需查历史原话时调 mind_memory_search。' +
+	'【dsh-memora 维护】全体/项目 MEMORY.md 已注入背景；需查历史原话时调 mind_memory_search。' +
 	'回复前若出现值得长期记住的偏好、结论或约定，优先用增量方式更新对应 MEMORY.md 并附简短 reason；' +
 	'IDENTITY.md 与 SOUL.md 仅在用户明确要求时修改。'
 

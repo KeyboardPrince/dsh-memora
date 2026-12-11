@@ -1,5 +1,5 @@
 /**
- * dsh-mind — host entry.
+ * dsh-memora — host entry.
  *
  * Cross-session persona & memory plugin for DeepSeek Harness:
  * - Four transparent Markdown files under `~/.dsh/mind/`
@@ -10,7 +10,7 @@
  * - Five model tools (`mind_identity_write`, `mind_soul_write`,
  *   `mind_global_note_write`, `mind_project_note_write`, `mind_memory_search`)
  *
- * @module @local/dsh-mind
+ * @module dsh-memora
  */
 
 import { existsSync } from 'node:fs'
@@ -112,13 +112,13 @@ function errorForWarning(error) {
 }
 
 /**
- * Mount the `dsh-mind` plugin onto a DeepSeek Harness context.
+ * Mount the `dsh-memora` plugin onto a DeepSeek Harness context.
  */
 export function apply(ctx, config = {}) {
 	try {
 		migrateLegacySoulDir()
 	} catch (error) {
-		logSafely(ctx.logger, 'warn', 'dsh-mind: legacy ~/.dsh/soul migration failed: ' + errorForWarning(error))
+		logSafely(ctx.logger, 'warn', 'dsh-memora: legacy ~/.dsh/soul migration failed: ' + errorForWarning(error))
 	}
 
 	let accepting = true
@@ -188,7 +188,7 @@ export function apply(ctx, config = {}) {
 	}
 
 	const embedder = createEmbedder({
-		onUnavailable: (message) => logSafely(ctx.logger, 'warn', 'dsh-mind: 向量路未启用：' + message),
+		onUnavailable: (message) => logSafely(ctx.logger, 'warn', 'dsh-memora: 向量路未启用：' + message),
 	})
 
 	// One timeout-guarded query embedder for both the model tools and the
@@ -226,7 +226,7 @@ export function apply(ctx, config = {}) {
 				store = null
 			}
 		}
-	}, 'dsh-mind: lifecycle')
+	}, 'dsh-memora: lifecycle')
 
 	const ensureMuseReady = () => {
 		if (museInitialized) return
@@ -238,7 +238,7 @@ export function apply(ctx, config = {}) {
 			})
 			museInitialized = true
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: init markdown files failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: init markdown files failed: ' + errorForWarning(error))
 		}
 	}
 
@@ -246,12 +246,12 @@ export function apply(ctx, config = {}) {
 		try {
 			opened.stripEchoRaws()
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: strip echo raws failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: strip echo raws failed: ' + errorForWarning(error))
 		}
 		try {
 			cleanExpiredRaws(opened, { days: effectiveRawKeepDays() })
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: clean expired raws failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: clean expired raws failed: ' + errorForWarning(error))
 		}
 		try {
 			const trashDays = effectiveTrashDays()
@@ -259,7 +259,7 @@ export function apply(ctx, config = {}) {
 				opened.purgeDeletedRaws({ olderThanMs: trashDays * DAY_MS })
 			}
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: purge trash failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: purge trash failed: ' + errorForWarning(error))
 		}
 	}
 
@@ -349,7 +349,7 @@ export function apply(ctx, config = {}) {
 						}
 					} while (embedBackfillPending && accepting)
 				} catch (error) {
-					logSafely(ctx.logger, 'warn', 'dsh-mind: embedding backfill failed: ' + errorForWarning(error))
+					logSafely(ctx.logger, 'warn', 'dsh-memora: embedding backfill failed: ' + errorForWarning(error))
 				} finally {
 					embedBackfillRunning = false
 				}
@@ -386,7 +386,7 @@ export function apply(ctx, config = {}) {
 			})
 			sections = { head: fromFiles.head, tail: fromFiles.tail }
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: identity read failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: identity read failed: ' + errorForWarning(error))
 			sections = { head: '', tail: '' }
 		}
 	}
@@ -441,7 +441,7 @@ export function apply(ctx, config = {}) {
 			})
 			return { standing: resolved.standing, delta: resolved.delta }
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: standing memory block failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: standing memory block failed: ' + errorForWarning(error))
 			return { standing: '', delta: '' }
 		}
 	}
@@ -495,7 +495,7 @@ export function apply(ctx, config = {}) {
 				logSafely(
 					ctx.logger,
 					'warn',
-					'dsh-mind: 原话密钥拦截（规则：' +
+					'dsh-memora: 原话密钥拦截（规则：' +
 						ruleLabel +
 						'，会话：' +
 						(session?.id ?? 'unknown') +
@@ -524,7 +524,7 @@ export function apply(ctx, config = {}) {
 			logSafely(
 				ctx.logger,
 				'warn',
-				'dsh-mind: 原话密钥拦截（规则：' +
+				'dsh-memora: 原话密钥拦截（规则：' +
 					error.rule +
 					'，会话：' +
 					(item.sessionId ?? 'unknown') +
@@ -534,7 +534,7 @@ export function apply(ctx, config = {}) {
 			)
 		}
 		for (const { error } of batchResult.failed) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: 写原话失败：' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: 写原话失败：' + errorForWarning(error))
 		}
 		if (batchResult.inserted.length > 0) scheduleEmbedBackfill()
 	}
@@ -545,7 +545,7 @@ export function apply(ctx, config = {}) {
 		try {
 			refreshIdentity()
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: identity refresh failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: identity refresh failed: ' + errorForWarning(error))
 		}
 		let nextStanding = ''
 		let nextDelta = ''
@@ -554,7 +554,7 @@ export function apply(ctx, config = {}) {
 			nextStanding = snap.standing
 			nextDelta = snap.delta
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: standing refresh failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: standing refresh failed: ' + errorForWarning(error))
 			nextStanding = ''
 			nextDelta = ''
 		}
@@ -593,7 +593,7 @@ export function apply(ctx, config = {}) {
 				}
 			}
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: proactive recall failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: proactive recall failed: ' + errorForWarning(error))
 			nextRecall = ''
 		}
 		// Publish only after every await has settled, and only into this agent's slot.
@@ -660,12 +660,12 @@ export function apply(ctx, config = {}) {
 							entities: digest.entities,
 						})
 					} catch (error) {
-						logSafely(ctx.logger, 'warn', 'dsh-mind: 写工程摘要失败：' + errorForWarning(error))
+						logSafely(ctx.logger, 'warn', 'dsh-memora: 写工程摘要失败：' + errorForWarning(error))
 					}
 				}
 			}
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-mind: ingesting a turn failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: ingesting a turn failed: ' + errorForWarning(error))
 		}
 	})
 
@@ -676,7 +676,7 @@ export function apply(ctx, config = {}) {
 				order: IDENTITY_SECTION_ORDER,
 				text: () => sections.head,
 			}),
-		'dsh-mind: ' + IDENTITY_SECTION,
+		'dsh-memora: ' + IDENTITY_SECTION,
 	)
 
 	ctx.effect(
@@ -686,7 +686,7 @@ export function apply(ctx, config = {}) {
 				order: PRECEDENCE_SECTION_ORDER,
 				text: () => MUSE_PRECEDENCE_TEXT,
 			}),
-		'dsh-mind: ' + PRECEDENCE_SECTION,
+		'dsh-memora: ' + PRECEDENCE_SECTION,
 	)
 
 	ctx.effect(
@@ -696,7 +696,7 @@ export function apply(ctx, config = {}) {
 				order: IDENTITY_TAIL_SECTION_ORDER,
 				text: () => sections.tail,
 			}),
-		'dsh-mind: ' + IDENTITY_TAIL_SECTION,
+		'dsh-memora: ' + IDENTITY_TAIL_SECTION,
 	)
 
 	const modelToolRegistrations = createModelToolRegistrations({
@@ -750,7 +750,7 @@ export function apply(ctx, config = {}) {
 					return body || notice
 				},
 			}),
-		'dsh-mind: ' + STANDING_SECTION,
+		'dsh-memora: ' + STANDING_SECTION,
 	)
 
 	ctx.effect(
@@ -769,7 +769,7 @@ export function apply(ctx, config = {}) {
 					return body
 				},
 			}),
-		'dsh-mind: ' + MEMORY_DELTA_SECTION,
+		'dsh-memora: ' + MEMORY_DELTA_SECTION,
 	)
 
 	ctx.effect(
@@ -788,7 +788,7 @@ export function apply(ctx, config = {}) {
 					return body
 				},
 			}),
-		'dsh-mind: ' + RECALL_SECTION,
+		'dsh-memora: ' + RECALL_SECTION,
 	)
 
 	if (typeof ctx.inject === 'function') {
@@ -812,10 +812,10 @@ export function apply(ctx, config = {}) {
 								refreshIdentity()
 							},
 						}),
-					'dsh-mind: panel',
+					'dsh-memora: panel',
 				)
 			} catch (error) {
-				logSafely(ctx.logger, 'warn', 'dsh-mind: 面板路由没有注册上：' + errorForWarning(error))
+				logSafely(ctx.logger, 'warn', 'dsh-memora: 面板路由没有注册上：' + errorForWarning(error))
 			}
 		})
 	}

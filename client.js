@@ -1,5 +1,5 @@
 /**
- * Browser half of dsh-mind ('dsh-memora').
+ * Browser half of dsh-memora.
  *
  * Registers the left-sidebar [记忆与人格] workbench and the native right-sidebar
  * [记忆] session inspector. Everything it knows about disk and the store arrives
@@ -4636,8 +4636,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(mountStyles, 'dsh-mind: panel styles')
-        ctx.effect(function () { return ctx.locale.register(NS, { zh: ZH, en: EN }) }, 'dsh-mind: panel dictionaries')
+        ctx.effect(mountStyles, 'dsh-memora: panel styles')
+        ctx.effect(function () { return ctx.locale.register(NS, { zh: ZH, en: EN }) }, 'dsh-memora: panel dictionaries')
         var boundT = typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : localT
 
         ctx.slots.inject('sidebar.panellist', function () {
