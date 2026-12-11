@@ -162,7 +162,7 @@ export function createEmbedder(options = {}) {
 		}
 	}
 
-const envIdle = idleTimeoutFromEnv(process.env.SOUL_WORKER_IDLE_MS)
+	const envIdle = idleTimeoutFromEnv(process.env.SOUL_WORKER_IDLE_MS)
 	const worker = new JsonLineWorker({
 		workerPath: options.workerPath ?? DEFAULT_WORKER_PATH,
 		env: childEnv,

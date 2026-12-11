@@ -2123,6 +2123,7 @@ window.__ModuleLoader__.load({
       useEffect(function () {
         var settings = (data && data.settings) || {}
         setProactiveRecall(settings.proactiveRecall !== false)
+        setRawSlim(settings.rawSlim !== false)
         var keepDays = Number.isFinite(settings.rawKeepDays) ? settings.rawKeepDays : 7
         setRawKeepDays(keepDays)
         setRawKeepMode(keepDays === -1 ? 'now' : keepDays === 0 ? 'forever' : 'days')
@@ -2422,7 +2423,15 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'soul-btn small danger',
                     disabled: trashBusy,
-                    onClick: function () { void purgeTrash() },
+                    onClick: function () {
+                      setConfirmState({
+                        title: t('trash_clear_btn'),
+                        text: t('trash_confirm_text'),
+                        label: t('trash_clear_btn'),
+                        danger: true,
+                        onConfirm: function () { void purgeTrash() },
+                      })
+                    },
                   }, t('purge_trash'))))),
             h('section', { className: 'soul-wb-sec' },
               h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_export_title')),
@@ -2472,6 +2481,7 @@ window.__ModuleLoader__.load({
       var intent = props.intent
       var onJumpRaw = props.onJumpRaw
       var onIntentConsumed = props.onIntentConsumed
+      var docEpoch = props.docEpoch
       // Navigation intents from other views (workbench target, command palette).
       useEffect(function () {
         if (!intent) return
@@ -2574,7 +2584,7 @@ window.__ModuleLoader__.load({
       useEffect(function () {
         if (!active) return
         void loadTimeline(false)
-      }, [active, tlStatus, tlScope, tlPage])
+      }, [active, tlStatus, tlScope, tlPage, docEpoch])
       var tlQuerySettled = useRef(false)
       useEffect(function () {
         if (!tlQuerySettled.current) { tlQuerySettled.current = true; return undefined }

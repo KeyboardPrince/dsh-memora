@@ -20,13 +20,15 @@ import { basename } from 'node:path'
 import { redactSecrets } from './secrets.js'
 
 const MAX_BUFFERED_SESSIONS = 256
+const MAX_CALL_NAMES = 256
 const MAX_FILES = 6
 const MAX_COMMANDS = 3
 const MAX_ERRORS = 4
 const MAX_SUMMARY_CHARS = 280
 
 const FILE_EDIT_TOOL_RE = /(?:edit|write|create|patch|replace|delete|remove|rename|move|apply_diff|save)/i
-const COMMAND_TOOL_RE = /(?:bash|shell|exec|run_command|terminal|cmd|powershell|command)/i
+// `pwsh` is the Windows shell tool DSH actually registers (dsh-tool-pwsh); `bash` is the POSIX one.
+const COMMAND_TOOL_RE = /(?:bash|pwsh|shell|exec|run_command|terminal|cmd|powershell|command)/i
 const MEMORY_TOOL_RE = /^mind_/i
 
 const ERROR_CODE_RE = /\b(?:SQLITE_[A-Z_]+|E[A-Z]{3,12}|ERR_[A-Z0-9_]+|HTTP\s+[45]\d\d|[A-Z][a-zA-Z]+Error)\b/g
@@ -60,19 +62,61 @@ function clipStr(text, maxLen) {
 	return chars.length > maxLen ? chars.slice(0, maxLen).join('') + '…' : flat
 }
 
+function pushText(out, value) {
+	if (typeof value === 'string' && value.trim() !== '') out.push(value)
+}
+
+function pushContentBlocks(out, blocks) {
+	if (!Array.isArray(blocks)) return
+	for (const block of blocks) {
+		if (typeof block === 'string') {
+			pushText(out, block)
+			continue
+		}
+		if (typeof block?.text === 'string') out.push(block.text)
+		else pushText(out, block?.content)
+	}
+}
+
+/** Flatten a non-string error payload (`result.error.info`, …) into bounded text. */
+function objectToText(value) {
+	if (typeof value === 'string') return value
+	if (!value || typeof value !== 'object') return ''
+	const parts = []
+	for (const key of ['message', 'info', 'code', 'name', 'stderr', 'stdout', 'text']) {
+		const field = value[key]
+		if (typeof field === 'string' && field.trim() !== '') parts.push(field)
+		else if (field && typeof field === 'object') {
+			try {
+				parts.push(JSON.stringify(field).slice(0, 400))
+			} catch {
+				/* a circular payload contributes nothing */
+			}
+		}
+	}
+	if (parts.length > 0) return parts.join(' ')
+	try {
+		return JSON.stringify(value).slice(0, 400)
+	} catch {
+		return ''
+	}
+}
+
 function extractTextFromResult(data) {
 	if (typeof data === 'string') return data
 	if (!data || typeof data !== 'object') return ''
-	const fields = [data.error, data.stderr, data.output, data.text, data.message]
 	const out = []
-	for (const f of fields) {
-		if (typeof f === 'string' && f.trim() !== '') out.push(f)
+	for (const f of [data.error, data.stderr, data.output, data.text, data.message]) pushText(out, f)
+	pushContentBlocks(out, data.content)
+	// DSH appends tool/result as { turn, step, message: { content: [...], isError } }:
+	// the result blocks live under `data.message.content`, not `data.content`.
+	const message = data.message
+	if (message && typeof message === 'object') {
+		pushContentBlocks(out, message.content)
+		pushText(out, message.text)
 	}
-	if (Array.isArray(data.content)) {
-		for (const block of data.content) {
-			if (typeof block?.text === 'string') out.push(block.text)
-		}
-	}
+	// `error` may be an object (`result.error.info`) rather than a string.
+	if (data.error && typeof data.error === 'object') pushText(out, objectToText(data.error))
 	return out.join('\n').slice(0, 2000)
 }
 
@@ -82,13 +126,13 @@ function extractTextFromResult(data) {
 function extractToolCalls(event) {
 	if (!event || typeof event !== 'object') return []
 	if (event.type === 'tool/call' && event.data) {
-		return [{ name: String(event.data.name ?? ''), args: event.data.arguments ?? event.data.input ?? null }]
+		return [{ name: String(event.data.name ?? ''), args: event.data.arguments ?? event.data.input ?? null, callId: event.data.callId ?? null }]
 	}
 	if (event.type === 'assistant/message' && Array.isArray(event.data?.message?.content)) {
 		const calls = []
 		for (const block of event.data.message.content) {
 			if (block?.type === 'tool-call' || block?.type === 'tool_use') {
-				calls.push({ name: String(block.name ?? ''), args: block.arguments ?? block.input ?? null })
+				calls.push({ name: String(block.name ?? ''), args: block.arguments ?? block.input ?? null, callId: block.id ?? block.toolCallId ?? null })
 			}
 		}
 		return calls
@@ -109,7 +153,7 @@ export function createToolDigestBuffer() {
 			sessions.set(id, state)
 			return state
 		}
-		state = { files: new Set(), commands: [], errors: new Set(), entities: new Set(), seq: null, ts: null }
+		state = { files: new Set(), commands: [], errors: new Set(), entities: new Set(), callNames: new Map(), seq: null, ts: null }
 		sessions.set(id, state)
 		while (sessions.size > MAX_BUFFERED_SESSIONS) {
 			const oldest = sessions.keys().next().value
@@ -130,6 +174,10 @@ export function createToolDigestBuffer() {
 		if (Number.isFinite(event.time)) state.ts = event.time
 
 		for (const call of calls) {
+			if (call.name && call.callId !== null && call.callId !== undefined) {
+				if (state.callNames.size >= MAX_CALL_NAMES) state.callNames.clear()
+				state.callNames.set(String(call.callId), call.name)
+			}
 			if (!call.name || MEMORY_TOOL_RE.test(call.name)) continue
 			const parsed = parseArgs(call.args)
 			if (FILE_EDIT_TOOL_RE.test(call.name) && parsed) {
@@ -165,7 +213,11 @@ export function createToolDigestBuffer() {
 		}
 
 		if (isResult && event.data) {
-			const toolName = String(event.data.name ?? '')
+			// A host tool/result carries no tool name, only the callId of its tool/call.
+			const data = event.data
+			const callId = data.callId ?? data.message?.toolCallId ?? data.message?.source?.callId ?? null
+			const known = callId !== null && callId !== undefined ? state.callNames.get(String(callId)) : undefined
+			const toolName = String(data.name ?? known ?? '')
 			if (MEMORY_TOOL_RE.test(toolName)) return
 			const text = redactSecrets(extractTextFromResult(event.data)).text
 			if (text !== '') {

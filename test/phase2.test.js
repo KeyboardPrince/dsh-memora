@@ -399,6 +399,73 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 	}
 })
 
+test('tool_digest reads the real DSH event shapes: the pwsh tool, object arguments, and message-wrapped results', () => {
+	const buf = createToolDigestBuffer()
+	// DSH appends tool/call as { turn, step, callId, name, arguments } with object arguments.
+	buf.record('s-real', {
+		type: 'tool/call',
+		seq: 10,
+		time: 2000,
+		data: { turn: 1, step: 0, callId: 'call-1', name: 'pwsh', arguments: { command: 'npm test', description: 'Run the test suite' } },
+	})
+	buf.record('s-real', {
+		type: 'tool/call',
+		seq: 11,
+		time: 2001,
+		data: { turn: 1, step: 0, callId: 'call-2', name: 'write', arguments: { file_path: 'C:\\repo\\src\\db.js', content: 'x' } },
+	})
+	// DSH appends tool/result as { turn, step, message: { content, isError } } — the event carries no tool name.
+	buf.record('s-real', {
+		type: 'tool/result',
+		seq: 12,
+		time: 2002,
+		data: {
+			turn: 1,
+			step: 0,
+			message: {
+				role: 'tool',
+				source: { kind: 'tool', callId: 'call-1' },
+				toolCallId: 'call-1',
+				content: [{ type: 'text', text: 'Error: SQLITE_BUSY database is locked' }],
+				isError: true,
+			},
+		},
+	})
+	// A mind_* result is recognised through its callId and stays out of the digest.
+	buf.record('s-real', {
+		type: 'tool/call',
+		seq: 13,
+		time: 2003,
+		data: { turn: 1, step: 0, callId: 'call-3', name: 'mind_memory_search', arguments: { query: 'x' } },
+	})
+	buf.record('s-real', {
+		type: 'tool/result',
+		seq: 14,
+		time: 2004,
+		data: {
+			turn: 1,
+			step: 0,
+			message: {
+				role: 'tool',
+				source: { kind: 'tool', callId: 'call-3' },
+				toolCallId: 'call-3',
+				content: [{ type: 'text', text: 'ERR_FROM_MEMORY should never surface' }],
+				isError: false,
+			},
+		},
+	})
+
+	const drained = buf.drain('s-real')
+	assert.ok(drained !== null, 'the turn produced a digest')
+	assert.match(drained.summary, /npm test/, 'the pwsh command is captured')
+	assert.match(drained.summary, /src\/db\.js/, 'the written file is captured')
+	assert.match(drained.summary, /SQLITE_BUSY/, 'the error code inside message.content is captured')
+	assert.equal(drained.summary.includes('ERR_FROM_MEMORY'), false, 'mind_* results stay out of the digest')
+	assert.ok(drained.entities.includes('src/db.js'))
+	assert.equal(drained.seq, 14)
+	assert.equal(drained.ts, 2004)
+})
+
 test('Smart Upsert Gate flags near-duplicate or conflicting appends without blocking writes', () => {
 	const home = mkdtempSync(join(tmpdir(), 'dsh-phase2-upsert-'))
 	try {

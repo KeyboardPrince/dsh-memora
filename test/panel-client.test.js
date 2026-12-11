@@ -1441,3 +1441,65 @@ test('an approximate semantic page keeps a load-more button without a bogus rema
   assert.equal(textOf(more).indexOf('还有'), -1, 'no bogus remaining count is shown')
 })
 
+test('the settings page mirrors a saved rawSlim of false, and one click turns slimming back on', async () => {
+  const session = await mount({ get: () => fullState({ settings: { enabled: true, rawSlim: false, rawKeepDays: 7, trashDays: 30 } }) })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+
+  const slim = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')[2]
+  assert.ok(slim, 'the quote-slimming switch is on the settings page')
+  assert.equal(slim.props['aria-checked'], 'false', 'the switch mirrors the saved setting instead of defaulting to on')
+
+  click(slim)
+  session.tree = await rerender(session)
+  const slimCalls = session.calls.filter((call) => call.body && call.body.op === 'set-raw-slim')
+  assert.equal(slimCalls.length, 1, 'exactly one write, no wasted duplicate')
+  assert.deepEqual(slimCalls[0].body, { op: 'set-raw-slim', rawSlim: true })
+})
+
+test('emptying the recycle bin from the settings page asks first, like the quotes page', async () => {
+  const session = await mount()
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+
+  click(byText(session.tree, t('purge_trash')))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const dialog = byClass(session.tree, 'soul-modal')
+  assert.ok(dialog, 'a confirmation dialog opens before anything is purged')
+  assert.match(textOf(dialog), new RegExp(t('trash_confirm_text')))
+  assert.equal(opsOf(session.calls).indexOf('purge-trash') < 0, true, 'nothing is purged before the confirmation')
+
+  click(findAll(dialog, (node) => node.type === 'button' && node.props.className === 'soul-btn right danger')[0])
+  session.tree = await rerender(session)
+  assert.ok(opsOf(session.calls).indexOf('purge-trash') >= 0, 'the confirmation empties the bin')
+})
+
+test('consolidating from the command palette while the timeline tab is open re-reads the fact list', async () => {
+  const session = await mount()
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_timeline'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const timelineReads = () => session.calls.filter((call) => call.body === null && call.url.indexOf('view=timeline') >= 0).length
+  const before = timelineReads()
+  assert.ok(before > 0, 'opening the timeline reads the facts')
+
+  // The user stays on the timeline and runs 整理记忆 through Ctrl+K.
+  click(byClass(session.tree, 'soul-cmdk-btn'))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const cmdInput = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-cmdk-input')[0]
+  assert.ok(cmdInput, 'command palette input mounts')
+  cmdInput.props.onChange({ target: { value: '整理' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'option')[0])
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.body && call.body.op === 'consolidate' && call.body.dryRun === true), 'the palette opens the dry-run preview')
+
+  click(byText(session.tree, t('mind_consolidate_confirm')))
+  session.tree = await rerender(session)
+
+  assert.ok(session.calls.some((call) => call.body && call.body.op === 'consolidate' && call.body.dryRun === false), 'consolidation was applied')
+  assert.ok(timelineReads() > before, 'the timeline re-reads after consolidation without leaving the tab')
+})
+
