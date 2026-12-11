@@ -1,6 +1,6 @@
 {
   "name": "dsh-memora",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cross-session memory and persona for DeepSeek Harness: transparent Markdown docs + L1 topic shards, bi-temporal fact timeline & local entity graph, FTS5 + vector hybrid search, secret guardrails, and native DSH workbench + right-sidebar inspector.",
   "license": "MIT",
   "author": "KeyboardPrince",
