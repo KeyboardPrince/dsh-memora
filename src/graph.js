@@ -45,6 +45,11 @@ function mintFactId() {
 	return 'f_' + randomBytes(6).toString('hex')
 }
 
+/** SQLite's `lower()` folds ASCII only, so an in-memory key must fold exactly as much. */
+function asciiLower(value) {
+	return String(value ?? '').replace(/[A-Z]/g, (char) => char.toLowerCase())
+}
+
 function normEntityName(raw) {
 	return String(raw ?? '')
 		.trim()
@@ -231,17 +236,14 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 
 		const names = [...candidateNames].slice(0, 12)
-		const placeholders = names.map(() => '?').join(', ')
 		const scopeScoped = options.scope && options.scope.kind === SCOPE_PROJECT && typeof options.scope.key === 'string' && options.scope.key !== ''
 		const scopeSql = scopeScoped ? ' AND (scope_key = ? OR scope_key = ?)' : ''
 		const scopeArgs = scopeScoped ? [options.scope.key, PERSON_SCOPE_KEY] : []
 
 		const seedNodes = prepare(
-			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE norm_name IN (' +
-				placeholders +
-				')' +
+			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE norm_name IN (SELECT value FROM json_each(?))' +
 				scopeSql,
-		).all(...names, ...scopeArgs)
+		).all(JSON.stringify(names), ...scopeArgs)
 
 		if (seedNodes.length === 0) {
 			return { seedEntities: [], neighborEntities: [], rawScores, factScores, digestScores }
@@ -289,8 +291,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const neighborEntities = []
 		if (topNeighbors.length > 0) {
 			const nIds = topNeighbors.map(([id]) => id)
-			const nPlace = nIds.map(() => '?').join(', ')
-			const nMetaRows = prepare('SELECT id, norm_name AS normName, display_name AS displayName, degree FROM mem_node WHERE id IN (' + nPlace + ')').all(...nIds)
+			const nMetaRows = prepare(
+				'SELECT id, norm_name AS normName, display_name AS displayName, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?))',
+			).all(JSON.stringify(nIds))
 			const nMeta = new Map(nMetaRows.map((r) => [Number(r.id), r]))
 
 			for (const [nId, hop1Score] of topNeighbors) {
@@ -542,19 +545,21 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 
 		const attachVersionCounts = (rows) => {
 			if (rows.length === 0) return rows
-			const vStmt = prepare(
-				'SELECT COUNT(*) AS c FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND lower(subject) = lower(?) AND lower(predicate) = lower(?)',
-			)
-			const cache = new Map()
-			return rows.map((row) => {
-				const k = `${row.scopeKind}\0${row.scopeKey}\0${row.subject.toLowerCase()}\0${row.predicate.toLowerCase()}`
-				let versionCount = cache.get(k)
-				if (versionCount === undefined) {
-					versionCount = Number(vStmt.get(row.scopeKind, row.scopeKey, row.subject, row.predicate)?.c ?? 1)
-					cache.set(k, versionCount)
-				}
-				return { ...row, versionCount }
-			})
+			const rawSubjects = [...new Set(rows.map((row) => String(row.subject ?? '')))]
+			const counted = prepare(
+				'SELECT scope_kind AS scopeKind, scope_key AS scopeKey, lower(subject) AS subj, lower(predicate) AS pred, COUNT(*) AS c' +
+					' FROM mem_fact WHERE lower(subject) IN (SELECT lower(value) FROM json_each(?))' +
+					' GROUP BY scope_kind, scope_key, lower(subject), lower(predicate)',
+			).all(JSON.stringify(rawSubjects))
+			const counts = new Map()
+			for (const row of counted) {
+				counts.set(`${row.scopeKind}\0${row.scopeKey}\0${row.subj}\0${row.pred}`, Number(row.c ?? 1))
+			}
+			return rows.map((row) => ({
+				...row,
+				versionCount:
+					counts.get(`${row.scopeKind}\0${row.scopeKey}\0${asciiLower(row.subject)}\0${asciiLower(row.predicate)}`) ?? 1,
+			}))
 		}
 
 		if (query !== '') {
@@ -616,10 +621,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	function getFactRelations(factIds = []) {
 		const clean = Array.isArray(factIds) ? [...new Set(factIds.filter((s) => typeof s === 'string' && s !== ''))] : []
 		if (clean.length === 0) return { entities: [], neighbors: [] }
-		const ph = clean.map(() => '?').join(', ')
 		const edges = prepare(
-			'SELECT DISTINCT src_id AS srcId, dst_id AS dstId FROM mem_edge WHERE ref_type = \'fact\' AND ref_id IN (' + ph + ')',
-		).all(...clean)
+			'SELECT DISTINCT src_id AS srcId, dst_id AS dstId FROM mem_edge WHERE ref_type = \'fact\' AND ref_id IN (SELECT value FROM json_each(?))',
+		).all(JSON.stringify(clean))
 		const directIds = new Set()
 		for (const e of edges) {
 			if (Number.isFinite(e.srcId)) directIds.add(Number(e.srcId))
@@ -628,15 +632,16 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		if (directIds.size === 0) return { entities: [], neighbors: [] }
 
 		const idList = [...directIds].slice(0, 16)
-		const nPh = idList.map(() => '?').join(', ')
 		const directNodes = prepare(
-			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (' + nPh + ') ORDER BY degree DESC',
-		).all(...idList)
+			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?)) ORDER BY degree DESC',
+		).all(JSON.stringify(idList))
 
 		const neighborScores = new Map()
 		const nEdges = prepare(
-			'SELECT src_id AS srcId, dst_id AS dstId, relation, weight FROM mem_edge WHERE src_id IN (' + nPh + ') OR dst_id IN (' + nPh + ') ORDER BY weight DESC, ts DESC LIMIT 80',
-		).all(...idList, ...idList)
+			'SELECT src_id AS srcId, dst_id AS dstId, relation, weight FROM mem_edge' +
+				' WHERE src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?))' +
+				' ORDER BY weight DESC, ts DESC LIMIT 80',
+		).all(JSON.stringify(idList), JSON.stringify(idList))
 		for (const e of nEdges) {
 			const s = Number(e.srcId)
 			const d = Number(e.dstId)
@@ -654,10 +659,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			.map(([id]) => id)
 		let neighbors = []
 		if (topNeighborIds.length > 0) {
-			const nbPh = topNeighborIds.map(() => '?').join(', ')
 			const rows = prepare(
-				'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (' + nbPh + ')',
-			).all(...topNeighborIds)
+				'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?))',
+			).all(JSON.stringify(topNeighborIds))
 			const byId = new Map(rows.map((r) => [Number(r.id), r]))
 			neighbors = topNeighborIds
 				.map((id) => {

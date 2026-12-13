@@ -807,9 +807,10 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		if (ranked !== null) {
 			if (ranked.length === 0) return []
 			const ids = ranked.map((hit) => hit.id)
-			const placeholders = ids.map(() => '?').join(', ')
 			const cols = includeVector ? RAW_COLUMNS + ', embedding AS blob' : RAW_COLUMNS
-			const fetched = prepare('SELECT ' + cols + ' FROM raw WHERE id IN (' + placeholders + ') AND ' + NOT_DELETED).all(...ids)
+			const fetched = prepare(
+				'SELECT ' + cols + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + NOT_DELETED,
+			).all(JSON.stringify(ids))
 			const byId = new Map(fetched.map((row) => [row.id, row]))
 			const out = []
 			for (const hit of ranked) {
@@ -976,10 +977,9 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		if (clean.length === 0) return []
 		const tier = tierFilter(options.scope)
 		const extra = extraRawFilters(options, false)
-		const placeholders = clean.map(() => '?').join(', ')
 		return prepare(
-			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (' + placeholders + ') AND ' + NOT_DELETED + tier.sql + extra.sql,
-		).all(...clean, ...tier.args, ...extra.args)
+			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + NOT_DELETED + tier.sql + extra.sql,
+		).all(JSON.stringify(clean), ...tier.args, ...extra.args)
 	}
 
 	/**

@@ -722,3 +722,47 @@ test('the semantic page keeps a load-more signal past the candidate pool and mar
 	}
 })
 
+
+test('listRawPage keeps exact substring semantics for every query shape the panel can send', () => {
+	const env = makeEnv()
+	try {
+		const store = env.store
+		const seed = (text) => store.insertRaw({ text, role: ROLE_USER })
+		const cjk = seed('数据库备份路径统一放到 D 盘冷备目录')
+		const rawpage = seed('listRawPage 遇到 SQLITE_BUSY')
+		const awp = seed('缩写 awp 也要能搜到')
+		const spaced = seed('备份 路径 中间只隔一个空格')
+		const fileName = seed('测试文件 panel.test.js 里写了断言')
+		const dbName = seed('库文件 mind.db 被占用')
+		const winPath = seed('Windows 路径 C:\\Users\\demo\\mind.db 打不开')
+		const comma = seed('参数写成 a,b 会报错')
+		const colonStar = seed('匹配串 a:b*c 需要转义')
+		const wildcard = seed('完成度 100%_收尾')
+		const trashed = seed('被删掉的那句 备份路径')
+		store.softDeleteRaw(trashed)
+
+		const ids = (query, options = {}) =>
+			store
+				.listRawPage({ query, limit: 50, ...options })
+				.rows.map((row) => row.id)
+				.sort()
+
+		assert.deepEqual(ids('备份路径'), [cjk].sort(), 'a plain Chinese word is a substring scan')
+		assert.deepEqual(ids('awp'), [rawpage, awp].sort(), 'a fragment inside a word matches that word too')
+		assert.deepEqual(ids('备份 路径'), [spaced].sort(), 'several words are matched as one whole string')
+		assert.deepEqual(ids('panel.test.js'), [fileName].sort(), 'a file name with dots is literal')
+		assert.deepEqual(ids('mind.db'), [dbName, winPath].sort(), 'a bare file name matches every row holding it')
+		assert.deepEqual(ids('C:\\Users\\demo\\mind.db'), [winPath].sort(), 'a Windows path is literal')
+		assert.deepEqual(ids('a,b'), [comma].sort(), 'a comma is not a separator')
+		assert.deepEqual(ids('a:b*c'), [colonStar].sort(), 'a colon and a star are literal')
+		assert.deepEqual(ids('100%'), [wildcard].sort(), 'a percent sign is not a wildcard')
+		assert.deepEqual(ids('100%_'), [wildcard].sort(), 'an underscore is not a single-character wildcard')
+		assert.deepEqual(
+			ids('备份路径', { includeDeleted: true }),
+			[trashed].sort(),
+			'the recycle bin keeps the same substring scan',
+		)
+	} finally {
+		env.cleanup()
+	}
+})

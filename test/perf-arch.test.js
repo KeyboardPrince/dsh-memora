@@ -35,6 +35,7 @@ import {
 } from '../src/muse-files.js'
 import { extractRecallQuery, runProactiveRecall } from '../src/proactive.js'
 import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
+import { openStore, ROLE_USER } from '../src/store.js'
 
 const fixture = (name) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
 const REAL_WORKER = fileURLToPath(new URL('../src/embed-worker.js', import.meta.url))
@@ -355,5 +356,69 @@ test('runProactiveRecall respects preExtractedQuery without re-running extractRe
 		assert.deepEqual(ignored, { block: '', refs: [], clues: [] }, 'the caller-supplied query is the one that is used')
 	} finally {
 		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+// ---- Task 3: json_each statement-cache shape and batched versionCount ----
+
+test('getRawsByIds and searchRawByVector do not grow stmtCache across varying id list lengths', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-stmt-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	try {
+		const ids = []
+		for (let i = 0; i < 31; i += 1) {
+			const id = store.insertRaw({ text: '第 ' + i + ' 条原话', role: ROLE_USER, ts: 1_000 + i })
+			store.setRawEmbedding(id, [Math.cos(i), Math.sin(i), 0.5, 0.25])
+			ids.push(id)
+		}
+
+		const beforeIds = store.stmtCacheSize()
+		for (const n of [1, 3, 7, 15, 31]) {
+			assert.equal(store.getRawsByIds(ids.slice(0, n)).length, n, n + ' ids come back')
+		}
+		const idGrowth = store.stmtCacheSize() - beforeIds
+		assert.ok(idGrowth <= 2, 'getRawsByIds prepared ' + idGrowth + ' extra statements')
+
+		const beforeVec = store.stmtCacheSize()
+		for (const k of [1, 3, 7, 15, 31]) {
+			assert.equal(store.searchRawByVector({ vector: [1, 0, 0, 0], topK: k }).length, k, k + ' hits come back')
+		}
+		const vecGrowth = store.stmtCacheSize() - beforeVec
+		assert.ok(vecGrowth <= 2, 'searchRawByVector prepared ' + vecGrowth + ' extra statements')
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('listFacts computes identical versionCount in batch for ASCII, CJK, and non-ASCII Unicode subjects', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-facts-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	try {
+		const seed = (subject, predicate, versions) => {
+			for (let v = 0; v < versions; v += 1) {
+				store.upsertFact({ subject, predicate, object: '第 ' + v + ' 版', eventTs: 1_000 + v })
+			}
+		}
+		seed('SQLite', '存储引擎', 3)
+		seed('存储架构', '选型', 2)
+		seed('ÉCOLE', '备注', 3)
+		seed('Ärger', '备注', 3)
+
+		const countsOf = (rows, subject) => rows.filter((row) => row.subject === subject).map((row) => row.versionCount)
+		const all = store.listFacts({ status: 'all', limit: 200 }).rows
+		const active = store.listFacts({ status: 'active', limit: 200 }).rows
+
+		assert.deepEqual(countsOf(all, 'SQLite'), [3, 3, 3])
+		assert.deepEqual(countsOf(all, '存储架构'), [2, 2])
+		assert.deepEqual(countsOf(all, 'ÉCOLE'), [3, 3, 3])
+		assert.deepEqual(countsOf(all, 'Ärger'), [3, 3, 3])
+		assert.deepEqual(countsOf(active, 'SQLite'), [3])
+		assert.deepEqual(countsOf(active, '存储架构'), [2])
+		assert.deepEqual(countsOf(active, 'ÉCOLE'), [3])
+		assert.deepEqual(countsOf(active, 'Ärger'), [3])
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
 	}
 })
