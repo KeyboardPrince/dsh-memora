@@ -27,8 +27,9 @@
  *
  * 4. Requests are answered one at a time. A turn's fragments and the next
  *    query can arrive together, and two ONNX sessions running at once on the
- *    same tensors cost more memory than either alone; the queue is a promise
- *    chain, and it also makes the replies deterministic in order.
+ *    same tensors cost more memory than either alone; the queue keeps the
+ *    replies deterministic in order, and it lets a `query` — which a user is
+ *    waiting on — go ahead of the background `passage` batches.
  *
  * @module @local/dsh-soul/embed-worker
  */
@@ -136,7 +137,43 @@ async function handle(line) {
 	}
 }
 
-let queue = Promise.resolve()
+/**
+ * Requests waiting for the model: foreground queries first, everything else
+ * behind them.
+ *
+ * A background batch can take a quarter of a second a slice, and a user who
+ * types while the backfill runs should not wait for all of it. Routing here is
+ * on `mode` alone — a model without a query prefix still gets its queries
+ * answered first.
+ */
+const highQueue = []
+const lowQueue = []
+let draining = false
+
+/** Answer queued requests one at a time, highest priority first. */
+async function drain() {
+	if (draining) return
+	draining = true
+	try {
+		for (;;) {
+			const line = highQueue.shift() ?? lowQueue.shift()
+			if (line === undefined) break
+			await handle(line)
+		}
+	} finally {
+		draining = false
+	}
+}
+
 createInterface({ input: process.stdin }).on('line', (line) => {
-	queue = queue.then(() => handle(line)).catch(() => {})
+	let request
+	try {
+		request = JSON.parse(line)
+	} catch {
+		return
+	}
+	if (request?.mode === 'query') highQueue.push(line)
+	else lowQueue.push(line)
+	void drain()
 })
+

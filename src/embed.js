@@ -74,6 +74,15 @@ export const DEFAULT_EMBED_WAIT_MS = 2000
 /** How long one batch may take before it is abandoned. */
 export const EMBED_REQUEST_TIMEOUT_MS = 60000
 
+/**
+ * The least a request may be given once the model is ready.
+ *
+ * `waitMs` covers readiness *and* the answer. On a cold start the readiness
+ * wait can eat nearly all of it, and handing the request the leftover two
+ * milliseconds would time out a model that was going to answer in ten.
+ */
+const MIN_QUERY_REQUEST_MS = 40
+
 /** How long a timed-out wait suppresses the next one. */
 export const COLD_BACKOFF_MS = 30000
 
@@ -189,10 +198,14 @@ export function createEmbedder(options = {}) {
 		 * Embed a batch of texts, one vector each, position for position.
 		 *
 		 * @param texts - the texts.
-		 * @param embedOptions - `{ waitMs?: number, mode?: 'query' | 'passage' }`.
+		 * @param embedOptions - `{ waitMs?: number, mode?: 'query' | 'passage',
+		 *   requestTimeoutMs?: number, minRequestMs?: number }`. `waitMs` is the
+		 *   whole budget: what readiness leaves of it is what the request gets,
+		 *   floored by `minRequestMs`.
 		 * @returns the vectors, or null when no vector could be had.
 		 */
 		async embed(texts, embedOptions = {}) {
+			const t0 = Date.now()
 			const list = (Array.isArray(texts) ? texts : []).map((text) =>
 				(typeof text === 'string' ? text : '').slice(0, EMBED_TEXT_CHARS),
 			)
@@ -204,8 +217,16 @@ export function createEmbedder(options = {}) {
 			}
 			worker.start()
 			if (!(await worker.awaitReady(embedOptions.waitMs ?? DEFAULT_EMBED_WAIT_MS))) return null
+			const waitMs = embedOptions.waitMs
+			let timeoutMs = EMBED_REQUEST_TIMEOUT_MS
+			if (typeof embedOptions.requestTimeoutMs === 'number' && embedOptions.requestTimeoutMs > 0) {
+				timeoutMs = embedOptions.requestTimeoutMs
+			} else if (typeof waitMs === 'number' && waitMs > 0) {
+				const floor = Math.min(waitMs, embedOptions.minRequestMs ?? MIN_QUERY_REQUEST_MS)
+				timeoutMs = Math.max(floor, waitMs - (Date.now() - t0))
+			}
 			const payload = mode === 'query' ? { texts: list, mode: 'query' } : { texts: list }
-			const vectors = await worker.request(payload)
+			const vectors = await worker.request(payload, timeoutMs)
 			if (vectors === null) return null
 			if (mode === 'query' && list.length === 1 && vectors[0]) {
 				setCachedQuery(list[0], vectors[0])
