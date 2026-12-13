@@ -19,6 +19,7 @@ import {
 	resolveSoulDbPath,
 	resolveSoulDir,
 } from '../src/db.js'
+import { tokenizeForIndex } from '../src/tokenize.js'
 import { closeHandles, temporaryDbPath, useTemporaryHome } from './helpers.js'
 
 /** Every handle this suite opened, closed before the temporary directories go. */
@@ -59,7 +60,7 @@ test('the database path sits under the harness home', () => {
 	assert.equal(resolveSoulDbPath(home), join(home, 'mind', DB_FILE_NAME))
 })
 
-test('a first open creates the file, the live tables, the index and its triggers', () => {
+test('a first open creates the file, the live tables and the segmented index', () => {
 	const path = temporaryDbPath()
 	assert.equal(existsSync(path), false)
 	const db = openDatabase(path)
@@ -71,9 +72,13 @@ test('a first open creates the file, the live tables, the index and its triggers
 		.all()
 	const byName = new Map(names.map((row) => [row.name, row.type]))
 	assert.equal(byName.get('raw'), 'table')
-	assert.equal(byName.get('raw_fts'), 'table')
+	assert.equal(byName.get('raw_fts_seg'), 'table')
+	// The trigram index is retired: a fresh file neither creates it nor the
+	// triggers that fed it, and an old file keeps whatever it had until the
+	// open path retires it safely.
+	assert.equal(byName.get('raw_fts'), undefined, 'a retired index is not created')
 	for (const trigger of ['raw_fts_insert', 'raw_fts_delete', 'raw_fts_update']) {
-		assert.equal(byName.get(trigger), 'trigger', trigger + ' exists')
+		assert.equal(byName.get(trigger), undefined, trigger + ' is not created')
 	}
 	// The summary table was retired with the rest of the old memory layer: a
 	// fresh file must not carry it, and an old file keeps whatever it had.
@@ -126,43 +131,56 @@ test('the schema carries the columns the spec names', () => {
 	])
 })
 
-test('the full-text index uses the trigram tokenizer', () => {
+test('the segmented index is contentless and tokenizes with unicode61', () => {
 	const db = temporaryDatabase()
-	const sql = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'raw_fts'`).get().sql
-	// unicode61 indexes a whole CJK run as one token and matches nothing in
-	// Chinese; the whole point of choosing trigram is that this line says so.
-	assert.match(sql, /tokenize\s*=\s*'trigram'/)
-	assert.doesNotMatch(sql, /unicode61/)
+	const sql = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'raw_fts_seg'`).get().sql
+	// The text lives in `raw` and nowhere else, so the index has to be
+	// contentless — and `contentless_delete` is what makes a plain DELETE by
+	// rowid legal on such a table.
+	assert.match(sql, /content\s*=\s*''/)
+	assert.match(sql, /contentless_delete\s*=\s*1/)
+	assert.match(sql, /unicode61/)
+	assert.doesNotMatch(sql, /trigram/)
 })
 
 test('a raw insert reaches the index, and a Chinese substring finds it back', () => {
 	const db = temporaryDatabase()
 	insertRaw(db, 'r_1', '我讨厌看长篇大论，给我短一点的回答')
+	db.prepare('INSERT INTO raw_fts_seg (rowid, tokens) VALUES (?, ?)').run(
+		1,
+		tokenizeForIndex('我讨厌看长篇大论，给我短一点的回答'),
+	)
 	const hits = db
 		.prepare(
-			'SELECT raw.id AS id, bm25(raw_fts) AS score FROM raw_fts JOIN raw ON raw.rowid = raw_fts.rowid WHERE raw_fts MATCH ? ORDER BY score',
+			'SELECT raw.id AS id, bm25(raw_fts_seg) AS score FROM raw_fts_seg JOIN raw ON raw.rowid = raw_fts_seg.rowid WHERE raw_fts_seg MATCH ? ORDER BY score',
 		)
-		.all('长篇大论')
+		.all('"长篇"')
 	assert.equal(hits.length, 1)
 	assert.equal(hits[0].id, 'r_1')
 	// BM25 is negative and smaller-is-better; the fusion leg in M4 negates it.
 	assert.ok(hits[0].score < 0)
 })
 
-test('the index follows updates and deletes', () => {
+test('the index follows a re-index and a delete by rowid', () => {
 	const db = temporaryDatabase()
 	insertRaw(db, 'r_1', '这个仓库用 pnpm')
-	assert.equal(
-		db.prepare('SELECT COUNT(*) AS n FROM raw_fts WHERE raw_fts MATCH ?').get('pnpm').n,
-		1,
-	)
+	const rowid = db.prepare('SELECT rowid FROM raw WHERE id = ?').get('r_1').rowid
+	const count = (term) =>
+		db.prepare('SELECT COUNT(*) AS n FROM raw_fts_seg WHERE raw_fts_seg MATCH ?').get('"' + term + '"').n
+	const reindex = (text) => {
+		db.prepare('DELETE FROM raw_fts_seg WHERE rowid = ?').run(rowid)
+		db.prepare('INSERT INTO raw_fts_seg (rowid, tokens) VALUES (?, ?)').run(rowid, tokenizeForIndex(text))
+	}
 
-	db.prepare('UPDATE raw SET text = ? WHERE id = ?').run('这个仓库用 npm', 'r_1')
-	assert.equal(db.prepare('SELECT COUNT(*) AS n FROM raw_fts WHERE raw_fts MATCH ?').get('pnpm').n, 0)
-	assert.equal(db.prepare('SELECT COUNT(*) AS n FROM raw_fts WHERE raw_fts MATCH ?').get('npm').n, 1)
+	reindex('这个仓库用 pnpm')
+	assert.equal(count('pnpm'), 1)
 
-	db.prepare('DELETE FROM raw WHERE id = ?').run('r_1')
-	assert.equal(db.prepare('SELECT COUNT(*) AS n FROM raw_fts WHERE raw_fts MATCH ?').get('npm').n, 0)
+	reindex('这个仓库用 npm')
+	assert.equal(count('pnpm'), 0)
+	assert.equal(count('npm'), 1)
+
+	db.prepare('DELETE FROM raw_fts_seg WHERE rowid = ?').run(rowid)
+	assert.equal(count('npm'), 0)
 })
 
 test('the schema is idempotent and the data survives a reopen', () => {
@@ -199,7 +217,7 @@ test('a raw table written before M3 gains deleted_at on the next open', () => {
 	// The file as ticket 02 left it: a `raw` with no soft-delete column at
 	// all. Dropping and recreating is how the old shape is reproduced without
 	// a second copy of the old schema living in the tests.
-	first.exec('DROP TABLE raw_fts')
+	first.exec('DROP TABLE raw_fts_seg')
 	first.exec('DROP TABLE raw')
 	first.exec(
 		'CREATE TABLE raw (id TEXT PRIMARY KEY, text TEXT, session_id TEXT, seq INTEGER, ts INTEGER, scope_kind TEXT, scope_key TEXT, topic_key TEXT, embedding BLOB)',
@@ -224,7 +242,7 @@ test('a raw table written before M4 gains role and the usage counters', () => {
 	const first = openDatabase(path)
 	// The file as M3 left it: a `raw` with the soft-delete column and nothing
 	// about who was speaking.
-	first.exec('DROP TABLE raw_fts')
+	first.exec('DROP TABLE raw_fts_seg')
 	first.exec('DROP TABLE raw')
 	first.exec(
 		'CREATE TABLE raw (id TEXT PRIMARY KEY, text TEXT, session_id TEXT, seq INTEGER, ts INTEGER, scope_kind TEXT, scope_key TEXT, topic_key TEXT, embedding BLOB, deleted_at INTEGER)',

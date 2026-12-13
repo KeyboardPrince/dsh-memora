@@ -24,22 +24,17 @@
  *    reinterpreted. Nothing else is patched up — changing an existing column's
  *    meaning is still a schema change, not a silent repair.
  *
- * 2. The FTS5 index uses the `trigram` tokenizer, not `unicode61`. Chinese
- *    runs have no spaces, and `unicode61` indexes a whole run as one token, so
- *    a Chinese substring query matches nothing at all. `trigram` indexes
- *    three-character windows and does match Chinese substrings. The harness's
- *    own `session_search` uses `unicode61`; this index deliberately does not
- *    copy it.
+ * 2. The keyword leg is the segmented index `raw_fts_seg`, tokenized by
+ *    `unicode61 remove_diacritics 2` over tokens this plugin builds itself
+ *    (2-char Chinese words, Intl.Segmenter words, CJK bi-grams, split
+ *    camelCase/snake_case code tokens). An older file also carries `raw_fts`,
+ *    a `trigram` index kept in step with `raw` by three triggers; it is
+ *    retired on the open path once the segmented index has caught up — see
+ *    {@link tryRetireLegacyRawFts} — and a fresh file never creates it.
  *
- * 3. `raw_fts` is an external-content table (`content=raw`), so SQLite does
- *    not maintain it. The three triggers beside it are what keep the index in
- *    step with `raw`; without them the index would stay permanently empty and
- *    every keyword search would miss. `memory_fts` is the same shape over
- *    `memory` (ticket 44): the summary table became a retrieval leg of its own,
- *    and its keyword route is this index, not a second tokenizer choice. The
- *    rows a file already held when that index arrived are taught to it by one
- *    rebuild — see `MEMORY_FTS_REPAIR_NAME` in store.js, which runs that rebuild
- *    exactly once per database.
+ * 3. `raw_fts_seg` is contentless (`content=''`, `contentless_delete=1`), so
+ *    the text is stored exactly once, in `raw`, and a row is removed from the
+ *    index by rowid alone.
  *
  * 4. The file lives outside the session store. `ctx.storage.domain` is a
  *    JSON key-value backend with no FTS5, so a keyword leg is impossible over
@@ -62,7 +57,21 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
+
+/** Meta key saying the trigram index is still waiting to be retired. */
+const RAW_FTS_RETIRE_KEY = 'raw_fts_pending_retire'
+
+/** Meta key holding how far the segmented index has caught up; store-raw.js writes it. */
+const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
+
+/** The segmented index, kept in one place because the v3 upgrade rebuilds it. */
+const RAW_FTS_SEG_SQL = `CREATE VIRTUAL TABLE IF NOT EXISTS raw_fts_seg USING fts5(
+	tokens,
+	content='',
+	contentless_delete=1,
+	tokenize='unicode61 remove_diacritics 2'
+)`
 
 /**
  * One-time lossless migration from legacy `<home>/soul/` to `<home>/mind/`.
@@ -120,27 +129,6 @@ export const SCHEMA_STATEMENTS = [
 		use_count INTEGER,
 		last_used_at INTEGER
 	)`,
-	// External content: the index stores terms, `raw` stays the single copy of
-	// the text. `content_rowid` is the implicit rowid `raw` has by virtue of
-	// being an ordinary rowid table with a TEXT primary key.
-	`CREATE VIRTUAL TABLE IF NOT EXISTS raw_fts USING fts5(
-		text,
-		content=raw,
-		content_rowid=rowid,
-		tokenize='trigram'
-	)`,
-	// The FTS5 delete command needs the old text, which is why every trigger
-	// passes it rather than a bare rowid.
-	`CREATE TRIGGER IF NOT EXISTS raw_fts_insert AFTER INSERT ON raw BEGIN
-		INSERT INTO raw_fts (rowid, text) VALUES (new.rowid, new.text);
-	END`,
-	`CREATE TRIGGER IF NOT EXISTS raw_fts_delete AFTER DELETE ON raw BEGIN
-		INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-	END`,
-	`CREATE TRIGGER IF NOT EXISTS raw_fts_update AFTER UPDATE OF text ON raw BEGIN
-		INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-		INSERT INTO raw_fts (rowid, text) VALUES (new.rowid, new.text);
-	END`,
 	// Retrieval filters `raw` on the tier it is allowed to look in, so the
 	// scope columns are the index the keyword leg reads through.
 	'CREATE INDEX IF NOT EXISTS raw_scope ON raw (scope_kind, scope_key)',
@@ -179,14 +167,12 @@ export const SCHEMA_STATEMENTS = [
 		value TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	)`,
-	// Segmented CJK + code-token FTS5 index over `raw` (contentless external-rowid
-	// mirror keyed by raw.rowid). Indexes 2-char Chinese words, Intl.Segmenter
-	// words, CJK bi-grams, and split camelCase/snake_case code tokens so queries
-	// never fall back to full-table LIKE scans.
-	`CREATE VIRTUAL TABLE IF NOT EXISTS raw_fts_seg USING fts5(
-		tokens,
-		tokenize='unicode61 remove_diacritics 2'
-	)`,
+	// Segmented CJK + code-token FTS5 index over `raw` (contentless mirror keyed
+	// by raw.rowid). Indexes 2-char Chinese words, Intl.Segmenter words, CJK
+	// bi-grams, and split camelCase/snake_case code tokens so queries never fall
+	// back to full-table LIKE scans. `contentless_delete` is what lets a row be
+	// removed by rowid alone, which a plain contentless table refuses.
+	RAW_FTS_SEG_SQL,
 	// Sliding-window semantic chunks for long raw fragments (> 420 chars) so
 	// decisions buried past bge-small-zh-v1.5's 512-token window stay recallable.
 	`CREATE TABLE IF NOT EXISTS raw_chunk (
@@ -405,6 +391,64 @@ function upgradeSchema(db, existingTables) {
 }
 
 /**
+ * Bring the segmented index onto the contentless shape, and mark a trigram
+ * index that is still in the file for retirement.
+ *
+ * A contentful `raw_fts_seg` cannot be switched in place: the shadow tables
+ * hold a second copy of every token, and the whole point is to give that copy
+ * back. Dropping it empties the index, so the catch-up watermark has to go back
+ * to zero — otherwise the next search would believe the index was complete.
+ *
+ * @param db - the open database, inside the upgrade transaction.
+ */
+function upgradeSegmentedFts(db) {
+	const seg = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts_seg'`).get()
+	if (seg && typeof seg.sql === 'string' && !/contentless_delete/.test(seg.sql)) {
+		db.exec('DROP TABLE raw_fts_seg')
+		db.exec(RAW_FTS_SEG_SQL)
+		db.prepare(
+			`INSERT INTO meta (key, value, updated_at) VALUES (?, '0', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = '0', updated_at = excluded.updated_at`,
+		).run(FTS_SEG_WATERMARK_KEY, Date.now())
+	}
+	const legacy = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts'`).get()
+	if (legacy) {
+		db.prepare(
+			`INSERT INTO meta (key, value, updated_at) VALUES (?, '1', ?)
+			 ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+		).run(RAW_FTS_RETIRE_KEY, Date.now())
+	}
+}
+
+/**
+ * Drop the retired trigram index once the segmented index has caught up.
+ *
+ * Only the open path calls this; retrieval never runs DDL. Until the watermark
+ * reaches `MAX(raw.rowid)` the trigram index is still the only one that answers
+ * a query, so the marker stays and a later open finishes the job.
+ *
+ * @param db - the open database.
+ * @returns whether the index was retired.
+ */
+function tryRetireLegacyRawFts(db) {
+	const pending = db.prepare('SELECT value FROM meta WHERE key = ?').get(RAW_FTS_RETIRE_KEY)
+	if (!pending || pending.value !== '1') return false
+	const seg = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts_seg'`).get()
+	if (!seg || typeof seg.sql !== 'string' || !/contentless_delete/.test(seg.sql)) return false
+	const watermark = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(FTS_SEG_WATERMARK_KEY)?.value ?? 0)
+	const maxRowid = Number(db.prepare('SELECT COALESCE(MAX(rowid), 0) AS maxId FROM raw').get()?.maxId ?? 0)
+	if (!(watermark >= maxRowid)) return false
+	withTransaction(db, () => {
+		for (const trigger of ['raw_fts_insert', 'raw_fts_delete', 'raw_fts_update']) {
+			db.exec('DROP TRIGGER IF EXISTS ' + trigger)
+		}
+		db.exec('DROP TABLE IF EXISTS raw_fts')
+		db.prepare('DELETE FROM meta WHERE key = ?').run(RAW_FTS_RETIRE_KEY)
+	})
+	return true
+}
+
+/**
  * Resolve the plugin's own directory.
  *
  * @param home - overrides the harness home; defaults to {@link resolveSoulHome}.
@@ -480,22 +524,25 @@ export function openDatabase(dbPath) {
 		// Best-effort: some SQLite builds or filesystems disallow mmap.
 	}
 	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-	if (version === SCHEMA_VERSION) return db
-	withTransaction(db, () => {
-		for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
-		const existingTables = new Set(
-			db
-				.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
-				.all()
-				.map((row) => row.name),
-		)
-		upgradeSchema(db, existingTables)
-		for (const entry of POST_UPGRADE_INDEX_STATEMENTS) {
-			if (!existingTables.has(entry.table)) continue
-			db.exec(entry.sql)
-		}
-		db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
-	})
+	if (version !== SCHEMA_VERSION) {
+		withTransaction(db, () => {
+			for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
+			const existingTables = new Set(
+				db
+					.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+					.all()
+					.map((row) => row.name),
+			)
+			upgradeSchema(db, existingTables)
+			for (const entry of POST_UPGRADE_INDEX_STATEMENTS) {
+				if (!existingTables.has(entry.table)) continue
+				db.exec(entry.sql)
+			}
+			upgradeSegmentedFts(db)
+			db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
+		})
+	}
+	tryRetireLegacyRawFts(db)
 	return db
 }
 

@@ -1,5 +1,5 @@
 /**
- * Verbatim raw store backed by `mind.db` (`raw`, `raw_fts`, `noise_token`).
+ * Verbatim raw store backed by `mind.db` (`raw`, `raw_fts_seg`, `noise_token`).
  *
  * Opens the existing SQLite database non-destructively (preserving any legacy
  * tables in place so upgrades never lose files) while only exposing the active

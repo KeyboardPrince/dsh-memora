@@ -36,6 +36,12 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	const vecIndex = createFlatVectorIndex(db)
 	const graphMethods = createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter })
 	let ftsSegSyncedRowid = -1
+	// The trigram index is retired on the open path and a retired index is never
+	// created here, so this is read once: retrieval must not run DDL, and a leg
+	// whose table is gone answers with nothing instead.
+	const hasTrigramFts = Boolean(
+		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts'").get(),
+	)
 
 	function getMetaInt(key) {
 		const row = prepare('SELECT value FROM meta WHERE key = ?').get(key)
@@ -278,8 +284,8 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	 * cites (ticket 108). The recycle bin only holds soft-deleted rows, so this is
 	 * the one place words truly leave the database. Two guards keep it safe: a live
 	 * fragment (deleted_at NULL) is never touched, and a deleted fragment a live
-	 * memory/portrait still points at is skipped. A plain DELETE keeps raw_fts in
-	 * sync through its own trigger.
+	 * memory/portrait still points at is skipped. A plain DELETE keeps the
+	 * segmented index in step here, rowid by rowid.
 	 *
 	 * @param options - `{ olderThanMs, maxKeep, all, includeCited, now }`.
 	 * @returns how many rows were removed.
@@ -632,6 +638,7 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		if (typeof match !== 'string' || match === '') {
 			throw new TypeError('searchRawText needs a non-empty match expression')
 		}
+		if (!hasTrigramFts) return []
 		const tier = tierFilter(options.scope)
 		const extra = extraRawFilters(options, true)
 		const sql =
@@ -1166,5 +1173,5 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
 	}
 
-	return { insertRaw, insertRawBatch, getRaw, getRawsByIds, softDeleteRaw, softDeleteExpiredRaws, restoreRaw, purgeDeletedRaws, stripEchoRaws, recordNoiseDeletion, learnedNoiseTokens, tidyNoiseRaws, listRawPage, listRaw, findRaw, countRaw, searchRawText, searchRawSegmented, syncSegmentedFts, setRawEmbedding, setRawEmbeddingsBatch, listEmbeddedRaw, searchRawByVector, listRawWithoutEmbedding, listRawChunksWithoutEmbedding, setRawChunkEmbeddingsBatch, listRawChunks, insertToolDigest, searchToolDigests, listToolDigests, getEngineStats, ...graphMethods, latestRawSeq, getRawNeighbors }
+	return { insertRaw, insertRawBatch, getRaw, getRawsByIds, softDeleteRaw, softDeleteExpiredRaws, restoreRaw, purgeDeletedRaws, stripEchoRaws, recordNoiseDeletion, learnedNoiseTokens, tidyNoiseRaws, listRawPage, listRaw, findRaw, countRaw, searchRawText, hasTrigramFts: () => hasTrigramFts, searchRawSegmented, syncSegmentedFts, setRawEmbedding, setRawEmbeddingsBatch, listEmbeddedRaw, searchRawByVector, listRawWithoutEmbedding, listRawChunksWithoutEmbedding, setRawChunkEmbeddingsBatch, listRawChunks, insertToolDigest, searchToolDigests, listToolDigests, getEngineStats, ...graphMethods, latestRawSeq, getRawNeighbors }
 }

@@ -36,8 +36,10 @@ import {
 	searchMuseNotes,
 } from '../src/muse-files.js'
 import { extractRecallQuery, runProactiveRecall } from '../src/proactive.js'
+import { searchRaws } from '../src/retrieve.js'
 import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
 import { openStore, ROLE_USER } from '../src/store.js'
+import { tokenizeForIndex } from '../src/tokenize.js'
 
 const fixture = (name) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
 const REAL_WORKER = fileURLToPath(new URL('../src/embed-worker.js', import.meta.url))
@@ -463,7 +465,7 @@ test('openDatabase sets PRAGMA user_version, opens fresh DB cleanly without POST
 		for (const dead of DEAD_LEGACY_TABLES) {
 			assert.equal(names.has(dead), false, dead + ' is not created in a fresh database')
 		}
-		assert.equal(ACTIVE_TABLES.length, 13, 'thirteen tables are still live')
+		assert.equal(ACTIVE_TABLES.length, 12, 'twelve tables are still live')
 		for (const active of ACTIVE_TABLES) {
 			assert.equal(names.has(active), true, active + ' exists')
 		}
@@ -503,6 +505,204 @@ test('openDatabase preserves legacy and unrecognized tables untouched when openi
 		assert.doesNotThrow(() => db.prepare('SELECT rowid FROM note_section_fts').all(), 'the unknown FTS table survives')
 	} finally {
 		db.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+// ---- Task 5: contentless raw_fts_seg and startup-only raw_fts retirement ----
+
+/**
+ * Write a file that looks the way an older version left it: `raw_fts` with its
+ * three triggers, twenty fragments, and a segmented index that is contentless
+ * only when the caller says so.
+ *
+ * @param path - where the database file goes.
+ * @param options - `contentless` keeps `raw_fts_seg` on the new shape.
+ */
+function seedLegacyFtsFile(path, { contentless }) {
+	const store = openStore(path)
+	const texts = []
+	for (let i = 0; i < 20; i += 1) {
+		const text = '第 ' + i + ' 条原话 冷备目录'
+		texts.push(text)
+		store.insertRaw({ text, role: ROLE_USER, ts: 1_000 + i })
+	}
+	store.close()
+
+	const legacy = new DatabaseSync(path)
+	try {
+		if (!contentless) {
+			legacy.exec('DROP TABLE raw_fts_seg')
+			legacy.exec(
+				`CREATE VIRTUAL TABLE raw_fts_seg USING fts5(tokens, tokenize='unicode61 remove_diacritics 2')`,
+			)
+			const ins = legacy.prepare('INSERT INTO raw_fts_seg (rowid, tokens) VALUES (?, ?)')
+			texts.forEach((text, index) => ins.run(index + 1, tokenizeForIndex(text)))
+		}
+		legacy.exec(`CREATE VIRTUAL TABLE raw_fts USING fts5(text, content=raw, content_rowid=rowid, tokenize='trigram')`)
+		legacy.exec(`CREATE TRIGGER raw_fts_insert AFTER INSERT ON raw BEGIN
+			INSERT INTO raw_fts (rowid, text) VALUES (new.rowid, new.text);
+		END`)
+		legacy.exec(`CREATE TRIGGER raw_fts_delete AFTER DELETE ON raw BEGIN
+			INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+		END`)
+		legacy.exec(`CREATE TRIGGER raw_fts_update AFTER UPDATE OF text ON raw BEGIN
+			INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+			INSERT INTO raw_fts (rowid, text) VALUES (new.rowid, new.text);
+		END`)
+		// An old file says it has caught up with every fragment, so only the
+		// rebuild that drops the contentful index may move this watermark.
+		legacy.exec(
+			`INSERT INTO meta (key, value, updated_at) VALUES ('fts_seg_v1_rowid', '20', 0)
+			 ON CONFLICT(key) DO UPDATE SET value = '20', updated_at = 0`,
+		)
+		legacy.exec('PRAGMA user_version = 0')
+	} finally {
+		legacy.close()
+	}
+}
+
+test('fresh DB uses contentless raw_fts_seg, omits raw_fts triggers, and searchRawText still throws TypeError on empty match', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-fts-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	try {
+		const objects = new Map(
+			store.db
+				.prepare(`SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`)
+				.all()
+				.map((row) => [row.name, row.sql]),
+		)
+		assert.equal(objects.get('raw_fts'), undefined, 'a fresh database no longer creates the trigram index')
+		assert.equal(objects.get('raw_fts_insert'), undefined, 'nor the trigger that fed it')
+		const segSql = String(objects.get('raw_fts_seg') ?? '')
+		assert.match(segSql, /content\s*=\s*''/, 'the segmented index keeps no copy of the text')
+		assert.match(segSql, /contentless_delete\s*=\s*1/, 'so a row is deleted by rowid alone')
+
+		assert.throws(() => store.searchRawText({}), TypeError, 'the parameter check still runs first')
+		assert.deepEqual(store.searchRawText({ match: '长篇大论' }), [], 'a valid match answers with nothing')
+
+		const kept = store.insertRaw({
+			text: '备份路径改成 D 盘\n┌─ 全体记忆\n- 旧注入词\n└─',
+			role: ROLE_USER,
+			ts: 1_000,
+		})
+		const purged = store.insertRaw({ text: '待回收的孤立词', role: ROLE_USER, ts: 2_000 })
+
+		assert.doesNotThrow(() => store.stripEchoRaws(), 're-indexing a stripped row deletes from a contentless index')
+		assert.doesNotThrow(() => {
+			store.softDeleteRaw(purged)
+			store.purgeDeletedRaws({ all: true })
+		}, 'purging a fragment deletes from a contentless index')
+
+		const recalls = (query) => {
+			const seg = store.searchRawSegmented({ query, limit: 20 })
+			return [...seg.andHits, ...seg.orHits].map((row) => row.id)
+		}
+		assert.equal(recalls('旧注入词').includes(kept), false, 'the stripped words left the index')
+		assert.equal(recalls('备份路径').includes(kept), true, 'the words that survived are still indexed')
+		assert.equal(recalls('孤立词').length, 0, 'a purged fragment leaves nothing behind')
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('searchRaws recalls 2-char CJK, code identifiers, 1-char CJK, and mid-word English substrings without raw_fts', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-seg-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	try {
+		store.insertRaw({ text: 'SQLite WAL 模式', role: ROLE_USER, ts: 1_000 })
+		store.insertRaw({ text: '排查 listRawPage 瓶颈', role: ROLE_USER, ts: 2_000 })
+		store.insertRaw({ text: '冷备目录', role: ROLE_USER, ts: 3_000 })
+		assert.equal(store.hasTrigramFts(), false, 'the trigram leg is gone')
+
+		const textsFor = (query) => searchRaws(store, { query, limit: 8 }).rows.map((row) => row.text)
+		assert.deepEqual(textsFor('冷备'), ['冷备目录'], 'a two-character Chinese word')
+		assert.deepEqual(textsFor('listRawPage'), ['排查 listRawPage 瓶颈'], 'a camelCase identifier')
+		assert.deepEqual(textsFor('冷'), ['冷备目录'], 'a single Chinese character falls back to the LIKE leg')
+		assert.deepEqual(textsFor('qlite'), ['SQLite WAL 模式'], 'a mid-word English substring')
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('legacy DB with contentful raw_fts_seg rebuilds on open, syncs without DDL during retrieve, and retires raw_fts on next open', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-legacyfts-'))
+	const path = join(dir, 'mind', 'mind.db')
+	seedLegacyFtsFile(path, { contentless: false })
+
+	const first = openStore(path)
+	try {
+		const segSql = String(
+			first.db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'raw_fts_seg'`).get()?.sql ?? '',
+		)
+		assert.match(segSql, /contentless_delete\s*=\s*1/, 'the contentful index is rebuilt as contentless')
+		assert.equal(
+			first.db.prepare(`SELECT value FROM meta WHERE key = 'fts_seg_v1_rowid'`).get()?.value,
+			'0',
+			'the watermark is reset, or the emptied index would look caught up',
+		)
+		assert.equal(first.hasTrigramFts(), true, 'raw_fts is not dropped before the new index has caught up')
+
+		const synced = first.syncSegmentedFts()
+		assert.equal(synced, 20, 'every fragment is indexed again')
+		assert.equal(first.hasTrigramFts(), true, 'catching up never runs DDL')
+		assert.equal(
+			first.db.prepare(`SELECT value FROM meta WHERE key = 'fts_seg_v1_rowid'`).get()?.value,
+			'20',
+			'the watermark now covers every fragment',
+		)
+	} finally {
+		first.close()
+	}
+
+	const second = openStore(path)
+	try {
+		assert.equal(second.hasTrigramFts(), false, 'the next open retires the trigram index')
+		const names = new Set(
+			second.db
+				.prepare(`SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`)
+				.all()
+				.map((row) => row.name),
+		)
+		assert.equal(names.has('raw_fts'), false, 'the table is gone')
+		for (const trigger of ['raw_fts_insert', 'raw_fts_delete', 'raw_fts_update']) {
+			assert.equal(names.has(trigger), false, trigger + ' is gone')
+		}
+		assert.equal(
+			searchRaws(second, { query: '冷备', limit: 50 }).rows.length,
+			20,
+			'every fragment is still recallable',
+		)
+	} finally {
+		second.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('legacy DB already on contentless raw_fts_seg with fts_seg_v1_rowid >= MAX(raw.rowid) retires raw_fts immediately on open', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-readyfts-'))
+	const path = join(dir, 'mind', 'mind.db')
+	seedLegacyFtsFile(path, { contentless: true })
+
+	const store = openStore(path)
+	try {
+		assert.equal(store.hasTrigramFts(), false, 'a caught-up file retires the trigram index on its first open')
+		const names = new Set(
+			store.db
+				.prepare(`SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`)
+				.all()
+				.map((row) => row.name),
+		)
+		assert.equal(names.has('raw_fts'), false, 'the table is gone')
+		assert.equal(
+			searchRaws(store, { query: '冷备', limit: 50 }).rows.length,
+			20,
+			'nothing was lost by retiring it',
+		)
+	} finally {
+		store.close()
 		rmSync(dir, { recursive: true, force: true })
 	}
 })
