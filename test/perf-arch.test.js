@@ -8,9 +8,13 @@
  * directory.
  */
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { apply, STANDING_SECTION } from '../index.js'
 import {
 	EMBED_CLOSED,
 	EMBED_IDLE,
@@ -20,7 +24,17 @@ import {
 	EMBED_UNAVAILABLE,
 } from '../src/embed-protocol.js'
 import { createEmbedder } from '../src/embed.js'
+import { resetIdentityCache } from '../src/identity.js'
 import { JsonLineWorker } from '../src/json-line-worker.js'
+import {
+	getMuseSearchCacheStats,
+	getStandingSourceStamp,
+	resolveMusePaths,
+	resolveWorkspaceMemoryLocation,
+	searchMuseNotes,
+} from '../src/muse-files.js'
+import { extractRecallQuery, runProactiveRecall } from '../src/proactive.js'
+import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
 
 const fixture = (name) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
 const REAL_WORKER = fileURLToPath(new URL('../src/embed-worker.js', import.meta.url))
@@ -109,4 +123,237 @@ test('embed-worker prioritizes mode=query ahead of queued passage batches', asyn
 		['p1', 'q'],
 		'a foreground query jumps the queued passage batches, got order ' + order.join(','),
 	)
+})
+
+// ---- Task 2: parsed-section note cache, 6-source standing stamp, query passthrough ----
+
+/** A harness context that records what `apply` mounts, without starting DSH. */
+function fakePluginContext() {
+	const sections = []
+	const listeners = new Map()
+	const ctx = {
+		logger: { warn: () => {}, error: () => {} },
+		systemPrompt: {
+			section(def) {
+				sections.push(def)
+				return () => {}
+			},
+		},
+		on(event, fn) {
+			const list = listeners.get(event) ?? []
+			list.push(fn)
+			listeners.set(event, list)
+			return () => {}
+		},
+		effect(fn) {
+			const dispose = fn()
+			return typeof dispose === 'function' ? dispose : () => {}
+		},
+		inject() {},
+		get() {
+			return undefined
+		},
+		tools: {
+			guard: () => () => {},
+			register: () => () => {},
+		},
+	}
+	return { ctx, sections, listeners }
+}
+
+async function assemblePrompt(listeners, context) {
+	for (const fn of listeners.get('system-prompt/assemble') ?? []) {
+		await fn({}, context, async () => {})
+	}
+}
+
+function playSessionEvent(listeners, session, event) {
+	for (const fn of listeners.get('session/event') ?? []) {
+		fn(session, event)
+	}
+}
+
+test('searchMuseNotes caches parsed sections & token sets by file path in both allWorkspaces and scopeKey modes and invalidates on edit/delete', () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-perf-notes-'))
+	const repo = join(home, 'repo')
+	mkdirSync(repo, { recursive: true })
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(join(paths.root, 'topics'), { recursive: true })
+		writeFileSync(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n', 'utf8')
+		for (let i = 0; i < 5; i += 1) {
+			writeFileSync(
+				join(paths.root, 'topics', 'topic-' + i + '.md'),
+				'# 专题' + i + '\n\n## 细节\n- 冷备目录在 D 盘 topic' + i + '\n',
+				'utf8',
+			)
+		}
+		const ws = resolveWorkspaceMemoryLocation(home, { projectRoot: repo })
+		mkdirSync(join(dirname(ws.path), 'topics'), { recursive: true })
+		writeFileSync(ws.path, '# 项目记忆\n\n## 约定\n- 备份路径统一放 D 盘\n', 'utf8')
+		writeFileSync(
+			join(dirname(ws.path), 'topics', 'ws-topic.md'),
+			'# 部署\n\n## 踩坑\n- PowerShell 执行策略拦截\n',
+			'utf8',
+		)
+
+		const first = searchMuseNotes(home, { query: '冷备目录', allWorkspaces: true, limit: 10 })
+		assert.ok(first.length > 0, 'the seeded topics are searchable')
+		const before = getMuseSearchCacheStats()
+		const second = searchMuseNotes(home, { query: '冷备目录', allWorkspaces: true, limit: 10 })
+		assert.deepEqual(second, first, 'a cached search answers the same as the cold one')
+		const after = getMuseSearchCacheStats()
+		assert.ok(after.hits > before.hits, 'the second search is served from the parsed-section cache')
+		assert.equal(after.misses, before.misses, 'nothing had to be parsed again')
+
+		// The scopeKey branch assembles its workspace documents from a location, so
+		// the cache has a real path to stat there too.
+		const scoped = searchMuseNotes(home, { query: '执行策略', scopeKey: ws.scopeKey, limit: 10 })
+		assert.ok(scoped.some((hit) => hit.topic === 'ws-topic'))
+		const scopedBefore = getMuseSearchCacheStats()
+		assert.doesNotThrow(() => searchMuseNotes(home, { query: '执行策略', scopeKey: ws.scopeKey, limit: 10 }))
+		const scopedAfter = getMuseSearchCacheStats()
+		assert.ok(scopedAfter.hits > scopedBefore.hits, 'the scopeKey branch caches by path as well')
+
+		// An outside edit of the same length still has to be seen immediately.
+		const target = join(paths.root, 'topics', 'topic-0.md')
+		writeFileSync(target, '# 专题0\n\n## 细节\n- 热备目录在 E 盘 topic0\n', 'utf8')
+		const edited = searchMuseNotes(home, { query: '热备目录', allWorkspaces: true, limit: 10 })
+		assert.ok(edited.some((hit) => hit.topic === 'topic-0'), 'the new text is searchable at once')
+		const stale = searchMuseNotes(home, { query: '冷备目录', allWorkspaces: true, limit: 10 })
+		assert.equal(
+			stale.some((hit) => hit.text.includes('冷备目录在 D 盘 topic0')),
+			false,
+			'the text the file no longer holds is gone from the cached index',
+		)
+
+		unlinkSync(join(paths.root, 'topics', 'topic-4.md'))
+		const afterDelete = searchMuseNotes(home, { query: '冷备目录', allWorkspaces: true, limit: 10 })
+		assert.equal(
+			afterDelete.some((hit) => hit.topic === 'topic-4'),
+			false,
+			'a deleted topic is not answered from the cache',
+		)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('getStandingSourceStamp tracks all 6 inputs (global/workspace MEMORY.md, global/workspace topics/, workspaces.json with ENOENT tolerance, and workspaces/ dir)', () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-perf-stamp-'))
+	const repo = join(home, 'repo')
+	mkdirSync(repo, { recursive: true })
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+
+		// No workspaces.json yet: a missing input is encoded, never thrown.
+		const stamp0 = getStandingSourceStamp(home, repo)
+		assert.equal(typeof stamp0, 'string')
+		assert.equal(getStandingSourceStamp(home, repo), stamp0, 'a missing workspaces.json is tolerated and stable')
+
+		writeFileSync(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n', 'utf8')
+		const stamp1 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp1, stamp0, 'global MEMORY.md')
+
+		mkdirSync(join(paths.root, 'topics'), { recursive: true })
+		const stamp2 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp2, stamp1, 'global topics/')
+
+		const ws = resolveWorkspaceMemoryLocation(home, { projectRoot: repo })
+		mkdirSync(dirname(ws.path), { recursive: true })
+		writeFileSync(ws.path, '# 项目记忆\n\n## 约定\n- 备份路径统一放 D 盘\n', 'utf8')
+		const stamp3 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp3, stamp2, 'workspace MEMORY.md')
+
+		mkdirSync(join(dirname(ws.path), 'topics'), { recursive: true })
+		const stamp4 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp4, stamp3, 'workspace topics/')
+
+		writeFileSync(join(paths.root, 'workspaces.json'), JSON.stringify({ workspaces: [] }), 'utf8')
+		const stamp5 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp5, stamp4, 'workspaces.json')
+
+		const extra = join(paths.workspacesDir, 'other-000000000000')
+		mkdirSync(extra, { recursive: true })
+		const stamp6 = getStandingSourceStamp(home, repo)
+		assert.notEqual(stamp6, stamp5, 'workspaces/ dir')
+		renameSync(extra, join(paths.workspacesDir, 'renamed-000000000000'))
+		assert.notEqual(getStandingSourceStamp(home, repo), stamp6, 'renaming a workspace directory')
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('standingSnapshotFor invalidates stamp cache on session/compacted so KV-Cache baseline rebuilds cleanly', async () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-perf-standing-'))
+	const previousHome = process.env.DSH_HOME
+	const previousWorker = process.env.SOUL_EMBED_WORKER
+	process.env.DSH_HOME = home
+	process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-missing.js')
+	resetIdentityCache()
+	const { ctx, sections, listeners } = fakePluginContext()
+	try {
+		apply(ctx)
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		writeFileSync(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n', 'utf8')
+
+		const session = { id: 's-compact', header: {} }
+		const context = { agent: { session } }
+		const standing = () => sections.find((s) => s.name === STANDING_SECTION).text(context)
+		const delta = () => sections.find((s) => s.name === MEMORY_DELTA_SECTION).text(context)
+
+		await assemblePrompt(listeners, context)
+		assert.match(standing(), /偏好中文回复/)
+		assert.equal(delta(), '')
+
+		writeFileSync(
+			paths.globalMemory,
+			'# 全体记忆\n\n## 关于你\n- 偏好中文回复\n- 回答尽量带代码示例\n',
+			'utf8',
+		)
+		await assemblePrompt(listeners, context)
+		assert.equal(standing().includes('回答尽量带代码示例'), false, 'the prefix stays frozen until compaction')
+		assert.match(delta(), /回答尽量带代码示例/)
+
+		playSessionEvent(listeners, session, { type: 'session/compacted', seq: 1, time: Date.now() })
+		await assemblePrompt(listeners, context)
+		assert.match(standing(), /回答尽量带代码示例/, 'compaction rebuilds the static baseline')
+		assert.equal(delta(), '', 'the delta written before compaction is not replayed')
+	} finally {
+		if (previousHome === undefined) delete process.env.DSH_HOME
+		else process.env.DSH_HOME = previousHome
+		if (previousWorker === undefined) delete process.env.SOUL_EMBED_WORKER
+		else process.env.SOUL_EMBED_WORKER = previousWorker
+		resetIdentityCache()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('runProactiveRecall respects preExtractedQuery without re-running extractRecallQuery', () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-perf-recall-'))
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(join(paths.root, 'topics'), { recursive: true })
+		writeFileSync(
+			join(paths.root, 'topics', 'backup.md'),
+			'# 备份专题\n\n## 冷备\n- 数据库备份路径：冷备目录统一放 D 盘\n',
+			'utf8',
+		)
+
+		const prompt = '上次数据库备份路径放在哪里了'
+		const extracted = extractRecallQuery(prompt)
+		assert.notEqual(extracted, '', 'the prompt yields a query to reuse')
+
+		const baseline = runProactiveRecall({ home, prompt })
+		assert.ok(baseline.clues.length > 0, 'the default path recalls the backup topic')
+		const reused = runProactiveRecall({ home, prompt, preExtractedQuery: extracted })
+		assert.deepEqual(reused, baseline, 'the same query, extracted once, recalls exactly the same clues')
+
+		const ignored = runProactiveRecall({ home, prompt, preExtractedQuery: '完全不相关的检索词' })
+		assert.deepEqual(ignored, { block: '', refs: [], clues: [] }, 'the caller-supplied query is the one that is used')
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
 })

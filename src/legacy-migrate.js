@@ -21,7 +21,7 @@ import { resolveMindDir } from './identity.js'
 const GLOBAL_NOTE_FILE = 'global-note.json'
 
 /** File mapping a project scope key back to the directory it came from. */
-const WORKSPACES_FILE = 'workspaces.json'
+export const WORKSPACES_FILE = 'workspaces.json'
 
 /** File holding the legacy quick-settings card. */
 const QUICK_FILE_NAME = 'quick.json'

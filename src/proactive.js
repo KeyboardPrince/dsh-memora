@@ -148,7 +148,7 @@ export function extractRecallQuery(prompt) {
 /**
  * Run high-confidence, deduplicated proactive recall for the current turn.
  *
- * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars? }`.
+ * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars?, preExtractedQuery? }`.
  * @returns `{ block: string, refs: string[], clues: Array<{ ref, kind, text }> }`.
  */
 export function runProactiveRecall(options = {}) {
@@ -156,7 +156,10 @@ export function runProactiveRecall(options = {}) {
 	if (!shouldProactiveRecall(prompt)) {
 		return { block: '', refs: [], clues: [] }
 	}
-	const query = extractRecallQuery(prompt)
+	// A caller that already paid for the segmentation hands the result over
+	// rather than paying for the same `Intl.Segmenter` pass twice.
+	const supplied = typeof options.preExtractedQuery === 'string' ? options.preExtractedQuery.trim() : ''
+	const query = supplied !== '' ? supplied : extractRecallQuery(prompt)
 	if (query === '') return { block: '', refs: [], clues: [] }
 
 	const store = options.store ?? null

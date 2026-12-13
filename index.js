@@ -43,6 +43,7 @@ import {
 import { createSessionBuffer, isSubagentSession } from './src/ingest.js'
 import {
 	ensureMuseFiles,
+	getStandingSourceStamp,
 	listTopicNames,
 	readMuseFile,
 	renderMuseMemoryStanding,
@@ -376,6 +377,20 @@ export function apply(ctx, config = {}) {
 	let turnCounter = 0
 
 	const standingSnapshots = createStandingSnapshotCache()
+	// The last standing block per session, with the fingerprint of the six files
+	// it was rendered from. An unchanged fingerprint means the whole block —
+	// reading, listing, rendering, diffing — can be skipped.
+	const standingStampCache = new Map()
+	const STANDING_STAMP_CACHE_MAX = 256
+	const rememberStandingStamp = (sessionId, entry) => {
+		standingStampCache.delete(sessionId)
+		standingStampCache.set(sessionId, entry)
+		while (standingStampCache.size > STANDING_STAMP_CACHE_MAX) {
+			const oldest = standingStampCache.keys().next().value
+			if (oldest === undefined) break
+			standingStampCache.delete(oldest)
+		}
+	}
 
 	const refreshIdentity = () => {
 		try {
@@ -397,10 +412,9 @@ export function apply(ctx, config = {}) {
 		}
 		try {
 			ensureMuseReady()
-			const home = resolveSoulHome()
-			const paths = resolveMusePaths(home)
-			const globalFile = readMuseFile(paths.globalMemory)
 			const session = agent?.session
+			const sessionId = typeof session?.id === 'string' ? session.id : ''
+			const home = resolveSoulHome()
 			let projectRoot
 			try {
 				const cwd = sessionDirectory(session)
@@ -408,6 +422,13 @@ export function apply(ctx, config = {}) {
 			} catch {
 				projectRoot = undefined
 			}
+			const stamp = getStandingSourceStamp(home, projectRoot)
+			const cached = sessionId !== '' ? standingStampCache.get(sessionId) : undefined
+			if (cached !== undefined && cached.stamp === stamp) {
+				return { standing: cached.standing, delta: cached.delta }
+			}
+			const paths = resolveMusePaths(home)
+			const globalFile = readMuseFile(paths.globalMemory)
 			let workspaceMemory = ''
 			let workspaceName = ''
 			let workspaceTopics = []
@@ -439,7 +460,9 @@ export function apply(ctx, config = {}) {
 				globalTopics,
 				workspaceTopics,
 			})
-			return { standing: resolved.standing, delta: resolved.delta }
+			const answer = { standing: resolved.standing, delta: resolved.delta }
+			if (sessionId !== '') rememberStandingStamp(sessionId, { stamp, ...answer })
+			return answer
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: standing memory block failed: ' + errorForWarning(error))
 			return { standing: '', delta: '' }
@@ -572,9 +595,11 @@ export function apply(ctx, config = {}) {
 					const scope = root ? scopeForRoot(root) : undefined
 					const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
 					let queryVector = null
+					let preExtractedQuery
 					if (opened !== null && embedder.status().state === 'ready') {
 						const q = extractRecallQuery(prompt)
 						if (q !== '') {
+							preExtractedQuery = q
 							const vecs = await embedder.embed([q], { waitMs: 120, mode: 'query' }).catch(() => null)
 							queryVector = vecs?.[0] ?? null
 						}
@@ -585,6 +610,7 @@ export function apply(ctx, config = {}) {
 						prompt,
 						scope,
 						queryVector,
+						preExtractedQuery,
 						buffer,
 						sessionId,
 						turnId,
@@ -629,6 +655,7 @@ export function apply(ctx, config = {}) {
 				event?.type === 'context/compacted'
 			) {
 				standingSnapshots.invalidate(session?.id)
+				standingStampCache.delete(session?.id)
 				buffer.clearInjectedRefs(session?.id)
 				return
 			}

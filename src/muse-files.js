@@ -25,6 +25,7 @@ import { atomicCopyFileStrict, atomicWriteFileStrict } from './atomic-write.js'
 import { migrateLegacySoulDir } from './db.js'
 import { resolveMindDir, resolveSoulHome } from './identity.js'
 import {
+	WORKSPACES_FILE,
 	activePersona,
 	readGlobalNote,
 	readQuickSettings,
@@ -175,11 +176,22 @@ const museFileCache = new Map()
 const workspaceDirCache = new Map()
 const topicDirCache = new Map()
 
+/** Parsed note sections, keyed by absolute path and fingerprinted by `stat`. */
+const NOTE_INDEX_CACHE_MAX = 512
+const noteIndexCache = new Map()
+const noteIndexStats = { hits: 0, misses: 0 }
+
 /** Clear in-memory Markdown and workspace directory caches. */
 export function resetMuseFileCache() {
 	museFileCache.clear()
 	workspaceDirCache.clear()
 	topicDirCache.clear()
+	noteIndexCache.clear()
+}
+
+/** What the parsed-section cache has done so far, for the tests that pin it. */
+export function getMuseSearchCacheStats() {
+	return { hits: noteIndexStats.hits, misses: noteIndexStats.misses, entries: noteIndexCache.size }
 }
 
 function cachedWorkspaceDirs(workspacesDir) {
@@ -332,6 +344,7 @@ export function writeMuseFile(filePath, content, options = {}) {
 	mkdirSync(dirname(filePath), { recursive: true })
 	atomicWriteFileStrict(filePath, body, 'utf8')
 	museFileCache.delete(filePath)
+	noteIndexCache.delete(filePath)
 	workspaceDirCache.delete(dirname(dirname(filePath)))
 	topicDirCache.delete(dirname(filePath))
 	let updatedAt = Date.now()
@@ -687,6 +700,117 @@ function splitMarkdownSections(content) {
 	return sections
 }
 
+/** Split one document and precompute everything the hit loop reads per section. */
+function buildNoteSections(content) {
+	return splitMarkdownSections(content).map((sec) => {
+		const chars = Array.from(sec.body)
+		return {
+			heading: sec.heading,
+			body: sec.body,
+			lowerBody: sec.body.toLowerCase(),
+			lowerHeading: sec.heading.toLowerCase(),
+			tokenSet: new Set(tokenizeForIndex(sec.body).split(/\s+/).filter((token) => token.length > 0)),
+			excerpt: chars.length > 400 ? chars.slice(0, 400).join('') + '…' : sec.body,
+		}
+	})
+}
+
+/**
+ * The parsed sections of one document, from cache when the file has not moved.
+ *
+ * Splitting and tokenising a Markdown note is the same work on every search, and
+ * the answer only changes when the file does — so the work is keyed by path and
+ * fingerprinted by `stat`, the same fingerprint {@link readMuseFile} trusts. A
+ * document assembled without a path (a workspace directory with no
+ * `MEMORY.md`) is parsed directly rather than cached under a key that is not
+ * its own.
+ *
+ * @param doc - a document from `docs`, carrying `content` and `path`.
+ * @returns the document's parsed sections.
+ */
+function noteSectionsFor(doc) {
+	const filePath = typeof doc.path === 'string' && doc.path !== '' ? doc.path : ''
+	if (filePath === '') {
+		noteIndexStats.misses += 1
+		return buildNoteSections(doc.content)
+	}
+	let stamp
+	try {
+		const info = statSync(filePath, { bigint: true })
+		stamp = info.mtimeNs + ':' + info.ctimeNs + ':' + info.size
+	} catch {
+		noteIndexCache.delete(filePath)
+		noteIndexStats.misses += 1
+		return buildNoteSections(doc.content)
+	}
+	const cached = noteIndexCache.get(filePath)
+	if (cached !== undefined && cached.stamp === stamp) {
+		noteIndexStats.hits += 1
+		return cached.sections
+	}
+	noteIndexStats.misses += 1
+	const sections = buildNoteSections(doc.content)
+	noteIndexCache.delete(filePath)
+	noteIndexCache.set(filePath, { stamp, sections })
+	while (noteIndexCache.size > NOTE_INDEX_CACHE_MAX) {
+		const oldest = noteIndexCache.keys().next().value
+		if (oldest === undefined) break
+		noteIndexCache.delete(oldest)
+	}
+	return sections
+}
+
+/** One input's fingerprint, or `'0'` when it is absent. */
+function statStamp(target) {
+	if (typeof target !== 'string' || target === '') return '0'
+	try {
+		const info = statSync(target, { bigint: true })
+		return info.mtimeNs + ':' + info.ctimeNs + ':' + info.size
+	} catch {
+		return '0'
+	}
+}
+
+/**
+ * A fingerprint of the six inputs the standing memory block is rendered from.
+ *
+ * Assembling a prompt asks this first: when nothing has moved, the whole
+ * standing block — reading `MEMORY.md`, listing both topic directories,
+ * rendering — can be skipped, which is most of the cost of the prefix. The
+ * topic directories are stat'ed rather than read because the block carries
+ * topic *names*, and a name changes exactly when its directory does.
+ *
+ * @param home - optional harness home override.
+ * @param projectRoot - the session's project root, when it has one.
+ * @param workspacesJsonPath - override for the legacy workspace-name map.
+ * @returns a string that changes whenever any of the six inputs changes.
+ */
+export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
+	const paths = resolveMusePaths(home)
+	let workspacePath = null
+	if (typeof projectRoot === 'string' && projectRoot !== '') {
+		try {
+			workspacePath = resolveWorkspaceMemoryLocation(home, { projectRoot })?.path ?? null
+		} catch {
+			workspacePath = null
+		}
+	}
+	const jsonPath =
+		typeof workspacesJsonPath === 'string' && workspacesJsonPath !== ''
+			? workspacesJsonPath
+			: join(paths.root, WORKSPACES_FILE)
+	return [
+		paths.globalMemory,
+		join(paths.root, MUSE_TOPICS_DIR),
+		workspacePath,
+		workspacePath === null ? null : join(dirname(workspacePath), MUSE_TOPICS_DIR),
+		jsonPath,
+		paths.workspacesDir,
+	]
+		.map(statStamp)
+		.join('|')
+}
+
 /**
  * Search across Markdown long-term notes (`MEMORY.md` + L1 `topics/*.md`,
  * global and workspace) using CJK/code token matching so curated knowledge is
@@ -714,6 +838,7 @@ export function searchMuseNotes(home, options = {}) {
 			file: MUSE_MEMORY_FILE,
 			topic: null,
 			workspaceName: null,
+			path: paths.globalMemory,
 			content: globalMem.content,
 			updatedAt: globalMem.updatedAt,
 		})
@@ -725,6 +850,7 @@ export function searchMuseNotes(home, options = {}) {
 			file: 'topics/' + t.topic + '.md',
 			topic: t.topic,
 			workspaceName: null,
+			path: t.path,
 			content: t.content,
 			updatedAt: t.updatedAt,
 		})
@@ -738,6 +864,7 @@ export function searchMuseNotes(home, options = {}) {
 				topic: null,
 				workspaceName: ws.workspaceName,
 				scopeKey: ws.scopeKey,
+				path: ws.path,
 				content: ws.content,
 				updatedAt: ws.updatedAt,
 			})
@@ -750,6 +877,7 @@ export function searchMuseNotes(home, options = {}) {
 				topic: t.topic,
 				workspaceName: ws.workspaceName,
 				scopeKey: ws.scopeKey,
+				path: t.path,
 				content: t.content,
 				updatedAt: t.updatedAt,
 			})
@@ -782,6 +910,7 @@ export function searchMuseNotes(home, options = {}) {
 			addWorkspace({
 				scopeKey: loc.scopeKey,
 				workspaceName: loc.workspaceName,
+				path: loc.path,
 				content: wsFile.exists ? wsFile.content : '',
 				updatedAt: wsFile.updatedAt,
 			})
@@ -790,28 +919,28 @@ export function searchMuseNotes(home, options = {}) {
 
 	const hits = []
 	for (const doc of docs) {
-		for (const sec of splitMarkdownSections(doc.content)) {
-			const lowerBody = sec.body.toLowerCase()
-			const lowerHeading = (sec.heading + ' ' + (doc.topic ?? '')).toLowerCase()
+		const topic = doc.topic ?? ''
+		const lowerTopic = topic.toLowerCase()
+		const topicTokens = topic === '' ? null : new Set(tokenizeForIndex(topic).split(/\s+/))
+		for (const sec of noteSectionsFor(doc)) {
+			const lowerHeading = sec.lowerHeading + ' ' + lowerTopic
 			let clauseHits = 0
 			for (const clause of clauses) {
-				if (lowerBody.includes(clause) || lowerHeading.includes(clause)) clauseHits += 1
+				if (sec.lowerBody.includes(clause) || lowerHeading.includes(clause)) clauseHits += 1
 			}
 			let tokenHits = 0
 			if (queryTokens.length > 0) {
-				const bodyTokenSet = new Set(tokenizeForIndex(sec.body + ' ' + (doc.topic ?? '')).split(/\s+/))
 				for (const qt of queryTokens) {
-					if (bodyTokenSet.has(qt)) tokenHits += 1
+					if (sec.tokenSet.has(qt) || (topicTokens !== null && topicTokens.has(qt))) tokenHits += 1
 				}
 			}
 			if (clauseHits === 0 && tokenHits === 0) continue
 			let score = 0
-			if (lowerBody.includes(lowerQuery)) score += 3.0
+			if (sec.lowerBody.includes(lowerQuery)) score += 3.0
 			if (lowerHeading.includes(lowerQuery)) score += 2.0
 			score += (clauseHits / clauses.length) * 2.5
 			if (queryTokens.length > 0) score += (tokenHits / queryTokens.length) * 1.5
 			if (doc.scope === 'workspace' && doc.scopeKey === options.scopeKey) score *= 1.15
-			const excerpt = Array.from(sec.body).length > 400 ? Array.from(sec.body).slice(0, 400).join('') + '…' : sec.body
 			hits.push({
 				source: 'note',
 				scope: doc.scope,
@@ -819,7 +948,7 @@ export function searchMuseNotes(home, options = {}) {
 				topic: doc.topic,
 				workspaceName: doc.workspaceName,
 				heading: sec.heading || null,
-				text: excerpt,
+				text: sec.excerpt,
 				updatedAt: doc.updatedAt,
 				score,
 			})
@@ -1205,6 +1334,7 @@ export function deleteWorkspaceMemory(home, scopeKey) {
 			if (entry.name === key || entry.name.endsWith('-' + key)) {
 				const dirPath = join(workspacesDir, entry.name)
 				museFileCache.delete(join(dirPath, MUSE_MEMORY_FILE))
+				noteIndexCache.clear()
 				rmSync(dirPath, { recursive: true, force: true })
 				deleted = true
 			}
@@ -1237,6 +1367,7 @@ export function deleteTopicMemory(home, target = {}) {
 	try {
 		rmSync(loc.path, { force: true })
 		museFileCache.delete(loc.path)
+		noteIndexCache.delete(loc.path)
 		topicDirCache.delete(dirname(loc.path))
 	} catch (error) {
 		return { ok: false, code: 'delete_failed', message: String(error?.message ?? error) }
