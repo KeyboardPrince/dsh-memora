@@ -424,6 +424,10 @@ export function createFlatVectorIndex(db, options = {}) {
 
 	/** Write the int8 mirror and its slot tables to `mind.vec.bin`. */
 	function flushCache() {
+		// loadFromDb only opens the file once the corpus reaches the quantized
+		// tier, so a mirror that stays float-flat would write a file nothing ever
+		// reads back — one dead snapshot beside every small database.
+		if (!int8Only) return false
 		if (cachePath === null || !loaded) return false
 		if (dim === 0 || count === 0 || qArena === null) return false
 		const counts = countEmbedded()

@@ -1218,6 +1218,31 @@ test('vecIndex keeps Float32 arena for small DB (<2048) and low-dim (<32) vector
 	}
 })
 
+test('a small DB (<2048 slots) writes no mind.vec.bin on close, because loadFromDb would never read it back', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-vecsmall-nocache-'))
+	try {
+		const dbPath = join(dir, 'mind', 'mind.db')
+		const cachePath = join(dir, 'mind', 'mind.vec.bin')
+		const dim = 64
+		const store = openStore(dbPath)
+		try {
+			const ids = []
+			for (let i = 0; i < 50; i += 1) {
+				ids.push(store.insertRaw({ text: '小库第 ' + i + ' 条', scopeKind: 'person', scopeKey: '', role: ROLE_USER, ts: 1_000 + i }))
+			}
+			store.setRawEmbeddingsBatch(ids.map((id, i) => ({ id, vector: unitVector(dim, i + 1) })))
+			const hits = store.searchRawByVector({ vector: unitVector(dim, 1), topK: 1 })
+			assert.equal(hits.length, 1, 'the index loaded, so a close would have something to flush')
+			assert.equal(store.vecIndexStats().mode, 'float-flat')
+		} finally {
+			store.close()
+		}
+		assert.equal(existsSync(cachePath), false, 'a float-flat index leaves no cache file behind')
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
 test('mind.vec.bin aligns Float64Array to 8 bytes, persists Int8 index + slotKinds + slotKeys + scopeIntern at >= 2048 mixed 64d vectors, isolates scopes after reload, and self-heals on corrupt file', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-veccache-'))
 	const dbPath = join(dir, 'mind', 'mind.db')
