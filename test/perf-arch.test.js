@@ -8,7 +8,7 @@
  * directory.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -40,6 +40,7 @@ import { searchRaws } from '../src/retrieve.js'
 import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
 import { extractEntities } from '../src/graph.js'
 import { openStore, ROLE_USER } from '../src/store.js'
+import { createFlatVectorIndex } from '../src/vec-index.js'
 import { tokenizeForIndex } from '../src/tokenize.js'
 
 const fixture = (name) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
@@ -1127,6 +1128,295 @@ test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', 
 		assert.equal(stats.embeddedRaws, 0)
 	} finally {
 		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+// ---- Task 8: 8B-aligned mind.vec.bin and the two-tier exact vector index ----
+
+/**
+ * A deterministic unit vector, so the corpus is identical on every run.
+ *
+ * @param dim - the vector width.
+ * @param seed - the generator seed.
+ * @returns a `Float32Array` of length `dim` with norm 1.
+ */
+function unitVector(dim, seed) {
+	let state = seed >>> 0 || 1
+	const out = new Float32Array(dim)
+	let sumSq = 0
+	for (let i = 0; i < dim; i += 1) {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+		const value = state / 0xffffffff - 0.5
+		out[i] = value
+		sumSq += value * value
+	}
+	const inverse = 1 / Math.sqrt(sumSq)
+	for (let i = 0; i < dim; i += 1) out[i] *= inverse
+	return out
+}
+
+/**
+ * Write one already-embedded fragment straight into `raw`.
+ *
+ * The vector index reads the table and nothing else, so the tests that pin its
+ * behaviour build their corpus with plain SQL instead of paying for the write
+ * path's FTS, graph and chunk work.
+ *
+ * @param db - the open database.
+ * @param id - the fragment id.
+ * @param vector - the unit vector to store.
+ * @param ts - the fragment timestamp.
+ * @param scopeKind - the tier.
+ * @param scopeKey - the bucket.
+ */
+function insertEmbeddedRaw(db, id, vector, ts, scopeKind = 'person', scopeKey = '') {
+	const bytes = new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength)
+	db.prepare(
+		'INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key, topic_key, embedding, role)' +
+			' VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+	).run(id, '原话 ' + id, 's1', 1, ts, scopeKind, scopeKey, bytes, 'user')
+}
+
+/**
+ * Dot product of two same-length vectors.
+ *
+ * @param left - first vector.
+ * @param right - second vector.
+ * @returns the dot product.
+ */
+function dotOf(left, right) {
+	let dot = 0
+	for (let i = 0; i < left.length; i += 1) dot += left[i] * right[i]
+	return dot
+}
+
+test('vecIndex keeps Float32 arena for small DB (<2048) and low-dim (<32) vectors without throwing', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-vecsmall-'))
+	try {
+		for (const dim of [16, 64]) {
+			const db = openDatabase(join(dir, 'mind' + dim, 'mind.db'))
+			try {
+				for (let i = 0; i < 200; i += 1) {
+					insertEmbeddedRaw(db, 'r_' + dim + '_' + i, unitVector(dim, i + 1), 1_000 + i)
+				}
+				const index = createFlatVectorIndex(db, { cachePath: join(dir, 'mind' + dim, 'mind.vec.bin') })
+				// Row i was seeded with i + 1, so the query for row 7 is seed 8.
+				const hits = index.search({ vector: unitVector(dim, 8), topK: 1 })
+				assert.equal(hits.length, 1)
+				assert.equal(hits[0].id, 'r_' + dim + '_7', dim + 'd top-1 is the exact neighbour')
+				const stats = index.stats()
+				assert.equal(stats.count, 200)
+				assert.equal(stats.mode, 'float-flat', dim + 'd below 2048 slots stays on the float arena')
+				assert.equal(stats.hasFloatArena, true)
+			} finally {
+				db.close()
+			}
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('mind.vec.bin aligns Float64Array to 8 bytes, persists Int8 index + slotKinds + slotKeys + scopeIntern at >= 2048 mixed 64d vectors, isolates scopes after reload, and self-heals on corrupt file', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-veccache-'))
+	const dbPath = join(dir, 'mind', 'mind.db')
+	const cachePath = join(dir, 'mind', 'mind.vec.bin')
+	const dim = 64
+	const scopeA = { kind: 'project', key: 'ws-a' }
+	const scopeB = { kind: 'project', key: 'ws-b' }
+
+	const seed = openStore(dbPath)
+	let aIds = []
+	let bIds = []
+	try {
+		for (let i = 0; i < 550; i += 1) {
+			aIds.push(
+				seed.insertRaw({ text: '甲工作区第 ' + i + ' 条', scopeKind: 'project', scopeKey: 'ws-a', role: ROLE_USER, ts: 1_000 + i }),
+			)
+			bIds.push(
+				seed.insertRaw({ text: '乙工作区第 ' + i + ' 条', scopeKind: 'project', scopeKey: 'ws-b', role: ROLE_USER, ts: 2_000 + i }),
+			)
+		}
+		const entries = []
+		aIds.forEach((id, i) => entries.push({ id, vector: unitVector(dim, i + 1) }))
+		bIds.forEach((id, i) => entries.push({ id, vector: unitVector(dim, 10_000 + i) }))
+		seed.setRawEmbeddingsBatch(entries)
+
+		// 1,100 chunk vectors: 25 parents per workspace, 22 chunks each.
+		const chunkEntries = []
+		const chunkStmt = seed.db.prepare(
+			'INSERT INTO raw_chunk (id, raw_id, chunk_index, text, embedding) VALUES (?, ?, ?, ?, NULL)',
+		)
+		for (const [ids, base] of [
+			[aIds, 20_000],
+			[bIds, 30_000],
+		]) {
+			for (let parent = 0; parent < 25; parent += 1) {
+				for (let chunk = 0; chunk < 22; chunk += 1) {
+					const chunkId = ids[parent] + '_c' + chunk
+					chunkStmt.run(chunkId, ids[parent], chunk, '切片 ' + chunkId)
+					chunkEntries.push({ id: chunkId, vector: unitVector(dim, base + parent * 22 + chunk) })
+				}
+			}
+		}
+		seed.setRawChunkEmbeddingsBatch(chunkEntries)
+
+		const first = seed.searchRawByVector({ vector: unitVector(dim, 1), scope: scopeA, topK: 5 })
+		assert.equal(first.length, 5)
+		const seeded = seed.vecIndexStats()
+		assert.equal(seeded.count, 2_200, '1,100 raw slots + 1,100 chunk slots')
+		assert.equal(seeded.mode, 'int8-flat')
+		assert.equal(seeded.hasFloatArena, false, 'the float arena is released past 2048 slots')
+	} finally {
+		seed.close()
+	}
+
+	assert.ok(existsSync(cachePath), 'the index was flushed to disk on close')
+	const bytes = readFileSync(cachePath)
+	assert.equal(bytes.readUInt32LE(0), 0x4d564543, 'the file carries the MVEC magic')
+	assert.equal(bytes.readUInt32LE(4), 1, 'and the cache version')
+	assert.equal(bytes.byteLength % 8, 0, 'the payload is padded so the Float64Array starts 8-byte aligned')
+
+	const second = openStore(dbPath)
+	try {
+		assert.equal(second.searchRawByVector({ vector: unitVector(dim, 1), scope: scopeA, topK: 5 }).length, 5)
+		const stats = second.vecIndexStats()
+		assert.equal(stats.cacheLoaded, true, 'the second cold load came from mind.vec.bin')
+		assert.equal(stats.hasFloatArena, false, 'and it never rebuilt the float arena')
+		assert.equal(stats.mode, 'int8-flat')
+		assert.equal(stats.count, 2_200)
+
+		const aHits = second.searchRawByVector({ vector: unitVector(dim, 10_000), scope: scopeA, topK: 20 })
+		const bHits = second.searchRawByVector({ vector: unitVector(dim, 10_000), scope: scopeB, topK: 20 })
+		assert.ok(aHits.length > 0 && bHits.length > 0, 'both workspaces answer')
+		assert.ok(aHits.every((row) => row.scopeKey === 'ws-a'), 'workspace A sees only its own rows')
+		assert.ok(bHits.every((row) => row.scopeKey === 'ws-b'), 'workspace B sees only its own rows')
+		assert.equal(bHits[0].id, bIds[0], 'the exact row is the top hit of its own workspace')
+
+		// A workspace the cache never saw must not reuse an interned scope id.
+		const cId = second.insertRaw({ text: '丙工作区', scopeKind: 'project', scopeKey: 'ws-c', role: ROLE_USER, ts: 3_000 })
+		second.setRawEmbedding(cId, unitVector(dim, 50_000))
+		assert.deepEqual(
+			second.searchRawByVector({ vector: unitVector(dim, 50_000), scope: { kind: 'project', key: 'ws-c' }, topK: 5 }).map((row) => row.id),
+			[cId],
+			'the new workspace answers with its own row',
+		)
+		assert.equal(
+			second.searchRawByVector({ vector: unitVector(dim, 50_000), scope: scopeA, topK: 5 }).some((row) => row.id === cId),
+			false,
+			'and no other workspace sees it',
+		)
+
+		// upsert / markDeleted / restore on a cache-restored index.
+		second.setRawEmbedding(aIds[0], unitVector(dim, 60_000))
+		assert.equal(second.searchRawByVector({ vector: unitVector(dim, 60_000), scope: scopeA, topK: 1 })[0].id, aIds[0])
+		second.softDeleteRaw(aIds[0])
+		assert.equal(
+			second.searchRawByVector({ vector: unitVector(dim, 60_000), scope: scopeA, topK: 5 }).some((row) => row.id === aIds[0]),
+			false,
+			'a forgotten row drops out of the restored index',
+		)
+		second.restoreRaw(aIds[0])
+		assert.equal(second.searchRawByVector({ vector: unitVector(dim, 60_000), scope: scopeA, topK: 1 })[0].id, aIds[0])
+	} finally {
+		second.close()
+	}
+
+	// Self-healing: truncated, garbage and missing files all rebuild from the database.
+	for (const corrupt of [
+		() => writeFileSync(cachePath, bytes.subarray(0, 12)),
+		() => writeFileSync(cachePath, Buffer.alloc(4_096, 7)),
+		() => unlinkSync(cachePath),
+	]) {
+		corrupt()
+		const healed = openStore(dbPath)
+		try {
+			const hits = healed.searchRawByVector({ vector: unitVector(dim, 10_000), scope: scopeB, topK: 1 })
+			assert.equal(hits.length, 1, 'a corrupt cache still answers')
+			assert.equal(hits[0].id, bIds[0], 'with the exact neighbour')
+			assert.equal(healed.vecIndexStats().cacheLoaded, false, 'a corrupt cache is ignored, never trusted')
+			assert.equal(healed.vecIndexStats().count, 2_201)
+		} finally {
+			healed.close()
+		}
+	}
+
+	rmSync(dir, { recursive: true, force: true })
+})
+
+test('both loadFromDb (including after restore reload) and runtime upsert crossing 2048 slots transition cleanly to int8-flat', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-veccross-'))
+	const db = openDatabase(join(dir, 'mind', 'mind.db'))
+	try {
+		const dim = 64
+		for (let i = 0; i < 2_040; i += 1) {
+			insertEmbeddedRaw(db, 'r_' + i, unitVector(dim, i + 1), 1_000 + i)
+		}
+		const index = createFlatVectorIndex(db, { cachePath: join(dir, 'mind', 'mind.vec.bin') })
+		assert.equal(index.search({ vector: unitVector(dim, 1), topK: 4 }).length, 4)
+		assert.equal(index.stats().count, 2_040)
+		assert.equal(index.stats().mode, 'float-flat')
+		assert.equal(index.stats().hasFloatArena, true)
+
+		for (let i = 2_040; i < 2_060; i += 1) {
+			const vector = unitVector(dim, i + 1)
+			insertEmbeddedRaw(db, 'r_' + i, vector, 1_000 + i)
+			index.upsert({ id: 'r_' + i, ts: 1_000 + i, scopeKind: 'person', scopeKey: '', role: 'user' }, vector)
+		}
+		assert.equal(index.stats().count, 2_060)
+		assert.equal(index.stats().mode, 'int8-flat', 'crossing 2048 at runtime drops the float arena')
+		assert.equal(index.stats().hasFloatArena, false)
+
+		// Restoring a row the index never saw forces a full reload, and the reload
+		// has to land back in int8-flat rather than quietly rebuilding the arena.
+		index.restore('r_never_seen')
+		// Row i was seeded with i + 1, so the query for row 2,059 is seed 2,060.
+		assert.equal(index.search({ vector: unitVector(dim, 2_060), topK: 1 })[0].id, 'r_2059')
+		assert.equal(index.stats().count, 2_060)
+		assert.equal(index.stats().mode, 'int8-flat')
+		assert.equal(index.stats().hasFloatArena, false)
+	} finally {
+		db.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('int8-flat achieves >= 99% (100%) Recall@8 on 4,500 x 512d normalized vectors against exact Float32 brute force', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-vecint8-'))
+	const db = openDatabase(join(dir, 'mind', 'mind.db'))
+	try {
+		const dim = 512
+		const vectors = []
+		for (let i = 0; i < 4_500; i += 1) {
+			const vector = unitVector(dim, 1_000 + i)
+			vectors.push(vector)
+			insertEmbeddedRaw(db, 'r_' + i, vector, 1_000 + i)
+		}
+		const index = createFlatVectorIndex(db, { cachePath: join(dir, 'mind', 'mind.vec.bin') })
+		let hits = 0
+		let total = 0
+		for (let q = 0; q < 20; q += 1) {
+			const query = unitVector(dim, 90_000 + q)
+			const ranked = index.search({ vector: query, topK: 8 })
+			assert.equal(ranked.length, 8)
+			const exact = vectors
+				.map((vector, i) => ({ id: 'r_' + i, similarity: dotOf(query, vector) }))
+				.sort((left, right) => right.similarity - left.similarity)
+				.slice(0, 8)
+				.map((entry) => entry.id)
+			const found = new Set(ranked.map((hit) => hit.id))
+			for (const id of exact) {
+				total += 1
+				if (found.has(id)) hits += 1
+			}
+		}
+		assert.equal(index.stats().mode, 'int8-flat')
+		assert.equal(index.stats().hasFloatArena, false)
+		const recall = hits / total
+		assert.ok(recall >= 0.99, 'Recall@8 = ' + recall)
+	} finally {
+		db.close()
 		rmSync(dir, { recursive: true, force: true })
 	}
 })

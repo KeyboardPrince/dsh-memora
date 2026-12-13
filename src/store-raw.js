@@ -32,8 +32,8 @@ function extraRawFilters(options = {}, qualified = false) {
 	return { sql, args }
 }
 
-export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, inTransaction, vecReady, DEFAULT_RAW_LIST_LIMIT, assertNoSecret, RAW_COLUMNS, RAW_COLUMNS_QUALIFIED, NOT_DELETED, MAX_VECTOR_SCAN, tierFilter, encodeVector, decodeVector, mintRawId, likePattern }) {
-	const vecIndex = createFlatVectorIndex(db)
+export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, inTransaction, vecReady, DEFAULT_RAW_LIST_LIMIT, assertNoSecret, RAW_COLUMNS, RAW_COLUMNS_QUALIFIED, NOT_DELETED, MAX_VECTOR_SCAN, tierFilter, encodeVector, decodeVector, mintRawId, likePattern, cachePath = null }) {
+	const vecIndex = createFlatVectorIndex(db, { cachePath })
 	const graphMethods = createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter })
 	let ftsSegSyncedRowid = -1
 	// The trigram index is retired on the open path and a retired index is never
@@ -1212,5 +1212,5 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
 	}
 
-	return { insertRaw, insertRawBatch, getRaw, getRawsByIds, softDeleteRaw, softDeleteExpiredRaws, restoreRaw, purgeDeletedRaws, stripEchoRaws, recordNoiseDeletion, learnedNoiseTokens, tidyNoiseRaws, listRawPage, listRaw, findRaw, countRaw, searchRawText, hasTrigramFts: () => hasTrigramFts, searchRawSegmented, syncSegmentedFts, setRawEmbedding, setRawEmbeddingsBatch, listEmbeddedRaw, searchRawByVector, listRawWithoutEmbedding, listRawChunksWithoutEmbedding, setRawChunkEmbeddingsBatch, listRawChunks, insertToolDigest, searchToolDigests, listToolDigests, getEngineStats, ...graphMethods, latestRawSeq, getRawNeighbors }
+	return { insertRaw, insertRawBatch, getRaw, getRawsByIds, softDeleteRaw, softDeleteExpiredRaws, restoreRaw, purgeDeletedRaws, stripEchoRaws, recordNoiseDeletion, learnedNoiseTokens, tidyNoiseRaws, listRawPage, listRaw, findRaw, countRaw, searchRawText, hasTrigramFts: () => hasTrigramFts, searchRawSegmented, syncSegmentedFts, setRawEmbedding, setRawEmbeddingsBatch, listEmbeddedRaw, searchRawByVector, listRawWithoutEmbedding, listRawChunksWithoutEmbedding, setRawChunkEmbeddingsBatch, listRawChunks, insertToolDigest, searchToolDigests, listToolDigests, getEngineStats, flushVecCache: () => vecIndex.flushCache(), vecIndexStats: () => vecIndex.stats(), ...graphMethods, latestRawSeq, getRawNeighbors }
 }

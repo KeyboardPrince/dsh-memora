@@ -9,6 +9,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { dirname, join } from 'node:path'
 
 import { openDatabase } from './db.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
@@ -230,6 +231,9 @@ export function openStore(dbPath, options = {}) {
 		decodeVector,
 		mintRawId,
 		likePattern,
+		// The quantized index snapshot sits beside the database; an in-memory
+		// database has no directory to sit in and nothing to survive a restart.
+		cachePath: dbPath === ':memory:' || dbPath === '' ? null : join(dirname(dbPath), 'mind.vec.bin'),
 	})
 
 	function forgetRaw(id) {
@@ -339,6 +343,13 @@ export function openStore(dbPath, options = {}) {
 		withTransaction: inTransaction,
 		stmtCacheSize: () => stmtCache.size,
 		close: () => {
+			// The index snapshot is a cache: failing to write it costs the next cold
+			// start a rebuild, and must never stop the database from closing.
+			try {
+				rawMethods.flushVecCache()
+			} catch {
+				// Best-effort flush.
+			}
 			stmtCache.clear()
 			db.close()
 		},
