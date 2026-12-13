@@ -59,7 +59,7 @@ test('the database path sits under the harness home', () => {
 	assert.equal(resolveSoulDbPath(home), join(home, 'mind', DB_FILE_NAME))
 })
 
-test('a first open creates the file, both tables, the index and its triggers', () => {
+test('a first open creates the file, the live tables, the index and its triggers', () => {
 	const path = temporaryDbPath()
 	assert.equal(existsSync(path), false)
 	const db = openDatabase(path)
@@ -71,11 +71,13 @@ test('a first open creates the file, both tables, the index and its triggers', (
 		.all()
 	const byName = new Map(names.map((row) => [row.name, row.type]))
 	assert.equal(byName.get('raw'), 'table')
-	assert.equal(byName.get('memory'), 'table')
 	assert.equal(byName.get('raw_fts'), 'table')
 	for (const trigger of ['raw_fts_insert', 'raw_fts_delete', 'raw_fts_update']) {
 		assert.equal(byName.get(trigger), 'trigger', trigger + ' exists')
 	}
+	// The summary table was retired with the rest of the old memory layer: a
+	// fresh file must not carry it, and an old file keeps whatever it had.
+	assert.equal(byName.get('memory'), undefined, 'a retired table is not created')
 })
 
 test('the schema carries the columns the spec names', () => {
@@ -104,35 +106,23 @@ test('the schema carries the columns the spec names', () => {
 		'use_count',
 		'last_used_at',
 	])
-	assert.deepEqual(columns('memory'), [
+	assert.deepEqual(columns('mem_fact'), [
 		'id',
-		'text',
-		'kind',
-		'keys',
 		'scope_kind',
 		'scope_key',
-		'provenance',
-		'raw_ids',
-		'source',
+		'subject',
+		'predicate',
+		'object',
+		'summary',
+		'event_ts',
+		'valid_from',
+		'valid_to',
+		'supersedes_id',
+		'source_raw_ids',
 		'confidence',
-		'status',
 		'pinned',
-		'created_at',
-		'updated_at',
-		'last_used_at',
-		'use_count',
-		'deleted_at',
-		// Added in M5: the near-duplicate gate compares a new summary against
-		// the existing ones by meaning, and no text column can answer that.
-		'embedding',
-		// Ticket 85 follow-up: a summary's own injection counter (panel display),
-		// kept apart from `use_count` so retrieval's ranking cannot move.
-		'inject_count',
-		'inject_last_at',
-		// Ticket 105: how often a summary was actually retrieved for a question
-		// (the 「真使用」 signal), read only by the opt-in learned ranking.
 		'hit_count',
-		'hit_last_at',
+		'last_hit_at',
 	])
 })
 
@@ -178,31 +168,29 @@ test('the index follows updates and deletes', () => {
 test('the schema is idempotent and the data survives a reopen', () => {
 	const path = temporaryDbPath()
 	const first = openDatabase(path)
-	first
-		.prepare(
-			'INSERT INTO memory (id, text, kind, keys, scope_kind, scope_key, provenance, raw_ids, source, confidence, status, pinned, created_at, updated_at, last_used_at, use_count, deleted_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, NULL, 0, NULL)',
-		)
-		.run('m_keep', '关掉再开还在', 'note', '[]', 'person', '', '[]', 'user', 1, 'active', 10, 10)
+	insertRaw(first, 'r_keep', '关掉再开还在')
 	const before = first.prepare('SELECT COUNT(*) AS n FROM sqlite_master').get().n
 	first.close()
 
 	const second = openDatabase(path)
 	opened.push(second)
 	assert.equal(second.prepare('SELECT COUNT(*) AS n FROM sqlite_master').get().n, before)
-	assert.equal(second.prepare('SELECT text FROM memory WHERE id = ?').get('m_keep').text, '关掉再开还在')
+	assert.equal(second.prepare('SELECT text FROM raw WHERE id = ?').get('r_keep').text, '关掉再开还在')
 })
 
-test('a file written before the tier history existed gains it on the next open', () => {
+test('a file written before a live table existed gains it on the next open', () => {
 	const path = temporaryDbPath()
 	const first = openDatabase(path)
-	// The file as ticket 02 left it: two tables and the index, no scope_change.
-	first.exec('DROP TABLE scope_change')
-	assert.equal(first.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'scope_change'`).get().n, 0)
+	// The file as an older version left it: no action stream, and no version
+	// stamp either — the fast path must not skip the upgrade for such a file.
+	first.exec('DROP TABLE activity')
+	first.exec('PRAGMA user_version = 0')
+	assert.equal(first.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'activity'`).get().n, 0)
 	first.close()
 
 	const second = openDatabase(path)
 	opened.push(second)
-	assert.doesNotThrow(() => second.prepare('SELECT id, undone_at FROM scope_change').all())
+	assert.doesNotThrow(() => second.prepare('SELECT id, ts FROM activity').all())
 })
 
 test('a raw table written before M3 gains deleted_at on the next open', () => {
@@ -218,6 +206,8 @@ test('a raw table written before M3 gains deleted_at on the next open', () => {
 	)
 	first.prepare('INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key) VALUES (?, ?, ?, ?, ?, ?, ?)')
 		.run('r_old', '一句老原话', 'session-1', 1, 1, 'person', '')
+	// An older file carries no version stamp, so the next open has to upgrade it.
+	first.exec('PRAGMA user_version = 0')
 	first.close()
 
 	const second = openDatabase(path)
@@ -242,6 +232,7 @@ test('a raw table written before M4 gains role and the usage counters', () => {
 	first.prepare(
 		'INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key) VALUES (?, ?, ?, ?, ?, ?, ?)',
 	).run('r_old', '一句老原话', 'session-1', 1, 1, 'person', '')
+	first.exec('PRAGMA user_version = 0')
 	first.close()
 
 	const second = openDatabase(path)

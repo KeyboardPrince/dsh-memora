@@ -61,6 +61,9 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 /** The database file's name. */
 export const DB_FILE_NAME = 'mind.db'
 
+// INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
+export const SCHEMA_VERSION = 2
+
 /**
  * One-time lossless migration from legacy `<home>/soul/` to `<home>/mind/`.
  *
@@ -96,12 +99,10 @@ export function migrateLegacySoulDir(home) {
 /**
  * The schema, one statement per entry.
  *
- * The two ordinary tables and the virtual table are copied from the spec's
- * §7.1 verbatim. The indexes are ours, and exist because the only read paths
- * M2 has are "newest active rows" and "rows in this scope". `scope_change` is
- * ours too, and is the one table the spec does not name: §7.1's shape has
- * nowhere to keep the tier a memory used to be in, and without that a tier
- * change cannot be taken back.
+ * Only the tables the plugin still reads or writes are created. An older file
+ * that already carries the retired tables keeps them: opening is additive, and
+ * {@link upgradeSchema} still brings their columns up to date, so nothing an
+ * earlier version wrote is dropped or reinterpreted.
  */
 export const SCHEMA_STATEMENTS = [
 	`CREATE TABLE IF NOT EXISTS raw (
@@ -118,26 +119,6 @@ export const SCHEMA_STATEMENTS = [
 		role TEXT,
 		use_count INTEGER,
 		last_used_at INTEGER
-	)`,
-	`CREATE TABLE IF NOT EXISTS memory (
-		id TEXT PRIMARY KEY,
-		text TEXT,
-		kind TEXT,
-		keys TEXT,
-		scope_kind TEXT,
-		scope_key TEXT,
-		provenance TEXT,
-		raw_ids TEXT,
-		source TEXT,
-		confidence REAL,
-		status TEXT,
-		pinned INTEGER,
-		created_at INTEGER,
-		updated_at INTEGER,
-		last_used_at INTEGER,
-		use_count INTEGER,
-		deleted_at INTEGER,
-		embedding BLOB
 	)`,
 	// External content: the index stores terms, `raw` stays the single copy of
 	// the text. `content_rowid` is the implicit rowid `raw` has by virtue of
@@ -160,130 +141,12 @@ export const SCHEMA_STATEMENTS = [
 		INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
 		INSERT INTO raw_fts (rowid, text) VALUES (new.rowid, new.text);
 	END`,
-	// The summary table's own index, mirror of `raw_fts` above (ticket 44). The
-	// memory table's text is written in far fewer shapes than raw's — a summary
-	// is a sentence — but the tokenizer question is the same one and gets the
-	// same answer: trigram, because a Chinese substring query must be able to
-	// match. The triggers mirror the three above for the same reason: SQLite
-	// does not maintain an external-content table, and every write path on
-	// `memory` — insert, the fold that rewrites a text, the soft delete — has to
-	// leave the index saying what the table says.
-	`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-		text,
-		content=memory,
-		content_rowid=rowid,
-		tokenize='trigram'
-	)`,
-	`CREATE TRIGGER IF NOT EXISTS memory_fts_insert AFTER INSERT ON memory BEGIN
-		INSERT INTO memory_fts (rowid, text) VALUES (new.rowid, new.text);
-	END`,
-	`CREATE TRIGGER IF NOT EXISTS memory_fts_delete AFTER DELETE ON memory BEGIN
-		INSERT INTO memory_fts (memory_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-	END`,
-	`CREATE TRIGGER IF NOT EXISTS memory_fts_update AFTER UPDATE OF text ON memory BEGIN
-		INSERT INTO memory_fts (memory_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-		INSERT INTO memory_fts (rowid, text) VALUES (new.rowid, new.text);
-	END`,
-	// Ours, not the spec's: §7.1 fixes the two tables, and this one exists so a
-	// tier change stays reversible (ticket 10). The old tier is written down
-	// rather than overwritten, because a project key is a digest of a directory
-	// that the next `/memory` call — run from somewhere else — cannot recompute.
-	// Rows here are stamped `undone_at`, never deleted.
-	`CREATE TABLE IF NOT EXISTS scope_change (
-		id TEXT PRIMARY KEY,
-		memory_id TEXT,
-		from_kind TEXT,
-		from_key TEXT,
-		to_kind TEXT,
-		to_key TEXT,
-		changed_at INTEGER,
-		undone_at INTEGER
-	)`,
-	'CREATE INDEX IF NOT EXISTS memory_status_created ON memory (status, created_at DESC)',
-	'CREATE INDEX IF NOT EXISTS memory_scope ON memory (scope_kind, scope_key)',
 	// Retrieval filters `raw` on the tier it is allowed to look in, so the
 	// scope columns are the index the keyword leg reads through.
 	'CREATE INDEX IF NOT EXISTS raw_scope ON raw (scope_kind, scope_key)',
 	// One turn's ingest asks "which of this session's events are already in
 	// here?" and answers with MAX(seq); this index is that query.
 	'CREATE INDEX IF NOT EXISTS raw_session_seq ON raw (session_id, seq)',
-	'CREATE INDEX IF NOT EXISTS scope_change_memory ON scope_change (memory_id, changed_at DESC)',
-	// Ours, not the spec's, and the second table the spec does not name. A
-	// one-time repair has to *know* it has been done even after the process that
-	// did it is gone: the residue it removes is indistinguishable from a sentence
-	// the plugin's own escape hatch teaches the user to write, so a pass that
-	// re-scanned on every open would delete that sentence on the next launch. One
-	// row per repair name, written when the repair finishes whatever it found.
-	`CREATE TABLE IF NOT EXISTS repair (
-		name TEXT PRIMARY KEY,
-		applied_at INTEGER
-	)`,
-	// Ticket 50's merge ledger. The write-side and repair-side folds are
-	// *ADD-only* (Mem0 v3's precedent): the losing row is retired or stamped
-	// merged, never erased, and this table says which row ate which and why, so
-	// one --undo can put it back. One row per merge decision: the keeper, the
-	// loser, the exact bytes the loser carried before it was retired, and the
-	// predicate that decided it. Nothing here is a free-text model judgement: the
-	// shape is a closed enum (MERGE_REASONS in ./store.js) and the texts are
-	// copied, not inferred.
-	`CREATE TABLE IF NOT EXISTS memory_merge (
-		id TEXT PRIMARY KEY,
-		repair TEXT,
-		kept_id TEXT,
-		removed_id TEXT,
-		kept_text TEXT,
-		removed_text TEXT,
-		reason TEXT,
-		merged_at INTEGER,
-		undone_at INTEGER
-	)`,
-	'CREATE INDEX IF NOT EXISTS memory_merge_repair ON memory_merge (repair, merged_at DESC)',
-	// Ticket 51's extraction idempotency cache. One row per extraction *result*,
-	// keyed by (session_id, turn_range, prompt_version, model_version): a re-run of
-	// the same key is a cache hit that writes nothing, so M4's re-run goes from
-	// "re-extract everything (a source of construction variance)" to a deterministic
-	// increment. ADD-only: the cached entries are the exact rows the extraction
-	// produced, kept so a dry re-run can be reported without re-asking a model. One
-	// table, not a column, because the key is four values and a turn range is a
-	// span — a per-row column would have no single home.
-	`CREATE TABLE IF NOT EXISTS extract_cache (
-		cache_key TEXT PRIMARY KEY,
-		session_id TEXT,
-		turn_range TEXT,
-		prompt_version TEXT,
-		model_version TEXT,
-		entries TEXT,
-		created_at INTEGER
-	)`,
-		'CREATE INDEX IF NOT EXISTS extract_cache_session ON extract_cache (session_id)',
-		// Borrowing 5 (ticket 146): the durable failure budget per session. The
-		// in-memory counter (extract.js extractFailures) bounds a poison window's
-		// retries inside one process, but a restart used to zero it — a window
-		// that had already exhausted its budget came back as brand new. One row
-		// per session: the consecutive-failure count and the wall clock when the
-		// next attempt is allowed (a simple capped exponential backoff, evaluated
-		// on the next turn trigger, never a timer — ticket 117).
-		`CREATE TABLE IF NOT EXISTS extraction_state (
-			session_id TEXT PRIMARY KEY,
-			fail_count INTEGER NOT NULL DEFAULT 0,
-			next_attempt_at INTEGER,
-			updated_at INTEGER
-		)`,
-	// Ticket 81: the self-narrative. One row per generated portrait (a version);
-	// the live one is whichever non-deleted row is active/candidate, older ones are
-	// retired (kept for history / rollback). `cites` is a JSON array of the memory
-	// ids the portrait was built from (provenance).
-	`CREATE TABLE IF NOT EXISTS narrative (
-		id TEXT PRIMARY KEY,
-		text TEXT,
-		cites TEXT,
-		status TEXT,
-		edited INTEGER,
-		created_at INTEGER,
-		updated_at INTEGER,
-		deleted_at INTEGER
-	)`,
-	'CREATE INDEX IF NOT EXISTS narrative_status_created ON narrative (status, created_at DESC)',
 	// Ticket 106: exact short turns the person has deleted, and how many times.
 	// A token joins the auto-tidy set only after more than one deletion of that
 	// *same* folded token, so learning is a repeated, exact signal, never one
@@ -292,97 +155,6 @@ export const SCHEMA_STATEMENTS = [
 		token TEXT PRIMARY KEY,
 		deletes INTEGER NOT NULL DEFAULT 0
 	)`,
-	// Ticket 107: the exact memory block the last assembly injected for a session,
-	// so the panel can show what really reached the model. One row per session,
-	// overwritten every turn and pruned to the most recent few, so it stays small;
-	// it is a read-only mirror, never read by retrieval or ranking. The portrait
-	// snapshot columns arrive through {@link COLUMN_ADDITIONS} (ticket 107
-	// follow-up), so a file written before them keeps its rows untouched.
-	`CREATE TABLE IF NOT EXISTS injection (
-		session_id TEXT PRIMARY KEY,
-		at INTEGER NOT NULL,
-		cwd TEXT,
-		query TEXT,
-		memory TEXT
-	)`,
-	// 原话 → 记忆的处理轨迹. One current row per fragment (the state a panel
-	// reads) plus an append-only event table (how it got there). Neither table
-	// carries the fragment's text, a model answer, an upstream error body or a
-	// secret: the fragment id and closed enum values are the whole record.
-	// `terminal` is display-only — 1 means the retry bound gave up — and never
-	// controls scheduling; the extractor's own counter and watermark still do.
-	`CREATE TABLE IF NOT EXISTS raw_track (
-		raw_id TEXT PRIMARY KEY,
-		state TEXT NOT NULL,
-		reason TEXT,
-		extraction_key TEXT NOT NULL DEFAULT '',
-		attempt_id TEXT NOT NULL DEFAULT '',
-		terminal INTEGER NOT NULL DEFAULT 0,
-		updated_at INTEGER NOT NULL
-	)`,
-	'CREATE INDEX IF NOT EXISTS raw_track_state ON raw_track (state, updated_at)',
-	`CREATE TABLE IF NOT EXISTS raw_track_event (
-		id TEXT PRIMARY KEY,
-		raw_id TEXT NOT NULL,
-		stage TEXT NOT NULL,
-		reason TEXT,
-		extraction_key TEXT NOT NULL DEFAULT '',
-		attempt_id TEXT NOT NULL DEFAULT '',
-		memory_id TEXT NOT NULL DEFAULT '',
-		turn_id TEXT NOT NULL DEFAULT '',
-		attempt_no INTEGER NOT NULL DEFAULT 0,
-		will_retry INTEGER NOT NULL DEFAULT 0,
-		at INTEGER NOT NULL
-	)`,
-	// Every write is INSERT OR IGNORE against this key, so a replay of the same
-	// stage is one event. `reason` is always stored as a string ('' when there is
-	// none) rather than NULL: SQLite treats NULLs as distinct in a unique index,
-	// and a NULL reason would let the same event be appended twice.
-	`CREATE UNIQUE INDEX IF NOT EXISTS raw_track_event_dedup ON raw_track_event (
-		raw_id, stage, reason, extraction_key, attempt_id, memory_id, turn_id
-	)`,
-	// SQLite cannot name the implicit `rowid` inside a CREATE INDEX (it is not a
-	// column visible to the index grammar), so the index is (raw_id, at DESC);
-	// the table's implicit rowid is the trailing tie-breaker SQLite appends to
-	// every index entry, and the reader's ORDER BY at DESC, rowid DESC is served
-	// by that same order.
-	'CREATE INDEX IF NOT EXISTS raw_track_event_raw_at ON raw_track_event (raw_id, at DESC)',
-	'CREATE INDEX IF NOT EXISTS raw_track_event_turn ON raw_track_event (turn_id, raw_id)',
-	// One auto-maintained summary per workspace (keyed by the project scope key).
-	// It describes what this workspace is and has done — distinct from the person
-	// memories (cross-project) and the self-portrait (about the person). Plain text.
-	`CREATE TABLE IF NOT EXISTS project_note (
-		scope_key TEXT PRIMARY KEY,
-		text TEXT,
-		updated_at INTEGER
-	)`,
-	// Per-turn retrieval diagnostics mirror for the panel ("为什么想起 / 为什么没想起").
-	// Read-only observability: pruned to the newest 200 rows and never read by retrieval.
-	`CREATE TABLE IF NOT EXISTS retrieval_trace (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		at INTEGER NOT NULL,
-		session_id TEXT,
-		cwd TEXT,
-		query TEXT,
-		expanded_query TEXT,
-		decision TEXT NOT NULL,
-		reason TEXT,
-		scope_kind TEXT,
-		scope_key TEXT,
-		bm25_count INTEGER,
-		vector_count INTEGER,
-		memory_count INTEGER,
-		selected_count INTEGER,
-		injected_count INTEGER,
-		portrait_dedup_count INTEGER,
-		reranked INTEGER,
-		embed_ms REAL,
-		retrieve_ms REAL,
-		rerank_ms REAL,
-		total_ms REAL,
-		injected_tokens INTEGER
-	)`,
-	'CREATE INDEX IF NOT EXISTS idx_retrieval_trace_at ON retrieval_trace (at DESC)',
 	// The memory action stream the right-sidebar inspector renders: one row per
 	// real write / search / guard event, pruned to the newest 50 on every insert
 	// so the table never grows. `detail_json` carries only what an in-place
@@ -496,6 +268,14 @@ export const SCHEMA_STATEMENTS = [
 ]
 
 /**
+ * Every table {@link SCHEMA_STATEMENTS} creates, derived from the statements
+ * themselves so the list cannot drift from the schema it describes.
+ */
+export const ACTIVE_TABLES = SCHEMA_STATEMENTS.map((statement) =>
+	/CREATE\s+(?:VIRTUAL\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z0-9_]+)/i.exec(statement)?.[1],
+).filter((name) => typeof name === 'string')
+
+/**
  * Columns added to a table after that table shipped, keyed by table name.
  *
  * The lists are a migration rather than a schema, and they are deliberately
@@ -571,6 +351,19 @@ const COLUMN_ADDITIONS = {
 }
 
 /**
+ * Indexes an older file may be missing, each paired with the table it belongs
+ * to. A retired table is only present in a file that predates its removal, so
+ * the guard is what keeps a fresh database from being asked for an index on a
+ * table that does not exist.
+ */
+const POST_UPGRADE_INDEX_STATEMENTS = [
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_deleted_at ON raw (deleted_at)' },
+	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
+]
+
+/**
  * Bring an existing database up to the current shape.
  *
  * `CREATE TABLE IF NOT EXISTS` leaves an older table exactly as it was, so a
@@ -579,16 +372,11 @@ const COLUMN_ADDITIONS = {
  * what makes this safe to run on every open, new file or old.
  *
  * @param db - the open database.
+ * @param existingTables - the table names the file held before this open.
  */
-const POST_UPGRADE_INDEX_STATEMENTS = [
-	'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)',
-	'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)',
-	'CREATE INDEX IF NOT EXISTS raw_deleted_at ON raw (deleted_at)',
-	'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)',
-]
-
-function upgradeSchema(db) {
+function upgradeSchema(db, existingTables) {
 	for (const [table, additions] of Object.entries(COLUMN_ADDITIONS)) {
+		if (!existingTables.has(table)) continue
 		const present = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map((column) => column.name))
 		for (const addition of additions) {
 			if (present.has(addition.name)) continue
@@ -691,9 +479,23 @@ export function openDatabase(dbPath) {
 	} catch {
 		// Best-effort: some SQLite builds or filesystems disallow mmap.
 	}
-	for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
-	upgradeSchema(db)
-	for (const statement of POST_UPGRADE_INDEX_STATEMENTS) db.exec(statement)
+	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+	if (version === SCHEMA_VERSION) return db
+	withTransaction(db, () => {
+		for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
+		const existingTables = new Set(
+			db
+				.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+				.all()
+				.map((row) => row.name),
+		)
+		upgradeSchema(db, existingTables)
+		for (const entry of POST_UPGRADE_INDEX_STATEMENTS) {
+			if (!existingTables.has(entry.table)) continue
+			db.exec(entry.sql)
+		}
+		db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
+	})
 	return db
 }
 

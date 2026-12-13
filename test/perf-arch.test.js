@@ -11,10 +11,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { apply, STANDING_SECTION } from '../index.js'
+import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
 import {
 	EMBED_CLOSED,
 	EMBED_IDLE,
@@ -68,16 +70,21 @@ test('embed() enforces waitMs as end-to-end request timeout when worker is alrea
 })
 
 test('embed() enforces minRequestMs floor when awaitReady consumes most of waitMs', async (t) => {
-	// The child reports ready 75 ms from now, so almost all of a 100 ms budget is
-	// gone by the time the request is sent; without a floor the remaining few
-	// milliseconds would time the request out before it was ever answered.
+	// The child holds `ready` back until most of the budget is gone, so a budget
+	// computed from what is left (300 ms) would time out a request that needs
+	// 400 ms; only the floor keeps the answer coming. The margins are wide on
+	// purpose: this file runs beside every other suite, and a child process
+	// booting under that load must not turn the assertion into a coin toss.
 	const embedder = createEmbedder({
 		workerPath: SLOW_BATCH,
-		env: { EMBED_FIXTURE_READY_AT: String(Date.now() + 75) },
+		env: {
+			EMBED_FIXTURE_READY_AT: String(Date.now() + 1_200),
+			EMBED_FIXTURE_QUERY_MS: '400',
+		},
 	})
 	t.after(() => embedder.close())
 
-	const vectors = await embedder.embed(['问题'], { mode: 'query', waitMs: 100, minRequestMs: 40 })
+	const vectors = await embedder.embed(['问题'], { mode: 'query', waitMs: 1_500, minRequestMs: 1_000 })
 	assert.equal(vectors?.length, 1, 'the request budget is floored, not spent on waiting for readiness')
 })
 
@@ -419,6 +426,83 @@ test('listFacts computes identical versionCount in batch for ASCII, CJK, and non
 		assert.deepEqual(countsOf(active, 'Ärger'), [3])
 	} finally {
 		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+// ---- Task 4: PRAGMA user_version fast path and the 13 dead legacy tables ----
+
+/** The tables an earlier version created that nothing in the plugin reads or writes any more. */
+const DEAD_LEGACY_TABLES = [
+	'memory',
+	'memory_fts',
+	'scope_change',
+	'repair',
+	'memory_merge',
+	'extract_cache',
+	'extraction_state',
+	'narrative',
+	'injection',
+	'raw_track',
+	'raw_track_event',
+	'project_note',
+	'retrieval_trace',
+]
+
+test('openDatabase sets PRAGMA user_version, opens fresh DB cleanly without POST_UPGRADE_INDEX errors, and omits 13 dead legacy tables', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-schema-'))
+	const db = openDatabase(join(dir, 'mind', 'mind.db'))
+	try {
+		assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'the version is stamped')
+		const names = new Set(
+			db
+				.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+				.all()
+				.map((row) => row.name),
+		)
+		for (const dead of DEAD_LEGACY_TABLES) {
+			assert.equal(names.has(dead), false, dead + ' is not created in a fresh database')
+		}
+		assert.equal(ACTIVE_TABLES.length, 13, 'thirteen tables are still live')
+		for (const active of ACTIVE_TABLES) {
+			assert.equal(names.has(active), true, active + ' exists')
+		}
+	} finally {
+		db.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('openDatabase preserves legacy and unrecognized tables untouched when opening a pre-v2 database', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-legacy-'))
+	const path = join(dir, 'mind', 'mind.db')
+	mkdirSync(dirname(path), { recursive: true })
+	const old = new DatabaseSync(path)
+	try {
+		old.exec(`CREATE TABLE memory (id TEXT PRIMARY KEY, text TEXT, kind TEXT, keys TEXT,
+			scope_kind TEXT, scope_key TEXT, provenance TEXT, raw_ids TEXT, source TEXT,
+			confidence REAL, status TEXT, pinned INTEGER, created_at INTEGER, updated_at INTEGER,
+			last_used_at INTEGER, use_count INTEGER, deleted_at INTEGER)`)
+		old.exec(`INSERT INTO memory (id, text) VALUES ('m_old', '老的一条')`)
+		old.exec('CREATE TABLE project_note (scope_key TEXT PRIMARY KEY, text TEXT, updated_at INTEGER)')
+		old.exec(`INSERT INTO project_note (scope_key, text) VALUES ('k1', '老笔记')`)
+		old.exec('CREATE TABLE note_section (id TEXT PRIMARY KEY, text TEXT)')
+		old.exec(`INSERT INTO note_section (id, text) VALUES ('n1', '遗留分节')`)
+		old.exec(`CREATE VIRTUAL TABLE note_section_fts USING fts5(text)`)
+		old.exec('PRAGMA user_version = 0')
+	} finally {
+		old.close()
+	}
+
+	const db = openDatabase(path)
+	try {
+		assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'the old file is upgraded')
+		assert.equal(db.prepare('SELECT text FROM memory WHERE id = ?').get('m_old').text, '老的一条')
+		assert.equal(db.prepare('SELECT text FROM project_note WHERE scope_key = ?').get('k1').text, '老笔记')
+		assert.equal(db.prepare('SELECT text FROM note_section WHERE id = ?').get('n1').text, '遗留分节')
+		assert.doesNotThrow(() => db.prepare('SELECT rowid FROM note_section_fts').all(), 'the unknown FTS table survives')
+	} finally {
+		db.close()
 		rmSync(dir, { recursive: true, force: true })
 	}
 })
