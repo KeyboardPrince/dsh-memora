@@ -49,6 +49,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { LEGACY_SOUL_DIR_NAME, MIND_DIR_NAME, resolveMindDir, resolveSoulHome } from './identity.js'
+import { atomicProduce } from './atomic-write.js'
 
 /** Directory holding everything this plugin owns, under the harness home. */
 export const SOUL_DIR_NAME = MIND_DIR_NAME
@@ -57,7 +58,7 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 /** Meta key saying the trigram index is still waiting to be retired. */
 const RAW_FTS_RETIRE_KEY = 'raw_fts_pending_retire'
@@ -238,19 +239,21 @@ export const SCHEMA_STATEMENTS = [
 		UNIQUE(scope_key, norm_name)
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_mem_node_name ON mem_node (norm_name)',
-	`CREATE TABLE IF NOT EXISTS mem_edge (
-		src_id INTEGER NOT NULL,
-		dst_id INTEGER NOT NULL,
-		relation TEXT NOT NULL,
+	// Bipartite mention index: one row per (entity, document) instead of one per
+	// entity pair, so a document with k entities costs k rows rather than k².
+	`CREATE TABLE IF NOT EXISTS mem_mention (
+		node_id INTEGER NOT NULL,
 		ref_type TEXT NOT NULL,
 		ref_id TEXT NOT NULL,
+		relation TEXT NOT NULL DEFAULT 'co_occur',
 		weight REAL NOT NULL DEFAULT 1.0,
 		ts INTEGER NOT NULL,
-		PRIMARY KEY (src_id, dst_id, ref_type, ref_id)
-	)`,
-	'CREATE INDEX IF NOT EXISTS idx_mem_edge_src ON mem_edge (src_id, weight DESC)',
-	'CREATE INDEX IF NOT EXISTS idx_mem_edge_dst ON mem_edge (dst_id, weight DESC)',
-	'CREATE INDEX IF NOT EXISTS idx_mem_edge_ref ON mem_edge (ref_type, ref_id)',
+		PRIMARY KEY (node_id, ref_type, ref_id)
+	) WITHOUT ROWID`,
+	// Every column Hop 1 reads, in the order it reads them: the walk is a
+	// covering-index scan that sorts nothing.
+	'CREATE INDEX IF NOT EXISTS idx_mem_mention_node_rank ON mem_mention (node_id, weight DESC, ts DESC, ref_type, ref_id, relation)',
+	'CREATE INDEX IF NOT EXISTS idx_mem_mention_ref ON mem_mention (ref_type, ref_id, node_id, relation, weight)',
 ]
 
 /**
@@ -449,6 +452,60 @@ function tryRetireLegacyRawFts(db) {
 }
 
 /**
+ * Copy the whole database beside itself before `mem_edge` is projected away.
+ *
+ * `VACUUM INTO` writes a transactionally consistent copy that already includes
+ * every frame still sitting in the WAL, so a reader holding an old snapshot
+ * cannot make the backup miss the newest rows. It cannot run inside a
+ * transaction, which is why this happens before the upgrade begins.
+ *
+ * @param db - the open database.
+ * @param dbPath - where the file lives.
+ * @throws when the backup could not be produced; the migration must not start.
+ */
+function backupBeforeMemEdgeMigration(db, dbPath) {
+	if (dbPath === '' || dbPath === ':memory:') return
+	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
+	const backedUp = atomicProduce(dbPath + '.pre-v4.bak', (temporary) => {
+		db.prepare('VACUUM INTO ?').run(temporary)
+	})
+	if (!backedUp) {
+		db.close()
+		throw new Error('dsh-memora: failed to create pre-v4 backup before mem_edge migration')
+	}
+}
+
+/**
+ * Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape.
+ *
+ * Every endpoint of every edge becomes one mention, so nothing an edge
+ * connected is lost; only the duplicate `k²` rows a single document used to
+ * cost are dropped. The heaviest weight, the newest stamp and the strongest
+ * relation of each merged group survive.
+ *
+ * @param db - the open database, inside the upgrade transaction.
+ */
+function migrateMemEdgeToMention(db) {
+	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
+	db.exec(`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
+		SELECT node_id, ref_type, ref_id,
+			CASE
+				WHEN MAX(CASE WHEN relation = 'fixes' THEN 1 ELSE 0 END) = 1 THEN 'fixes'
+				WHEN MAX(CASE WHEN relation = 'causes' THEN 1 ELSE 0 END) = 1 THEN 'causes'
+				WHEN MAX(CASE WHEN relation = 'co_occur' THEN 1 ELSE 0 END) = 1 THEN 'co_occur'
+				ELSE 'mentions'
+			END,
+			MAX(weight), MAX(ts)
+		FROM (
+			SELECT src_id AS node_id, ref_type, ref_id, relation, weight, ts FROM mem_edge
+			UNION ALL
+			SELECT dst_id AS node_id, ref_type, ref_id, relation, weight, ts FROM mem_edge
+		)
+		GROUP BY node_id, ref_type, ref_id`)
+	db.exec('DROP TABLE IF EXISTS mem_edge')
+}
+
+/**
  * Resolve the plugin's own directory.
  *
  * @param home - overrides the harness home; defaults to {@link resolveSoulHome}.
@@ -525,6 +582,7 @@ export function openDatabase(dbPath) {
 	}
 	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
 	if (version !== SCHEMA_VERSION) {
+		if (version < 4) backupBeforeMemEdgeMigration(db, dbPath)
 		withTransaction(db, () => {
 			for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
 			const existingTables = new Set(
@@ -539,6 +597,7 @@ export function openDatabase(dbPath) {
 				db.exec(entry.sql)
 			}
 			upgradeSegmentedFts(db)
+			migrateMemEdgeToMention(db)
 			db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
 		})
 	}

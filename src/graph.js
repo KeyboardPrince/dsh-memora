@@ -6,8 +6,9 @@
  * 1. Deterministically extracts high-signal engineering entities (file paths,
  *    error codes, backtick code symbols, tech/package names, topic tags) from
  *    every raw turn, engineering digest, and structured fact.
- * 2. Stores canonical entity co-occurrence and causal (`causes` / `fixes`)
- *    edges inside `mind.db`.
+ * 2. Stores the bipartite mention index (`mem_mention`): one row per
+ *    (entity, document) with the relation the document expressed, instead of
+ *    one row per entity pair.
  * 3. Expands queries via 1-hop & 2-hop degree-damped graph walks in < 1ms,
  *    surfacing connected memories that share zero literal keywords with the
  *    query (e.g. `SQLITE_BUSY -> src/db.js -> PRAGMA busy_timeout`).
@@ -24,7 +25,8 @@ import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { buildSegmentedQuery, tokenizeForIndex } from './tokenize.js'
 
 const MAX_ENTITIES_PER_TEXT = 14
-const MAX_PAIR_NODES = 10
+const NODE_ID_CACHE_MAX = 4096
+const RELATION_RANK = { mentions: 0, co_occur: 1, causes: 2, fixes: 3 }
 
 const FILE_PATH_RE =
 	/(?:^|[\s(`"'：:（,，])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|[a-zA-Z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1))\b/g
@@ -127,12 +129,26 @@ export function extractEntities(text, extraEntities = []) {
 	return [...found.values()]
 }
 
-function relationForPair(left, right, text) {
-	const hasError = left.kind === 'error' || right.kind === 'error'
-	if (hasError && FIX_CUE_RE.test(text)) return 'fixes'
-	if (hasError && CAUSE_CUE_RE.test(text)) return 'causes'
-	if (FIX_CUE_RE.test(text)) return 'fixes'
-	return 'co_occur'
+/**
+ * The relation one document expresses about one entity.
+ *
+ * Decided per entity rather than per pair: a sentence that fixes an error says
+ * so about every entity in it, and a sentence with a single entity is a plain
+ * mention, not a co-occurrence of one thing with itself.
+ *
+ * @param entity - the entity being indexed.
+ * @param hasAnyError - whether any entity in the text is an error.
+ * @param entityCount - how many entities the text carries.
+ * @param text - the source text.
+ * @returns `{ relation, weight }`.
+ */
+function relationForMention(entity, hasAnyError, entityCount, text) {
+	if (FIX_CUE_RE.test(text)) return { relation: 'fixes', weight: 1.35 }
+	if ((entity.kind === 'error' || hasAnyError) && CAUSE_CUE_RE.test(text)) {
+		return { relation: 'causes', weight: 1.25 }
+	}
+	if (entityCount > 1) return { relation: 'co_occur', weight: 1.0 }
+	return { relation: 'mentions', weight: 1.0 }
 }
 
 function relationBoost(relation) {
@@ -141,10 +157,21 @@ function relationBoost(relation) {
 	return 1.0
 }
 
+/** The stronger of two relations, so a merge never downgrades a `fixes`. */
+function strongerRelation(left, right) {
+	return (RELATION_RANK[right] ?? 0) > (RELATION_RANK[left] ?? 0) ? right : left
+}
+
 /**
  * Create graph and bi-temporal fact methods attached to one opened store.
  */
 export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter }) {
+	// Node ids are stable for the life of a database, so the second mention of
+	// an entity only needs the cheap UPDATE. The cache is bounded, and a hit that
+	// updates nothing means the node is gone (pruned) — the key is dropped and
+	// the row rebuilt, so a mention can never point at a deleted node.
+	const nodeIdCache = new Map()
+
 	const upsertNodeStmt = () =>
 		prepare(
 			`INSERT INTO mem_node (scope_key, norm_name, display_name, kind, degree)
@@ -155,17 +182,54 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			RETURNING id`,
 		)
 
-	const insertEdgeStmt = () =>
+	const updateNodeStmt = () =>
 		prepare(
-			`INSERT INTO mem_edge (src_id, dst_id, relation, ref_type, ref_id, weight, ts)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(src_id, dst_id, ref_type, ref_id) DO UPDATE SET
-				weight = MAX(mem_edge.weight, excluded.weight),
-				ts = MAX(mem_edge.ts, excluded.ts)`,
+			`UPDATE mem_node SET
+				degree = degree + 1,
+				display_name = CASE WHEN length(?) > length(display_name) THEN ? ELSE display_name END
+			WHERE id = ?`,
+		)
+
+	const insertMentionStmt = () =>
+		prepare(
+			`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(node_id, ref_type, ref_id) DO UPDATE SET
+				weight = MAX(mem_mention.weight, excluded.weight),
+				ts = MAX(mem_mention.ts, excluded.ts),
+				relation = CASE
+					WHEN mem_mention.relation = 'fixes' OR excluded.relation = 'fixes' THEN 'fixes'
+					WHEN mem_mention.relation = 'causes' OR excluded.relation = 'causes' THEN 'causes'
+					WHEN mem_mention.relation = 'co_occur' OR excluded.relation = 'co_occur' THEN 'co_occur'
+					ELSE 'mentions'
+				END`,
 		)
 
 	/**
-	 * Extract entities from `text` and upsert nodes + canonical pairwise edges for `(refType, refId)`.
+	 * The `mem_node` row for one entity, counting this mention.
+	 *
+	 * @param effectiveScope - the scope the entity belongs to.
+	 * @param entity - `{ normName, displayName, kind }`.
+	 * @returns the node id, or null when the row could not be written.
+	 */
+	function resolveNodeId(effectiveScope, entity) {
+		const key = effectiveScope + '\0' + entity.normName
+		const cachedId = nodeIdCache.get(key)
+		if (cachedId !== undefined) {
+			const info = updateNodeStmt().run(entity.displayName, entity.displayName, cachedId)
+			if (Number(info.changes ?? 0) > 0) return cachedId
+			nodeIdCache.delete(key)
+		}
+		const row = upsertNodeStmt().get(effectiveScope, entity.normName, entity.displayName, entity.kind)
+		if (!row || !Number.isFinite(Number(row.id))) return null
+		const id = Number(row.id)
+		if (nodeIdCache.size >= NODE_ID_CACHE_MAX) nodeIdCache.clear()
+		nodeIdCache.set(key, id)
+		return id
+	}
+
+	/**
+	 * Extract entities from `text` and write one mention per (entity, document).
 	 */
 	function indexEntitiesForRef({ refType, refId, text, scopeKey = '', ts, extraEntities = [] }) {
 		if (!refType || !refId) return 0
@@ -173,37 +237,18 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		if (entities.length === 0) return 0
 		const effectiveScope = typeof scopeKey === 'string' ? scopeKey : ''
 		const stamp = Number.isFinite(ts) ? ts : now()
+		const hasAnyError = entities.some((entity) => entity.kind === 'error')
 
-		const nodeStmt = upsertNodeStmt()
-		const edgeStmt = insertEdgeStmt()
-		const nodes = []
-		for (const ent of entities) {
-			const row = nodeStmt.get(effectiveScope, ent.normName, ent.displayName, ent.kind)
-			if (row && Number.isFinite(row.id)) {
-				nodes.push({ id: Number(row.id), ...ent })
-			}
+		const mentionStmt = insertMentionStmt()
+		let written = 0
+		for (const entity of entities) {
+			const nodeId = resolveNodeId(effectiveScope, entity)
+			if (nodeId === null) continue
+			const { relation, weight } = relationForMention(entity, hasAnyError, entities.length, text)
+			mentionStmt.run(nodeId, refType, refId, relation, weight, stamp)
+			written += 1
 		}
-		if (nodes.length === 0) return 0
-
-		// Self-mentions keep single-entity items directly reachable in the graph.
-		for (const node of nodes) {
-			edgeStmt.run(node.id, node.id, 'mentions', refType, refId, 1.0, stamp)
-		}
-
-		// Canonical undirected pairwise edges (min(a,b) -> max(a,b)).
-		const pairCap = Math.min(nodes.length, MAX_PAIR_NODES)
-		for (let i = 0; i < pairCap; i += 1) {
-			for (let j = i + 1; j < pairCap; j += 1) {
-				const a = nodes[i]
-				const b = nodes[j]
-				const src = a.id < b.id ? a.id : b.id
-				const dst = a.id < b.id ? b.id : a.id
-				const rel = relationForPair(a, b, text)
-				const weight = relationBoost(rel)
-				edgeStmt.run(src, dst, rel, refType, refId, weight, stamp)
-			}
-		}
-		return nodes.length
+		return written
 	}
 
 	/**
@@ -263,23 +308,53 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const seedIds = new Set(seedNodes.map((n) => Number(n.id)))
 		const neighborWeights = new Map()
 
-		// Hop 1: collect direct ref mentions AND 1-hop neighbor entities.
-		const edgeByNodeStmt = prepare(
-			'SELECT src_id AS srcId, dst_id AS dstId, relation, ref_type AS refType, ref_id AS refId, weight, ts FROM mem_edge WHERE (src_id = ? OR dst_id = ?)' +
+		// Hop 1: the documents each seed entity is mentioned in. The covering
+		// index answers this without touching the table and without sorting.
+		const mentionByNodeStmt = prepare(
+			'SELECT ref_type AS refType, ref_id AS refId, relation, weight, ts FROM mem_mention WHERE node_id = ?' +
 				sinceSql +
 				' ORDER BY weight DESC, ts DESC LIMIT 64',
 		)
+		const bridgeRefs = new Map()
 		for (const node of seedNodes) {
 			const nodeId = Number(node.id)
 			const damping = 1 / Math.log2(2 + Math.max(1, Number(node.degree ?? 1)))
-			const edges = edgeByNodeStmt.all(nodeId, nodeId, ...sinceArgs)
-			for (const edge of edges) {
-				const score = Number(edge.weight ?? 1) * damping
-				addRefScore(edge.refType, edge.refId, score)
-				const otherId = Number(edge.srcId) === nodeId ? Number(edge.dstId) : Number(edge.srcId)
-				if (otherId !== nodeId && !seedIds.has(otherId)) {
-					neighborWeights.set(otherId, (neighborWeights.get(otherId) ?? 0) + score * relationBoost(edge.relation))
+			const mentions = mentionByNodeStmt.all(nodeId, ...sinceArgs)
+			for (const mention of mentions) {
+				const score = Number(mention.weight ?? 1) * damping
+				addRefScore(mention.refType, mention.refId, score)
+				const key = mention.refType + '\0' + mention.refId
+				const known = bridgeRefs.get(key)
+				if (known === undefined) {
+					bridgeRefs.set(key, { refType: mention.refType, refId: mention.refId, score })
+				} else {
+					known.score += score
 				}
+			}
+		}
+
+		// Bridge: the other entities that appear in those same documents. A seed
+		// is never its own neighbour, and the relation the document expressed is
+		// what ranks the candidates.
+		const topRefs = [...bridgeRefs.values()].sort((a, b) => b.score - a.score).slice(0, 32)
+		const refsByType = new Map()
+		for (const ref of topRefs) {
+			const list = refsByType.get(ref.refType)
+			if (list === undefined) refsByType.set(ref.refType, [])
+			refsByType.get(ref.refType).push(ref)
+		}
+		for (const [refType, refs] of refsByType) {
+			const scoreByRefId = new Map(refs.map((ref) => [ref.refId, ref.score]))
+			const rows = prepare(
+				'SELECT ref_id AS refId, node_id AS nodeId, relation FROM mem_mention' +
+					' WHERE ref_type = ? AND ref_id IN (SELECT value FROM json_each(?))',
+			).all(refType, JSON.stringify(refs.map((ref) => ref.refId)))
+			for (const row of rows) {
+				const otherId = Number(row.nodeId)
+				if (seedIds.has(otherId)) continue
+				const base = scoreByRefId.get(row.refId)
+				if (base === undefined) continue
+				neighborWeights.set(otherId, (neighborWeights.get(otherId) ?? 0) + base * relationBoost(row.relation))
 			}
 		}
 
@@ -300,11 +375,11 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				const meta = nMeta.get(nId)
 				if (meta) neighborEntities.push(meta.displayName)
 				const degDamp = 1 / Math.log2(2 + Math.max(1, Number(meta?.degree ?? 1)))
-				const edges = edgeByNodeStmt.all(nId, nId, ...sinceArgs)
-				for (const edge of edges) {
+				const mentions = mentionByNodeStmt.all(nId, ...sinceArgs)
+				for (const mention of mentions) {
 					// Discount 2-hop score relative to direct 1-hop hits.
-					const hop2Score = 0.45 * hop1Score * Number(edge.weight ?? 1) * degDamp
-					addRefScore(edge.refType, edge.refId, hop2Score)
+					const hop2Score = 0.45 * hop1Score * Number(mention.weight ?? 1) * degDamp
+					addRefScore(mention.refType, mention.refId, hop2Score)
 				}
 			}
 		}
@@ -621,14 +696,10 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	function getFactRelations(factIds = []) {
 		const clean = Array.isArray(factIds) ? [...new Set(factIds.filter((s) => typeof s === 'string' && s !== ''))] : []
 		if (clean.length === 0) return { entities: [], neighbors: [] }
-		const edges = prepare(
-			'SELECT DISTINCT src_id AS srcId, dst_id AS dstId FROM mem_edge WHERE ref_type = \'fact\' AND ref_id IN (SELECT value FROM json_each(?))',
+		const directRows = prepare(
+			"SELECT DISTINCT node_id AS nodeId FROM mem_mention WHERE ref_type = 'fact' AND ref_id IN (SELECT value FROM json_each(?))",
 		).all(JSON.stringify(clean))
-		const directIds = new Set()
-		for (const e of edges) {
-			if (Number.isFinite(e.srcId)) directIds.add(Number(e.srcId))
-			if (Number.isFinite(e.dstId)) directIds.add(Number(e.dstId))
-		}
+		const directIds = new Set(directRows.map((row) => Number(row.nodeId)).filter((id) => Number.isFinite(id)))
 		if (directIds.size === 0) return { entities: [], neighbors: [] }
 
 		const idList = [...directIds].slice(0, 16)
@@ -636,21 +707,44 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?)) ORDER BY degree DESC',
 		).all(JSON.stringify(idList))
 
+		// The documents those entities appear in, heaviest first.
+		const mentionByNodeStmt = prepare(
+			'SELECT ref_type AS refType, ref_id AS refId, relation, weight FROM mem_mention WHERE node_id = ? ORDER BY weight DESC, ts DESC LIMIT 80',
+		)
+		const refs = new Map()
+		for (const nodeId of idList) {
+			for (const mention of mentionByNodeStmt.all(nodeId)) {
+				const key = mention.refType + '\0' + mention.refId
+				const weight = Number(mention.weight ?? 1)
+				const known = refs.get(key)
+				if (known === undefined || weight > known.weight) {
+					refs.set(key, { refType: mention.refType, refId: mention.refId, weight })
+				}
+			}
+		}
+		const topRefs = [...refs.values()].sort((a, b) => b.weight - a.weight).slice(0, 80)
+
+		// The other entities those documents mention, which is what makes them neighbours.
 		const neighborScores = new Map()
-		const nEdges = prepare(
-			'SELECT src_id AS srcId, dst_id AS dstId, relation, weight FROM mem_edge' +
-				' WHERE src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?))' +
-				' ORDER BY weight DESC, ts DESC LIMIT 80',
-		).all(JSON.stringify(idList), JSON.stringify(idList))
-		for (const e of nEdges) {
-			const s = Number(e.srcId)
-			const d = Number(e.dstId)
-			const other = directIds.has(s) ? (directIds.has(d) ? null : d) : s
-			if (other === null) continue
-			const prev = neighborScores.get(other) ?? { weight: 0, relation: e.relation }
-			prev.weight += Number(e.weight ?? 1)
-			if (e.relation === 'fixes' || e.relation === 'causes') prev.relation = e.relation
-			neighborScores.set(other, prev)
+		const refsByType = new Map()
+		for (const ref of topRefs) {
+			const list = refsByType.get(ref.refType)
+			if (list === undefined) refsByType.set(ref.refType, [])
+			refsByType.get(ref.refType).push(ref.refId)
+		}
+		for (const [refType, refIds] of refsByType) {
+			const rows = prepare(
+				'SELECT node_id AS nodeId, relation, weight FROM mem_mention' +
+					' WHERE ref_type = ? AND ref_id IN (SELECT value FROM json_each(?))',
+			).all(refType, JSON.stringify(refIds))
+			for (const row of rows) {
+				const other = Number(row.nodeId)
+				if (!Number.isFinite(other) || directIds.has(other)) continue
+				const prev = neighborScores.get(other) ?? { weight: 0, relation: 'mentions' }
+				prev.weight += Number(row.weight ?? 1)
+				prev.relation = strongerRelation(prev.relation, row.relation)
+				neighborScores.set(other, prev)
+			}
 		}
 
 		const topNeighborIds = [...neighborScores.entries()]
@@ -696,7 +790,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			'SELECT SUM(CASE WHEN valid_to IS NULL THEN 1 ELSE 0 END) AS activeFacts, SUM(CASE WHEN valid_to IS NOT NULL THEN 1 ELSE 0 END) AS supersededFacts, COUNT(*) AS totalFacts FROM mem_fact',
 		).get()
 		const n = prepare('SELECT COUNT(*) AS nodes FROM mem_node').get()
-		const e = prepare('SELECT COUNT(*) AS edges FROM mem_edge').get()
+		const e = prepare('SELECT COUNT(*) AS edges FROM mem_mention').get()
 		return {
 			activeFacts: Number(f?.activeFacts ?? 0),
 			supersededFacts: Number(f?.supersededFacts ?? 0),
@@ -707,21 +801,25 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	/**
-	 * Remove graph edges pointing to permanently deleted raws and prune isolated nodes.
+	 * Remove mentions pointing to permanently deleted raws and prune isolated nodes.
 	 */
 	function pruneOrphanGraphEdges() {
-		return inTransaction(() => {
+		const result = inTransaction(() => {
 			const edgeDel = prepare(
-				"DELETE FROM mem_edge WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_edge.ref_id)",
+				"DELETE FROM mem_mention WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_mention.ref_id)",
 			).run()
 			const nodeDel = prepare(
-				'DELETE FROM mem_node WHERE NOT EXISTS (SELECT 1 FROM mem_edge WHERE mem_edge.src_id = mem_node.id OR mem_edge.dst_id = mem_node.id)',
+				'DELETE FROM mem_node WHERE NOT EXISTS (SELECT 1 FROM mem_mention WHERE mem_mention.node_id = mem_node.id)',
 			).run()
 			return {
 				edgesRemoved: Number(edgeDel.changes ?? 0),
 				nodesRemoved: Number(nodeDel.changes ?? 0),
 			}
 		})
+		// Every cached id may now be gone; the UPDATE-then-check fallback would
+		// catch it anyway, and clearing costs one lookup.
+		nodeIdCache.clear()
+		return result
 	}
 
 	return {

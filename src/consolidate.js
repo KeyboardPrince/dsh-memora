@@ -11,7 +11,7 @@
  *    `MEMORY.md` so the standing prompt stays lean and high-signal.
  * 3. Extracts structured `key: value` facts from Markdown into bi-temporal
  *    `mem_fact` (automatically versioning updates over time).
- * 4. Prunes orphan `mem_edge` / `mem_node` graph entries and runs `PRAGMA optimize`.
+ * 4. Prunes orphan `mem_mention` / `mem_node` graph entries and runs `PRAGMA optimize`.
  *
  * @module @local/dsh-mind/consolidate
  */
@@ -355,7 +355,7 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 
 /**
  * Run a deterministic consolidation pass across global `MEMORY.md`, workspace
- * `MEMORY.md`(s), `mem_fact`, and `mem_edge` / `mem_node` graph tables.
+ * `MEMORY.md`(s), `mem_fact`, and `mem_mention` / `mem_node` graph tables.
  *
  * @param options - `{ home, store?, projectRoot?, scopeKey?, allWorkspaces?, dryRun?, now? }`.
  * @returns structured consolidation report.

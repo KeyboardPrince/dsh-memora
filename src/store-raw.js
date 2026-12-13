@@ -309,7 +309,7 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
 		const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
 		const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
-		const edgeDel = prepare("DELETE FROM mem_edge WHERE ref_type = 'raw' AND ref_id = ?")
+		const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
 		inTransaction(() => {
 			for (const entry of doomed) {
 				const changes = stmt.run(entry.id).changes
@@ -317,7 +317,7 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 					removed += changes
 					segDel.run(entry.rowid)
 					chunkDel.run(entry.id)
-					edgeDel.run(entry.id)
+					mentionDel.run(entry.id)
 				}
 			}
 		})
