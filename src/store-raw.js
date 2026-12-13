@@ -42,6 +42,12 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	const hasTrigramFts = Boolean(
 		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts'").get(),
 	)
+	// The partial index over the embedded live rows is created by the schema, so
+	// this is read once too: forcing `INDEXED BY` on a file that does not have it
+	// would be an error rather than a slower plan.
+	const hasEmbeddedPartialIndex = Boolean(
+		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
+	)
 
 	function getMetaInt(key) {
 		const row = prepare('SELECT value FROM meta WHERE key = ?').get(key)
@@ -880,6 +886,13 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	 * Deliberately not filtered by tier: an embedding is a property of the text,
 	 * and the tier filter belongs to the read that ranks them.
 	 *
+	 * A fragment that was sliced into `raw_chunk` rows is embedded chunk by chunk
+	 * and never as a whole: the chunks carry the vectors, the parent stays
+	 * recallable through them, and embedding the 1,200-char original as well
+	 * would spend a second pass of the model on text the chunks already cover.
+	 * Fragments written before chunks existed keep the whole-text vector they
+	 * have.
+	 *
 	 * @param options - `limit`.
 	 * @returns the rows, newest first.
 	 */
@@ -887,6 +900,7 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return prepare(
 				'SELECT ' + RAW_COLUMNS + ' FROM raw' +
 					' WHERE embedding IS NULL AND ' + NOT_DELETED +
+					' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
 					' ORDER BY ts DESC, rowid DESC LIMIT ?',
 			)
 			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
@@ -1104,24 +1118,49 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 
 	/**
 	 * Lightweight index health counters for the workbench Settings overview.
+	 *
+	 * The two `raw` counters have to describe one instant: read separately, a
+	 * backfill writing a vector or a delete landing in between makes the overview
+	 * show more embedded fragments than fragments. A deferred transaction pins the
+	 * WAL snapshot and takes no write lock, so they agree without blocking a
+	 * writer. The embedded count is forced through `idx_raw_embedded`, which
+	 * answers it from the index entries alone — counting never pulls the 2KB
+	 * embedding BLOBs it is counting.
 	 */
 	function getEngineStats() {
-		const r = prepare(
-			'SELECT COUNT(*) AS raws, SUM(CASE WHEN embedding IS NOT NULL THEN 1 ELSE 0 END) AS embeddedRaws FROM raw WHERE ' + NOT_DELETED,
-		).get()
-		const c = prepare('SELECT COUNT(*) AS chunks FROM raw_chunk').get()
-		const d = prepare('SELECT COUNT(*) AS digests FROM tool_digest').get()
-		const g = graphMethods.getGraphSummary()
-		return {
-			raws: Number(r?.raws ?? 0),
-			embeddedRaws: Number(r?.embeddedRaws ?? 0),
-			chunks: Number(c?.chunks ?? 0),
-			digests: Number(d?.digests ?? 0),
-			activeFacts: g.activeFacts,
-			supersededFacts: g.supersededFacts,
-			totalFacts: g.totalFacts,
-			nodes: g.nodes,
-			edges: g.edges,
+		const outer = !db.isTransaction
+		if (outer) db.exec('BEGIN DEFERRED')
+		try {
+			const raws = prepare('SELECT COUNT(*) AS c FROM raw WHERE ' + NOT_DELETED).get()
+			const embedded = prepare(
+				hasEmbeddedPartialIndex
+					? 'SELECT COUNT(*) AS c FROM raw INDEXED BY idx_raw_embedded WHERE embedding IS NOT NULL AND ' + NOT_DELETED
+					: 'SELECT COUNT(*) AS c FROM raw WHERE embedding IS NOT NULL AND ' + NOT_DELETED,
+			).get()
+			const c = prepare('SELECT COUNT(*) AS chunks FROM raw_chunk').get()
+			const d = prepare('SELECT COUNT(*) AS digests FROM tool_digest').get()
+			const g = graphMethods.getGraphSummary()
+			if (outer) db.exec('COMMIT')
+			return {
+				raws: Number(raws?.c ?? 0),
+				embeddedRaws: Number(embedded?.c ?? 0),
+				chunks: Number(c?.chunks ?? 0),
+				digests: Number(d?.digests ?? 0),
+				activeFacts: g.activeFacts,
+				supersededFacts: g.supersededFacts,
+				totalFacts: g.totalFacts,
+				nodes: g.nodes,
+				edges: g.edges,
+			}
+		} catch (error) {
+			if (outer) {
+				try {
+					db.exec('ROLLBACK')
+				} catch {
+					// Best-effort rollback.
+				}
+			}
+			throw error
 		}
 	}
 

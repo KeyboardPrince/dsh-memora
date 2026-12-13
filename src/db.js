@@ -58,7 +58,7 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 /** Meta key saying the trigram index is still waiting to be retired. */
 const RAW_FTS_RETIRE_KEY = 'raw_fts_pending_retire'
@@ -136,6 +136,12 @@ export const SCHEMA_STATEMENTS = [
 	// One turn's ingest asks "which of this session's events are already in
 	// here?" and answers with MAX(seq); this index is that query.
 	'CREATE INDEX IF NOT EXISTS raw_session_seq ON raw (session_id, seq)',
+	// How many live fragments carry a vector. The partial index answers that
+	// count from its own entries, so the health overview never has to walk the
+	// 2KB embedding BLOBs it is counting. Nothing reads the unembedded side by
+	// index — the backfill queue is ordered by `ts`, not by the null column — so
+	// no counterpart index exists for it.
+	'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL',
 	// Ticket 106: exact short turns the person has deleted, and how many times.
 	// A token joins the auto-tidy set only after more than one deletion of that
 	// *same* folded token, so learning is a repeated, exact signal, never one
@@ -349,6 +355,7 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_deleted_at ON raw (deleted_at)' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
 

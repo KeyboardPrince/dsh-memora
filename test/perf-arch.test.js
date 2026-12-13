@@ -998,3 +998,135 @@ test('legacy WAL DB with active concurrent reader verifies VACUUM INTO backup re
 
 	rmSync(dir, { recursive: true, force: true })
 })
+
+// ---- Task 7: chunk-aware backfill filter and same-snapshot covering-index stats ----
+
+test('listRawWithoutEmbedding skips long raws (>420 chars) that already have raw_chunk rows', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-chunkbackfill-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	try {
+		const shortId = store.insertRaw({ text: '短原话：这一条只有几十个字，不会被切片。', role: ROLE_USER, ts: 2_000 })
+		const longText = Array.from(
+			{ length: 40 },
+			(_, i) => '第 ' + i + ' 段：这是一段足够长的工程记录，用来撑出多个语义切片，好让长原话真的被切开。',
+		).join('\n')
+		assert.ok(longText.length > 420, 'the fragment is long enough to be chunked')
+		const longId = store.insertRaw({ text: longText, role: ROLE_USER, ts: 1_000 })
+
+		const chunks = store.listRawChunks(longId)
+		assert.ok(chunks.length > 1, 'the long fragment was sliced into several chunks')
+
+		const pending = store.listRawWithoutEmbedding({ limit: 50 })
+		assert.deepEqual(
+			pending.map((row) => row.id),
+			[shortId],
+			'only the un-chunked short fragment still waits for a whole-text vector',
+		)
+		const pendingChunks = store.listRawChunksWithoutEmbedding({ limit: 50 })
+		assert.equal(pendingChunks.length, chunks.length, 'every chunk waits for a vector of its own')
+		assert.ok(pendingChunks.every((row) => row.rawId === longId), 'and they all belong to the long fragment')
+
+		// The long fragment stays recallable: its vectors live on the chunks, and a
+		// chunk hit is reported against the parent fragment.
+		store.setRawChunkEmbeddingsBatch(chunks.map((chunk) => ({ id: chunk.id, vector: [1, 0, 0, 0] })))
+		const hits = store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 })
+		assert.ok(hits.some((hit) => hit.id === longId), 'a chunk vector still recalls the parent fragment')
+		assert.deepEqual(
+			store.listRawWithoutEmbedding({ limit: 50 }).map((row) => row.id),
+			[shortId],
+			'embedding the chunks does not put the long fragment back in the whole-text queue',
+		)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('getEngineStats stays consistent and uses covering indexes without touching raw BLOB pages', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-stats-'))
+	const store = openStore(join(dir, 'mind', 'mind.db'))
+	const exact = () => ({
+		raws: store.db.prepare('SELECT COUNT(*) AS c FROM raw WHERE deleted_at IS NULL').get().c,
+		embeddedRaws: store.db
+			.prepare('SELECT COUNT(*) AS c FROM raw WHERE embedding IS NOT NULL AND deleted_at IS NULL')
+			.get().c,
+		chunks: store.db.prepare('SELECT COUNT(*) AS c FROM raw_chunk').get().c,
+		digests: store.db.prepare('SELECT COUNT(*) AS c FROM tool_digest').get().c,
+	})
+	const assertConsistent = (step) => {
+		const stats = store.getEngineStats()
+		const want = exact()
+		for (const key of Object.keys(want)) {
+			assert.equal(stats[key], want[key], step + ': ' + key + ' equals the exact count')
+		}
+	}
+	try {
+		const ids = []
+		for (let i = 0; i < 24; i += 1) {
+			ids.push(store.insertRaw({ text: '第 ' + i + ' 条原话', role: ROLE_USER, ts: 1_000 + i }))
+		}
+		store.insertToolDigest({ summary: '跑了一遍 npm test，全绿', ts: 1_500 })
+		assertConsistent('after the inserts')
+
+		store.setRawEmbeddingsBatch(ids.slice(0, 15).map((id) => ({ id, vector: [0.5, 0.5, 0.5, 0.5] })))
+		assertConsistent('after the vector backfill')
+
+		store.softDeleteRaw(ids[0])
+		store.softDeleteRaw(ids[1])
+		assertConsistent('after the soft deletes')
+
+		store.restoreRaw(ids[1])
+		assertConsistent('after the restore')
+
+		store.purgeDeletedRaws({ all: true })
+		assertConsistent('after the purge')
+
+		const plan = store.db
+			.prepare(
+				'EXPLAIN QUERY PLAN SELECT COUNT(*) AS c FROM raw INDEXED BY idx_raw_embedded WHERE embedding IS NOT NULL AND deleted_at IS NULL',
+			)
+			.all()
+		assert.ok(
+			plan.some((row) => String(row.detail).includes('USING INDEX idx_raw_embedded')),
+			'the embedded count is answered from the partial index alone: ' + JSON.stringify(plan),
+		)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-v5-'))
+	const path = join(dir, 'mind', 'mind.db')
+	const seeded = openDatabase(path)
+	seeded
+		.prepare(
+			"INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key) VALUES ('r_v4', '升级前写下的原话', 's1', 1, 1000, 'person', '')",
+		)
+		.run()
+	seeded.exec('DROP INDEX IF EXISTS idx_raw_embedded')
+	seeded.exec('PRAGMA user_version = 4')
+	seeded.close()
+
+	assert.equal(SCHEMA_VERSION, 5, 'a new index bumps the schema version')
+	const store = openStore(path)
+	try {
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5)
+		assert.ok(
+			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
+			'the partial index exists after the upgrade',
+		)
+		assert.equal(
+			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_unembedded'").get(),
+			undefined,
+			'no index is created for the unembedded side',
+		)
+		const stats = store.getEngineStats()
+		assert.equal(stats.raws, 1, 'the row written before the upgrade is still counted')
+		assert.equal(stats.embeddedRaws, 0)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
