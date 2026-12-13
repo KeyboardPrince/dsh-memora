@@ -136,12 +136,6 @@ export const SCHEMA_STATEMENTS = [
 	// One turn's ingest asks "which of this session's events are already in
 	// here?" and answers with MAX(seq); this index is that query.
 	'CREATE INDEX IF NOT EXISTS raw_session_seq ON raw (session_id, seq)',
-	// How many live fragments carry a vector. The partial index answers that
-	// count from its own entries, so the health overview never has to walk the
-	// 2KB embedding BLOBs it is counting. Nothing reads the unembedded side by
-	// index — the backfill queue is ordered by `ts`, not by the null column — so
-	// no counterpart index exists for it.
-	'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL',
 	// Ticket 106: exact short turns the person has deleted, and how many times.
 	// A token joins the auto-tidy set only after more than one deletion of that
 	// *same* folded token, so learning is a repeated, exact signal, never one
@@ -355,6 +349,9 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_deleted_at ON raw (deleted_at)' },
+	// Counts live embedded fragments out of the index itself, so the health
+	// overview never walks the embedding BLOBs. It has to wait for the column
+	// upgrade: a raw table from before M3 has no deleted_at to index on.
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
