@@ -22,6 +22,7 @@ function makeEnv(options = {}) {
 		embeddingStatus: () => ({ state: 'ready', reason: null }),
 		embedQuery: options.embedQuery,
 		onIdentitySaved: () => identitySaves.push(true),
+		onMemoryRetired: options.onMemoryRetired,
 	})
 	const get = async (qs = '') => {
 		const res = await handler(new Request('http://host' + PANEL_ROUTE + (qs ? '?' + qs : '')))
@@ -472,7 +473,6 @@ test('v3 panel views and ops: topics, inspector, timeline, fact-history, digests
 	const env = makeEnv()
 	try {
 		const loc = resolveWorkspaceMemoryLocation(env.home, { projectRoot: env.repo })
-		writeMuseFile(loc.path, '# 本项目记忆\n\n## 数据库\n- 数据库：PostgreSQL\n- 数据库：SQLite WAL\n')
 
 		// 1. topic-save, view=topic, secret guard, topic-delete
 		const savedTopic = await env.post({
@@ -603,6 +603,7 @@ test('v3 panel views and ops: topics, inspector, timeline, fact-history, digests
 		assert.equal(recentOnly.body.rows.some((r) => r.id === rawSourceId), true)
 
 		// 7. consolidate dryRun returns retiredPreview without modifying files
+		writeMuseFile(loc.path, '# 本项目记忆\n\n## 数据库\n- 数据库：PostgreSQL\n- 数据库：SQLite WAL\n')
 		const preview = await env.post({ op: 'consolidate', dryRun: true })
 		assert.equal(preview.status, 200)
 		assert.equal(preview.body.report.dryRun, true)
@@ -764,5 +765,246 @@ test('listRawPage keeps exact substring semantics for every query shape the pane
 		)
 	} finally {
 		env.cleanup()
+	}
+})
+
+test('op consolidate respects explicit scopeKey for a non-active workspace (Screenshot #1/#2 fix)', async () => {
+	const env = makeEnv()
+	const repoOther = mkdtempSync(join(tmpdir(), 'dsh-chat-polish-'))
+	mkdirSync(join(repoOther, '.git'), { recursive: true })
+	try {
+		const locActive = resolveWorkspaceMemoryLocation(env.home, { projectRoot: env.repo })
+		const locOther = resolveWorkspaceMemoryLocation(env.home, { projectRoot: repoOther })
+		writeMuseFile(locActive.path, '# 本项目记忆\n\n## 当前状态\n- 状态：保持不动\n')
+		writeMuseFile(
+			locOther.path,
+			'# 本项目记忆\n\n## 技术栈\n- **样式方案**：Tailwind CSS v3\n- **样式方案**：Tailwind CSS v4\n',
+		)
+
+		const dry = await env.post({ op: 'consolidate', dryRun: true, scopeKey: locOther.scopeKey })
+		assert.equal(dry.status, 200)
+		assert.equal(dry.body.report.workspaces.length, 1)
+		assert.equal(dry.body.report.workspaces[0].scopeKey, locOther.scopeKey)
+		assert.equal(dry.body.report.deduplicated, 1)
+		assert.ok(dry.body.report.workspaces[0].charsAfter < dry.body.report.workspaces[0].charsBefore)
+
+		const exec = await env.post({ op: 'consolidate', dryRun: false, scopeKey: locOther.scopeKey })
+		assert.equal(exec.status, 200)
+		assert.equal(exec.body.report.deduplicated, 1)
+		assert.equal(readMuseFile(locOther.path).content.includes('Tailwind CSS v3'), false)
+		assert.match(readMuseFile(locOther.path).content, /Tailwind CSS v4/)
+		assert.match(readMuseFile(locActive.path).content, /保持不动/)
+
+		const badScope = await env.post({ op: 'consolidate', dryRun: true, scopeKey: '../../evil' })
+		assert.equal(badScope.status, 400)
+	} finally {
+		env.cleanup()
+		rmSync(repoOther, { recursive: true, force: true })
+	}
+})
+
+test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy empty-shell digests (Screenshot #3 fix)', async () => {
+	const env = makeEnv()
+	try {
+		const uAck = env.store.insertRaw({ text: '收到！', role: ROLE_USER })
+		const uKeep = env.store.insertRaw({ text: '生产库冷备路径统一放在 D 盘', role: ROLE_USER })
+		const aProgress = env.store.insertRaw({ text: '好的，我先检查一下相关文件。', role: 'assistant' })
+		const aCloser = env.store.insertRaw({ text: '好，那就等两个 PR 合并即可。有需要再叫我。', role: 'assistant' })
+		const aKeep = env.store.insertRaw({ text: '已修复 src/panel.js 中的参数校验。', role: 'assistant' })
+
+		const dShell = env.store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, EXIT' })
+		const dKeep = env.store.insertToolDigest({ summary: '修改文件 src/panel.js | 测试 ✓' })
+
+		const res = await env.post({ op: 'cleanup-raws' })
+		assert.equal(res.status, 200)
+		assert.equal(res.body.ok, true)
+		assert.equal(res.body.rawsCleaned, 3)
+		assert.equal(res.body.digestsCleaned, 1)
+		assert.equal(res.body.cleaned, 4)
+		assert.equal(res.body.removed, 4)
+
+		assert.equal(env.store.getRaw(uAck), null)
+		assert.equal(env.store.getRaw(aProgress), null)
+		assert.equal(env.store.getRaw(aCloser), null)
+		assert.ok(env.store.getRaw(uKeep))
+		assert.ok(env.store.getRaw(aKeep))
+
+		const digests = env.store.listToolDigests({ limit: 20 }).rows.map((d) => d.id)
+		assert.equal(digests.includes(dShell), false)
+		assert.equal(digests.includes(dKeep), true)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('workbench Quotes Search without embedder uses segmented FTS + graph instead of LIKE', async () => {
+	const env = makeEnv({ embedQuery: async () => null })
+	try {
+		const backupRaw = env.store.insertRaw({ text: '数据库备份路径统一放到 D 盘冷备目录', role: ROLE_USER })
+		const hop1 = env.store.insertRaw({ text: '在 src/db.js 触发了 SQLITE_BUSY 锁库', role: ROLE_USER })
+		const hop2 = env.store.insertRaw({ text: '给 src/db.js 加上 busy_timeout 参数就稳了', role: 'assistant' })
+
+		// Multi-word no-space Chinese query that would fail literal LIKE '%D盘 备份%'
+		const segPage = await env.get('raws=1&q=' + encodeURIComponent('D盘 备份') + '&limit=20')
+		assert.equal(segPage.status, 200)
+		assert.ok(segPage.body.rows.some((r) => r.id === backupRaw), 'segmented FTS finds D盘 备份 without embedder')
+
+		// 2-hop graph expansion surfaces busy_timeout fix even though it has no SQLITE_BUSY literal
+		const graphPage = await env.get('raws=1&q=SQLITE_BUSY&limit=20')
+		assert.equal(graphPage.status, 200)
+		const ids = graphPage.body.rows.map((r) => r.id)
+		assert.ok(ids.includes(hop1))
+		assert.ok(ids.includes(hop2), '2-hop graph neighbor surfaced in workbench search without embedder')
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('muse-save, topic-save, topic-delete, and quick-note immediately sync mem_fact and remove ghost facts', async () => {
+	const retiredEvents = []
+	const env = makeEnv({ onMemoryRetired: (e) => retiredEvents.push(e) })
+	try {
+		const loc = resolveWorkspaceMemoryLocation(env.home, { projectRoot: env.repo })
+
+		// 1. muse-save global MEMORY.md syncs facts immediately
+		const s1 = await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 关于你\n- **包管理器**：pnpm\n- **测试框架**：vitest\n',
+		})
+		assert.equal(s1.status, 200)
+		assert.equal(env.store.searchFacts({ query: '包管理器 pnpm' }).length, 1)
+		assert.equal(env.store.searchFacts({ query: '测试框架 vitest' }).length, 1)
+
+		// Removing a bullet from MEMORY.md retires the ghost fact and fires onMemoryRetired
+		const s2 = await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 关于你\n- **包管理器**：pnpm\n',
+		})
+		assert.equal(s2.status, 200)
+		assert.equal(env.store.searchFacts({ query: '测试框架 vitest' }).length, 0, 'ghost fact retired on doc removal')
+		assert.ok(retiredEvents.some((e) => Array.isArray(e.factIds) && e.factIds.length > 0))
+
+		// 2. topic-save syncs workspace topic facts; topic-delete removes ghost facts
+		const t1 = await env.post({
+			op: 'topic-save',
+			scope: 'workspace',
+			scopeKey: loc.scopeKey,
+			topic: 'deploy',
+			content: '# 部署规范\n\n- **部署端口**：9090\n',
+		})
+		assert.equal(t1.status, 200)
+		assert.equal(
+			env.store.searchFacts({ query: '部署端口 9090', scope: { kind: 'project', key: loc.scopeKey } }).length,
+			1,
+		)
+
+		const tDel = await env.post({
+			op: 'topic-delete',
+			scope: 'workspace',
+			scopeKey: loc.scopeKey,
+			topic: 'deploy',
+		})
+		assert.equal(tDel.status, 200)
+		assert.equal(
+			env.store.searchFacts({ query: '部署端口 9090', scope: { kind: 'project', key: loc.scopeKey } }).length,
+			0,
+			'deleted topic removes ghost facts',
+		)
+
+		// 3. quick-note syncs key-value bullet immediately
+		const qn = await env.post({ op: 'quick-note', target: 'global', text: '- **日志级别**：debug' })
+		assert.equal(qn.status, 200)
+		assert.equal(env.store.searchFacts({ query: '日志级别 debug' }).length, 1)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('Phase 1 panel retirement/retract ops and enriched timeline/digests/raws views', async () => {
+	const retiredEvents = []
+	const env = makeEnv({ onMemoryRetired: (e) => retiredEvents.push(e) })
+	const otherRepo = mkdtempSync(join(tmpdir(), 'dsh-other-ws-'))
+	mkdirSync(join(otherRepo, '.git'), { recursive: true })
+	try {
+		const locOther = resolveWorkspaceMemoryLocation(env.home, { projectRoot: otherRepo, workspaceName: 'other-ws' })
+		writeMuseFile(locOther.path, '# 本项目记忆 — other-ws\n')
+
+		// Raws retire / unretire + view=raws&status=retired
+		const rId = env.store.insertRaw({ text: '旧配置：端口是 3000', role: ROLE_USER, sessionId: 's_dig', seq: 1, ts: 1000 })
+		const aId = env.store.insertRaw({ text: '已配置端口 3000', role: 'assistant', sessionId: 's_dig', seq: 2, ts: 1100 })
+		const ret = await env.post({ op: 'retire-raw', id: rId })
+		assert.equal(ret.status, 200)
+		assert.equal(ret.body.retired, true)
+		assert.ok(retiredEvents.some((e) => e.rawIds?.includes(rId)))
+
+		const retiredPage = await env.get('view=raws&status=retired')
+		assert.equal(retiredPage.status, 200)
+		assert.deepEqual(retiredPage.body.rows.map((r) => r.id), [rId])
+
+		const unret = await env.post({ op: 'unretire-raw', id: rId })
+		assert.equal(unret.status, 200)
+		assert.equal(unret.body.retired, false)
+
+		// Facts retract / restore + view=timeline (grouped + explicit scopeKey + workspaceName)
+		const f1 = env.store.upsertFact({
+			scopeKind: 'project',
+			scopeKey: locOther.scopeKey,
+			subject: '服务',
+			predicate: '端口',
+			object: '3000',
+			eventTs: 1000,
+		})
+		const f2 = env.store.upsertFact({
+			scopeKind: 'project',
+			scopeKey: locOther.scopeKey,
+			subject: '服务',
+			predicate: '端口',
+			object: '8080',
+			eventTs: 2000,
+		})
+		const tlGrouped = await env.get('view=timeline&status=all&scopeKey=' + encodeURIComponent(locOther.scopeKey))
+		assert.equal(tlGrouped.status, 200)
+		assert.equal(tlGrouped.body.rows.length, 1, 'status=all groups versions into 1 row')
+		assert.equal(tlGrouped.body.rows[0].id, f2.id)
+		assert.equal(tlGrouped.body.rows[0].versionCount, 2)
+		assert.equal(tlGrouped.body.rows[0].workspaceName, 'other-ws')
+
+		const fRet = await env.post({ op: 'fact-retract', id: f2.id })
+		assert.equal(fRet.status, 200)
+		assert.equal(fRet.body.fact.active, false)
+		assert.ok(retiredEvents.some((e) => e.factIds?.includes(f2.id)))
+
+		// Restoring f1 succeeds since f2 is retracted
+		const fRes = await env.post({ op: 'fact-restore', id: f1.id })
+		assert.equal(fRes.status, 200)
+		assert.equal(fRes.body.fact.active, true)
+
+		// Digests view (scopeKey, workspaceName, turnRaws) + retire/unretire/delete
+		const dId = env.store.insertToolDigest({
+			sessionId: 's_dig',
+			seq: 3,
+			ts: 1200,
+			scopeKind: 'project',
+			scopeKey: locOther.scopeKey,
+			summary: '修改了 server.js 配置端口',
+			entities: ['server.js'],
+			sourceRawIds: [rId, aId],
+		})
+		const digView = await env.get('view=digests&scope=workspace&scopeKey=' + encodeURIComponent(locOther.scopeKey))
+		assert.equal(digView.status, 200)
+		assert.equal(digView.body.rows.length, 1)
+		assert.equal(digView.body.rows[0].workspaceName, 'other-ws')
+		assert.equal(digView.body.rows[0].turnRaws.length, 2)
+
+		assert.equal((await env.post({ op: 'digest-retire', id: dId })).status, 200)
+		assert.equal((await env.get('view=digests&status=retired')).body.rows[0].id, dId)
+		assert.equal((await env.post({ op: 'digest-unretire', id: dId })).status, 200)
+		assert.equal((await env.post({ op: 'digest-delete', id: dId })).status, 200)
+		assert.equal((await env.get('view=digests')).body.rows.length, 0)
+	} finally {
+		env.cleanup()
+		rmSync(otherRepo, { recursive: true, force: true })
 	}
 })

@@ -533,7 +533,13 @@ test('graph.js syncDocumentFacts protects origin="manual" when schema v6 origin 
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-phase1-v6origin-'))
 	const dbPath = join(dir, 'mind', 'mind.db')
 	const initStore = openStore(dbPath)
-	initStore.db.exec("ALTER TABLE mem_fact ADD COLUMN origin TEXT NOT NULL DEFAULT 'doc'")
+	const hasOrigin = initStore.db
+		.prepare('PRAGMA table_info(mem_fact)')
+		.all()
+		.some((col) => col.name === 'origin')
+	if (!hasOrigin) {
+		initStore.db.exec("ALTER TABLE mem_fact ADD COLUMN origin TEXT NOT NULL DEFAULT 'doc'")
+	}
 	initStore.close()
 
 	const store = openStore(dbPath)

@@ -52,6 +52,7 @@ import {
 	museWorkspaceMemoryTool,
 	recordDocWrite,
 	recordSecretBlocked,
+	syncMuseScopeFacts,
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
@@ -331,6 +332,7 @@ function rawRowOf(row) {
 		role: row.role ?? 'user',
 		ts: row.ts ?? null,
 		deletedAt: row.deletedAt ?? null,
+		retiredAt: row.retiredAt ?? null,
 		scopeKind: row.scopeKind,
 		scopeKey: row.scopeKey,
 		refCount: 0,
@@ -345,16 +347,19 @@ function rawCountsOf(store) {
 	const row = store.db
 		.prepare(
 			`SELECT
-				SUM(CASE WHEN deleted_at IS NULL AND role = 'user' THEN 1 ELSE 0 END) AS userCount,
-				SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS allCount,
+				SUM(CASE WHEN deleted_at IS NULL AND retired_at IS NULL AND role = 'user' THEN 1 ELSE 0 END) AS userCount,
+				SUM(CASE WHEN deleted_at IS NULL AND retired_at IS NULL THEN 1 ELSE 0 END) AS allCount,
+				SUM(CASE WHEN deleted_at IS NULL AND retired_at IS NOT NULL THEN 1 ELSE 0 END) AS retiredCount,
 				SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deletedCount
 			FROM raw`,
 		)
 		.get()
 	const deletedCount = Number(row?.deletedCount ?? 0)
+	const retiredCount = Number(row?.retiredCount ?? 0)
 	return {
 		user: Number(row?.userCount ?? 0),
 		all: Number(row?.allCount ?? 0),
+		retired: retiredCount,
 		deleted: deletedCount,
 		trash: deletedCount,
 	}
@@ -363,11 +368,16 @@ function rawCountsOf(store) {
 function rawQueryOf(params) {
 	const query = params.get('q') ?? ''
 	const roleParam = params.get('role') ?? ''
+	const statusParam = params.get('status') ?? ''
 	const deleted =
+		statusParam === 'deleted' ||
+		statusParam === 'trash' ||
 		roleParam === 'deleted' ||
 		roleParam === 'trash' ||
 		params.get('deleted') === '1' ||
 		params.get('deleted') === 'true'
+	const retired = !deleted && (statusParam === 'retired' || roleParam === 'retired')
+	const status = deleted ? 'deleted' : retired ? 'retired' : statusParam === 'all' ? 'all' : 'active'
 	const role = roleParam === 'user' || roleParam === 'assistant' ? roleParam : ''
 	const id = params.get('id') ?? ''
 	const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
@@ -377,16 +387,17 @@ function rawQueryOf(params) {
 	const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
 	const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
 	const since = days > 0 ? Date.now() - days * DAY_MS : undefined
-	return { query, role, deleted, id, limit, offset, days, since }
+	return { query, role, deleted, retired, status, id, limit, offset, days, since }
 }
 
 function rawPageOf(store, params) {
-	const { query, role, deleted, id, limit, offset, since } = rawQueryOf(params)
+	const { query, role, deleted, status, id, limit, offset, since } = rawQueryOf(params)
 
 	const page = store.listRawPage({
 		query,
 		role: deleted ? '' : role,
 		includeDeleted: deleted,
+		status,
 		since: deleted ? undefined : since,
 		limit,
 		offset,
@@ -407,24 +418,34 @@ function rawPageOf(store, params) {
 }
 
 /**
- * The semantic page: FTS5 + LIKE + local vector RRF, when a query vector is
- * available. Returns `null` whenever the keyword page is the right answer —
- * no query, the recycle bin, one exact id, or the vector leg not ready — so
- * the caller falls back to `rawPageOf` without the UI ever waiting on it.
+ * The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional
+ * vector RRF. Even when `embedQuery` is unavailable or returns `null`, runs
+ * `searchRaws` (segmented FTS5 + 2-hop graph) instead of literal `LIKE`.
+ * Returns `null` only when `rawPageOf` is the right answer (empty query,
+ * recycle bin, retired list, or exact `id` lookup).
  */
 async function hybridRawPage(store, params, embedQuery) {
-	const { query, role, deleted, id, limit, offset, since } = rawQueryOf(params)
-	if (query.trim() === '' || deleted || id !== '') return null
-	if (typeof embedQuery !== 'function') return null
+	const { query, role, deleted, retired, id, limit, offset, since } = rawQueryOf(params)
+	if (query.trim() === '' || deleted || retired || id !== '') return null
 
 	let queryVector = null
-	try {
-		queryVector = await embedQuery(query)
-	} catch {
-		queryVector = null
+	if (typeof embedQuery === 'function') {
+		try {
+			queryVector = await embedQuery(query)
+		} catch {
+			queryVector = null
+		}
 	}
-	if (!queryVector || (!ArrayBuffer.isView(queryVector) && !(Array.isArray(queryVector) && queryVector.length > 0))) {
-		return null
+	const hasValidVector = Boolean(
+		queryVector && (ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)),
+	)
+
+	const scopeParam = params.get('scope') ?? ''
+	const scopeKeyParam = params.get('scopeKey') ?? ''
+	let tierScope
+	if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+		tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
 	}
 
 	let hits = []
@@ -434,7 +455,8 @@ async function hybridRawPage(store, params, embedQuery) {
 		const pool = Math.max(offset + limit + 1, 51)
 		hits = searchRaws(store, {
 			query,
-			queryVector,
+			scope: tierScope,
+			queryVector: hasValidVector ? queryVector : undefined,
 			role: role || undefined,
 			since,
 			limit: pool,
@@ -474,7 +496,79 @@ export function panelFailureMessage(error) {
  * Create the fetch handler for `/api/dsh-mind/memory`.
  */
 export function createPanelHandler(options = {}) {
-	const { getStore, home, resolveSessionCwd, embeddingStatus, embedQuery, onIdentitySaved, toolStatus } = options
+	const { getStore, home, resolveSessionCwd, embeddingStatus, embedQuery, onIdentitySaved, onMemoryRetired, toolStatus } = options
+
+	const buildWorkspaceNameResolver = (resolvedHome, project) => {
+		const map = new Map()
+		if (project?.key && project?.name) map.set(project.key, project.name)
+		try {
+			for (const ws of listWorkspaceMemories(resolvedHome)) {
+				if (ws?.scopeKey && ws?.workspaceName) map.set(ws.scopeKey, ws.workspaceName)
+			}
+		} catch {
+			// Best-effort workspace name lookup.
+		}
+		return (scopeKind, scopeKey) => {
+			if (scopeKind !== SCOPE_PROJECT || typeof scopeKey !== 'string' || scopeKey === '') return ''
+			const hit = map.get(scopeKey)
+			if (hit) return hit
+			const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey })
+			const name = loc?.workspaceName || scopeKey
+			map.set(scopeKey, name)
+			return name
+		}
+	}
+
+	const notifyRetired = (payload) => {
+		if (typeof onMemoryRetired !== 'function') return
+		try {
+			onMemoryRetired(payload)
+		} catch {
+			// Best-effort obsolete notice hook.
+		}
+	}
+
+	const snapshotScopeFacts = (store, scopeKind, scopeKey) => {
+		if (!store?.db) return []
+		try {
+			return store.db
+				.prepare('SELECT id, summary FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND valid_to IS NULL')
+				.all(scopeKind, scopeKey)
+		} catch {
+			return []
+		}
+	}
+
+	const syncScopeFactsAndNotify = (store, syncOpts, reason) => {
+		const isProj = syncOpts.scopeKind === SCOPE_PROJECT
+		const scopeKind = isProj ? SCOPE_PROJECT : SCOPE_PERSON
+		const scopeKey = isProj ? String(syncOpts.scopeKey ?? '') : PERSON_SCOPE_KEY
+		if (isProj && scopeKey === '') return null
+		const before = snapshotScopeFacts(store, scopeKind, scopeKey)
+		const res = syncMuseScopeFacts({ ...syncOpts, store, scopeKind, scopeKey })
+		if (before.length > 0 && store?.db) {
+			try {
+				const retiredRows = store.db
+					.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+					.all(JSON.stringify(before.map((f) => f.id)))
+				if (retiredRows.length > 0) {
+					for (const r of retiredRows) {
+						if (typeof store.deleteAuxEmbedding === 'function') {
+							try { store.deleteAuxEmbedding('fact', r.id) } catch {}
+						}
+					}
+					notifyRetired({
+						factIds: retiredRows.map((r) => r.id),
+						labels: retiredRows.map((r) => r.summary),
+						items: retiredRows.map((r) => ({ ref: 'fact:' + r.id, id: r.id, summary: r.summary, reason })),
+					})
+				}
+			} catch {
+				// Best-effort retired-fact notification.
+			}
+		}
+		return res
+	}
 
 	const resolveCwd = (inputCwd) => {
 		if (typeof inputCwd === 'string' && inputCwd.trim() !== '') return inputCwd
@@ -525,7 +619,7 @@ export function createPanelHandler(options = {}) {
 			const params = url.searchParams
 			const cwd = resolveCwd(params.get('cwd'))
 			const view = params.get('view') ?? ''
-			if (view === 'raw' || params.get('raws') === '1') {
+			if (view === 'raw' || view === 'raws' || params.get('raws') === '1') {
 				const store = getStore()
 				const page = (await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params)
 				return json({ ok: true, ...page, raw: page })
@@ -574,29 +668,49 @@ export function createPanelHandler(options = {}) {
 			}
 			if (view === 'timeline') {
 				const store = getStore()
+				const resolvedHome = home ?? resolveSoulHome()
 				const project = projectFromCwd(cwd)
 				const q = params.get('q') ?? ''
 				const status = params.get('status') ?? 'active'
 				const scopeParam = params.get('scope') ?? 'all'
-				const scopeKeyParam = params.get('scopeKey') || project?.key || ''
+				const explicitScopeKey = (params.get('scopeKey') ?? '').trim()
+				const scopeKeyParam = explicitScopeKey || project?.key || ''
+				if (explicitScopeKey !== '' && !isValidWorkspaceScopeKey(explicitScopeKey)) {
+					return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+				}
 				let tierScope
 				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-				else if (scopeParam === 'workspace' && scopeKeyParam !== '') {
+				else if ((scopeParam === 'workspace' || explicitScopeKey !== '') && scopeKeyParam !== '') {
+					if (!isValidWorkspaceScopeKey(scopeKeyParam)) {
+						return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+					}
 					tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
 				}
 				const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
 				const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
 				const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 				const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
-				const page = store.listFacts({ query: q, status, scope: tierScope, limit, offset })
+				const page = store.listFacts({
+					query: q,
+					status,
+					grouped: status === 'all',
+					scope: tierScope,
+					limit,
+					offset,
+				})
+				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				const rows = page.rows.map((row) => ({
+					...row,
+					workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
+				}))
 				return json({
 					ok: true,
-					rows: page.rows,
+					rows,
 					total: page.total,
 					counts: page.counts,
 					limit,
 					offset,
-					hasMore: offset + page.rows.length < page.total,
+					hasMore: offset + rows.length < page.total,
 				})
 			}
 			if (view === 'fact-history') {
@@ -628,7 +742,24 @@ export function createPanelHandler(options = {}) {
 			}
 			if (view === 'digests') {
 				const store = getStore()
+				const resolvedHome = home ?? resolveSoulHome()
+				const project = projectFromCwd(cwd)
 				const q = params.get('q') ?? ''
+				const scopeParam = params.get('scope') ?? 'all'
+				const explicitScopeKey = (params.get('scopeKey') ?? '').trim()
+				const scopeKeyParam = explicitScopeKey || project?.key || ''
+				if (explicitScopeKey !== '' && !isValidWorkspaceScopeKey(explicitScopeKey)) {
+					return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+				}
+				let tierScope
+				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+				else if ((scopeParam === 'workspace' || explicitScopeKey !== '') && scopeKeyParam !== '') {
+					if (!isValidWorkspaceScopeKey(scopeKeyParam)) {
+						return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+					}
+					tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
+				}
+				const statusParam = params.get('status') ?? 'active'
 				const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
 				const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
 				const since = days > 0 ? Date.now() - days * DAY_MS : undefined
@@ -636,14 +767,31 @@ export function createPanelHandler(options = {}) {
 				const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
 				const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 				const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
-				const page = store.listToolDigests({ query: q, since, limit, offset })
+				const page = store.listToolDigests({
+					query: q,
+					scope: tierScope,
+					status: statusParam,
+					since,
+					limit,
+					offset,
+				})
+				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				const rows = page.rows.map((row) => {
+					const turnRawsList =
+						typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(row) : []
+					return {
+						...row,
+						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
+						turnRaws: Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : [],
+					}
+				})
 				return json({
 					ok: true,
-					rows: page.rows,
+					rows,
 					total: page.total,
 					limit,
 					offset,
-					hasMore: offset + page.rows.length < page.total,
+					hasMore: offset + rows.length < page.total,
 				})
 			}
 			return json(buildFullState(cwd, params))
@@ -710,14 +858,37 @@ export function createPanelHandler(options = {}) {
 			if (file === 'soul' || file === 'soul.md' || file === 'identity' || file === 'identity.md') {
 				resetIdentityCache()
 				if (typeof onIdentitySaved === 'function') onIdentitySaved()
+			} else if (file === 'global' || file === 'memory' || file === 'memory.md') {
+				syncScopeFactsAndNotify(
+					store,
+					{ home: resolvedHome, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY },
+					'全体 MEMORY.md 已更新',
+				)
+			} else if (file === 'workspace') {
+				syncScopeFactsAndNotify(
+					store,
+					{
+						home: resolvedHome,
+						scopeKind: SCOPE_PROJECT,
+						scopeKey,
+						workspaceName: typeof body.workspaceName === 'string' ? body.workspaceName : '',
+					},
+					'项目 MEMORY.md 已更新',
+				)
 			}
 			return json({ ok: true, muse: readMuseView(home, project, store) })
 		},
 		'muse-delete': ({ body, project, store }) => {
+			const resolvedHome = home ?? resolveSoulHome()
 			const scopeKey = typeof body.scopeKey === 'string' ? body.scopeKey.trim() : ''
-			const result = deleteWorkspaceMemory(home ?? resolveSoulHome(), scopeKey)
+			const result = deleteWorkspaceMemory(resolvedHome, scopeKey)
 			if (!result.ok) return json({ ok: false, error: result.message || '删除失败', code: result.code }, 400)
 			if (result.deleted) {
+				syncScopeFactsAndNotify(
+					store,
+					{ home: resolvedHome, scopeKind: SCOPE_PROJECT, scopeKey },
+					'已删除项目记忆',
+				)
 				recordPanelActivity(store, {
 					actor: 'user',
 					kind: 'doc_delete',
@@ -761,6 +932,15 @@ export function createPanelHandler(options = {}) {
 				charCount: charCountOf(saved.content),
 				prevCharCount: charCountOf(before.content),
 			})
+			syncScopeFactsAndNotify(
+				store,
+				{
+					home: resolvedHome,
+					scopeKind: scope === 'workspace' ? SCOPE_PROJECT : SCOPE_PERSON,
+					scopeKey: scope === 'workspace' ? (loc.scopeKey ?? scopeKey) : PERSON_SCOPE_KEY,
+				},
+				'专题 ' + loc.topic + '.md 已更新',
+			)
 			return json({
 				ok: true,
 				topic: {
@@ -784,8 +964,21 @@ export function createPanelHandler(options = {}) {
 				resolvedHome,
 				scope === 'workspace' ? { scopeKey, projectRoot: project?.root ?? '', topic } : { topic },
 			)
-			if (!result.ok) return json({ ok: false, error: result.message || '删除专题失败', code: result.code }, 400)
+			if (!result.ok) return json({ ok: false, error: result.message || '删除失败', code: result.code }, 400)
 			if (result.deleted) {
+				if (typeof store.deleteAuxEmbedding === 'function') {
+					const auxRefId = scope === 'workspace' ? 'ws:' + scopeKey + ':' + result.topic : 'global:' + result.topic
+					try { store.deleteAuxEmbedding('topic', auxRefId) } catch {}
+				}
+				syncScopeFactsAndNotify(
+					store,
+					{
+						home: resolvedHome,
+						scopeKind: scope === 'workspace' ? SCOPE_PROJECT : SCOPE_PERSON,
+						scopeKey: scope === 'workspace' ? scopeKey : PERSON_SCOPE_KEY,
+					},
+					'专题 ' + result.topic + '.md 已删除',
+				)
 				recordPanelActivity(store, {
 					actor: 'user',
 					kind: 'doc_delete',
@@ -827,8 +1020,19 @@ export function createPanelHandler(options = {}) {
 					subject,
 					predicate,
 					object,
+					origin: 'manual',
 					pinned: body.pinned === true,
 				})
+				if (result.supersededId) {
+					if (typeof store.deleteAuxEmbedding === 'function') {
+						try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
+					}
+					notifyRetired({
+						factIds: [result.supersededId],
+						labels: [subject + ' · ' + predicate],
+						items: [{ ref: 'fact:' + result.supersededId, id: result.supersededId, summary: subject + ' · ' + predicate, reason: '已被新结论「' + object + '」取代' }],
+					})
+				}
 				recordPanelActivity(store, {
 					actor: 'user',
 					kind: 'fact_write',
@@ -856,6 +1060,36 @@ export function createPanelHandler(options = {}) {
 			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
 			const fact = store.pinFact(id, Boolean(body.pinned))
 			if (!fact) return json({ ok: false, error: '找不到该条事实' }, 404)
+			return json({ ok: true, fact })
+		},
+		'fact-retract': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
+			const fact = store.retractFact(id)
+			if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
+			if (typeof store.deleteAuxEmbedding === 'function') {
+				try { store.deleteAuxEmbedding('fact', id) } catch {}
+			}
+			recordPanelActivity(store, {
+				actor: 'user',
+				kind: 'fact_retract',
+				title: '撤回了事实：' + fact.subject + ' · ' + fact.predicate,
+				subtitle: fact.object.slice(0, 48),
+				target: fact.scopeKind === SCOPE_PROJECT ? 'ws:' + fact.scopeKey : 'global-memory',
+				detail: { id: fact.id, subject: fact.subject, predicate: fact.predicate },
+			})
+			notifyRetired({
+				factIds: [fact.id],
+				labels: [fact.summary],
+				items: [{ ref: 'fact:' + fact.id, id: fact.id, summary: fact.summary, reason: '事实已在工作台标为过时' }],
+			})
+			return json({ ok: true, fact })
+		},
+		'fact-restore': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
+			const fact = store.restoreFact(id)
+			if (!fact) return json({ ok: false, error: '无法恢复该条事实（可能已有同主题活跃结论）' }, 409)
 			return json({ ok: true, fact })
 		},
 		'set-raw-slim': ({ body }) => {
@@ -909,16 +1143,81 @@ export function createPanelHandler(options = {}) {
 			if (!result) return json({ ok: false, error: '撤销凭证无效或已过期' }, 400)
 			return json({ ok: true, undo: result })
 		},
+		'retire-raw': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
+			const existing = store.getRaw(id)
+			const ok = store.retireRaw(id)
+			if (!ok) return json({ ok: false, error: '找不到该条原话或已标为过时' }, 404)
+			recordPanelActivity(store, {
+				actor: 'user',
+				kind: 'raw_retire',
+				title: '将原话标为过时',
+				subtitle: String(existing?.text ?? id).slice(0, 48),
+				target: 'raw:' + id,
+				detail: { id },
+			})
+			notifyRetired({
+				rawIds: [id],
+				labels: existing?.text ? [existing.text] : [],
+				items: [{ ref: 'raw:' + id, id, summary: existing?.text ?? id, reason: '已在工作台标为过时' }],
+			})
+			return json({ ok: true, id, retired: true, raw: rawPageOf(store, new URLSearchParams()) })
+		},
+		'unretire-raw': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
+			const ok = store.unretireRaw(id)
+			if (!ok) return json({ ok: false, error: '无法恢复该条原话' }, 404)
+			return json({ ok: true, id, retired: false, raw: rawPageOf(store, new URLSearchParams()) })
+		},
+		'digest-delete': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
+			const ok = store.deleteToolDigest(id)
+			if (!ok) return json({ ok: false, error: '找不到该条工程摘要' }, 404)
+			notifyRetired({
+				digestIds: [id],
+				labels: [id],
+				items: [{ ref: 'digest:' + id, id, summary: id, reason: '工程摘要已删除' }],
+			})
+			return json({ ok: true, id, deleted: true })
+		},
+		'digest-retire': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
+			const ok = store.retireToolDigest(id)
+			if (!ok) return json({ ok: false, error: '找不到该条工程摘要或已标为过时' }, 404)
+			notifyRetired({
+				digestIds: [id],
+				labels: [id],
+				items: [{ ref: 'digest:' + id, id, summary: id, reason: '工程摘要已标为过时' }],
+			})
+			return json({ ok: true, id, retired: true })
+		},
+		'digest-unretire': ({ body, store }) => {
+			const id = typeof body.id === 'string' ? body.id.trim() : ''
+			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
+			const ok = store.unretireToolDigest(id)
+			if (!ok) return json({ ok: false, error: '无法恢复该条工程摘要' }, 404)
+			return json({ ok: true, id, retired: false })
+		},
 		'cleanup-raws': ({ body, store }) => {
 			const learned = store.learnedNoiseTokens()
-			const noiseRemoved = store.tidyNoiseRaws({ extraTokens: learned })
+			const noiseRemoved = store.tidyNoiseRaws({ extraTokens: learned, includeDigests: true })
+			const rawsCleaned = Number(noiseRemoved.rawsCleaned ?? noiseRemoved.length ?? 0)
+			const digestsCleaned = Number(noiseRemoved.digestsCleaned ?? 0)
 			const settings = readPanelSettings(home)
 			const expired = cleanExpiredRaws(store, { days: settings.rawKeepDays })
 			const expiredRemoved = expired?.counts?.softDeleted ?? 0
+			const cleaned = rawsCleaned + digestsCleaned + expiredRemoved
 			return json({
 				ok: true,
-				removed: noiseRemoved.length + expiredRemoved,
-				noiseRemoved: noiseRemoved.length,
+				cleaned,
+				rawsCleaned,
+				digestsCleaned,
+				removed: cleaned,
+				noiseRemoved: rawsCleaned,
 				expiredRemoved,
 				raw: rawPageOf(store, new URLSearchParams()),
 			})
@@ -929,11 +1228,17 @@ export function createPanelHandler(options = {}) {
 		},
 		'consolidate': ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
+			const requestedScopeKey = typeof body.scopeKey === 'string' ? body.scopeKey.trim() : ''
+			if (requestedScopeKey !== '' && !isValidWorkspaceScopeKey(requestedScopeKey)) {
+				return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+			}
+			const scopeKey = requestedScopeKey !== '' ? requestedScopeKey : (project?.key ?? '')
+			const projectRoot = requestedScopeKey !== '' && requestedScopeKey !== project?.key ? undefined : project?.root
 			const report = consolidateMemory({
 				home: resolvedHome,
 				store,
-				projectRoot: project?.root,
-				scopeKey: project?.key,
+				projectRoot,
+				scopeKey,
 				allWorkspaces: body.allWorkspaces === true,
 				dryRun: body.dryRun === true,
 			})
@@ -986,14 +1291,20 @@ export function createPanelHandler(options = {}) {
 			const appendText = /^\s*[-*]\s+/.test(rawText) ? rawText : '- ' + rawText
 			const resolvedHome = home ?? resolveSoulHome()
 			const toolArgs = topicName !== '' ? { append: appendText, topic: topicName } : { append: appendText }
+			const beforeFacts = snapshotScopeFacts(
+				store,
+				target === 'workspace' ? SCOPE_PROJECT : SCOPE_PERSON,
+				target === 'workspace' ? project.key : PERSON_SCOPE_KEY,
+			)
 			const result =
 				target === 'workspace'
 					? museWorkspaceMemoryTool(
 							resolvedHome,
 							{ projectRoot: project.root, scopeKey: project.key },
 							toolArgs,
+							{ store },
 						)
-					: museGlobalMemoryTool(resolvedHome, toolArgs)
+					: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
 			const actTarget =
 				topicName !== ''
 					? (target === 'workspace' ? 'topic:ws:' + project.key + ':' + topicName : 'topic:global:' + topicName)
@@ -1003,6 +1314,20 @@ export function createPanelHandler(options = {}) {
 					recordSecretBlocked(store, actTarget, result.secret)
 				}
 				return json({ ok: false, error: result.message || '速记写入失败', code: result.code }, 400)
+			}
+			if (beforeFacts.length > 0 && store?.db) {
+				try {
+					const retiredRows = store.db
+						.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+						.all(JSON.stringify(beforeFacts.map((f) => f.id)))
+					if (retiredRows.length > 0) {
+						notifyRetired({
+							factIds: retiredRows.map((r) => r.id),
+							labels: retiredRows.map((r) => r.summary),
+							items: retiredRows.map((r) => ({ ref: 'fact:' + r.id, id: r.id, summary: r.summary, reason: '速记更新后旧事实已替代' })),
+						})
+					}
+				} catch {}
 			}
 			recordDocWrite(store, {
 				actor: 'user',

@@ -18,7 +18,7 @@
 
 import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
-import { searchMuseNotes } from './muse-files.js'
+import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import {
 	museGlobalMemoryTool,
 	museIdentityWriteTool,
@@ -28,8 +28,8 @@ import {
 	recordSecretBlocked,
 	writeModeSubtitle,
 } from './muse-tools.js'
-import { searchRaws } from './retrieve.js'
-import { scopeForRoot } from './scope.js'
+import { MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
+import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
 
 /**
  * Track which tools are mounted in which scope, and why a mount failed.
@@ -120,7 +120,16 @@ export function createToolStatusTracker(expectedCount) {
  * @returns `[toolName, factory, label]` triples; `factory(tools)` registers one tool and returns its unregister.
  */
 export function createModelToolRegistrations(deps) {
-	const { defineTool, memoryEnabled, projectRootForSession, getStore, embedQuery, onIdentitySaved } = deps
+	const {
+		defineTool,
+		memoryEnabled,
+		projectRootForSession,
+		getStore,
+		embedQuery,
+		onIdentitySaved,
+		recentTurnRawIdsForSession,
+		onMemoryRetired,
+	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
 		defineTool(gateMemoryWrite(definition, memoryEnabled, isWrite))
@@ -144,13 +153,74 @@ export function createModelToolRegistrations(deps) {
 		const d = new Date(ts)
 		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
 	}
-	const searchRowOf = (row) => ({
-		id: row.id,
-		role: row.role,
-		text: row.text,
-		ts: Number.isFinite(row.ts) ? row.ts : null,
-		date: formatRowDate(row.ts),
-	})
+	const searchRowOf = (row) => {
+		const out = {
+			id: row.id,
+			role: row.role,
+			text: row.text,
+			ts: Number.isFinite(row.ts) ? row.ts : null,
+			date: formatRowDate(row.ts),
+		}
+		if (
+			typeof row.matchedExcerpt === 'string' &&
+			row.matchedExcerpt !== '' &&
+			(row.matchedExcerpt !== row.text || Number.isInteger(row.matchedChunkIdx))
+		) {
+			out.matchedExcerpt = row.matchedExcerpt
+		}
+		if (Number.isInteger(row.matchedChunkIdx)) {
+			out.matchedChunkIdx = row.matchedChunkIdx
+		}
+		return out
+	}
+
+	const parseTopicAuxRef = (refId) => {
+		if (typeof refId !== 'string' || refId === '') return null
+		const clean = refId.startsWith('topic:') ? refId.slice(6) : refId
+		if (clean.startsWith('global:')) return { scope: 'global', scopeKey: '', topic: clean.slice(7) }
+		if (clean.startsWith('ws:')) {
+			const rest = clean.slice(3)
+			const sep = rest.indexOf(':')
+			if (sep > 0) return { scope: 'workspace', scopeKey: rest.slice(0, sep), topic: rest.slice(sep + 1) }
+		}
+		const colon = clean.indexOf(':')
+		if (colon > 0) return { scope: 'workspace', scopeKey: clean.slice(0, colon), topic: clean.slice(colon + 1) }
+		return { scope: 'global', scopeKey: '', topic: clean }
+	}
+
+	const snapshotActiveScopeFacts = (store, scopeKind, scopeKey) => {
+		if (typeof onMemoryRetired !== 'function' || !store?.db) return []
+		try {
+			return store.db
+				.prepare('SELECT id, summary FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND valid_to IS NULL')
+				.all(scopeKind, scopeKey)
+		} catch {
+			return []
+		}
+	}
+
+	const notifyRetiredScopeFacts = (store, beforeFacts, reason) => {
+		if (typeof onMemoryRetired !== 'function' || !store?.db || !Array.isArray(beforeFacts) || beforeFacts.length === 0) return
+		try {
+			const ids = beforeFacts.map((f) => f.id)
+			const retiredRows = store.db
+				.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+				.all(JSON.stringify(ids))
+			if (retiredRows.length === 0) return
+			for (const r of retiredRows) {
+				if (typeof store.deleteAuxEmbedding === 'function') {
+					try { store.deleteAuxEmbedding('fact', r.id) } catch {}
+				}
+			}
+			onMemoryRetired({
+				factIds: retiredRows.map((r) => r.id),
+				labels: retiredRows.map((r) => r.summary),
+				items: retiredRows.map((r) => ({ ref: 'fact:' + r.id, id: r.id, summary: r.summary, reason })),
+			})
+		} catch {
+			// Best-effort obsolete notification.
+		}
+	}
 
 	/** How much of one neighbouring turn is kept beside a hit. */
 	const NEIGHBOR_MAX_CHARS = 200
@@ -251,11 +321,25 @@ export function createModelToolRegistrations(deps) {
 							const session = exec?.agent?.session
 							const root = projectRootForSession(session)
 							const projectScope = root ? scopeForRoot(root) : null
+							const writing = isWrite(args)
+							const store = writing ? getStore() : null
+							const beforeFacts =
+								writing && store && projectScope
+									? snapshotActiveScopeFacts(store, SCOPE_PROJECT, projectScope.key)
+									: []
+							const sourceRawIds =
+								writing && typeof recentTurnRawIdsForSession === 'function'
+									? recentTurnRawIdsForSession(session?.id)
+									: []
 							const result = museWorkspaceMemoryTool(
 								resolveSoulHome(),
 								{ projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' },
 								args,
+								writing ? { store, sourceRawIds } : undefined,
 							)
+							if (writing && store && result?.ok && result?.wrote) {
+								notifyRetiredScopeFacts(store, beforeFacts, '项目记忆已更新')
+							}
 							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
 							const target = topic
 								? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic
@@ -292,8 +376,24 @@ export function createModelToolRegistrations(deps) {
 							reason: { type: 'string', description: REASON_DESCRIPTION },
 						},
 						output,
-						async execute(args) {
-							const result = museGlobalMemoryTool(resolveSoulHome(), args)
+						async execute(args, exec) {
+							const session = exec?.agent?.session
+							const writing = isWrite(args)
+							const store = writing ? getStore() : null
+							const beforeFacts =
+								writing && store ? snapshotActiveScopeFacts(store, SCOPE_PERSON, PERSON_SCOPE_KEY) : []
+							const sourceRawIds =
+								writing && typeof recentTurnRawIdsForSession === 'function'
+									? recentTurnRawIdsForSession(session?.id)
+									: []
+							const result = museGlobalMemoryTool(
+								resolveSoulHome(),
+								args,
+								writing ? { store, sourceRawIds } : undefined,
+							)
+							if (writing && store && result?.ok && result?.wrote) {
+								notifyRetiredScopeFacts(store, beforeFacts, '全局记忆已更新')
+							}
 							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
 							const target = topic ? 'topic:global:' + topic : 'global-memory'
 							const fallbackTitle = topic ? '更新了全局专题 ' + topic + '.md' : '更新了全体 MEMORY.md'
@@ -406,7 +506,14 @@ export function createModelToolRegistrations(deps) {
 						// gets crowded out by older matches.
 						const limit = 8
 
-						const result = searchRaws(store, { query, scope: primaryScope, since: since ?? undefined, queryVector, limit })
+						const result = searchRaws(store, {
+							query,
+							scope: primaryScope,
+							includePerson: true,
+							since: since ?? undefined,
+							queryVector,
+							limit,
+						})
 						const rows = []
 						const anchors = new Map()
 						const pushRow = (row) => {
@@ -417,7 +524,14 @@ export function createModelToolRegistrations(deps) {
 						result.rows.forEach(pushRow)
 						let fallbackScope = null
 						if (primaryScope && rows.length === 0) {
-							const globalRes = searchRaws(store, { query, scope: undefined, since: since ?? undefined, queryVector, limit })
+							const globalRes = searchRaws(store, {
+								query,
+								scope: undefined,
+								includePerson: true,
+								since: since ?? undefined,
+								queryVector,
+								limit,
+							})
 							for (const row of globalRes.rows) {
 								pushRow(row)
 								fallbackScope = 'all'
@@ -425,21 +539,24 @@ export function createModelToolRegistrations(deps) {
 						}
 						const kept = rows.slice(0, limit)
 						const answered = withNeighbors(store, kept, anchors)
+						const home = resolveSoulHome()
 						const notes =
 							since === null
-								? searchMuseNotes(resolveSoulHome(), {
+								? searchMuseNotes(home, {
 										query,
 										scopeKey: projectScope?.key,
 										allWorkspaces: wantAll || fallbackScope === 'all',
 										limit: 4,
 									})
 								: []
+						const effectiveScope = fallbackScope === 'all' ? undefined : primaryScope
 						const digests =
 							typeof store.searchToolDigests === 'function'
 								? store
 										.searchToolDigests({
 											query,
-											scope: fallbackScope === 'all' ? undefined : primaryScope,
+											scope: effectiveScope,
+											includePerson: true,
 											since: since ?? undefined,
 											limit: 3,
 										})
@@ -456,7 +573,8 @@ export function createModelToolRegistrations(deps) {
 								? store
 										.searchFacts({
 											query,
-											scope: fallbackScope === 'all' ? undefined : primaryScope,
+											scope: effectiveScope,
+											includePerson: true,
 											limit: 4,
 										})
 										.map((f) => ({
@@ -470,6 +588,103 @@ export function createModelToolRegistrations(deps) {
 											active: f.active,
 										}))
 								: []
+
+						const hasQueryVec =
+							ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)
+						if (hasQueryVec && typeof store.searchAuxByVector === 'function') {
+							try {
+								const auxHits = store.searchAuxByVector({
+									vector: queryVector,
+									scope: effectiveScope,
+									refTypes: ['fact', 'digest', 'topic'],
+									limit: 8,
+									minScore: MIN_VECTOR_SIMILARITY,
+									includePerson: true,
+								})
+								for (const hit of auxHits) {
+									if (hit.refType === 'fact' && facts.length < 6 && !facts.some((f) => f.id === hit.refId) && store.db) {
+										const row = store.db
+											.prepare(
+												'SELECT id, subject, predicate, object, summary, valid_from AS validFrom, event_ts AS eventTs FROM mem_fact WHERE id = ? AND valid_to IS NULL',
+											)
+											.get(hit.refId)
+										if (row) {
+											const fTs = row.validFrom ?? row.eventTs ?? hit.ts ?? null
+											if (since === null || (Number.isFinite(fTs) && fTs >= since)) {
+												facts.push({
+													id: row.id,
+													subject: row.subject,
+													predicate: row.predicate,
+													object: row.object,
+													summary: row.summary,
+													validFrom: row.validFrom,
+													date: formatRowDate(row.validFrom),
+													active: true,
+													similarity: hit.similarity,
+												})
+											}
+										}
+									} else if (
+										hit.refType === 'digest' &&
+										digests.length < 4 &&
+										!digests.some((d) => d.id === hit.refId) &&
+										store.db
+									) {
+										const row = store.db
+											.prepare(
+												'SELECT id, summary, entities, ts FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL',
+											)
+											.get(hit.refId)
+										if (row && (since === null || (Number.isFinite(row.ts) && row.ts >= since))) {
+											let entities = []
+											try {
+												const parsed = JSON.parse(row.entities ?? '[]')
+												if (Array.isArray(parsed)) entities = parsed.filter((e) => typeof e === 'string' && e !== '')
+											} catch {
+												entities = []
+											}
+											digests.push({
+												id: row.id,
+												summary: row.summary,
+												entities,
+												ts: row.ts,
+												date: formatRowDate(row.ts),
+												similarity: hit.similarity,
+											})
+										}
+									} else if (hit.refType === 'topic' && since === null && notes.length < 4) {
+										const parsed = parseTopicAuxRef(hit.refId)
+										if (!parsed) continue
+										const already = notes.some(
+											(n) =>
+												n.topic === parsed.topic &&
+												(n.scope ?? 'global') === parsed.scope &&
+												(n.scopeKey ?? '') === (parsed.scopeKey ?? ''),
+										)
+										if (already) continue
+										const loc = resolveTopicLocation(
+											home,
+											parsed.scope === 'workspace'
+												? { scopeKey: parsed.scopeKey, topic: parsed.topic }
+												: { topic: parsed.topic },
+										)
+										const file = loc ? readMuseFile(loc.path) : null
+										if (file && file.exists) {
+											notes.push({
+												scope: parsed.scope,
+												...(parsed.scopeKey ? { scopeKey: parsed.scopeKey } : {}),
+												topic: parsed.topic,
+												text: file.content.slice(0, 320),
+												updatedAt: file.updatedAt,
+												similarity: hit.similarity,
+											})
+										}
+									}
+								}
+							} catch {
+								// Best-effort aux vector enrichment.
+							}
+						}
 
 						const totalHits = kept.length + notes.length + digests.length + facts.length
 

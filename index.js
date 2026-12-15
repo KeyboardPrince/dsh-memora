@@ -13,6 +13,7 @@
  * @module dsh-memora
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -21,6 +22,7 @@ import { migrateLegacySoulDir, resolveSoulDbPath, resolveSoulDir } from './src/d
 import { resolveDefineTool } from './src/define-tool.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
+import { EMBED_MODEL_ENV, EMBED_READY } from './src/embed-protocol.js'
 import {
 	createModelToolRegistrations,
 	createToolStatusTracker,
@@ -40,24 +42,29 @@ import {
 	resetIdentityCache,
 	resolveSoulHome,
 } from './src/identity.js'
-import { createSessionBuffer, isSubagentSession } from './src/ingest.js'
+import { createSessionBuffer, isInheritedForkEvent, isSubagentSession } from './src/ingest.js'
 import {
 	ensureMuseFiles,
 	getStandingSourceStamp,
+	listTopicMemories,
 	listTopicNames,
+	listWorkspaceMemories,
 	readMuseFile,
 	renderMuseMemoryStanding,
 	resolveMusePaths,
 	resolveWorkspaceMemoryLocation,
 } from './src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
-import { isJunkRaw } from './src/noise.js'
+import { isAssistantNoise, isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
+	buildProactiveRecall,
+	cleanPromptForEmbedding,
 	extractRecallQuery,
-	runProactiveRecall,
+	formatObsoleteNotice,
+	formatRecallInjection,
 	shouldProactiveRecall,
 } from './src/proactive.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './src/raw-keep.js'
@@ -127,6 +134,10 @@ export function apply(ctx, config = {}) {
 	let museInitialized = false
 	let embedBackfillRunning = false
 	let embedBackfillPending = false
+	let modelFingerprintChecked = false
+
+	const sha1Hash = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
+	const currentEmbedModelId = () => process.env[EMBED_MODEL_ENV] || 'Xenova/bge-small-zh-v1.5'
 
 	const safePanelSettings = () => {
 		try {
@@ -189,6 +200,17 @@ export function apply(ctx, config = {}) {
 	}
 
 	const embedder = createEmbedder({
+		workerPath: process.env.SOUL_EMBED_WORKER || undefined,
+		onReady: () => {
+			if (!accepting || !memoryEnabled()) return
+			if (!existsSync(resolveSoulDbPath())) return
+			try {
+				getStore()
+				scheduleEmbedBackfill()
+			} catch {
+				// Best-effort startup backfill resume.
+			}
+		},
 		onUnavailable: (message) => logSafely(ctx.logger, 'warn', 'dsh-memora: 向量路未启用：' + message),
 	})
 
@@ -268,9 +290,13 @@ export function apply(ctx, config = {}) {
 		if (store !== null) return store
 		const opened = openStore(resolveSoulDbPath())
 		store = opened
+		modelFingerprintChecked = false
 		ctx.effect(() => {
 			return () => {
-				if (store === opened) store = null
+				if (store === opened) {
+					store = null
+					modelFingerprintChecked = false
+				}
 				try {
 					opened.close()
 				} catch {
@@ -279,7 +305,168 @@ export function apply(ctx, config = {}) {
 			}
 		}, 'dsh-soul: memory store')
 		runStoreHousekeeping(opened)
+		if (embedder.status().state === EMBED_READY) {
+			scheduleEmbedBackfill()
+		}
 		return opened
+	}
+
+	const checkModelFingerprint = async (opened) => {
+		if (modelFingerprintChecked || !accepting || opened === null) return
+		if (typeof opened.getModelFingerprint !== 'function' || typeof opened.setModelFingerprint !== 'function') {
+			modelFingerprintChecked = true
+			return
+		}
+		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
+		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
+		modelFingerprintChecked = true
+		const currentFp = currentEmbedModelId() + ':' + probe[0].length
+		const storedFp = opened.getModelFingerprint()
+		if (!storedFp) {
+			opened.setModelFingerprint(currentFp)
+			return
+		}
+		if (storedFp !== currentFp) {
+			logSafely(
+				ctx.logger,
+				'warn',
+				'dsh-memora: 向量模型指纹变更（' + storedFp + ' -> ' + currentFp + '），正在重建向量索引',
+			)
+			try {
+				opened.withTransaction?.(() => {
+					opened.db.exec('UPDATE raw SET embedding = NULL; UPDATE raw_chunk SET embedding = NULL; DELETE FROM aux_vec')
+				})
+				opened.setModelFingerprint(currentFp)
+			} catch (error) {
+				logSafely(ctx.logger, 'warn', 'dsh-memora: 重置旧向量失败：' + errorForWarning(error))
+			}
+		}
+	}
+
+	const syncAuxEmbeddings = async (opened) => {
+		if (
+			!accepting ||
+			opened === null ||
+			typeof opened.upsertAuxEmbedding !== 'function' ||
+			typeof opened.getAuxEmbeddingMeta !== 'function'
+		) {
+			return 0
+		}
+		const pending = []
+		try {
+			const factRows = opened.db
+				.prepare(
+					'SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact WHERE valid_to IS NULL ORDER BY valid_from DESC LIMIT 100',
+				)
+				.all()
+			for (const f of factRows) {
+				if (!f?.id || !f?.summary) continue
+				const textHash = sha1Hash(f.summary)
+				const meta = opened.getAuxEmbeddingMeta('fact', f.id)
+				if (meta && meta.textHash === textHash) continue
+				pending.push({
+					refType: 'fact',
+					refId: f.id,
+					scopeKind: f.scopeKind ?? SCOPE_PERSON,
+					scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY,
+					text: f.summary,
+					textHash,
+					ts: f.ts,
+				})
+			}
+		} catch {
+			// Best-effort fact aux scan.
+		}
+		try {
+			const digestRows = opened.db
+				.prepare(
+					'SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC LIMIT 100',
+				)
+				.all()
+			for (const d of digestRows) {
+				if (!d?.id || !d?.summary) continue
+				const text = [d.taskHint, d.summary].filter(Boolean).join(' · ')
+				const textHash = sha1Hash(text)
+				const meta = opened.getAuxEmbeddingMeta('digest', d.id)
+				if (meta && meta.textHash === textHash) continue
+				pending.push({
+					refType: 'digest',
+					refId: d.id,
+					scopeKind: d.scopeKind ?? SCOPE_PERSON,
+					scopeKey: d.scopeKey ?? PERSON_SCOPE_KEY,
+					text,
+					textHash,
+					ts: d.ts,
+				})
+			}
+		} catch {
+			// Best-effort digest aux scan.
+		}
+		try {
+			const home = resolveSoulHome()
+			for (const t of listTopicMemories(home)) {
+				const refId = 'global:' + t.topic
+				const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
+				const textHash = sha1Hash(text)
+				const meta = opened.getAuxEmbeddingMeta('topic', refId)
+				if (meta && meta.textHash === textHash) continue
+				pending.push({
+					refType: 'topic',
+					refId,
+					scopeKind: SCOPE_PERSON,
+					scopeKey: PERSON_SCOPE_KEY,
+					text,
+					textHash,
+					ts: t.updatedAt ?? Date.now(),
+				})
+			}
+			for (const ws of listWorkspaceMemories(home)) {
+				for (const t of listTopicMemories(home, { scopeKey: ws.scopeKey })) {
+					const refId = 'ws:' + ws.scopeKey + ':' + t.topic
+					const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
+					const textHash = sha1Hash(text)
+					const meta = opened.getAuxEmbeddingMeta('topic', refId)
+					if (meta && meta.textHash === textHash) continue
+					pending.push({
+						refType: 'topic',
+						refId,
+						scopeKind: SCOPE_PROJECT,
+						scopeKey: ws.scopeKey,
+						text,
+						textHash,
+						ts: t.updatedAt ?? Date.now(),
+					})
+				}
+			}
+		} catch {
+			// Best-effort topic aux scan.
+		}
+
+		let indexed = 0
+		for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
+			if (!accepting || store === null) break
+			const slice = pending.slice(i, i + EMBED_BACKFILL_SLICE)
+			const vectors = await embedder.embed(slice.map((item) => item.text), { mode: 'passage' }).catch(() => null)
+			if (!Array.isArray(vectors)) break
+			for (let j = 0; j < slice.length; j += 1) {
+				if (!vectors[j] || store === null) continue
+				try {
+					store.upsertAuxEmbedding({
+						refType: slice[j].refType,
+						refId: slice[j].refId,
+						scopeKind: slice[j].scopeKind,
+						scopeKey: slice[j].scopeKey,
+						textHash: slice[j].textHash,
+						embedding: vectors[j],
+						ts: slice[j].ts,
+					})
+					indexed += 1
+				} catch {
+					// Ignore individual aux upsert failure.
+				}
+			}
+		}
+		return indexed
 	}
 
 	const scheduleEmbedBackfill = () => {
@@ -294,6 +481,8 @@ export function apply(ctx, config = {}) {
 				try {
 					do {
 						embedBackfillPending = false
+						if (!accepting || store === null) break
+						await checkModelFingerprint(store)
 						if (!accepting || store === null) break
 						let embeddedThisPass = 0
 						let hitLimit = false
@@ -343,6 +532,8 @@ export function apply(ctx, config = {}) {
 								}
 							}
 						}
+
+						await syncAuxEmbeddings(store)
 
 						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
 						if (hitLimit && embeddedThisPass > 0 && accepting) {
@@ -473,9 +664,72 @@ export function apply(ctx, config = {}) {
 
 	const buffer = createSessionBuffer()
 	const toolDigests = createToolDigestBuffer()
+	const recentTurnRawIdsBySession = new Map()
+	const obsoleteQueueBySession = new Map()
+	const turnRecallBySession = new Map()
+
+	const setBoundedSessionMap = (map, sessionId, value) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return
+		map.delete(sessionId)
+		map.set(sessionId, value)
+		while (map.size > ASSEMBLED_SESSION_MAX) {
+			const oldest = map.keys().next().value
+			if (oldest === undefined) break
+			map.delete(oldest)
+		}
+	}
+
+	const onMemoryRetired = ({ rawIds = [], factIds = [], digestIds = [], labels = [], items = [] } = {}) => {
+		const refKeys = []
+		for (const id of rawIds) if (typeof id === 'string' && id !== '') refKeys.push('raw:' + id)
+		for (const id of factIds) if (typeof id === 'string' && id !== '') refKeys.push('fact:' + id)
+		for (const id of digestIds) if (typeof id === 'string' && id !== '') refKeys.push('digest:' + id)
+		if (refKeys.length === 0) return
+
+		const itemByRef = new Map()
+		for (const it of Array.isArray(items) ? items : []) {
+			if (it && typeof it.ref === 'string' && it.ref !== '') itemByRef.set(it.ref, it)
+		}
+		const fallbackItems = []
+		for (const lbl of Array.isArray(labels) ? labels : []) {
+			if (typeof lbl === 'string' && lbl.trim() !== '') fallbackItems.push({ summary: lbl.trim() })
+			else if (lbl && typeof lbl === 'object') fallbackItems.push(lbl)
+		}
+
+		for (const { sessionId, matchedRefs } of buffer.sessionsWithInjectedRefs(refKeys)) {
+			const queue = obsoleteQueueBySession.get(sessionId) ?? []
+			const existingKeys = new Set(queue.map((q) => q.ref || q.summary || q.id || String(q)))
+			let added = false
+			for (const ref of matchedRefs) {
+				const item = itemByRef.get(ref)
+				if (item) {
+					const k = item.ref || item.summary || item.id
+					if (!existingKeys.has(k)) {
+						existingKeys.add(k)
+						queue.push(item)
+						added = true
+					}
+				}
+			}
+			if (!added) {
+				for (const fb of fallbackItems) {
+					const k = fb.ref || fb.summary || fb.id || String(fb)
+					if (!existingKeys.has(k)) {
+						existingKeys.add(k)
+						queue.push(fb)
+						added = true
+					}
+				}
+			}
+			if (queue.length > 0) {
+				setBoundedSessionMap(obsoleteQueueBySession, sessionId, queue)
+				turnRecallBySession.delete(sessionId)
+			}
+		}
+	}
 
 	const ingestTurn = (session, fragments) => {
-		if (!Array.isArray(fragments) || fragments.length === 0) return
+		if (!Array.isArray(fragments) || fragments.length === 0) return []
 		const opened = getStore()
 		const root = projectRootForSession(session)
 		const scope = root ? scopeForRoot(root) : { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
@@ -485,6 +739,7 @@ export function apply(ctx, config = {}) {
 
 		const prepared = []
 		for (const frag of fragments) {
+			if (isInheritedForkEvent(session, frag)) continue
 			if (lastSeq !== null && Number.isFinite(frag.seq) && frag.seq <= lastSeq) continue
 			const cleaned = stripInjectedBlocks(frag.text)
 			if (typeof cleaned !== 'string' || cleaned.trim() === '') continue
@@ -493,15 +748,21 @@ export function apply(ctx, config = {}) {
 
 		let toWrite = prepared
 		if (slim && prepared.length > 0) {
-			// Collapse intermediate assistant progress chatter within a turn:
-			// keep only the final assistant message in each contiguous assistant run.
-			const collapsed = []
-			for (let i = 0; i < prepared.length; i += 1) {
-				const cur = prepared[i]
-				if (cur.role === 'assistant' && i + 1 < prepared.length && prepared[i + 1].role === 'assistant') {
+			// First drop user acks/learned noise and pure assistant progress/courtesy noise,
+			// then collapse contiguous substantive assistant replies so a trailing closer
+			// never masks the real answer before it.
+			const filtered = []
+			for (const cur of prepared) {
+				if (cur.role === 'assistant' && isAssistantNoise(cur.text)) continue
+				if (cur.role === 'user' && (isJunkRaw(cur.text) || (learned && learned.has(normalizeAck(cur.text))))) {
 					continue
 				}
-				if (cur.role === 'user' && (isJunkRaw(cur.text) || (learned && learned.has(cur.text.trim().toLowerCase())))) {
+				filtered.push(cur)
+			}
+			const collapsed = []
+			for (let i = 0; i < filtered.length; i += 1) {
+				const cur = filtered[i]
+				if (cur.role === 'assistant' && i + 1 < filtered.length && filtered[i + 1].role === 'assistant') {
 					continue
 				}
 				collapsed.push(cur)
@@ -560,6 +821,149 @@ export function apply(ctx, config = {}) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: 写原话失败：' + errorForWarning(error))
 		}
 		if (batchResult.inserted.length > 0) scheduleEmbedBackfill()
+		return batchResult.inserted
+	}
+
+	const prepareRecallForTurn = async ({ session, promptOverride = '' } = {}) => {
+		const sessionId = typeof session?.id === 'string' ? session.id : ''
+		if (!memoryEnabled() || sessionId === '') {
+			return {
+				prompt: '',
+				items: [],
+				recallMsgText: '',
+				recallSysText: '',
+				preStepInjected: false,
+				sectionConsumed: false,
+			}
+		}
+		const prompt = buffer.latestPrompt(sessionId) || promptOverride || ''
+		const cached = turnRecallBySession.get(sessionId)
+		const hasPendingObsolete = obsoleteQueueBySession.has(sessionId)
+		if (cached && cached.prompt === prompt && !hasPendingObsolete) {
+			return cached
+		}
+
+		const drainedObsolete = hasPendingObsolete ? obsoleteQueueBySession.get(sessionId) : []
+		if (hasPendingObsolete) obsoleteQueueBySession.delete(sessionId)
+		const obsoleteBlock = drainedObsolete.length > 0 ? formatObsoleteNotice(drainedObsolete) : ''
+
+		let items = []
+		if (proactiveRecallEnabled() && shouldProactiveRecall(prompt)) {
+			turnCounter += 1
+			const turnId = buffer.beginTurn(sessionId, 't_' + turnCounter)
+			const home = resolveSoulHome()
+			const root = projectRootForSession(session)
+			const scope = root ? scopeForRoot(root) : undefined
+			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
+			const preExtractedQuery = extractRecallQuery(prompt)
+			const embedText = cleanPromptForEmbedding(prompt)
+			let queryVector = null
+			if (opened !== null && embedder.status().state === EMBED_READY && embedText !== '') {
+				const vecs = await embedder.embed([embedText], { waitMs: 120, mode: 'query' }).catch(() => null)
+				queryVector = vecs?.[0] ?? null
+			}
+			const recalled = buildProactiveRecall({
+				store: opened,
+				home,
+				prompt,
+				scope,
+				queryVector,
+				preExtractedQuery,
+				buffer,
+				sessionId,
+				turnId,
+			})
+			items = recalled.items
+		}
+
+		// Preserve prior turn items if an obsolete notice arrived mid-turn after initial recall.
+		const mergedItems = items.length > 0 ? items : (cached?.prompt === prompt ? cached.items : [])
+		const recallMsgBody = formatRecallInjection({ items: mergedItems, mode: 'message' })
+		const recallSysBody = formatRecallInjection({ items: mergedItems, mode: 'systemPrompt' })
+		const entry = {
+			prompt,
+			items: mergedItems,
+			recallMsgText: [obsoleteBlock, recallMsgBody].filter(Boolean).join('\n\n'),
+			recallSysText: [obsoleteBlock, recallSysBody].filter(Boolean).join('\n\n'),
+			preStepInjected: hasPendingObsolete ? false : (cached?.preStepInjected ?? false),
+			sectionConsumed: hasPendingObsolete ? false : (cached?.sectionConsumed ?? false),
+		}
+		setBoundedSessionMap(turnRecallBySession, sessionId, entry)
+		return entry
+	}
+
+	const promptTextFromMessages = (messages) => {
+		if (!Array.isArray(messages)) return ''
+		for (let i = messages.length - 1; i >= 0; i -= 1) {
+			const msg = messages[i]
+			if (!msg || msg.role !== 'user') continue
+			if (msg.source?.kind === 'plugin:dsh-memora') continue
+			if (typeof msg.content === 'string') return stripInjectedBlocks(msg.content)
+			if (Array.isArray(msg.content)) {
+				const text = msg.content
+					.filter((b) => b?.type === 'text' && typeof b.text === 'string')
+					.map((b) => b.text)
+					.join('\n')
+				if (text.trim() !== '') return stripInjectedBlocks(text)
+			}
+		}
+		return ''
+	}
+
+	try {
+		if (typeof ctx.on === 'function') {
+			ctx.on('agent/pre-step', async (first, second, third) => {
+				const next = typeof third === 'function' ? third : (typeof second === 'function' ? second : null)
+				const agent = second?.agent ?? first?.agent ?? (first?.session ? first : null) ?? (second?.session ? second : null)
+				const session = agent?.session ?? first?.session ?? second?.session ?? null
+				const sessionId = typeof session?.id === 'string' ? session.id : ''
+				const target =
+					first && (typeof first.injectMessage === 'function' || typeof first.appendMessage === 'function' || typeof first.addMessage === 'function' || Array.isArray(first.messages))
+						? first
+						: second && (typeof second.injectMessage === 'function' || typeof second.appendMessage === 'function' || typeof second.addMessage === 'function' || Array.isArray(second.messages))
+							? second
+							: null
+				try {
+					if (target !== null && sessionId !== '' && memoryEnabled()) {
+						const injectFn =
+							typeof target.injectMessage === 'function'
+								? target.injectMessage.bind(target)
+								: typeof target.appendMessage === 'function'
+									? target.appendMessage.bind(target)
+									: typeof target.addMessage === 'function'
+										? target.addMessage.bind(target)
+										: null
+						const messagesArr = Array.isArray(target.messages) ? target.messages : null
+						if (injectFn !== null || messagesArr !== null) {
+							const promptOverride = messagesArr ? promptTextFromMessages(messagesArr) : ''
+							const entry = await prepareRecallForTurn({ session, promptOverride })
+							if (!entry.preStepInjected && !entry.sectionConsumed && entry.recallMsgText !== '') {
+								const alreadyInMessages =
+									messagesArr !== null &&
+									messagesArr.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'recall')
+								if (!alreadyInMessages) {
+									const recallMsg = {
+										role: 'user',
+										source: { kind: 'plugin:dsh-memora', form: 'recall' },
+										content: [{ type: 'text', text: entry.recallMsgText }],
+									}
+									if (injectFn !== null) injectFn(recallMsg)
+									else messagesArr.push(recallMsg)
+								}
+								entry.preStepInjected = true
+								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
+								if (assembled) assembled.recall = ''
+							}
+						}
+					}
+				} catch (error) {
+					logSafely(ctx.logger, 'warn', 'dsh-memora: pre-step recall failed: ' + errorForWarning(error))
+				}
+				if (typeof next === 'function') return next()
+			})
+		}
+	} catch {
+		// Host does not support agent/pre-step; systemPrompt.section fallback stays active.
 	}
 
 	ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
@@ -585,37 +989,10 @@ export function apply(ctx, config = {}) {
 		try {
 			const session = agent?.session
 			const sessionId = session?.id
-			if (memoryEnabled() && proactiveRecallEnabled() && typeof sessionId === 'string' && sessionId !== '') {
-				const prompt = buffer.latestPrompt(sessionId)
-				if (shouldProactiveRecall(prompt)) {
-					turnCounter += 1
-					const turnId = buffer.beginTurn(sessionId, 't_' + turnCounter)
-					const home = resolveSoulHome()
-					const root = projectRootForSession(session)
-					const scope = root ? scopeForRoot(root) : undefined
-					const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
-					let queryVector = null
-					let preExtractedQuery
-					if (opened !== null && embedder.status().state === 'ready') {
-						const q = extractRecallQuery(prompt)
-						if (q !== '') {
-							preExtractedQuery = q
-							const vecs = await embedder.embed([q], { waitMs: 120, mode: 'query' }).catch(() => null)
-							queryVector = vecs?.[0] ?? null
-						}
-					}
-					const recalled = runProactiveRecall({
-						store: opened,
-						home,
-						prompt,
-						scope,
-						queryVector,
-						preExtractedQuery,
-						buffer,
-						sessionId,
-						turnId,
-					})
-					nextRecall = recalled.block
+			if (memoryEnabled() && typeof sessionId === 'string' && sessionId !== '') {
+				const entry = await prepareRecallForTurn({ session })
+				if (!entry.preStepInjected && !entry.sectionConsumed) {
+					nextRecall = entry.recallSysText
 				}
 			}
 		} catch (error) {
@@ -648,7 +1025,7 @@ export function apply(ctx, config = {}) {
 		const session = second !== undefined ? first : first?.session
 		const event = second !== undefined ? second : first?.event
 		try {
-			if (isSubagentSession(session)) return
+			if (isSubagentSession(session) || isInheritedForkEvent(session, event)) return
 			if (
 				event?.type === 'session/compacted' ||
 				event?.type === 'compact/done' ||
@@ -657,6 +1034,8 @@ export function apply(ctx, config = {}) {
 				standingSnapshots.invalidate(session?.id)
 				standingStampCache.delete(session?.id)
 				buffer.clearInjectedRefs(session?.id)
+				obsoleteQueueBySession.delete(session?.id)
+				turnRecallBySession.delete(session?.id)
 				return
 			}
 			const enabled = memoryEnabled()
@@ -665,12 +1044,20 @@ export function apply(ctx, config = {}) {
 				toolDigests.clear(session?.id)
 				return
 			}
+			const prevPrompt = buffer.latestPrompt(session?.id)
 			buffer.record(session, event)
+			if (buffer.latestPrompt(session?.id) !== prevPrompt) {
+				turnRecallBySession.delete(session?.id)
+			}
 			toolDigests.record(session?.id, event)
 			if (event?.type === 'turn/end') {
+				turnRecallBySession.delete(session?.id)
 				const fragments = buffer.pending(session?.id)
 				buffer.clear(session?.id)
-				if (fragments.length > 0) ingestTurn(session, fragments)
+				const insertedRawIds = fragments.length > 0 ? ingestTurn(session, fragments) : []
+				if (insertedRawIds.length > 0 && typeof session?.id === 'string' && session.id !== '') {
+					setBoundedSessionMap(recentTurnRawIdsBySession, session.id, insertedRawIds)
+				}
 				const digest = toolDigests.drain(session?.id)
 				if (digest !== null) {
 					try {
@@ -685,7 +1072,12 @@ export function apply(ctx, config = {}) {
 							scopeKey: scope.key,
 							summary: digest.summary,
 							entities: digest.entities,
+							taskHint: digest.taskHint,
+							status: digest.status,
+							meta: digest.meta,
+							sourceRawIds: insertedRawIds,
 						})
+						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					} catch (error) {
 						logSafely(ctx.logger, 'warn', 'dsh-memora: 写工程摘要失败：' + errorForWarning(error))
 					}
@@ -732,6 +1124,8 @@ export function apply(ctx, config = {}) {
 		projectRootForSession,
 		getStore,
 		embedQuery,
+		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
+		onMemoryRetired,
 		onIdentitySaved: () => {
 			resetIdentityCache()
 			refreshIdentity()
@@ -805,13 +1199,17 @@ export function apply(ctx, config = {}) {
 				name: RECALL_SECTION,
 				order: RECALL_SECTION_ORDER,
 				text: (context) => {
-					if (!memoryEnabled() || !proactiveRecallEnabled()) return ''
+					if (!memoryEnabled()) return ''
 					const agent = context?.agent ?? null
 					if (agent === null || typeof agent !== 'object') return ''
+					const sessionId = typeof agent.session?.id === 'string' ? agent.session.id : ''
+					const turnRecall = sessionId !== '' ? turnRecallBySession.get(sessionId) : undefined
+					if (turnRecall?.preStepInjected) return ''
 					const assembled = assembledFor(agent)
 					if (assembled === undefined || assembled.recall === null) return ''
 					const body = assembled.recall
 					assembled.recall = null
+					if (turnRecall && body !== '') turnRecall.sectionConsumed = true
 					return body
 				},
 			}),
@@ -829,6 +1227,7 @@ export function apply(ctx, config = {}) {
 							home: resolveSoulHome(),
 							resolveSessionCwd,
 							embedQuery,
+							onMemoryRetired,
 							embeddingStatus: () => {
 								embedder.warm()
 								return embedder.status()

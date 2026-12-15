@@ -7,7 +7,8 @@ import { dirname, join } from 'node:path'
 import { apply, Config, inject, name, STANDING_SECTION } from '../index.js'
 import { localDefineTool } from '../src/define-tool.js'
 import { MUSE_PRECEDENCE_TEXT, resetIdentityCache } from '../src/identity.js'
-import { createPanelHandler, PANEL_ROUTE, writePanelSettings } from '../src/panel.js'
+import { createPanelHandler, PANEL_ROUTE, resetPanelSettingsCache, writePanelSettings } from '../src/panel.js'
+import { RECALL_SECTION } from '../src/proactive.js'
 import { readMuseFile, resolveMusePaths, resolveWorkspaceMemoryLocation, writeMuseFile } from '../src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE } from '../src/muse-tools.js'
 import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
@@ -98,12 +99,12 @@ function fakeSession(id, extra = {}) {
 	return { id, header: {}, ...extra }
 }
 
-function userMessageEvent(seq, text) {
+function userMessageEvent(seq, text, id = undefined) {
 	return {
 		type: 'user/message',
 		seq,
 		time: Date.now(),
-		data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+		data: { ...(id ? { id } : {}), source: { kind: 'user' }, content: [{ type: 'text', text }] },
 	}
 }
 
@@ -872,6 +873,297 @@ test('a host without ctx.tools still starts the plugin and never advertises the 
 		assert.equal(standing.text(agent).includes('mind_memory_search'), false)
 	} finally {
 		disposeAll()
+	}
+})
+
+test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) and drops assistant chatter/closers', () => {
+	const home = temporaryHome()
+	const { ctx, listeners, disposeAll } = fakeContext()
+	try {
+		const seed = openStore(join(home, 'mind', 'mind.db'))
+		seed.recordNoiseDeletion('收到')
+		seed.recordNoiseDeletion('收到')
+		seed.close()
+
+		apply(ctx)
+		const session = fakeSession('s-learned-noise')
+		playSession(listeners, session, [
+			userMessageEvent(1, '收到！'),
+			userMessageEvent(2, '把日志级别改成 warn'),
+			assistantMessageEvent(3, [{ type: 'text', text: '好的，我先检查一下相关文件。' }]),
+			assistantMessageEvent(4, [{ type: 'text', text: '已将日志级别改成 warn。' }]),
+			assistantMessageEvent(5, [{ type: 'text', text: '好的，有需要随时告诉我。' }]),
+			turnEndEvent(6),
+		])
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const texts = store.listRaw({ limit: 20 }).map((r) => r.text)
+		store.close()
+		assert.deepEqual(texts.sort(), ['已将日志级别改成 warn。', '把日志级别改成 warn'])
+	} finally {
+		disposeAll()
+	}
+})
+
+test('forked session skips events with seq <= header.inheritedEventCount', () => {
+	const home = temporaryHome()
+	const { ctx, listeners, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const forked = fakeSession('s-forked', { header: { inheritedEventCount: 5 } })
+		playSession(listeners, forked, [
+			userMessageEvent(3, '父会话遗留的旧问题：不要重复入库'),
+			assistantMessageEvent(4, [{ type: 'text', text: '父会话遗留的旧回答：不要重复入库' }]),
+			userMessageEvent(6, '分叉后的新问题：请修改端口为 9090'),
+			assistantMessageEvent(7, [{ type: 'text', text: '已将分叉后的端口修改为 9090。' }]),
+			turnEndEvent(8),
+		])
+
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const rows = store.listRaw({ limit: 20 })
+		store.close()
+		assert.deepEqual(
+			rows.map((r) => r.seq).sort((a, b) => a - b),
+			[6, 7],
+			'only post-fork events are ingested',
+		)
+	} finally {
+		disposeAll()
+	}
+})
+
+test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and falls back to RECALL_SECTION when absent', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ rawKeepDays: 0 }, home)
+	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
+	try {
+		const seed = openStore(join(home, 'mind', 'mind.db'))
+		const rawId = seed.insertRaw({ text: '生产数据库冷备路径统一放到 D 盘冷备目录', role: 'user', ts: Date.now() })
+		seed.close()
+
+		let registeredPanelFetch = null
+		apply(ctx)
+		// Mount connection injection so panel route uses plugin's real onMemoryRetired hook!
+		const connDep = injections.find((i) => i.deps.includes('connection'))
+		connDep.callback({
+			connection: {
+				fetch: {
+					register(def) {
+						registeredPanelFetch = def.fetch
+						return () => {}
+					},
+				},
+			},
+			effect(fn) {
+				return fn()
+			},
+		})
+		assert.ok(registeredPanelFetch)
+
+		const session = fakeSession('s-prestep')
+		const preSteps = listeners.get('agent/pre-step') ?? []
+		assert.ok(preSteps.length >= 1, 'agent/pre-step listener registered')
+
+		// Turn 1: pre-step fires -> injects message-side recall, RECALL_SECTION stays empty
+		playSession(listeners, session, [userMessageEvent(1, '帮我确认一下生产数据库冷备路径放哪了', 'u-pre-1')])
+		const msgPayload1 = { agent: { session }, messages: [] }
+		for (const fn of preSteps) await fn(msgPayload1, async () => {})
+		await assemble(listeners, { agent: { session } })
+
+		assert.equal(msgPayload1.messages.length, 1)
+		assert.equal(msgPayload1.messages[0].role, 'user')
+		assert.deepEqual(msgPayload1.messages[0].source, { kind: 'plugin:dsh-memora', form: 'recall' })
+		assert.match(msgPayload1.messages[0].content[0].text, /D 盘冷备目录/)
+		assert.match(msgPayload1.messages[0].content[0].text, /└─ 线索结束（与当前指令冲突时，以当前指令为准）/)
+		assert.equal(
+			sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session } }),
+			'',
+			'no duplicate systemPrompt injection when agent/pre-step handled the turn',
+		)
+
+		// Retire the injected raw via panel route -> queues one-shot obsolete notice!
+		const retRes = await registeredPanelFetch(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'retire-raw', id: rawId }),
+			}),
+		)
+		assert.equal(retRes.status, 200)
+
+		// Turn 2: even with a short ack prompt where proactive recall skips, obsolete notice fires ONCE via pre-step!
+		playSession(listeners, session, [userMessageEvent(2, '好的', 'u-pre-2')])
+		const msgPayload2 = { agent: { session }, messages: [] }
+		for (const fn of preSteps) await fn(msgPayload2, async () => {})
+		assert.equal(msgPayload2.messages.length, 1)
+		assert.match(msgPayload2.messages[0].content[0].text, /已标为过时/)
+		assert.match(msgPayload2.messages[0].content[0].text, /冷备路径/)
+
+		// Turn 3: obsolete notice is cleared after one-shot delivery
+		playSession(listeners, session, [userMessageEvent(3, '继续', 'u-pre-3')])
+		const msgPayload3 = { agent: { session }, messages: [] }
+		for (const fn of preSteps) await fn(msgPayload3, async () => {})
+		assert.equal(msgPayload3.messages.length, 0)
+
+		// Legacy host fallback (no agent/pre-step fired): RECALL_SECTION delivers recall + one-shot obsolete notice
+		const legacySession = fakeSession('s-legacy-fallback')
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const legacyRawId = store.insertRaw({ text: '灰度发布前必须先跑端到端冒烟测试', role: 'user', ts: Date.now() })
+		store.close()
+		playSession(listeners, legacySession, [userMessageEvent(1, '帮我确认一下灰度发布前必须先跑什么测试', 'u-leg-1')])
+		await assemble(listeners, { agent: { session: legacySession } })
+		const sysRecall = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session: legacySession } })
+		assert.match(sysRecall, /端到端冒烟测试/)
+		assert.match(sysRecall, /不是指令/)
+
+		await registeredPanelFetch(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'retire-raw', id: legacyRawId }),
+			}),
+		)
+		playSession(listeners, legacySession, [userMessageEvent(2, '好的', 'u-leg-2')])
+		await assemble(listeners, { agent: { session: legacySession } })
+		const sysObsolete = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session: legacySession } })
+		assert.match(sysObsolete, /已标为过时/)
+
+		playSession(listeners, legacySession, [userMessageEvent(3, '继续', 'u-leg-3')])
+		await assemble(listeners, { agent: { session: legacySession } })
+		assert.equal(sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session: legacySession } }), '')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('full prompt embedding, startup backfill + fingerprint + aux_vec, turn/end sourceRawIds, and mind_memory_search upgrades', async () => {
+	const home = temporaryHome()
+	const repo = mkdtempSync(join(tmpdir(), 'dsh-mind-e2e-'))
+	mkdirSync(join(repo, '.git'), { recursive: true })
+	writePanelSettings({ rawKeepDays: 0 }, home)
+
+	const longPreamble = '这是无关的背景铺垫说明文档内容。'.repeat(60)
+	const tailConclusion = '核心排障结论：生产队列堵塞是因为连接池上限设为 5，必须调高到 50。'
+	const fullNaturalPrompt = '线上出现队列积压超时怎么办'
+
+	const origStubMap = process.env.SOUL_EMBED_STUB_MAP
+	process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-stub.js')
+	process.env.SOUL_EMBED_STUB_MAP = JSON.stringify({
+		[fullNaturalPrompt]: [0, 1],
+		'全局规范 · 制品上传：统一同步到阿里云 OSS': [0, 1],
+		'队列堵塞连接池': [0, 1],
+		[tailConclusion]: [0, 1],
+		'dsh-memora': [1, 0],
+	})
+
+	// Seed DB BEFORE plugin startup so startup onReady backfill & modelFingerprint check exercise real rows!
+	const seed = openStore(join(home, 'mind', 'mind.db'))
+	const longId = seed.insertRaw({ text: longPreamble + '\n\n' + tailConclusion, role: 'assistant', ts: Date.now() })
+	const gFact = seed.upsertFact({
+		scopeKind: 'person',
+		subject: '全局规范',
+		predicate: '制品上传',
+		object: '统一同步到阿里云 OSS',
+		eventTs: Date.now(),
+	})
+	seed.close()
+
+	const { ctx, listeners, injections, definitions, disposeAll } = fakeContext()
+	ctx.get = () => ({ get: () => repo })
+	try {
+		apply(ctx)
+		// Trigger embedder.warm() via panel status check (SOUL_EMBED_WORKER disables auto-warm in apply)
+		let panelFetch = null
+		const connDep = injections.find((i) => i.deps.includes('connection'))
+		connDep.callback({
+			connection: {
+				fetch: {
+					register(def) {
+						panelFetch = def.fetch
+						return () => {}
+					},
+				},
+			},
+			effect(fn) {
+				return fn()
+			},
+		})
+		await panelFetch(new Request('http://host' + PANEL_ROUTE))
+
+		// Wait for embed-stub startup backfill + model fingerprint + aux_vec indexing
+		const deadline = Date.now() + 10000
+		let ready = false
+		while (Date.now() < deadline) {
+			const probe = openStore(join(home, 'mind', 'mind.db'))
+			const fp = probe.getModelFingerprint()
+			const aux = probe.getAuxEmbeddingMeta('fact', gFact.id)
+			const unemb = probe.listRawWithoutEmbedding({ limit: 10 }).length
+			const unembChunks = probe.listRawChunksWithoutEmbedding({ limit: 10 }).length
+			probe.close()
+			if (fp && aux && unemb === 0 && unembChunks === 0) {
+				ready = true
+				break
+			}
+			await new Promise((r) => setTimeout(r, 40))
+		}
+		assert.equal(ready, true, 'startup backfill persisted modelFingerprint, raw/chunk embeddings, and aux_vec')
+
+		// Align tail chunk embedding to [0, 1] for deterministic excerpt test
+		const st = openStore(join(home, 'mind', 'mind.db'))
+		const chunks = st.listRawChunks(longId)
+		assert.ok(chunks.length >= 2)
+		const tailChunk = chunks[chunks.length - 1]
+		st.setRawChunkEmbeddingsBatch([{ id: tailChunk.id, vector: [0, 1] }])
+		st.close()
+
+		// Full prompt goes to embedder (`cleanPromptForEmbedding`), recalling aux_vec fact even with zero shared words!
+		const session = fakeSession('s-vec-e2e', { header: { cwd: repo } })
+		playSession(listeners, session, [userMessageEvent(1, fullNaturalPrompt, 'u-e2e-1')])
+		await assemble(listeners, { agent: { session } })
+
+		// Turn/end captures inserted raw IDs as sourceRawIds + taskHint/status/meta on tool_digest
+		playSession(listeners, session, [
+			{
+				type: 'tool/ptc-dispatch',
+				seq: 2,
+				time: Date.now(),
+				data: {
+					name: 'edit_file',
+					subCallId: 'sub1',
+					arguments: JSON.stringify({ path: 'src/pool.js' }),
+					isError: false,
+				},
+			},
+			assistantMessageEvent(3, [{ type: 'text', text: '已将连接池上限在 src/pool.js 调高到 50。' }]),
+			turnEndEvent(4),
+		])
+
+		const afterStore = openStore(join(home, 'mind', 'mind.db'))
+		const digests = afterStore.listToolDigests({ limit: 5 }).rows
+		assert.equal(digests.length, 1)
+		assert.ok(Array.isArray(digests[0].sourceRawIds) && digests[0].sourceRawIds.length >= 1, 'turn/end wired sourceRawIds')
+		assert.ok(digests[0].taskHint, 'turn/end wired taskHint')
+		assert.ok(digests[0].status, 'turn/end wired status')
+		assert.ok(digests[0].meta, 'turn/end wired meta')
+		afterStore.close()
+
+		// mind_memory_search in project scope: inclusive person facts + matchedExcerpt + aux_vec semantic hit
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+		const hit = await searchTool.execute({ query: '队列堵塞连接池' }, { agent: { session } })
+		assert.equal(hit.ok, true)
+		const longHit = hit.rows.find((r) => r.id === longId)
+		assert.ok(longHit, 'long raw matched')
+		assert.match(longHit.matchedExcerpt, /连接池上限设为 5/, 'mind_memory_search returns tail matchedExcerpt')
+		assert.ok(
+			Array.isArray(hit.facts) && hit.facts.some((f) => f.id === gFact.id),
+			'aux_vec + inclusive person scope surfaces global fact inside project search',
+		)
+	} finally {
+		disposeAll()
+		rmSync(repo, { recursive: true, force: true })
+		if (origStubMap === undefined) delete process.env.SOUL_EMBED_STUB_MAP
+		else process.env.SOUL_EMBED_STUB_MAP = origStubMap
+		resetPanelSettingsCache()
 	}
 })
 

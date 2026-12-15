@@ -1657,3 +1657,31 @@ test('consolidating from the command palette while the timeline tab is open re-r
   assert.ok(timelineReads() > before, 'the timeline re-reads after consolidation without leaving the tab')
 })
 
+test('openConsolidateModal sends the currently viewed workspace scopeKey for dry-run and apply', async () => {
+  const session = await mount()
+  const t = session.props.t
+  const wsBtn = findAll(
+    session.tree,
+    (node) =>
+      node.type === 'button' &&
+      typeof node.props.className === 'string' &&
+      node.props.className.indexOf('soul-wb-nav-item') >= 0 &&
+      textOf(node).indexOf('demo') >= 0,
+  )[0]
+  assert.ok(wsBtn, 'workspace nav item renders')
+  click(wsBtn)
+  session.tree = await rerender(session)
+
+  click(byText(session.tree, t('mind_consolidate_btn')))
+  session.tree = await rerender(session)
+  const dryCall = session.calls.find((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === true)
+  assert.ok(dryCall, 'dry-run consolidate triggered')
+  assert.equal(dryCall.body.scopeKey, 'demo-abc', 'viewed workspace scopeKey is passed on dry-run')
+
+  click(byText(session.tree, t('mind_consolidate_confirm')))
+  session.tree = await rerender(session)
+  const applyCall = session.calls.find((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === false)
+  assert.ok(applyCall, 'apply consolidate triggered')
+  assert.equal(applyCall.body.scopeKey, 'demo-abc', 'viewed workspace scopeKey is passed on confirm')
+})
+

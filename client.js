@@ -3637,7 +3637,10 @@ window.__ModuleLoader__.load({
             onModeChange: setMuseMode,
             onSelectKey: function (k) { setMuseError(''); setMuseFile(k) },
             onOpenTopicLink: handleOpenTopicLink,
-            onOpenConsolidate: function () { void openConsolidateModal(false) },
+            onOpenConsolidate: function () {
+              var sk = (meta && meta.topicScope === 'workspace' && meta.topicScopeKey) || (meta && meta.ws && meta.ws.scopeKey) || ''
+              void openConsolidateModal(false, sk)
+            },
             onChangeDraft: function (val) {
               var next = Object.assign({}, museDraftsRef.current)
               next[activeKey] = val
@@ -3749,7 +3752,7 @@ window.__ModuleLoader__.load({
 
 
       // Consolidate modal state
-      var [consState, setConsState] = useState({ open: false, allWorkspaces: false, loading: false, applying: false, report: null, error: '' })
+      var [consState, setConsState] = useState({ open: false, allWorkspaces: false, scopeKey: '', loading: false, applying: false, report: null, error: '' })
       var consDialogRef = useRef(null)
       var consOpener = useRef(null)
       var consWasOpen = useRef(false)
@@ -3769,7 +3772,7 @@ window.__ModuleLoader__.load({
         if (req.rawId) navigate({ rawId: req.rawId })
         if (typeof req.factQuery === 'string' && req.factQuery !== '') navigate({ factQuery: req.factQuery })
         if (req.route) setRoute(req.route)
-        if (req.openConsolidate) void openConsolidateModal(false)
+        if (req.openConsolidate) void openConsolidateModal(false, typeof req.scopeKey === 'string' ? req.scopeKey : '')
       }
 
       useEffect(function () {
@@ -4035,11 +4038,14 @@ window.__ModuleLoader__.load({
       }
 
       // ---- Consolidation (Dry-Run -> Apply) ----
-      async function openConsolidateModal(allWorkspaces) {
+      async function openConsolidateModal(allWorkspaces, scopeKey) {
         var all = allWorkspaces === true
-        setConsState({ open: true, allWorkspaces: all, loading: true, applying: false, report: null, error: '' })
+        var sk = typeof scopeKey === 'string' ? scopeKey.trim() : ''
+        setConsState({ open: true, allWorkspaces: all, scopeKey: sk, loading: true, applying: false, report: null, error: '' })
         try {
-          var payload = await post({ op: 'consolidate', dryRun: true, allWorkspaces: all })
+          var req = { op: 'consolidate', dryRun: true, allWorkspaces: all }
+          if (!all && sk) req.scopeKey = sk
+          var payload = await post(req)
           if (!payload || payload.ok !== true) {
             setConsState(function (prev) { return Object.assign({}, prev, { loading: false, error: errorTextOf(payload, t) }) })
             return
@@ -4054,7 +4060,9 @@ window.__ModuleLoader__.load({
         setConsState(function (prev) { return Object.assign({}, prev, { applying: true, error: '' }) })
         clearToast()
         try {
-          var payload = await post({ op: 'consolidate', dryRun: false, allWorkspaces: consState.allWorkspaces })
+          var req = { op: 'consolidate', dryRun: false, allWorkspaces: consState.allWorkspaces }
+          if (!consState.allWorkspaces && consState.scopeKey) req.scopeKey = consState.scopeKey
+          var payload = await post(req)
           if (!payload || payload.ok !== true) {
             setConsState(function (prev) { return Object.assign({}, prev, { applying: false, error: errorTextOf(payload, t) }) })
             return
@@ -4064,7 +4072,7 @@ window.__ModuleLoader__.load({
             setData(function (prev) { return prev ? Object.assign({}, prev, { muse: payload.muse }) : prev })
             notifyMindSync({ muse: payload.muse, enabled: enabled })
           }
-          setConsState({ open: false, allWorkspaces: false, loading: false, applying: false, report: null, error: '' })
+          setConsState({ open: false, allWorkspaces: false, scopeKey: '', loading: false, applying: false, report: null, error: '' })
           var rep = payload.report || {}
           var d = Number(rep.deduplicated) || 0
           var s = Array.isArray(rep.shardedTopics) ? rep.shardedTopics.length : 0
@@ -4262,7 +4270,7 @@ window.__ModuleLoader__.load({
           dialogRef: consDialogRef,
           t: t,
           onClose: function () { setConsState(function (prev) { return Object.assign({}, prev, { open: false }) }) },
-          onScopeChange: function (all) { void openConsolidateModal(all) },
+          onScopeChange: function (all) { void openConsolidateModal(all, consState.scopeKey) },
           onConfirm: function () { void confirmConsolidate() },
         }))
       }

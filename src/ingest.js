@@ -154,6 +154,21 @@ export function isSubagentSession(session) {
 }
 
 /**
+ * Whether an event belongs to the parent session inherited across a fork.
+ *
+ * @param session - the session.
+ * @param event - the session event (or fragment with `seq`).
+ * @returns true when the event precedes or equals `header.inheritedEventCount`.
+ */
+export function isInheritedForkEvent(session, event) {
+	return (
+		Number.isFinite(session?.header?.inheritedEventCount) &&
+		Number.isFinite(event?.seq) &&
+		event.seq <= session.header.inheritedEventCount
+	)
+}
+
+/**
  * How many sessions may be remembered at once.
  *
  * A backstop, not a design: the state per session is a handful of strings, and a
@@ -249,6 +264,7 @@ export function createSessionBuffer(options = {}) {
 		const id = session?.id
 		if (typeof id !== 'string' || id === '') return
 		if (isSubagentSession(session)) return
+		if (isInheritedForkEvent(session, event)) return
 		const state = stateFor(id)
 		// The session object itself is kept, not just its id. `turn/end` carries
 		// both, and the extraction runs half a minute later with only the id in
@@ -381,6 +397,37 @@ export function createSessionBuffer(options = {}) {
 			if (typeof key !== 'string' || key === '') continue
 			if (!state.injectedRefs.has(key)) state.injectedRefs.set(key, currentTurnId)
 		}
+	}
+
+	/**
+	 * Whether `refKey` was injected into `id` at any earlier turn.
+	 *
+	 * @param id - the session id.
+	 * @param refKey - normalized reference key (e.g. `raw:r_123` or `fact:f_123`).
+	 * @returns true when present in the session's injected-ref map.
+	 */
+	function hasInjectedRef(id, refKey) {
+		if (typeof refKey !== 'string' || refKey === '') return false
+		const state = sessions.get(id)
+		return state !== undefined && state.injectedRefs.has(refKey)
+	}
+
+	/**
+	 * Find all active buffered sessions that previously received any key in `refKeys`.
+	 *
+	 * @param refKeys - candidate reference keys.
+	 * @returns array of `{ sessionId, matchedRefs }`.
+	 */
+	function sessionsWithInjectedRefs(refKeys) {
+		const list = Array.isArray(refKeys) ? refKeys.filter((k) => typeof k === 'string' && k !== '') : []
+		if (list.length === 0) return []
+		const matches = []
+		for (const [sessionId, state] of sessions.entries()) {
+			if (state.injectedRefs.size === 0) continue
+			const matchedRefs = list.filter((k) => state.injectedRefs.has(k))
+			if (matchedRefs.length > 0) matches.push({ sessionId, matchedRefs })
+		}
+		return matches
 	}
 
 	/**
@@ -556,8 +603,10 @@ export function createSessionBuffer(options = {}) {
 		queryEmbedMs,
 		setRetrieved,
 		retrieved,
+		hasInjectedRef,
 		hasInjectedAllRefs,
 		markInjectedRefs,
+		sessionsWithInjectedRefs,
 		clearInjectedRefs,
 		session,
 		forget,
