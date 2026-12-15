@@ -319,7 +319,7 @@ try {
 	const paths = resolveMusePaths(home)
 	writeMuseFile(
 		paths.globalMemory,
-		'# 全体记忆\n\n## 关于你\n- **包管理器**: npm\n- **包管理器**: pnpm\n\n## 历史长文\n' +
+		'# 全体记忆\n\n## 关于你\n- **包管理器**: npm\n- **包管理器**: npm\n\n## 历史长文\n' +
 			Array.from(
 				{ length: 90 },
 				(_, i) =>
