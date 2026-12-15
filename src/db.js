@@ -834,6 +834,19 @@ export function openDatabase(dbPath) {
 			// The compact codec changes the chunk BLOB bytes, so an old Int8
 			// snapshot beside the database is no longer trustworthy.
 			rmSync(join(dirname(dbPath), 'mind.vec.bin'), { force: true })
+			// A v6 -> v7 migration rebuilds tables and rewrites many pages;
+			// compact the file right away and drop the WAL so the on-disk size
+			// does not grow after upgrade. Both are best-effort.
+			try {
+				db.exec('VACUUM')
+			} catch {
+				// Compaction is optional; the migration itself already committed.
+			}
+			try {
+				db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+			} catch {
+				// Best-effort WAL truncation.
+			}
 		}
 	}
 	tryRetireLegacyRawFts(db)

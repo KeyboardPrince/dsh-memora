@@ -492,9 +492,11 @@ function formatCommandDisplay(entry) {
  * @param summary - digest summary string.
  * @param entities - optional entity array.
  * @param taskHint - optional taskHint string.
+ * @param options - optional `{ metaJson }`; when explicitly empty, legacy pre-meta
+ *   shell-only error summaries (pure identifier lists) are still purged.
  * @returns true when the digest is purely legacy wrapper/false-positive noise.
  */
-export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null) {
+export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null, options = null) {
 	if (typeof taskHint === 'string' && taskHint.trim() !== '') return false
 	if (typeof summary !== 'string') return false
 	const trimmed = summary.trim()
@@ -508,6 +510,8 @@ export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null)
 
 	const body = m[1].trim()
 	if (body === '' && entList.length === 0) return true
+	const hasLegacyMetaOption = options !== null && typeof options === 'object' && Object.prototype.hasOwnProperty.call(options, 'metaJson')
+	const legacyMetaEmpty = hasLegacyMetaOption && (options.metaJson == null || String(options.metaJson).trim() === '')
 
 	const rawClauses = body
 		.split(/[,，;；]+/)
@@ -515,11 +519,13 @@ export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null)
 		.filter(Boolean)
 	if (rawClauses.length === 0) {
 		if (entList.length === 0) return true
+		if (legacyMetaEmpty) return true
 		const wrapperCount = entList.filter((e) => WRAPPER_ERROR_LOWER.has(e.trim().toLowerCase())).length
 		return wrapperCount >= 1 && wrapperCount * 2 >= entList.length
 	}
 	// Detailed error explanations (colons, spaces inside a clause, paths, sentences) are kept.
 	if (rawClauses.some((clause) => !/^[A-Za-z0-9_.-]+$/.test(clause))) return false
+	if (legacyMetaEmpty) return true
 
 	const wrapperCount = rawClauses.filter((t) => WRAPPER_ERROR_LOWER.has(t.toLowerCase())).length
 	return wrapperCount >= 1 && wrapperCount * 2 >= rawClauses.length

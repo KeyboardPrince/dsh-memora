@@ -75,13 +75,13 @@ dsh plugin --profile <你的 profile 名> add github:KeyboardPrince/dsh-memora
 ```sh
 git clone https://github.com/KeyboardPrince/dsh-memora.git
 cd dsh-memora
-npm install          # 可选：安装本地语义向量依赖（@huggingface/transformers、sqlite-vec）
+npm install          # 可选：安装本地语义向量依赖（@huggingface/transformers）
 dsh plugin --profile <你的 profile 名> add ./dsh-memora
 ```
 
 > 装完后 DSH 会自动把包名加入该 profile 的 `dsh.profile.bundles`。若未开启 HMR，在「插件」页点击刷新、重启 DSH 或硬刷新页面（`Cmd/Ctrl+Shift+R`）即可生效。
 >
-> **关于本地语义搜索（可选依赖）**：安装 `@huggingface/transformers` 与 `sqlite-vec` 后会自动启用本地 `bge-small-zh-v1.5` 语义向量检索；未安装时自动降级为纯 SQLite FTS5 + 实体图谱检索，并在工作台顶部提示「语义搜索未启用」。
+> **关于本地语义搜索（可选依赖）**：安装 `@huggingface/transformers` 后会自动启用本地 `bge-small-zh-v1.5` 语义向量检索；未安装时自动降级为纯 SQLite FTS5 + 实体图谱检索，并在工作台顶部提示「语义搜索未启用」。
 
 ---
 
@@ -129,7 +129,7 @@ npm run lint          # 或 node scripts/check-syntax.mjs
 # 修改 locale/zh.json 或 locale/en.json 后同步 client.js 内联词典
 npm run sync-locale   # 或 node scripts/sync-locale.mjs
 
-# 运行全量单元测试与前端渲染测试（201 项）
+# 运行全量单元测试与前端渲染测试
 npm test              # 或 node scripts/run-tests.mjs
 
 # 运行中文长记忆 6 赛道回归评测

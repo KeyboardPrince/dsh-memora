@@ -157,35 +157,20 @@ export function apply(ctx, config = {}) {
 		}
 	}
 
-	const rawSlimEnabled = () => {
+	const panelFlag = (key) => {
 		const panel = safePanelSettings()
-		return panel ? panel.rawSlim !== false : true
+		return panel ? panel[key] !== false : true
 	}
-
-	const proactiveRecallEnabled = () => {
-		const panel = safePanelSettings()
-		return panel ? panel.proactiveRecall !== false : true
+	const panelInt = (key, min, fallback) => {
+		const v = safePanelSettings()?.[key]
+		return Number.isInteger(v) && v >= min ? v : fallback
 	}
-
-	const effectiveRawKeepDays = () => {
-		const panel = safePanelSettings()
-		return normalizeRawKeepDays(panel?.rawKeepDays)
-	}
-
-	const effectiveAiSlimDays = () => {
-		const panel = safePanelSettings()
-		return Number.isInteger(panel?.aiSlimDays) && panel.aiSlimDays >= 1 ? panel.aiSlimDays : 30
-	}
-
-	const idleMaintenanceEnabled = () => {
-		const panel = safePanelSettings()
-		return panel ? panel.idleMaintenance !== false : true
-	}
-
-	const effectiveTrashDays = () => {
-		const panel = safePanelSettings()
-		return Number.isInteger(panel?.trashDays) && panel.trashDays >= 0 ? panel.trashDays : 30
-	}
+	const rawSlimEnabled = () => panelFlag('rawSlim')
+	const proactiveRecallEnabled = () => panelFlag('proactiveRecall')
+	const idleMaintenanceEnabled = () => panelFlag('idleMaintenance')
+	const effectiveRawKeepDays = () => normalizeRawKeepDays(safePanelSettings()?.rawKeepDays)
+	const effectiveAiSlimDays = () => panelInt('aiSlimDays', 1, 30)
+	const effectiveTrashDays = () => panelInt('trashDays', 0, 30)
 
 	const sessionDirectory = (session) => {
 		try {
@@ -385,94 +370,41 @@ export function apply(ctx, config = {}) {
 			return 0
 		}
 		const pending = []
-		try {
-			const factRows = opened.db
-				.prepare(
-					'SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact WHERE valid_to IS NULL ORDER BY valid_from DESC LIMIT 100',
-				)
-				.all()
-			for (const f of factRows) {
-				if (!f?.id || !f?.summary) continue
-				const textHash = sha1Hash(f.summary)
-				const meta = opened.getAuxEmbeddingMeta('fact', f.id)
-				if (meta && meta.textHash === textHash) continue
-				pending.push({
-					refType: 'fact',
-					refId: f.id,
-					scopeKind: f.scopeKind ?? SCOPE_PERSON,
-					scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY,
-					text: f.summary,
-					textHash,
-					ts: f.ts,
-				})
-			}
-		} catch {
-			// Best-effort fact aux scan.
+		const enqueueAux = (refType, refId, scopeKind, scopeKey, text, ts) => {
+			const textHash = sha1Hash(text)
+			const meta = opened.getAuxEmbeddingMeta(refType, refId)
+			if (meta && meta.textHash === textHash) return
+			pending.push({ refType, refId, scopeKind, scopeKey, text, textHash, ts })
 		}
 		try {
+			const factRows = opened.db
+				.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact WHERE valid_to IS NULL ORDER BY valid_from DESC LIMIT 100')
+				.all()
+			for (const f of factRows) {
+				if (f?.id && f?.summary) enqueueAux('fact', f.id, f.scopeKind ?? SCOPE_PERSON, f.scopeKey ?? PERSON_SCOPE_KEY, f.summary, f.ts)
+			}
+		} catch {}
+		try {
 			const digestRows = opened.db
-				.prepare(
-					'SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC LIMIT 100',
-				)
+				.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC LIMIT 100')
 				.all()
 			for (const d of digestRows) {
 				if (!d?.id || !d?.summary) continue
-				const text = [d.taskHint, d.summary].filter(Boolean).join(' · ')
-				const textHash = sha1Hash(text)
-				const meta = opened.getAuxEmbeddingMeta('digest', d.id)
-				if (meta && meta.textHash === textHash) continue
-				pending.push({
-					refType: 'digest',
-					refId: d.id,
-					scopeKind: d.scopeKind ?? SCOPE_PERSON,
-					scopeKey: d.scopeKey ?? PERSON_SCOPE_KEY,
-					text,
-					textHash,
-					ts: d.ts,
-				})
+				enqueueAux('digest', d.id, d.scopeKind ?? SCOPE_PERSON, d.scopeKey ?? PERSON_SCOPE_KEY, [d.taskHint, d.summary].filter(Boolean).join(' · '), d.ts)
 			}
-		} catch {
-			// Best-effort digest aux scan.
-		}
+		} catch {}
 		try {
 			const home = resolveSoulHome()
-			for (const t of listTopicMemories(home)) {
-				const refId = 'global:' + t.topic
-				const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
-				const textHash = sha1Hash(text)
-				const meta = opened.getAuxEmbeddingMeta('topic', refId)
-				if (meta && meta.textHash === textHash) continue
-				pending.push({
-					refType: 'topic',
-					refId,
-					scopeKind: SCOPE_PERSON,
-					scopeKey: PERSON_SCOPE_KEY,
-					text,
-					textHash,
-					ts: t.updatedAt ?? Date.now(),
-				})
-			}
-			for (const ws of listWorkspaceMemories(home)) {
-				for (const t of listTopicMemories(home, { scopeKey: ws.scopeKey })) {
-					const refId = 'ws:' + ws.scopeKey + ':' + t.topic
-					const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
-					const textHash = sha1Hash(text)
-					const meta = opened.getAuxEmbeddingMeta('topic', refId)
-					if (meta && meta.textHash === textHash) continue
-					pending.push({
-						refType: 'topic',
-						refId,
-						scopeKind: SCOPE_PROJECT,
-						scopeKey: ws.scopeKey,
-						text,
-						textHash,
-						ts: t.updatedAt ?? Date.now(),
-					})
+			const scanTopics = (topics, scopeKind, scopeKey, prefix) => {
+				for (const t of topics) {
+					enqueueAux('topic', prefix + t.topic, scopeKind, scopeKey, t.topic + '\n' + String(t.content ?? '').slice(0, 600), t.updatedAt ?? Date.now())
 				}
 			}
-		} catch {
-			// Best-effort topic aux scan.
-		}
+			scanTopics(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
+			for (const ws of listWorkspaceMemories(home)) {
+				scanTopics(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
+			}
+		} catch {}
 
 		let indexed = 0
 		for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
@@ -519,50 +451,37 @@ export function apply(ctx, config = {}) {
 						let embeddedThisPass = 0
 						let hitLimit = false
 
-						const rows = store.listRawWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT })
-						if (rows.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
-						for (let i = 0; i < rows.length; i += EMBED_BACKFILL_SLICE) {
-							if (!accepting || store === null) break
-							const slice = rows.slice(i, i + EMBED_BACKFILL_SLICE)
-							const vectors = await embedder.embed(slice.map((row) => row.text), { mode: 'passage' })
-							if (!Array.isArray(vectors)) {
-								embeddedThisPass = 0
-								break
-							}
-							const pairs = []
-							for (let j = 0; j < slice.length; j += 1) {
-								if (vectors[j]) pairs.push({ id: slice[j].id, vector: vectors[j] })
-							}
-							if (pairs.length > 0 && store !== null) {
-								try {
-									embeddedThisPass += store.setRawEmbeddingsBatch(pairs)
-								} catch {
-									// Ignore batch write failure.
-								}
-							}
-						}
-
-						// Also backfill semantic chunks for long raw fragments (> 420 chars).
-						if (accepting && store !== null && typeof store.listRawChunksWithoutEmbedding === 'function') {
-							const chunks = store.listRawChunksWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT })
-							if (chunks.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
-							for (let i = 0; i < chunks.length; i += EMBED_BACKFILL_SLICE) {
+						const backfillRows = async (rows, writeBatch, resetOnAbort) => {
+							if (rows.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
+							for (let i = 0; i < rows.length; i += EMBED_BACKFILL_SLICE) {
 								if (!accepting || store === null) break
-								const slice = chunks.slice(i, i + EMBED_BACKFILL_SLICE)
+								const slice = rows.slice(i, i + EMBED_BACKFILL_SLICE)
 								const vectors = await embedder.embed(slice.map((row) => row.text), { mode: 'passage' })
-								if (!Array.isArray(vectors)) break
+								if (!Array.isArray(vectors)) {
+									if (resetOnAbort) embeddedThisPass = 0
+									break
+								}
 								const pairs = []
 								for (let j = 0; j < slice.length; j += 1) {
 									if (vectors[j]) pairs.push({ id: slice[j].id, vector: vectors[j] })
 								}
 								if (pairs.length > 0 && store !== null) {
-									try {
-										embeddedThisPass += store.setRawChunkEmbeddingsBatch(pairs)
-									} catch {
-										// Ignore chunk batch write failure.
-									}
+									try { embeddedThisPass += writeBatch(pairs) } catch {}
 								}
 							}
+						}
+
+						await backfillRows(
+							store.listRawWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+							(pairs) => store.setRawEmbeddingsBatch(pairs),
+							true,
+						)
+						if (accepting && store !== null && typeof store.listRawChunksWithoutEmbedding === 'function') {
+							await backfillRows(
+								store.listRawChunksWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+								(pairs) => store.setRawChunkEmbeddingsBatch(pairs),
+								false,
+							)
 						}
 
 						await syncAuxEmbeddings(store)

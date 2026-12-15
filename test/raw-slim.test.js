@@ -139,7 +139,7 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 			entities: ['NativeCommandError', 'TypeError', 'CodeRunFailedError', 'SyntaxError'],
 			ts: 1006,
 		})
-		const dRealErr = store.insertToolDigest({ summary: '遇到错误: SQLITE_BUSY', entities: ['SQLITE_BUSY'], ts: 1007 })
+		const dRealErr = store.insertToolDigest({ summary: '遇到错误: SQLITE_BUSY', entities: ['SQLITE_BUSY'], meta: { errors: ['SQLITE_BUSY: database is locked'] }, ts: 1007 })
 		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1008 })
 
 		const res = store.tidyNoiseRaws({ includeDigests: true })

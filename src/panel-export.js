@@ -24,6 +24,8 @@ import {
 	writeMuseFile,
 } from './muse-files.js'
 import { detectSecret, secretRefusal } from './secrets.js'
+import { createConsolidateSnapshot } from './slim-snapshots.js'
+import { syncDocumentLedger } from './maintenance.js'
 
 /** How many verbatim rows one JSON export carries. */
 const EXPORT_MAX_ROWS = 100000
@@ -261,8 +263,38 @@ export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, r
 		if (failed !== null) return failed
 	}
 
-	// Phase 2: every item passed, so write the plan; caches refresh even when a
-	// write fails midway.
+	// Phase 2: every item passed. Before touching any target file, snapshot the
+	// current pre-image of each file so an import can be undone verbatim. A
+	// snapshot failure aborts before a single write happens.
+	let snapshotId = null
+	if (plan.length > 0) {
+		const preimages = []
+		const seenPaths = new Set()
+		for (const item of plan) {
+			if (seenPaths.has(item.filePath)) continue
+			seenPaths.add(item.filePath)
+			const current = readMuseFile(item.filePath)
+			preimages.push({
+				path: item.filePath,
+				existed: current.exists === true,
+				content: current.exists === true ? current.content : '',
+			})
+		}
+		try {
+			const snapshot = createConsolidateSnapshot(resolvedHome, preimages, { kind: 'import-json' })
+			snapshotId = snapshot.snapshotId
+		} catch (error) {
+			return {
+				status: 500,
+				body: {
+					ok: false,
+					code: 'snapshot_failed',
+					error: '导入前快照创建失败，已中止导入：' + String(error?.message ?? error),
+				},
+			}
+		}
+	}
+
 	try {
 		for (const item of plan) {
 			const saved = writeMuseFile(item.filePath, item.content, { checkSecret: false })
@@ -277,6 +309,11 @@ export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, r
 			if (typeof onIdentitySaved === 'function') onIdentitySaved()
 		}
 	}
+	try {
+		syncDocumentLedger({ home: resolvedHome, store })
+	} catch {
+		// Best-effort ledger refresh after import.
+	}
 	const importedCount =
 		(imported.identity ? 1 : 0) +
 		(imported.soul ? 1 : 0) +
@@ -289,7 +326,7 @@ export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, r
 		title: '导入了 JSON 备份',
 		subtitle: '共 ' + importedCount + ' 份文档',
 		target: '',
-		detail: imported,
+		detail: { ...imported, snapshotId },
 	})
-	return { status: 200, body: { ok: true, imported } }
+	return { status: 200, body: { ok: true, imported, snapshotId } }
 }

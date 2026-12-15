@@ -74,6 +74,7 @@ function loadClient(ReactOverride, options) {
 
 /** A tiny DOM facade: enough nodes/focus/selector matching for the focus helpers. */
 function createFakeDocument() {
+  const listeners = {}
   const doc = {
     activeElement: null,
     _byId: {},
@@ -83,6 +84,10 @@ function createFakeDocument() {
     createElement(type) { return createFakeElement(doc, type, {}) },
     querySelectorAll() { return [] },
     querySelector() { return null },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn) },
+    removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter((item) => item !== fn) },
+    _listeners: listeners,
+    _emit(type, event) { (listeners[type] || []).slice().forEach((fn) => fn(event || {})) },
   }
   return doc
 }
@@ -766,7 +771,7 @@ test('phase3 sidebar: session modes post set-session-mode, polling is guarded, a
       return postAnswer(body)
     },
   })
-  assert.equal(poll.ms, 2500, 'sidebar polls every ~2.5s when a browser timer exists')
+  assert.equal(poll.ms, 10000, 'sidebar polls every ~10s when a browser timer exists')
   assert.equal(typeof poll.fn, 'function')
   let html = toHtml(session.tree)
   assert.match(html, new RegExp(t('mind_insp_recalled_title')))
@@ -996,11 +1001,21 @@ test('phase3 timeline: real project names, project filter, one-row grouping, fol
   assert.ok(textOf(session.tree).indexOf('修复') >= 0, 'graph relation is humanised')
 
   // arbitrary workspace filter
-  const emptyBtn = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-tl-scope-btn') >= 0 && textOf(n) === 'empty')[0]
+  const scopeTrigger = byClass(session.tree, 'soul-tl-scope-trigger')
+  assert.ok(scopeTrigger, 'project scope is a custom dropdown trigger')
+  assert.equal(scopeTrigger.props['aria-expanded'], 'false')
+  click(scopeTrigger)
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-tl-scope-trigger').props['aria-expanded'], 'true')
+  const scopeMenu = byClass(session.tree, 'soul-tl-dd-menu')
+  assert.ok(scopeMenu, 'clicking the scope trigger opens the listbox menu')
+  assert.equal(scopeMenu.props.role, 'listbox')
+  const emptyBtn = findAll(scopeMenu, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-tl-scope-btn') >= 0 && textOf(n) === 'empty')[0]
   assert.ok(emptyBtn, 'all real projects are available as scope filters')
   click(emptyBtn)
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=timeline') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=empty-xyz') >= 0), 'project filter sends scopeKey')
+  assert.equal(byClass(session.tree, 'soul-tl-dd-menu'), undefined, 'scope menu closes after choosing a project')
 
   click(byText(session.tree, t('mind_tl_retract_btn')))
   session.tree = await rerender(session)
@@ -1311,6 +1326,468 @@ test('phase3 settings: four blocks, idle switch, AI slim days, health cleanup/re
   click(byText(session.tree, t('mind_set_maintenance_btn')))
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body && c.body.op === 'maintenance-run'))
+})
+
+
+test('audit UI fix 4: activity shardTargets open exact workspace/global topic links and polling stays silent', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const state = fullState()
+  state.muse.activity = [{
+    id: 77,
+    ts: NOW,
+    actor: 'system',
+    kind: 'consolidate',
+    title: '完成了记忆整理',
+    subtitle: '拆页 2 个',
+    target: 'global-memory',
+    reverted: false,
+    detail: {
+      deduplicated: 0,
+      shardedTopics: ['alpha-topic', 'beta-topic'],
+      shardTargets: [
+        { slug: 'alpha-topic', scope: 'workspace', scopeKey: 'demo-abc' },
+        { slug: 'beta-topic', scope: 'global', scopeKey: '' },
+      ],
+      factsSynced: 0,
+      scopeKey: '',
+    },
+  }]
+  const mini = createMiniReact()
+  const { plugin } = loadClient(mini.React, { document: mini.document, window: {} })
+  const calls = []
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    const body = init && init.body ? JSON.parse(init.body) : null
+    calls.push({ url, body })
+    if (body !== null) return { json: async () => postAnswer(body) }
+    if (url.indexOf('view=inspector') >= 0) return { json: async () => Object.assign({}, state, { sessionId: 's1', sessionMode: 'normal', recalled: [] }) }
+    if (url.indexOf('view=topic') >= 0) return { json: async () => ({ ok: true, scope: 'workspace', scopeKey: 'demo-abc', topic: 'alpha-topic', exists: true, content: '# alpha', updatedAt: NOW, chars: 7 }) }
+    return { json: async () => state }
+  }
+  const Wrapper = function (props) {
+    return mini.React.createElement('div', null,
+      mini.React.createElement(plugin.panel, { t: t }),
+      mini.React.createElement(plugin.rightTab, { t: t, sessionId: 's1', tabVisible: true }))
+  }
+  let tree = await mini.render(Wrapper, {})
+  await flush()
+  tree = await mini.render(Wrapper, {})
+  const actBtn = findAll(tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-act-btn') >= 0)[0]
+  assert.ok(actBtn, 'consolidate activity row exists')
+  click(actBtn)
+  tree = await mini.render(Wrapper, {})
+  const alphaBtn = findAll(tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-topic-btn') >= 0 && textOf(n) === '#alpha-topic')[0]
+  const betaBtn = findAll(tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-topic-btn') >= 0 && textOf(n) === '#beta-topic')[0]
+  assert.ok(alphaBtn && betaBtn)
+  click(alphaBtn)
+  await flush()
+  tree = await mini.render(Wrapper, {})
+  const topicCalls = calls.map((c) => decodeURIComponent(c.url)).filter((url) => url.indexOf('view=topic') >= 0)
+  assert.ok(topicCalls.some((url) => url.indexOf('scope=workspace') >= 0 && url.indexOf('scopeKey=demo-abc') >= 0 && url.indexOf('topic=alpha-topic') >= 0), 'workspace shard opens topic:ws:demo-abc:alpha-topic')
+  assert.equal(topicCalls.some((url) => url.indexOf('topic=global:alpha-topic') >= 0), false, 'workspace shard never falls back to a global topic target')
+  // Click global shard too.
+  const actBtn2 = findAll(tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-act-btn') >= 0)[0]
+  if (actBtn2 && actBtn2.props['aria-expanded'] === 'false') {
+    click(actBtn2)
+    tree = await mini.render(Wrapper, {})
+  }
+  const betaBtn2 = findAll(tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-topic-btn') >= 0 && textOf(n) === '#beta-topic')[0]
+  assert.ok(betaBtn2)
+  click(betaBtn2)
+  await flush()
+  tree = await mini.render(Wrapper, {})
+  const topicCalls2 = calls.map((c) => decodeURIComponent(c.url)).filter((url) => url.indexOf('view=topic') >= 0)
+  assert.ok(topicCalls2.some((url) => url.indexOf('scope=global') >= 0 && url.indexOf('topic=beta-topic') >= 0 && url.indexOf('scopeKey=demo-abc') < 0))
+  mini.unmount()
+
+  // Background polling and focus refresh must never flip the loading indicator.
+  const poll = { fn: null, ms: 0 }
+  const focus = { fn: null }
+  const side = await mountSidebar({
+    window: {
+      setInterval(fn, ms) { poll.fn = fn; poll.ms = ms; return 5 },
+      clearInterval() {},
+      addEventListener(name, fn) { if (name === 'focus') focus.fn = fn },
+      removeEventListener() {},
+    },
+    get: () => fullState({ sessionId: 's1', sessionMode: 'normal', recalled: [{ ref: 'raw:r1', kind: 'raw', id: 'r1', line: '旧事', summary: '旧事', ts: NOW, retired: false }] }),
+  })
+  assert.equal(poll.ms, 10000)
+  const realNow = Date.now
+  let fakeNow = realNow()
+  Date.now = () => fakeNow
+  let pendingResolve = null
+  globalThis.fetch = () => new Promise((resolve) => { pendingResolve = resolve })
+  fakeNow += 5000
+  poll.fn()
+  await flush()
+  side.tree = await side.mini.render(side.plugin.rightTab, side.props)
+  assert.equal(textOf(side.tree).includes('…'), false, 'polling keeps the current counts instead of showing a loading ellipsis')
+  assert.equal(typeof pendingResolve, 'function')
+  pendingResolve({ json: async () => fullState({ sessionId: 's1', sessionMode: 'normal', recalled: [] }) })
+  await flush()
+  side.tree = await side.mini.render(side.plugin.rightTab, side.props)
+  pendingResolve = null
+  globalThis.fetch = () => new Promise((resolve) => { pendingResolve = resolve })
+  fakeNow += 5000
+  focus.fn()
+  await flush()
+  side.tree = await side.mini.render(side.plugin.rightTab, side.props)
+  assert.equal(textOf(side.tree).includes('…'), false, 'focus refresh also stays silent')
+  assert.equal(typeof pendingResolve, 'function')
+  if (pendingResolve) pendingResolve({ json: async () => fullState() })
+  Date.now = realNow
+  side.mini.unmount()
+})
+
+test('audit UI fix 6+11: consolidate modal live metrics, trashRetiredRaws option and modal open/close hook order', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const dupBlock = '- 重复的旧测试条目内容'
+  const conflictBlock = '- 冲突条目旧值内容比较长一些'
+  const items = [
+    { id: 'i-dup', section: '工具', scope: 'global', scopeKey: '', label: 'MEMORY.md', kind: 'duplicate', oldLine: dupBlock, keptLine: '- 保留的新条目', oldBlock: dupBlock, keptBlock: '- 保留的新条目', similarity: 0.92, defaultSelected: true, selected: true, group: 'k', reason: '意思相同' },
+    { id: 'i-conf', section: '规范', scope: 'global', scopeKey: '', label: 'MEMORY.md', kind: 'conflict', oldLine: conflictBlock, keptLine: '- 冲突条目的新值', oldBlock: conflictBlock, keptBlock: '- 冲突条目的新值', similarity: 0.8, defaultSelected: false, selected: false, group: 'k2', reason: '可能冲突' },
+  ]
+  const report = {
+    dryRun: true, deduplicated: 1, shardedTopics: [], retiredPreview: [], shardPreviews: [],
+    factsSynced: 0, global: { charsBefore: 100, charsAfter: 80 }, workspaces: [],
+    items: items, radar: items, conflicts: [items[1]], protectedSkipped: 0, protectedLabels: [], protectedEntries: [],
+    moves: [], snapshotId: null, changedFiles: [], retiredRawCount: 2,
+  }
+  const session = await mount({
+    post: (body) => {
+      if (body.op === 'consolidate') {
+        return body.dryRun === true
+          ? { ok: true, report: report, snapshots: [], muse: fullState().muse }
+          : { ok: true, report: Object.assign({}, report, { dryRun: false, snapshotId: 'snap-audit', trashedRetiredRaws: 2 }), snapshots: [{ snapshotId: 'snap-audit', createdAtMs: NOW, size: 100 }], muse: fullState().muse }
+      }
+      if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: [] }
+      return postAnswer(body)
+    },
+  })
+  const memNav = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-wb-nav-item') >= 0 && textOf(n).indexOf('MEMORY.md') >= 0)[0]
+  click(memNav)
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_consolidate_btn')))
+  session.tree = await rerender(session)
+  const metricVals = () => findAll(session.tree, (n) => typeof n.props.className === 'string' && n.props.className === 'soul-cons-metric-val').map((n) => textOf(n))
+  assert.deepEqual(metricVals().slice(0, 2), ['100 → 80', '1'])
+  const checks = () => findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'checkbox')
+  assert.equal(checks().length, 3, 'two item checkboxes plus the default-unchecked trash-retired option')
+  assert.equal(checks()[0].props.checked, false, 'trash retired raws is unchecked by default')
+  assert.match(textOf(session.tree), /已标为过时的 2 条旧原话移入回收站/)
+  const dupLen = Array.from(dupBlock.trim()).length
+  const conflictLen = Array.from(conflictBlock.trim()).length
+  checks()[1].props.onChange({ target: { checked: false } })
+  await flush()
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  assert.deepEqual(metricVals().slice(0, 2), ['100 → ' + (80 + dupLen), '0'], 'unchecking a duplicate restores its chars and lowers the merge count')
+  checks()[2].props.onChange({ target: { checked: true } })
+  await flush()
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  assert.deepEqual(metricVals().slice(0, 2), ['100 → ' + (80 + dupLen - conflictLen), '1'], 'checking a conflict subtracts its chars and raises the merge count')
+  checks()[0].props.onChange({ target: { checked: true } })
+  await flush()
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(byText(session.tree, t('mind_consolidate_confirm')))
+  session.tree = await rerender(session)
+  const apply = session.calls.find((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === false)
+  assert.ok(apply)
+  assert.deepEqual(apply.body.selectedIds, ['i-conf'])
+  assert.equal(apply.body.trashRetiredRaws, true)
+  assert.match(toHtml(session.tree), /snap-audit/)
+  session.mini.unmount()
+
+  // Command palette open -> close -> reopen through the real hook order.
+  const palette = await mount({})
+  click(byClass(palette.tree, 'soul-cmdk-btn'));
+  palette.tree = await rerender(palette)
+  assert.ok(byClass(palette.tree, 'soul-cmdk-root'), 'palette opens')
+  const cmdkRoot = byClass(palette.tree, 'soul-cmdk-root')
+  cmdkRoot.props.onClick({ target: cmdkRoot, currentTarget: cmdkRoot })
+  palette.tree = await rerender(palette)
+  assert.equal(byClass(palette.tree, 'soul-cmdk-root'), undefined, 'palette closes')
+  click(byClass(palette.tree, 'soul-cmdk-btn'))
+  palette.tree = await rerender(palette)
+  assert.ok(byClass(palette.tree, 'soul-cmdk-root'), 'palette reopens without hook order errors')
+  palette.mini.unmount()
+})
+
+
+
+test('audit UI fix 2+3: multiple reminders collapse into one banner; zero protectedSkipped hides notice; over-budget no-change preview tells the truth', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const reminders = [
+    { id: 'budget:workspace:a', kind: 'budget', severity: 'warn', scope: 'project', scopeKey: 'ws-a', label: 'dsh-memora', chars: 2137, budget: 2000, ratio: 1.0685, message: 'dsh-memora 已用 107% 预算，可预览后整理' },
+    { id: 'budget:workspace:b', kind: 'budget', severity: 'info', scope: 'project', scopeKey: 'ws-b', label: 'dsh-chat-polish', chars: 1780, budget: 2000, ratio: 0.89, message: 'dsh-chat-polish 已用 89% 预算，可预览后整理' },
+    { id: 'budget:person:person', kind: 'budget', severity: 'info', scope: 'person', scopeKey: 'person', label: '全体记忆', chars: 2550, budget: 3000, ratio: 0.85, message: '全体记忆 已用 85% 预算，可预览后整理' },
+  ]
+  const overBudgetReport = {
+    dryRun: true, deduplicated: 0, shardedTopics: [], retiredPreview: [], shardPreviews: [],
+    factsSynced: 0, global: { charsBefore: 2137, charsAfter: 2137, budget: 2000, label: 'MEMORY.md' }, workspaces: [],
+    items: [], radar: [], conflicts: [], moves: [], movePreviews: [],
+    protectedSkipped: 0, protectedLabels: ['注意', '避坑'], protectedEntries: [],
+    overBudgetDocs: [{ label: 'dsh-memora / MEMORY.md', chars: 2137, budget: 2000, ratio: 1.0685 }],
+  }
+  const base = fullState({ reminders: reminders })
+  const multi = await mount({
+    get: () => base,
+    post: (body) => {
+      if (body.op === 'consolidate') return { ok: true, report: body.allWorkspaces ? overBudgetReport : Object.assign({}, overBudgetReport), snapshots: [], muse: base.muse }
+      if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: [] }
+      return postAnswer(body)
+    },
+  })
+  const banners = () => findAll(multi.tree, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf('soul-reminder') >= 0)
+  assert.equal(banners().length, 1, 'three reminders merge into one compact banner')
+  assert.equal((toHtml(multi.tree).match(/soul-reminder-btn/g) || []).length, 1, 'compact banner keeps one action button')
+  const compactText = t('mind_reminders_multi', { 0: 'dsh-memora', 1: 107, 2: 3 })
+  assert.ok(textOf(multi.tree).indexOf(compactText) >= 0, 'most urgent document and count are shown')
+  click(byClass(multi.tree, 'soul-reminder-btn'))
+  multi.tree = await rerender(multi)
+  const previewCall = multi.calls.find((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === true)
+  assert.ok(previewCall)
+  assert.equal(previewCall.body.allWorkspaces, true, 'compact banner opens the all-workspaces preview')
+  assert.equal(byClass(multi.tree, 'soul-cons-protected'), undefined, 'protectedSkipped=0 hides the protected box even when labels are present')
+  const modalText = textOf(multi.tree)
+  const honest = t('mind_consolidate_over_budget_remaining', { 0: 'dsh-memora / MEMORY.md 107%' })
+  assert.ok(modalText.indexOf(honest) >= 0, 'over-budget no-change preview explains why nothing was moved')
+  assert.equal(modalText.indexOf(t('mind_consolidate_clean')), -1)
+  assert.equal(modalText.indexOf('当前记忆结构很整洁，暂无重复条目或超限章节'), -1)
+  multi.mini.unmount()
+
+  const cleanReport = Object.assign({}, overBudgetReport, { overBudgetDocs: [], protectedSkipped: 1, protectedEntries: [{ label: 'MEMORY.md' }] })
+  const clean = await mount({
+    post: (body) => {
+      if (body.op === 'consolidate') return { ok: true, report: cleanReport, snapshots: [], muse: base.muse }
+      if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: [] }
+      return postAnswer(body)
+    },
+  })
+  const cleanMemNav = findAll(clean.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-wb-nav-item') >= 0 && textOf(n).indexOf('MEMORY.md') >= 0)[0]
+  click(cleanMemNav)
+  clean.tree = await rerender(clean)
+  click(byText(clean.tree, t('mind_consolidate_btn')))
+  clean.tree = await rerender(clean)
+  assert.ok(byClass(clean.tree, 'soul-cons-protected'), 'protectedSkipped>0 still shows the protected box')
+  assert.ok(textOf(clean.tree).indexOf(t('mind_consolidate_clean')) >= 0, 'truly clean preview keeps the clean copy')
+  assert.equal(textOf(clean.tree).indexOf(t('mind_consolidate_over_budget_remaining', { 0: 'x' })), -1)
+  clean.mini.unmount()
+})
+
+test('audit UI layout: raw search tabs use compact role tabs and cleanup/purge actions live in a separate subbar', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const session = await mount({})
+  click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const head = byClass(session.tree, 'soul-raws-head')
+  assert.ok(head)
+  const tabs = byClass(session.tree, 'soul-raws-tabs')
+  assert.ok(tabs, 'raw role tabs use a dedicated compact container')
+  assert.equal(tabs.props.role, 'tablist')
+  const tabBtns = findAll(tabs, (n) => n.type === 'button' && n.props.role === 'tab')
+  assert.equal(tabBtns.length, 5, 'five compact role tabs')
+  assert.ok(tabBtns.every((b) => String(b.props.className || '').indexOf('soul-raws-tab') >= 0))
+  assert.equal(tabBtns.filter((b) => b.props['aria-selected'] === 'true').length, 1)
+  assert.equal(findAll(tabs, (n) => String(n.props.className || '').indexOf('soul-raws-action-btn') >= 0).length, 0, 'action button is not crowded into the tab row')
+  assert.equal(findAll(head, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-seg') >= 0).length, 0, 'no equal-width segmented control in raw head')
+  const subbar = byClass(session.tree, 'soul-raws-subbar')
+  assert.ok(subbar, 'days and cleanup live in a separate subbar')
+  assert.equal(findAll(subbar, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-raws-days') >= 0).length, 1)
+  const cleanup = findAll(subbar, (n) => n.type === 'button' && String(n.props.className || '').split(/\s+/).indexOf('soul-raws-action-btn') >= 0)
+  assert.equal(cleanup.length, 1)
+  assert.ok(textOf(cleanup[0]).indexOf(t('raw_cleanup')) >= 0)
+
+  const trashTab = tabBtns.find((b) => textOf(b).indexOf(t('mind_raw_filter_trash')) >= 0)
+  click(trashTab)
+  session.tree = await rerender(session)
+  const trashSubbar = byClass(session.tree, 'soul-raws-subbar')
+  assert.ok(trashSubbar)
+  assert.equal(findAll(trashSubbar, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-raws-days') >= 0).length, 0, 'trash view hides the time window')
+  const purge = findAll(trashSubbar, (n) => n.type === 'button' && String(n.props.className || '').split(/\s+/).indexOf('soul-raws-action-btn') >= 0)[0]
+  assert.ok(purge, 'purge button is always present in the subbar')
+  assert.ok(textOf(purge).indexOf(t('purge_trash')) >= 0)
+
+  const digestTab = findAll(byClass(session.tree, 'soul-raws-tabs'), (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n).indexOf(t('mind_raw_filter_digests')) >= 0)[0]
+  click(digestTab)
+  session.tree = await rerender(session)
+  assert.ok(byClass(session.tree, 'soul-digest-scope'), 'digest scope bar renders on digests view')
+  session.mini.unmount()
+})
+
+test('audit UI layout: timeline add button stays beside search in the top row; history and filtered empty states use distinct copy', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const activeRow = {
+    id: 'f_1', scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆', subject: '偏好', predicate: '风格',
+    object: '极简', validFrom: Date.UTC(2026, 11, 1), validTo: null, active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }
+  const get = (url) => {
+    if (url.indexOf('view=timeline') >= 0) {
+      if (url.indexOf('status=superseded') >= 0) return { ok: true, rows: [], total: 0, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
+      return { ok: true, rows: [activeRow], total: 1, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
+    }
+    if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [], entities: [], neighbors: [], sourceRaws: [] }
+    return fullState()
+  }
+  const session = await mount({ get })
+  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const topRow = byClass(session.tree, 'soul-tl-top-row')
+  assert.ok(topRow, 'timeline top row exists')
+  assert.equal(findAll(topRow, (n) => n.type === 'input' && n.props.id === 'soul-tl-search').length, 1, 'search sits in top row')
+  assert.equal(findAll(topRow, (n) => n.type === 'button' && textOf(n).indexOf(t('mind_tl_new_btn')) >= 0).length, 1, 'add conclusion button pinned beside search')
+  const filterRow = byClass(session.tree, 'soul-tl-filter-row')
+  assert.ok(filterRow, 'timeline filter row exists')
+  assert.equal(findAll(filterRow, (n) => String(n.props.className || '').includes('soul-tl-scope-trigger')).length, 1)
+  assert.equal(findAll(filterRow, (n) => String(n.props.className || '').includes('soul-tl-month-trigger')).length, 1)
+  assert.equal(findAll(filterRow, (n) => n.type === 'button' && textOf(n).indexOf(t('mind_tl_new_btn')) >= 0).length, 0, 'add button is not inside the filter row')
+  assert.equal(findAll(session.tree, (n) => String(n.props.className || '').includes('soul-tl-scope-btn')).length, 0, 'scope options stay inside the closed dropdown instead of overflowing the pane')
+
+  const statusTabs = findAll(byClass(session.tree, 'soul-tl-head'), (n) => n.type === 'button' && n.props.role === 'tab')
+  const historyTab = statusTabs.find((b) => textOf(b).indexOf(t('mind_tl_filter_superseded')) >= 0)
+  click(historyTab)
+  session.tree = await rerender(session)
+  let text = textOf(session.tree)
+  assert.ok(text.indexOf(t('mind_tl_empty_history')) >= 0, 'history empty state uses its own copy')
+  assert.equal(text.indexOf(t('mind_tl_empty')), -1, 'history empty state never uses the generic no-conclusions copy')
+
+  const activeTab = findAll(byClass(session.tree, 'soul-tl-head'), (n) => n.type === 'button' && n.props.role === 'tab').find((b) => textOf(b).indexOf(t('mind_tl_filter_active')) >= 0)
+  click(activeTab)
+  session.tree = await rerender(session)
+  const onlyChanged = findAll(session.tree, (n) => n.type === 'button' && n.props['aria-pressed'] !== undefined && textOf(n).indexOf(t('mind_tl_only_changed')) >= 0)[0]
+  assert.ok(onlyChanged)
+  click(onlyChanged)
+  session.tree = await rerender(session)
+  text = textOf(session.tree)
+  assert.ok(text.indexOf(t('mind_tl_empty_filtered')) >= 0, 'filtered empty state explains the filters')
+  assert.equal(text.indexOf(t('mind_tl_empty')), -1, 'filtered empty state never claims there are no conclusions at all')
+  assert.equal(text.indexOf(t('no_match')), -1, 'filtered empty state without a query is not a search no-match')
+  session.mini.unmount()
+})
+
+test('audit UI layout: timeline dropdowns handle 8+ projects and multiple months, filter by month, and close on Escape/outside click', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const base = fullState()
+  const extraWs = Array.from({ length: 8 }, (_, i) => ({
+    scopeKey: 'proj-' + i,
+    workspaceName: i === 0 ? 'dsh-memora-very-long-project-name' : 'project-' + i,
+    path: '/home/user/.dsh/mind/workspaces/proj-' + i + '/MEMORY.md',
+    updatedAt: NOW - 1000 - i,
+    content: '# 项目 ' + i,
+    template: '',
+    exists: true,
+    active: false,
+    topics: [],
+  }))
+  const muse = Object.assign({}, base.muse, { workspaces: base.muse.workspaces.concat(extraWs) })
+  const state = fullState({ muse: muse })
+  const monthKeys = ['2026-12', '2026-11', '2026-10', '2026-09', '2026-08', '2026-07']
+  const rows = monthKeys.map((m, i) => ({
+    id: 'f_' + i, scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆',
+    subject: '主题' + m, predicate: '结论', object: '内容' + m,
+    validFrom: Date.UTC(2026, Number(m.slice(5)) - 1, 10, 12), validTo: null, active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }))
+  const get = (url) => {
+    if (url.indexOf('view=timeline') >= 0) return { ok: true, rows: rows, total: rows.length, counts: { active: rows.length, superseded: 0, all: rows.length }, hasMore: false }
+    if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [rows[2]], entities: [], neighbors: [], sourceRaws: [] }
+    return state
+  }
+  const session = await mount({ get })
+  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const filterRow = byClass(session.tree, 'soul-tl-filter-row')
+  assert.ok(filterRow, 'scope, month, and changed-only share one filter row')
+  assert.equal(findAll(session.tree, (n) => String(n.props.className || '').includes('soul-tl-scope-btn')).length, 0, 'projects are not flattened into the pane before opening the menu')
+  assert.equal(findAll(session.tree, (n) => String(n.props.className || '').includes('soul-tl-dd-menu')).length, 0)
+  assert.equal(byClass(session.tree, 'soul-tl-scope-list'), undefined)
+  assert.equal(byClass(session.tree, 'soul-tl-month-row'), undefined)
+  const scopeTrigger = byClass(session.tree, 'soul-tl-scope-trigger')
+  assert.ok(scopeTrigger)
+  assert.equal(scopeTrigger.props['aria-haspopup'], 'listbox')
+  assert.equal(scopeTrigger.props.title, t('mind_tl_scope_all'))
+  assert.ok(textOf(scopeTrigger).indexOf(t('mind_tl_scope_all')) >= 0)
+  const monthTrigger = byClass(session.tree, 'soul-tl-month-trigger')
+  assert.ok(monthTrigger)
+  assert.equal(monthTrigger.props['aria-haspopup'], 'listbox')
+  assert.equal(monthTrigger.props.title, t('mind_tl_month_all'))
+  assert.ok(textOf(monthTrigger).indexOf(t('mind_tl_month_all')) >= 0)
+  assert.equal(findAll(filterRow, (n) => n.type === 'button' && String(n.props.className || '').includes('soul-tl-chip')).length, 1, 'changed-only chip stays on the same row')
+
+  click(scopeTrigger)
+  session.tree = await rerender(session)
+  let menu = byClass(session.tree, 'soul-tl-dd-menu')
+  assert.ok(menu, 'scope menu opens')
+  assert.equal(menu.props.role, 'listbox')
+  const scopeItems = findAll(menu, (n) => n.type === 'button' && String(n.props.className || '').includes('soul-tl-scope-btn'))
+  assert.ok(scopeItems.length >= 10, '8+ projects plus all/global are in the scope menu')
+  assert.ok(scopeItems.some((b) => textOf(b) === 'dsh-memora-very-long-project-name'))
+  assert.ok(scopeItems.some((b) => textOf(b) === 'project-7'))
+  assert.equal(findAll(menu, (n) => String(n.props.className || '').includes('soul-tl-dd-sep')).length, 1, 'separator divides global scopes from workspace projects')
+  assert.ok(findAll(menu, (n) => String(n.props.className || '').includes('soul-tl-dd-check')).length >= 1)
+
+  click(monthTrigger)
+  session.tree = await rerender(session)
+  assert.equal(findAll(session.tree, (n) => String(n.props.className || '').includes('soul-tl-scope-btn')).length, 0, 'opening month menu closes scope menu')
+  menu = byClass(session.tree, 'soul-tl-dd-menu')
+  assert.ok(menu, 'month menu opens')
+  assert.equal(menu.props.role, 'listbox')
+  const monthItems = findAll(menu, (n) => n.type === 'button' && String(n.props.className || '').includes('soul-tl-month-option'))
+  assert.equal(monthItems.length, monthKeys.length + 1, 'all months plus all-months option are in the month menu')
+  const oct = monthItems.find((b) => textOf(b) === '2026-10')
+  assert.ok(oct, 'month option present')
+  click(oct)
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-tl-dd-menu'), undefined, 'month menu closes after selection')
+  assert.equal(byClass(session.tree, 'soul-tl-month-trigger').props['aria-expanded'], 'false')
+  assert.equal(byClass(session.tree, 'soul-tl-month-trigger').props.title, '2026-10')
+  assert.ok(textOf(byClass(session.tree, 'soul-tl-month-trigger')).indexOf('2026-10') >= 0)
+  let text = textOf(session.tree)
+  assert.ok(text.indexOf('主题2026-10') >= 0, 'selected month row stays visible')
+  assert.equal(text.indexOf('主题2026-12'), -1, 'other month rows are filtered out')
+  assert.equal(text.indexOf('主题2026-11'), -1)
+
+  const doc = session.mini.document
+  click(byClass(session.tree, 'soul-tl-month-trigger'))
+  session.tree = await rerender(session)
+  assert.ok(byClass(session.tree, 'soul-tl-dd-menu'))
+  doc._emit('keydown', { key: 'Escape' })
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-tl-dd-menu'), undefined, 'Escape closes the open menu')
+  assert.equal((doc._listeners.keydown || []).length, 0, 'keydown listener cleaned up')
+  click(byClass(session.tree, 'soul-tl-scope-trigger'))
+  session.tree = await rerender(session)
+  assert.ok(byClass(session.tree, 'soul-tl-dd-menu'))
+  doc._emit('mousedown', { target: doc.body })
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-tl-dd-menu'), undefined, 'outside mousedown closes the menu')
+  assert.equal((doc._listeners.mousedown || []).length, 0, 'mousedown listener cleaned up')
+  session.mini.unmount()
+})
+
+test('audit UI fix 2: digest detail deduplicates files and entities while keeping files first', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const row = {
+    id: 'd_dup', ts: NOW - 1000, taskHint: '修复摘要标签', summary: '修改了 client.js 与测试',
+    entities: ['client.js', 'SQLITE_BUSY', 'test/phase3-ui.test.js', 'client.js'],
+    scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆', status: 'active',
+    meta: { files: ['client.js', 'test/phase3-ui.test.js', 'src/a.js'], tests: [{ ok: true }], commands: [], status: 'ok' },
+    turnRaws: [],
+  }
+  const get = (url) => {
+    if (url.indexOf('view=digests') >= 0) return { ok: true, rows: [row], total: 1, hasMore: false }
+    if (url.indexOf('raws=1') >= 0) return rawPage()
+    return fullState()
+  }
+  const session = await mount({ get })
+  click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  const tags = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').split(/\s+/).indexOf('soul-ent-btn') >= 0).map((b) => textOf(b))
+  assert.deepEqual(tags, ['client.js', 'test/phase3-ui.test.js', 'src/a.js', 'SQLITE_BUSY'], 'file paths come first, then remaining entities, with trimmed duplicates removed')
+  assert.equal(tags.filter((name) => name === 'client.js').length, 1, 'client.js appears only once in the detail tags')
+  assert.equal(tags.filter((name) => name === 'test/phase3-ui.test.js').length, 1)
+  session.mini.unmount()
 })
 
 test('phase3 static hygiene: no banned vague/bi-temporal copy, no innerHTML injection, new keys translated', () => {

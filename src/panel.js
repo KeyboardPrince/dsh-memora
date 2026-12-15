@@ -10,9 +10,19 @@
  * @module @local/dsh-mind/panel
  */
 
+import { spawn } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { consolidateMemory, consolidateMemoryWithSemantic, normalizeFactPredicate } from './consolidate.js'
+import {
+	consolidateMemory,
+	consolidateMemoryWithSemantic,
+	joinSections,
+	normalizeFactPredicate,
+	parseKeyValueBullet,
+	parseSectionBlocks,
+	splitIntoSections,
+} from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
 import { findProjectRootOrNull, resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
@@ -24,6 +34,7 @@ import {
 	ensureMuseFiles,
 	isValidWorkspaceScopeKey,
 	listTopicMemories,
+	listTopicStats,
 	listWorkspaceMemories,
 	parseIdentityCard,
 	readMuseFile,
@@ -56,7 +67,7 @@ import {
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
-import { computeHealthReminders, runIdleMaintenance } from './maintenance.js'
+import { computeHealthReminders, runIdleMaintenance, syncDocumentLedger } from './maintenance.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from './skeleton-slim.js'
 import { listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
 import { searchRaws } from './retrieve.js'
@@ -169,6 +180,101 @@ function pathForTarget(home, target) {
 	return ''
 }
 
+const HEALTH_CACHE_TTL_MS = 15_000
+
+function normalizeFactValue(value) {
+	return String(value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+function normalizeFactKey(raw) {
+	let key = normalizeFactPredicate(raw)
+	const bold = /^\*\*([\s\S]+?)\*\*$/.exec(key)
+	if (bold) key = bold[1]
+	return normalizeFactPredicate(key).trim().toLowerCase()
+}
+
+function sameFactValue(docValue, factValue) {
+	const docNorm = normalizeFactValue(docValue)
+	const factNorm = normalizeFactValue(factValue)
+	if (docNorm === factNorm) return true
+	const docClean = normalizeFactValue(normalizeFactPredicate(docNorm))
+	const factClean = normalizeFactValue(normalizeFactPredicate(factNorm))
+	return docClean !== '' && docClean === factClean
+}
+
+function parseFactBlocks(markdown) {
+	return splitIntoSections(markdown).map((section, sectionIndex) => ({
+		section,
+		sectionIndex,
+		blocks: parseSectionBlocks(section.lines),
+	}))
+}
+
+function removeFactBlocksFromMarkdown(markdown, fact) {
+	const targetPredicate = normalizeFactKey(fact.predicate)
+	if (targetPredicate === '') return null
+	let removed = 0
+	const parsed = parseFactBlocks(markdown)
+	for (const entry of parsed) {
+		const removeIndexes = new Set()
+		for (const block of entry.blocks) {
+			if (block.type !== 'bullet' || block.pointer) continue
+			const kv = parseKeyValueBullet(block.parentLine)
+			if (!kv) continue
+			if (normalizeFactKey(kv.key) !== targetPredicate) continue
+			if (!sameFactValue(kv.value, fact.object)) continue
+			removeIndexes.add(block.index)
+			removed += 1
+		}
+		if (removeIndexes.size === 0) continue
+		const kept = []
+		for (const block of entry.blocks) {
+			if (removeIndexes.has(block.index)) continue
+			kept.push(...block.lines)
+		}
+		entry.section.lines = kept
+	}
+	if (removed === 0) return null
+	return joinSections(parsed.map((entry) => entry.section))
+}
+
+function upsertFactBlockInMarkdown(markdown, { predicate, object, subject }) {
+	const subjectNorm = String(subject ?? '').trim().toLowerCase()
+	const predicateNorm = normalizeFactKey(predicate)
+	if (subjectNorm === '' || predicateNorm === '') return null
+	let updated = false
+	const parsed = parseFactBlocks(markdown)
+	for (const entry of parsed) {
+		if (String(entry.section.heading ?? '').trim().toLowerCase() !== subjectNorm) continue
+		const match = entry.blocks.find((block) => {
+			if (block.type !== 'bullet' || block.pointer) return false
+			const kv = parseKeyValueBullet(block.parentLine)
+			return kv !== null && normalizeFactKey(kv.key) === predicateNorm
+		})
+		if (!match) continue
+		const pinMatch = /(?:\[pin\]|📌)/i.exec(match.parentLine)
+		const pinPrefix = pinMatch ? pinMatch[0] + ' ' : ''
+		const parentLine = '- ' + pinPrefix + '**' + predicate + '**：' + String(object).replace(/\r?\n/g, ' ')
+		const nextLines = []
+		for (const block of entry.blocks) {
+			if (block.index === match.index) nextLines.push(parentLine, ...block.lines.slice(1))
+			else nextLines.push(...block.lines)
+		}
+		entry.section.lines = nextLines
+		updated = true
+		break
+	}
+	if (!updated) return null
+	return joinSections(parsed.map((entry) => entry.section))
+}
+
+function openDirectoryDefault(dir) {
+	const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+	const child = spawn(command, [dir], { detached: true, stdio: 'ignore' })
+	child.on('error', () => {})
+	if (typeof child.unref === 'function') child.unref()
+}
+
 /** Record one panel action that is not a document write; never throws. */
 function recordPanelActivity(store, entry) {
 	if (!store || typeof store.recordActivity !== 'function') return null
@@ -188,6 +294,17 @@ function topicMetaOf(rows) {
 	}))
 }
 
+// Lightweight metadata-only topic listing: stat() each shard without reading its full body.
+function topicStatsOf(rows) {
+	return (Array.isArray(rows) ? rows : []).map((row) => ({
+		topic: row.topic,
+		path: row.path,
+		updatedAt: row.updatedAt ?? null,
+		bytes: row.bytes ?? null,
+		chars: null,
+	}))
+}
+
 function readMuseView(home, project, store, options = {}) {
 	const resolvedHome = home ?? resolveSoulHome()
 	const inspectorOnly = options.inspectorOnly === true
@@ -204,7 +321,7 @@ function readMuseView(home, project, store, options = {}) {
 	const soul = readMuseFile(paths.soul)
 	const identity = readMuseFile(paths.identity)
 	const globalMemory = readMuseFile(paths.globalMemory)
-	const globalTopics = topicMetaOf(listTopicMemories(resolvedHome))
+	const globalTopics = topicStatsOf(listTopicStats(resolvedHome))
 
 	const activeKey = typeof project?.key === 'string' ? project.key : ''
 	let workspaceRows = []
@@ -219,7 +336,7 @@ function readMuseView(home, project, store, options = {}) {
 			template: defaultWorkspaceMemoryTemplate(row.workspaceName),
 			exists: true,
 			active: activeKey !== '' && row.scopeKey === activeKey,
-			topics: topicMetaOf(listTopicMemories(resolvedHome, { scopeKey: row.scopeKey })),
+			topics: topicStatsOf(listTopicStats(resolvedHome, { scopeKey: row.scopeKey })),
 		}))
 	}
 
@@ -239,7 +356,7 @@ function readMuseView(home, project, store, options = {}) {
 				template: defaultWorkspaceMemoryTemplate(activeLoc.workspaceName),
 				exists: Boolean(activeFile?.exists),
 				active: true,
-				topics: topicMetaOf(listTopicMemories(resolvedHome, { scopeKey: activeLoc.scopeKey })),
+				topics: topicStatsOf(listTopicStats(resolvedHome, { scopeKey: activeLoc.scopeKey })),
 			})
 		}
 	} else if (activeKey !== '') {
@@ -261,7 +378,7 @@ function readMuseView(home, project, store, options = {}) {
 	const wsTopics =
 		wsLoc !== null
 			? (workspaceRows.find((w) => w.scopeKey === wsLoc.scopeKey)?.topics ??
-				topicMetaOf(listTopicMemories(resolvedHome, { scopeKey: wsLoc.scopeKey })))
+				topicStatsOf(listTopicStats(resolvedHome, { scopeKey: wsLoc.scopeKey })))
 			: []
 	const workspaceMemory =
 		wsLoc !== null
@@ -513,6 +630,7 @@ export function createPanelHandler(options = {}) {
 		getSessionRecall,
 		getSessionMode,
 		setSessionMode,
+		openExternalDir,
 	} = options
 
 	const buildWorkspaceNameResolver = (resolvedHome, project) => {
@@ -542,6 +660,41 @@ export function createPanelHandler(options = {}) {
 			onMemoryRetired(payload)
 		} catch {
 			// Best-effort obsolete notice hook.
+		}
+	}
+
+	let healthCache = null
+	const readHealthView = (store) => {
+		const key = String(home ?? '')
+		const now = Date.now()
+		if (healthCache !== null && healthCache.key === key && now - healthCache.at < HEALTH_CACHE_TTL_MS) {
+			return healthCache.value
+		}
+		const value = computeHealthReminders({ home, store })
+		healthCache = { key, at: now, value }
+		return value
+	}
+	const invalidateHealthCache = () => {
+		healthCache = null
+	}
+	const readRetiredRawRows = (store, { allWorkspaces, scopeKey }) => {
+		if (!store?.db) return []
+		try {
+			if (allWorkspaces === true) {
+				return store.db
+					.prepare('SELECT id FROM raw WHERE deleted_at IS NULL AND retired_at IS NOT NULL ORDER BY rowid ASC')
+					.all()
+			}
+			if (typeof scopeKey === 'string' && scopeKey !== '') {
+				return store.db
+					.prepare("SELECT id FROM raw WHERE deleted_at IS NULL AND retired_at IS NOT NULL AND (scope_kind = 'person' OR (scope_kind = 'project' AND scope_key = ?)) ORDER BY rowid ASC")
+					.all(scopeKey)
+			}
+			return store.db
+				.prepare("SELECT id FROM raw WHERE deleted_at IS NULL AND retired_at IS NOT NULL AND scope_kind = 'person' ORDER BY rowid ASC")
+				.all()
+		} catch {
+			return []
 		}
 	}
 
@@ -609,7 +762,7 @@ export function createPanelHandler(options = {}) {
 			vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
 		const raw = rawPageOf(store, params ?? new URLSearchParams())
 		const engine = engineStatsOf(store, muse)
-		const healthView = computeHealthReminders({ home, store })
+		const healthView = readHealthView(store)
 		return {
 			ok: true,
 			enabled: settings.enabled,
@@ -655,7 +808,7 @@ export function createPanelHandler(options = {}) {
 				const sessionId = params.get('sessionId') ?? ''
 				const sessionMode = typeof getSessionMode === 'function' ? getSessionMode(sessionId) : 'normal'
 				const recalled = typeof getSessionRecall === 'function' ? getSessionRecall(sessionId) : []
-				const healthView = computeHealthReminders({ home, store })
+				const healthView = readHealthView(store)
 				return json({
 					ok: true,
 					enabled: settings.enabled,
@@ -830,6 +983,20 @@ export function createPanelHandler(options = {}) {
 			}
 			return json({ ok: false, error: panelFailureMessage(error) }, 500)
 		}
+	}
+
+	const fail = (error, status = 400, code) => json(code ? { ok: false, code, error } : { ok: false, error }, status)
+	const trimmed = (v) => (typeof v === 'string' ? v.trim() : '')
+	const boolSettingOp = (key, extra) => ({ body }) => {
+		const settings = writePanelSettings({ [key]: Boolean(body[key]) }, home)
+		return json({ ok: true, ...(extra ? extra(settings) : {}), settings })
+	}
+	const digestStateOp = (method, notFoundMsg, extra, retiredReason) => ({ body, store }) => {
+		const id = trimmed(body.id)
+		if (!id) return fail('缺少工程摘要 id')
+		if (!store[method](id)) return fail(notFoundMsg, 404)
+		if (retiredReason) notifyRetired({ digestIds: [id], labels: [id], items: [{ ref: 'digest:' + id, id, summary: id, reason: retiredReason }] })
+		return json({ ok: true, id, ...extra })
 	}
 
 	/** One handler per `op`; an unknown `op` never reaches a handler. */
@@ -1019,14 +1186,8 @@ export function createPanelHandler(options = {}) {
 			}
 			return json({ ok: true, deleted: result.deleted, muse: readMuseView(home, project, store) })
 		},
-		'set-enabled': ({ body }) => {
-			const settings = writePanelSettings({ enabled: Boolean(body.enabled) }, home)
-			return json({ ok: true, enabled: settings.enabled, settings })
-		},
-		'set-proactive-recall': ({ body }) => {
-			const settings = writePanelSettings({ proactiveRecall: Boolean(body.proactiveRecall) }, home)
-			return json({ ok: true, settings })
-		},
+		'set-enabled': boolSettingOp('enabled', (s) => ({ enabled: s.enabled })),
+		'set-proactive-recall': boolSettingOp('proactiveRecall'),
 		'fact-upsert': ({ body, project, store }) => {
 			const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
 			const predicate = typeof body.predicate === 'string' ? body.predicate.trim() : ''
@@ -1087,10 +1248,8 @@ export function createPanelHandler(options = {}) {
 						if (typeof docPath === 'string' && docPath !== '') {
 							const current = readMuseFile(docPath)
 							if (current.exists && current.content !== '') {
-								const esc = predicate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-								const lineRe = new RegExp('^\\s*[-*•]\\s+(?:\\*\\*)?' + esc + '(?:\\*\\*)?\\s*[:：].*$', 'm')
-								if (lineRe.test(current.content)) {
-									const next = current.content.replace(lineRe, bullet)
+								const next = upsertFactBlockInMarkdown(current.content, { predicate, object, subject })
+								if (next !== null) {
 									const saved = writeMuseFile(docPath, next)
 									if (saved.ok) {
 										replaced = true
@@ -1124,11 +1283,10 @@ export function createPanelHandler(options = {}) {
 			}
 		},
 		'fact-pin': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
+			const id = trimmed(body.id)
+			if (!id) return fail('缺少事实 id')
 			const fact = store.pinFact(id, Boolean(body.pinned))
-			if (!fact) return json({ ok: false, error: '找不到该条事实' }, 404)
-			return json({ ok: true, fact })
+			return fact ? json({ ok: true, fact }) : fail('找不到该条事实', 404)
 		},
 		'fact-retract': ({ body, store }) => {
 			const id = typeof body.id === 'string' ? body.id.trim() : ''
@@ -1152,20 +1310,13 @@ export function createPanelHandler(options = {}) {
 					docPaths.push(resolveMusePaths(resolvedHome).globalMemory)
 					for (const t of listTopicMemories(resolvedHome)) docPaths.push(t.path)
 				}
-				const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-				const predSrc = escapeRe(normalizeFactPredicate(fact.predicate))
-				const valSrc = escapeRe(String(fact.object ?? '').replace(/\s+/g, ' ').trim()).replace(/\\ /g, '\\s+')
-				const lineRe = new RegExp('^\\s*[-*•]\\s+(?:(?:\\[pin\\]|📌)\\s*)?(?:\\*\\*)?' + predSrc + '(?:\\*\\*)?\\s*[:：]\\s*' + valSrc + '\\s*$')
 				for (const p of docPaths) {
 					const file = readMuseFile(p)
 					if (!file.exists) continue
-					const lines = file.content.split(/\r?\n/)
-					const idx = lines.findIndex((l) => lineRe.test(l))
-					if (idx < 0) continue
-					lines.splice(idx, 1)
-					const next = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n'
+					const next = removeFactBlocksFromMarkdown(file.content, fact)
+					if (next === null) continue
 					const saved = writeMuseFile(p, next)
-					if (saved.ok) { docSynced = true; break }
+					if (saved.ok) docSynced = true
 				}
 			} catch {}
 			recordPanelActivity(store, {
@@ -1184,16 +1335,12 @@ export function createPanelHandler(options = {}) {
 			return json({ ok: true, fact, docSynced })
 		},
 		'fact-restore': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
+			const id = trimmed(body.id)
+			if (!id) return fail('缺少事实 id')
 			const fact = store.restoreFact(id)
-			if (!fact) return json({ ok: false, error: '无法恢复该条事实（可能已有同主题活跃结论）' }, 409)
-			return json({ ok: true, fact })
+			return fact ? json({ ok: true, fact }) : fail('无法恢复该条事实（可能已有同主题活跃结论）', 409)
 		},
-		'set-raw-slim': ({ body }) => {
-			const settings = writePanelSettings({ rawSlim: Boolean(body.rawSlim) }, home)
-			return json({ ok: true, settings })
-		},
+		'set-raw-slim': boolSettingOp('rawSlim'),
 		'set-raw-keep-days': ({ body, store }) => {
 			const days = normalizeRawKeepDays(Number(body.rawKeepDays))
 			const settings = writePanelSettings({ rawKeepDays: days }, home)
@@ -1269,37 +1416,9 @@ export function createPanelHandler(options = {}) {
 			if (!ok) return json({ ok: false, error: '无法恢复该条原话' }, 404)
 			return json({ ok: true, id, retired: false, raw: rawPageOf(store, new URLSearchParams()) })
 		},
-		'digest-delete': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
-			const ok = store.deleteToolDigest(id)
-			if (!ok) return json({ ok: false, error: '找不到该条工程摘要' }, 404)
-			notifyRetired({
-				digestIds: [id],
-				labels: [id],
-				items: [{ ref: 'digest:' + id, id, summary: id, reason: '工程摘要已删除' }],
-			})
-			return json({ ok: true, id, deleted: true })
-		},
-		'digest-retire': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
-			const ok = store.retireToolDigest(id)
-			if (!ok) return json({ ok: false, error: '找不到该条工程摘要或已标为过时' }, 404)
-			notifyRetired({
-				digestIds: [id],
-				labels: [id],
-				items: [{ ref: 'digest:' + id, id, summary: id, reason: '工程摘要已标为过时' }],
-			})
-			return json({ ok: true, id, retired: true })
-		},
-		'digest-unretire': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少工程摘要 id' }, 400)
-			const ok = store.unretireToolDigest(id)
-			if (!ok) return json({ ok: false, error: '无法恢复该条工程摘要' }, 404)
-			return json({ ok: true, id, retired: false })
-		},
+		'digest-delete': digestStateOp('deleteToolDigest', '找不到该条工程摘要', { deleted: true }, '工程摘要已删除'),
+		'digest-retire': digestStateOp('retireToolDigest', '找不到该条工程摘要或已标为过时', { retired: true }, '工程摘要已标为过时'),
+		'digest-unretire': digestStateOp('unretireToolDigest', '无法恢复该条工程摘要', { retired: false }),
 		'cleanup-raws': ({ body, store }) => {
 			const learned = store.learnedNoiseTokens()
 			const noiseRemoved = store.tidyNoiseRaws({ extraTokens: learned, includeDigests: true })
@@ -1335,14 +1454,15 @@ export function createPanelHandler(options = {}) {
 			const projectRoot = requestedScopeKey !== '' && requestedScopeKey !== project?.key ? undefined : project?.root
 			const dryRun = body.dryRun === true
 			const selectedIds = Array.isArray(body.selectedIds) ? body.selectedIds.filter((x) => typeof x === 'string') : undefined
-			const embed = typeof embedPassages === 'function' && body.semantic !== false && dryRun ? embedPassages : undefined
+			const allWorkspaces = body.allWorkspaces === true
+			const embed = typeof embedPassages === 'function' && body.semantic !== false ? embedPassages : undefined
 			const report = embed
 				? await consolidateMemoryWithSemantic({
 						home: resolvedHome,
 						store,
 						projectRoot,
 						scopeKey,
-						allWorkspaces: body.allWorkspaces === true,
+						allWorkspaces,
 						dryRun,
 						selectedIds,
 						embedPassages: embed,
@@ -1352,10 +1472,23 @@ export function createPanelHandler(options = {}) {
 						store,
 						projectRoot,
 						scopeKey,
-						allWorkspaces: body.allWorkspaces === true,
+						allWorkspaces,
 						dryRun,
 						selectedIds,
 					})
+			const retiredRawRows = readRetiredRawRows(store, { allWorkspaces, scopeKey: allWorkspaces ? '' : scopeKey })
+			report.retiredRawCount = retiredRawRows.length
+			let trashedRetiredRaws = 0
+			if (!dryRun && body.trashRetiredRaws === true && retiredRawRows.length > 0) {
+				for (const row of retiredRawRows) {
+					try {
+						if (typeof store.forgetRaw === 'function' && store.forgetRaw(row.id)) trashedRetiredRaws += 1
+					} catch {
+						// Best-effort move to the recycle bin.
+					}
+				}
+			}
+			report.trashedRetiredRaws = trashedRetiredRaws
 			const snapshots = listConsolidateSnapshots(resolvedHome, { limit: 10 })
 			return json({ ok: true, report, snapshots, muse: readMuseView(home, project, store) })
 		},
@@ -1365,6 +1498,20 @@ export function createPanelHandler(options = {}) {
 			const resolvedHome = home ?? resolveSoulHome()
 			const result = undoConsolidation({ home: resolvedHome, snapshotId })
 			if (!result.ok) return json({ ok: false, error: result.error || '无法撤回该次整理' }, 404)
+			try {
+				syncDocumentLedger({ home: resolvedHome, store })
+			} catch {
+				// Best-effort ledger refresh after restoring documents.
+			}
+			try {
+				const restoredPaths = Array.isArray(result.restored) ? result.restored : []
+				if (restoredPaths.some((p) => /(^|[\\/])(IDENTITY\.md|SOUL\.md)$/i.test(String(p)))) {
+					resetIdentityCache()
+					if (typeof onIdentitySaved === 'function') onIdentitySaved()
+				}
+			} catch {
+				// Best-effort persona cache refresh.
+			}
 			try {
 				store.recordActivity({
 					actor: 'user',
@@ -1391,10 +1538,7 @@ export function createPanelHandler(options = {}) {
 			const result = store.cleanupLegacyTables({ dryRun: body.dryRun === true })
 			return json({ ok: true, ...result })
 		},
-		'set-idle-maintenance': ({ body }) => {
-			const settings = writePanelSettings({ idleMaintenance: Boolean(body.idleMaintenance) }, home)
-			return json({ ok: true, settings })
-		},
+		'set-idle-maintenance': boolSettingOp('idleMaintenance'),
 		'set-ai-slim-days': ({ body, store }) => {
 			const daysNum = Math.floor(Number(body.aiSlimDays))
 			if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650) return json({ ok: false, error: 'AI 长回复瘦身天数必须是 1~3650 的整数' }, 400)
@@ -1417,9 +1561,13 @@ export function createPanelHandler(options = {}) {
 			if (text === '') return json({ ok: false, error: '这条原话没有可收进记忆的内容' }, 400)
 			const target = typeof body.target === 'string' ? body.target : 'global'
 			const resolvedHome = home ?? resolveSoulHome()
+			const explicitScopeKey = typeof body.scopeKey === 'string' ? body.scopeKey.trim() : ''
+			if (explicitScopeKey !== '' && !isValidWorkspaceScopeKey(explicitScopeKey)) {
+				return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+			}
 			if (target === 'timeline' || target === 'fact') {
 				const scopeKind = body.scopeKind === SCOPE_PROJECT || raw.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
-				const scopeKey = scopeKind === SCOPE_PROJECT ? (typeof body.scopeKey === 'string' && body.scopeKey !== '' ? body.scopeKey : (raw.scopeKey || project?.key || '')) : PERSON_SCOPE_KEY
+				const scopeKey = scopeKind === SCOPE_PROJECT ? (explicitScopeKey !== '' ? explicitScopeKey : (raw.scopeKey || project?.key || '')) : PERSON_SCOPE_KEY
 				if (scopeKind === SCOPE_PROJECT && scopeKey === '') return json({ ok: false, error: '当前不在项目工作区，无法写入项目时间线' }, 400)
 				const subject = typeof body.subject === 'string' && body.subject.trim() !== '' ? body.subject.trim() : (scopeKind === SCOPE_PROJECT ? (project?.name || '项目结论') : '会话摘录')
 				const predicate = normalizeFactPredicate(typeof body.predicate === 'string' && body.predicate.trim() !== '' ? body.predicate.trim() : '长期结论')
@@ -1446,11 +1594,17 @@ export function createPanelHandler(options = {}) {
 			const topicName = typeof body.topic === 'string' ? topicSlug(body.topic) : ''
 			const appendText = /^\s*[-*]\s+/.test(text) ? text : '- ' + text
 			const toolArgs = topicName !== '' ? { append: appendText, topic: topicName } : { append: appendText }
+			const rawProjectKey = raw.scopeKind === SCOPE_PROJECT && typeof raw.scopeKey === 'string' ? raw.scopeKey : ''
+			const docScopeKey = explicitScopeKey !== '' ? explicitScopeKey : (rawProjectKey !== '' ? rawProjectKey : (project?.key ?? ''))
+			if (wantWorkspace && docScopeKey === '') {
+				return json({ ok: false, error: '当前不在项目工作区，无法写入项目记忆' }, 400)
+			}
+			const docProjectRoot = docScopeKey !== '' && docScopeKey === project?.key ? (project?.root ?? '') : ''
 			const result = wantWorkspace
-				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey: project?.key ?? raw.scopeKey ?? '' }, toolArgs, { store })
+				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: docProjectRoot, scopeKey: docScopeKey }, toolArgs, { store })
 				: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
 			if (!result.ok) return json({ ok: false, error: result.message || '收进记忆失败', code: result.code }, 400)
-			try { recordDocWrite(store, { actor: 'user', kind: topicName !== '' ? 'topic_write' : 'quick_note', target: topicName !== '' ? (wantWorkspace ? 'topic:ws:' + (project?.key ?? raw.scopeKey) + ':' + topicName : 'topic:global:' + topicName) : (wantWorkspace ? 'ws:' + (project?.key ?? raw.scopeKey) : 'global-memory'), title: '从原话收进记忆', subtitle: '原话 ' + rawId, mode: 'append', file: result.file, scopeKey: result.scopeKey ?? '', appendText, charCount: result.charCount, prevCharCount: result.prevCharCount, truncatedInPrompt: result.truncatedInPrompt }) } catch {}
+			try { recordDocWrite(store, { actor: 'user', kind: topicName !== '' ? 'topic_write' : 'quick_note', target: topicName !== '' ? (wantWorkspace ? 'topic:ws:' + docScopeKey + ':' + topicName : 'topic:global:' + topicName) : (wantWorkspace ? 'ws:' + docScopeKey : 'global-memory'), title: '从原话收进记忆', subtitle: '原话 ' + rawId, mode: 'append', file: result.file, scopeKey: result.scopeKey ?? '', appendText, charCount: result.charCount, prevCharCount: result.prevCharCount, truncatedInPrompt: result.truncatedInPrompt }) } catch {}
 			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuseView(home, project, store) })
 		},
 		'set-session-mode': ({ body }) => {
@@ -1484,14 +1638,24 @@ export function createPanelHandler(options = {}) {
 				recordPanelActivity: (entry) => recordPanelActivity(store, entry),
 			})
 			if (result.status !== 200) return json(result.body, result.status)
-			return json({ ok: true, imported: result.body.imported, muse: readMuseView(home, project, store) })
+			return json({ ok: true, imported: result.body.imported, snapshotId: result.body.snapshotId, muse: readMuseView(home, project, store) })
 		},
 		'quick-note': ({ body, project, store }) => {
 			const target = body.target === 'workspace' ? 'workspace' : 'global'
 			let rawText = typeof body.text === 'string' ? body.text.trim() : ''
 			if (rawText === '') return json({ ok: false, error: '速记内容不能为空' }, 400)
-			if (target === 'workspace' && !project) {
-				return json({ ok: false, error: '当前不在项目工作区，无法写入本项目记忆' }, 400)
+			const requestedScopeKey = typeof body.scopeKey === 'string' ? body.scopeKey.trim() : ''
+			let scopeKey = ''
+			let projectRoot = ''
+			if (target === 'workspace') {
+				if (requestedScopeKey !== '' && !isValidWorkspaceScopeKey(requestedScopeKey)) {
+					return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+				}
+				scopeKey = requestedScopeKey !== '' ? requestedScopeKey : (project?.key ?? '')
+				if (scopeKey === '') {
+					return json({ ok: false, error: '当前不在项目工作区，无法写入本项目记忆' }, 400)
+				}
+				projectRoot = scopeKey === project?.key ? (project?.root ?? '') : ''
 			}
 			let topicName = typeof body.topic === 'string' ? topicSlug(body.topic) : ''
 			if (topicName === '') {
@@ -1511,21 +1675,21 @@ export function createPanelHandler(options = {}) {
 			const beforeFacts = snapshotScopeFacts(
 				store,
 				target === 'workspace' ? SCOPE_PROJECT : SCOPE_PERSON,
-				target === 'workspace' ? project.key : PERSON_SCOPE_KEY,
+				target === 'workspace' ? scopeKey : PERSON_SCOPE_KEY,
 			)
 			const result =
 				target === 'workspace'
 					? museWorkspaceMemoryTool(
 							resolvedHome,
-							{ projectRoot: project.root, scopeKey: project.key },
+							{ projectRoot, scopeKey },
 							toolArgs,
 							{ store },
 						)
 					: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
 			const actTarget =
 				topicName !== ''
-					? (target === 'workspace' ? 'topic:ws:' + project.key + ':' + topicName : 'topic:global:' + topicName)
-					: (target === 'workspace' ? 'ws:' + project.key : 'global-memory')
+					? (target === 'workspace' ? 'topic:ws:' + scopeKey + ':' + topicName : 'topic:global:' + topicName)
+					: (target === 'workspace' ? 'ws:' + scopeKey : 'global-memory')
 			if (!result.ok) {
 				if (result.code === 'secret_refused') {
 					recordSecretBlocked(store, actTarget, result.secret)
@@ -1579,39 +1743,19 @@ export function createPanelHandler(options = {}) {
 			const current = readMuseFile(targetPath)
 			if (!current.exists) return json({ ok: false, error: '目标文档已不存在，没有撤回' }, 400)
 
-			let next = ''
-			if (mode === 'replace') {
-				const newText = detail.newText
-				const oldText = detail.oldText
-				if (typeof newText !== 'string' || newText === '' || typeof oldText !== 'string') {
-					return json({ ok: false, error: '这条动态缺少可定位的改动内容，无法安全撤回' }, 400)
-				}
-				const first = current.content.indexOf(newText)
-				if (first < 0) {
-					return json({ ok: false, error: '文档之后被改过，找不到当时写入的内容，没有撤回' }, 400)
-				}
-				if (current.content.indexOf(newText, first + newText.length) >= 0) {
-					return json({ ok: false, error: '同样的内容在文档里出现了多处，无法确定撤回哪一处' }, 400)
-				}
-				next = current.content.slice(0, first) + oldText + current.content.slice(first + newText.length)
-			} else {
-				const appendText = detail.appendText
-				if (typeof appendText !== 'string' || appendText.trim() === '') {
-					return json({ ok: false, error: '这条动态缺少可定位的追加内容，无法安全撤回' }, 400)
-				}
-				const first = current.content.indexOf(appendText)
-				if (first < 0) {
-					return json({ ok: false, error: '文档之后被改过，找不到当时追加的内容，没有撤回' }, 400)
-				}
-				if (current.content.indexOf(appendText, first + appendText.length) >= 0) {
-					return json({ ok: false, error: '同样的内容在文档里出现了多处，无法确定撤回哪一处' }, 400)
-				}
-				next = (
-					current.content.slice(0, first) + current.content.slice(first + appendText.length)
-				)
-					.replace(/\n{3,}/g, '\n\n')
-					.replace(/\s+$/, '') + '\n'
+			const isReplace = mode === 'replace'
+			const needle = isReplace ? detail.newText : detail.appendText
+			if (typeof needle !== 'string' || (isReplace ? needle === '' || typeof detail.oldText !== 'string' : needle.trim() === '')) {
+				return fail(isReplace ? '这条动态缺少可定位的改动内容，无法安全撤回' : '这条动态缺少可定位的追加内容，无法安全撤回')
 			}
+			const first = current.content.indexOf(needle)
+			if (first < 0) return fail(isReplace ? '文档之后被改过，找不到当时写入的内容，没有撤回' : '文档之后被改过，找不到当时追加的内容，没有撤回')
+			if (current.content.indexOf(needle, first + needle.length) >= 0) {
+				return fail('同样的内容在文档里出现了多处，无法确定撤回哪一处')
+			}
+			const next = isReplace
+				? current.content.slice(0, first) + detail.oldText + current.content.slice(first + needle.length)
+				: (current.content.slice(0, first) + current.content.slice(first + needle.length)).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n'
 			if (next.trim() === '') return json({ ok: false, error: '撤回后整篇文档会变成空的，已拒绝' }, 400)
 
 			const saved = writeMuseFile(targetPath, next)
@@ -1622,6 +1766,17 @@ export function createPanelHandler(options = {}) {
 				if (typeof onIdentitySaved === 'function') onIdentitySaved()
 			}
 			return json({ ok: true, muse: readMuseView(home, project, store) })
+		},
+		'open-data-dir': async ({ body }) => {
+			try {
+				const dir = resolveMusePaths(home ?? resolveSoulHome()).root
+				mkdirSync(dir, { recursive: true })
+				const opener = typeof openExternalDir === 'function' ? openExternalDir : openDirectoryDefault
+				await opener(dir)
+				return json({ ok: true, path: dir })
+			} catch (error) {
+				return json({ ok: false, error: error?.message || String(error) }, 500)
+			}
 		},
 		'export-backup': ({ body, store }) => {
 			const filename = backupFileName()
@@ -1653,7 +1808,11 @@ export function createPanelHandler(options = {}) {
 			if (typeof op !== 'string' || !Object.hasOwn(POST_HANDLERS, op)) {
 				return json({ ok: false, error: '不支持的操作：' + String(op) }, 400)
 			}
-			return POST_HANDLERS[op]({ body, cwd, project, store })
+			try {
+				return await POST_HANDLERS[op]({ body, cwd, project, store })
+			} finally {
+				invalidateHealthCache()
+			}
 		} catch (error) {
 			if (error instanceof PanelSettingsCorruptError) {
 				return json({ ok: false, code: error.code, error: panelFailureMessage(error) }, 500)

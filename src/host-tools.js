@@ -296,6 +296,41 @@ export function createModelToolRegistrations(deps) {
 		registrations.push([toolName, factory, label])
 	}
 
+	const REPLACE_PARAMS = {
+		old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
+		new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+	}
+
+	const executeNoteWrite = ({ isProject, args, exec }) => {
+		const session = exec?.agent?.session
+		const root = isProject ? projectRootForSession(session) : null
+		const projectScope = root ? scopeForRoot(root) : null
+		const writing = isWrite(args)
+		const store = writing ? getStore() : null
+		const beforeFacts =
+			writing && store && (!isProject || projectScope)
+				? snapshotActiveScopeFacts(store, isProject ? SCOPE_PROJECT : SCOPE_PERSON, isProject ? projectScope.key : PERSON_SCOPE_KEY)
+				: []
+		const sourceRawIds =
+			writing && typeof recentTurnRawIdsForSession === 'function' ? recentTurnRawIdsForSession(session?.id) : []
+		const opts = writing ? { store, sourceRawIds } : undefined
+		const result = isProject
+			? museWorkspaceMemoryTool(resolveSoulHome(), { projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' }, args, opts)
+			: museGlobalMemoryTool(resolveSoulHome(), args, opts)
+		if (writing && store && result?.ok && result?.wrote) {
+			notifyRetiredScopeFacts(store, beforeFacts, isProject ? '项目记忆已更新' : '全局记忆已更新')
+		}
+		const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
+		const target = isProject
+			? (topic ? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic : 'ws:' + (projectScope?.key ?? ''))
+			: (topic ? 'topic:global:' + topic : 'global-memory')
+		const fallbackTitle = isProject
+			? (topic ? '更新了本项目专题 ' + topic + '.md' : '更新了本项目 MEMORY.md')
+			: (topic ? '更新了全局专题 ' + topic + '.md' : '更新了全体 MEMORY.md')
+		trackDocWrite(result, args, target, fallbackTitle)
+		return result
+	}
+
 	add(
 		'mind_project_note_write',
 		(tools) =>
@@ -309,8 +344,7 @@ export function createModelToolRegistrations(deps) {
 							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '本项目 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
-							old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
-							new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
 							section: { type: 'string', description: '可选小节标题（如「## 当前状态」）：追加到该小节末尾，不存在则新建该小节。' },
 							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
@@ -318,35 +352,7 @@ export function createModelToolRegistrations(deps) {
 						},
 						output,
 						async execute(args, exec) {
-							const session = exec?.agent?.session
-							const root = projectRootForSession(session)
-							const projectScope = root ? scopeForRoot(root) : null
-							const writing = isWrite(args)
-							const store = writing ? getStore() : null
-							const beforeFacts =
-								writing && store && projectScope
-									? snapshotActiveScopeFacts(store, SCOPE_PROJECT, projectScope.key)
-									: []
-							const sourceRawIds =
-								writing && typeof recentTurnRawIdsForSession === 'function'
-									? recentTurnRawIdsForSession(session?.id)
-									: []
-							const result = museWorkspaceMemoryTool(
-								resolveSoulHome(),
-								{ projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' },
-								args,
-								writing ? { store, sourceRawIds } : undefined,
-							)
-							if (writing && store && result?.ok && result?.wrote) {
-								notifyRetiredScopeFacts(store, beforeFacts, '项目记忆已更新')
-							}
-							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
-							const target = topic
-								? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic
-								: 'ws:' + (projectScope?.key ?? '')
-							const fallbackTitle = topic ? '更新了本项目专题 ' + topic + '.md' : '更新了本项目 MEMORY.md'
-							trackDocWrite(result, args, target, fallbackTitle)
-							return result
+							return executeNoteWrite({ isProject: true, args, exec })
 						},
 					},
 					isWrite,
@@ -368,8 +374,7 @@ export function createModelToolRegistrations(deps) {
 							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目记忆」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '全体 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
-							old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
-							new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
 							section: { type: 'string', description: '可选小节标题（如「## 关于你」）：追加到该小节末尾，不存在则新建该小节。' },
 							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
@@ -377,28 +382,7 @@ export function createModelToolRegistrations(deps) {
 						},
 						output,
 						async execute(args, exec) {
-							const session = exec?.agent?.session
-							const writing = isWrite(args)
-							const store = writing ? getStore() : null
-							const beforeFacts =
-								writing && store ? snapshotActiveScopeFacts(store, SCOPE_PERSON, PERSON_SCOPE_KEY) : []
-							const sourceRawIds =
-								writing && typeof recentTurnRawIdsForSession === 'function'
-									? recentTurnRawIdsForSession(session?.id)
-									: []
-							const result = museGlobalMemoryTool(
-								resolveSoulHome(),
-								args,
-								writing ? { store, sourceRawIds } : undefined,
-							)
-							if (writing && store && result?.ok && result?.wrote) {
-								notifyRetiredScopeFacts(store, beforeFacts, '全局记忆已更新')
-							}
-							const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
-							const target = topic ? 'topic:global:' + topic : 'global-memory'
-							const fallbackTitle = topic ? '更新了全局专题 ' + topic + '.md' : '更新了全体 MEMORY.md'
-							trackDocWrite(result, args, target, fallbackTitle)
-							return result
+							return executeNoteWrite({ isProject: false, args, exec })
 						},
 					},
 					isWrite,
@@ -419,8 +403,7 @@ export function createModelToolRegistrations(deps) {
 						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
 					parameters: {
 						text: { type: 'string', description: '更新后的 IDENTITY.md 全文。省略 = 不走整篇覆写。' },
-						old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
-						new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+						...REPLACE_PARAMS,
 						user_requested: { type: 'boolean', description: '仅当用户明确要求修改身份时置 true，否则拒绝写入。' },
 						reason: { type: 'string', description: REASON_DESCRIPTION },
 					},
@@ -447,8 +430,7 @@ export function createModelToolRegistrations(deps) {
 						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
 					parameters: {
 						text: { type: 'string', description: '更新后的 SOUL.md 全文。省略 = 不走整篇覆写。' },
-						old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
-						new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+						...REPLACE_PARAMS,
 						user_requested: { type: 'boolean', description: '仅当用户明确要求修改原则/风格时置 true，否则拒绝写入。' },
 						reason: { type: 'string', description: REASON_DESCRIPTION },
 					},

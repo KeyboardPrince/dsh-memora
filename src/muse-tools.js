@@ -404,6 +404,63 @@ function conflictFields(mode, existingContent, appendedText) {
 	}
 }
 
+function runMemoryFileTool({
+	home,
+	filePath,
+	file,
+	label,
+	args,
+	options,
+	scopeKind,
+	scopeKey,
+	workspaceName,
+	budgetLimit,
+	extraFields,
+	readExtra,
+}) {
+	const existing = readMuseFile(filePath)
+	const plan = planWrite(args, existing.content, label)
+	if (plan.mode === 'read') {
+		return {
+			ok: true,
+			file,
+			...extraFields,
+			path: filePath,
+			note: existing.exists ? { text: existing.content, updatedAt: existing.updatedAt, edited: false } : null,
+			...(typeof readExtra === 'function' ? readExtra() : {}),
+		}
+	}
+	if (!plan.ok) return plan
+	const prevCharCount = charCountOf(existing.content)
+	const saved = writeMuseFile(filePath, plan.content)
+	if (!saved.ok) return saved
+	syncMuseScopeFacts({
+		home,
+		store: options?.store,
+		scopeKind,
+		scopeKey,
+		workspaceName,
+		sourceRawIds: options?.sourceRawIds,
+		eventTs: options?.eventTs,
+		coalesceWindowMs: options?.coalesceWindowMs,
+	})
+	const sizeFields = budgetLimit
+		? budgetFields(saved.content, budgetLimit)
+		: { charCount: charCountOf(saved.content), truncatedInPrompt: false }
+	return {
+		ok: true,
+		wrote: true,
+		mode: plan.mode,
+		file,
+		...extraFields,
+		path: saved.path,
+		note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
+		prevCharCount,
+		...sizeFields,
+		...conflictFields(plan.mode, existing.content, args?.append),
+	}
+}
+
 /**
  * Read or update `~/.dsh/mind/MEMORY.md` (or an L1 topic shard `topics/<topic>.md`).
  */
@@ -414,93 +471,41 @@ export function museGlobalMemoryTool(home, args = {}, options = {}) {
 		if (loc === null) {
 			return { ok: false, code: 'invalid_topic', message: '无效的专题名称，请使用中文、字母、数字或连字符。' }
 		}
-		const existing = readMuseFile(loc.path)
-		const label = '全体专题「' + loc.topic + '」'
-		const plan = planWrite(args, existing.content, label)
-		if (plan.mode === 'read') {
-			return {
-				ok: true,
-				file: 'topics/' + loc.topic + '.md',
-				topic: loc.topic,
-				path: loc.path,
-				note: existing.exists ? { text: existing.content, updatedAt: existing.updatedAt, edited: false } : null,
-			}
-		}
-		if (!plan.ok) return plan
-		const prevCharCount = charCountOf(existing.content)
-		const saved = writeMuseFile(loc.path, plan.content)
-		if (!saved.ok) return saved
-		syncMuseScopeFacts({
+		return runMemoryFileTool({
 			home,
-			store: options?.store,
+			filePath: loc.path,
+			file: 'topics/' + loc.topic + '.md',
+			label: '全体专题「' + loc.topic + '」',
+			args,
+			options,
 			scopeKind: SCOPE_PERSON,
 			scopeKey: PERSON_SCOPE_KEY,
-			sourceRawIds: options?.sourceRawIds,
-			eventTs: options?.eventTs,
-			coalesceWindowMs: options?.coalesceWindowMs,
+			extraFields: { topic: loc.topic },
 		})
-		return {
-			ok: true,
-			wrote: true,
-			mode: plan.mode,
-			file: 'topics/' + loc.topic + '.md',
-			topic: loc.topic,
-			path: saved.path,
-			note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
-			prevCharCount,
-			charCount: charCountOf(saved.content),
-			truncatedInPrompt: false,
-			...conflictFields(plan.mode, existing.content, args?.append),
-		}
 	}
 
 	const paths = resolveMusePaths(home)
-	const existing = readMuseFile(paths.globalMemory)
-	const plan = planWrite(args, existing.content, '全体记忆')
-	if (plan.mode === 'read') {
-		const workspaces = listWorkspaceMemories(home).map((row) => ({
-			scopeKey: row.scopeKey,
-			workspaceName: row.workspaceName,
-			updatedAt: row.updatedAt,
-			text: row.content.slice(0, 600),
-		}))
-		const topics = listTopicMemories(home).map((row) => ({
-			topic: row.topic,
-			updatedAt: row.updatedAt,
-		}))
-		return {
-			ok: true,
-			file: MUSE_MEMORY_FILE,
-			path: paths.globalMemory,
-			note: existing.exists ? { text: existing.content, updatedAt: existing.updatedAt, edited: false } : null,
-			workspaces,
-			...(topics.length > 0 ? { topics } : {}),
-		}
-	}
-	if (!plan.ok) return plan
-	const prevCharCount = charCountOf(existing.content)
-	const saved = writeMuseFile(paths.globalMemory, plan.content)
-	if (!saved.ok) return saved
-	syncMuseScopeFacts({
+	return runMemoryFileTool({
 		home,
-		store: options?.store,
+		filePath: paths.globalMemory,
+		file: MUSE_MEMORY_FILE,
+		label: '全体记忆',
+		args,
+		options,
 		scopeKind: SCOPE_PERSON,
 		scopeKey: PERSON_SCOPE_KEY,
-		sourceRawIds: options?.sourceRawIds,
-		eventTs: options?.eventTs,
-		coalesceWindowMs: options?.coalesceWindowMs,
+		budgetLimit: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+		readExtra: () => {
+			const workspaces = listWorkspaceMemories(home).map((row) => ({
+				scopeKey: row.scopeKey,
+				workspaceName: row.workspaceName,
+				updatedAt: row.updatedAt,
+				text: row.content.slice(0, 600),
+			}))
+			const topics = listTopicMemories(home).map((row) => ({ topic: row.topic, updatedAt: row.updatedAt }))
+			return { workspaces, ...(topics.length > 0 ? { topics } : {}) }
+		},
 	})
-	return {
-		ok: true,
-		wrote: true,
-		mode: plan.mode,
-		file: MUSE_MEMORY_FILE,
-		path: saved.path,
-		note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
-		prevCharCount,
-		...budgetFields(saved.content, GLOBAL_MEMORY_PROMPT_MAX_CHARS),
-		...conflictFields(plan.mode, existing.content, args?.append),
-	}
 }
 
 /**
@@ -512,101 +517,44 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}, options = 
 	if (loc === null) {
 		return { ok: false, code: 'no_project', message: '当前会话不在任何项目工作区，没有「本项目记忆」可写。' }
 	}
+	const wsExtra = { scopeKey: loc.scopeKey, workspaceName: loc.workspaceName }
 	const rawTopic = typeof args?.topic === 'string' ? args.topic.trim() : ''
 	if (rawTopic !== '') {
 		const topicLoc = resolveTopicLocation(home, { ...target, scopeKey: loc.scopeKey, topic: rawTopic })
 		if (topicLoc === null) {
 			return { ok: false, code: 'invalid_topic', message: '无效的专题名称，请使用中文、字母、数字或连字符。' }
 		}
-		const existing = readMuseFile(topicLoc.path)
-		const label = '本项目专题「' + topicLoc.topic + '」'
-		const plan = planWrite(args, existing.content, label)
-		if (plan.mode === 'read') {
-			return {
-				ok: true,
-				file: 'topics/' + topicLoc.topic + '.md',
-				topic: topicLoc.topic,
-				scopeKey: loc.scopeKey,
-				workspaceName: loc.workspaceName,
-				path: topicLoc.path,
-				note: existing.exists ? { text: existing.content, updatedAt: existing.updatedAt, edited: false } : null,
-			}
-		}
-		if (!plan.ok) return plan
-		const prevCharCount = charCountOf(existing.content)
-		const saved = writeMuseFile(topicLoc.path, plan.content)
-		if (!saved.ok) return saved
-		syncMuseScopeFacts({
+		return runMemoryFileTool({
 			home,
-			store: options?.store,
+			filePath: topicLoc.path,
+			file: 'topics/' + topicLoc.topic + '.md',
+			label: '本项目专题「' + topicLoc.topic + '」',
+			args,
+			options,
 			scopeKind: SCOPE_PROJECT,
 			scopeKey: loc.scopeKey,
 			workspaceName: loc.workspaceName,
-			sourceRawIds: options?.sourceRawIds,
-			eventTs: options?.eventTs,
-			coalesceWindowMs: options?.coalesceWindowMs,
+			extraFields: { topic: topicLoc.topic, ...wsExtra },
 		})
-		return {
-			ok: true,
-			wrote: true,
-			mode: plan.mode,
-			file: 'topics/' + topicLoc.topic + '.md',
-			topic: topicLoc.topic,
-			scopeKey: loc.scopeKey,
-			workspaceName: loc.workspaceName,
-			path: saved.path,
-			note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
-			prevCharCount,
-			charCount: charCountOf(saved.content),
-			truncatedInPrompt: false,
-			...conflictFields(plan.mode, existing.content, args?.append),
-		}
 	}
 
-	const existing = readMuseFile(loc.path)
-	const plan = planWrite(args, existing.content, '本项目记忆')
-	if (plan.mode === 'read') {
-		const topics = listTopicMemories(home, { scopeKey: loc.scopeKey }).map((row) => ({
-			topic: row.topic,
-			updatedAt: row.updatedAt,
-		}))
-		return {
-			ok: true,
-			file: MUSE_MEMORY_FILE,
-			scopeKey: loc.scopeKey,
-			workspaceName: loc.workspaceName,
-			path: loc.path,
-			note: existing.exists ? { text: existing.content, updatedAt: existing.updatedAt, edited: false } : null,
-			...(topics.length > 0 ? { topics } : {}),
-		}
-	}
-	if (!plan.ok) return plan
-	const prevCharCount = charCountOf(existing.content)
-	const saved = writeMuseFile(loc.path, plan.content)
-	if (!saved.ok) return saved
-	syncMuseScopeFacts({
+	return runMemoryFileTool({
 		home,
-		store: options?.store,
+		filePath: loc.path,
+		file: MUSE_MEMORY_FILE,
+		label: '本项目记忆',
+		args,
+		options,
 		scopeKind: SCOPE_PROJECT,
 		scopeKey: loc.scopeKey,
 		workspaceName: loc.workspaceName,
-		sourceRawIds: options?.sourceRawIds,
-		eventTs: options?.eventTs,
-		coalesceWindowMs: options?.coalesceWindowMs,
+		budgetLimit: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+		extraFields: wsExtra,
+		readExtra: () => {
+			const topics = listTopicMemories(home, { scopeKey: loc.scopeKey }).map((row) => ({ topic: row.topic, updatedAt: row.updatedAt }))
+			return topics.length > 0 ? { topics } : {}
+		},
 	})
-	return {
-		ok: true,
-		wrote: true,
-		mode: plan.mode,
-		file: MUSE_MEMORY_FILE,
-		scopeKey: loc.scopeKey,
-		workspaceName: loc.workspaceName,
-		path: saved.path,
-		note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
-		prevCharCount,
-		...budgetFields(saved.content, WORKSPACE_MEMORY_PROMPT_MAX_CHARS),
-		...conflictFields(plan.mode, existing.content, args?.append),
-	}
 }
 
 /**

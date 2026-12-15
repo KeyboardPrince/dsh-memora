@@ -175,9 +175,6 @@ function decodeForgetHandle(handle) {
 export function openStore(dbPath, options = {}) {
 	const now = typeof options.now === 'function' ? options.now : () => Date.now()
 	const db = openDatabase(dbPath)
-	// sqlite-vec is retired from the default open path; the pure-JS flat vector
-	// index is complete and keeps startup free of native extension loading.
-	const vecReady = false
 
 	const stmtCache = new Map()
 	const prepare = (sql) => {
@@ -233,7 +230,6 @@ export function openStore(dbPath, options = {}) {
 		prepare,
 		now,
 		inTransaction,
-		vecReady,
 		DEFAULT_RAW_LIST_LIMIT,
 		assertNoSecret,
 		RAW_COLUMNS,

@@ -24,7 +24,7 @@ import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 
 export const DEFAULT_IDLE_MINUTES = 5
 export const IDLE_MIN_INTERVAL_MS = 60_000
-export const BUDGET_REMINDER_RATIO = 0.8
+export const BUDGET_REMINDER_RATIO = 0.85
 
 function charCount(text) {
 	return Array.from(String(text ?? '')).length
@@ -215,6 +215,7 @@ export function computeHealthReminders(options = {}) {
 		)
 		if (entry) docs.push(entry)
 	}
+	reminders.sort((a, b) => b.ratio - a.ratio || b.chars - a.chars || a.id.localeCompare(b.id))
 
 	let dbBytes = 0
 	let walBytes = 0

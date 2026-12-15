@@ -66,6 +66,35 @@ function databaseBytes(db) {
 	}
 }
 
+const WAL_COMPACT_THRESHOLD_BYTES = 64 * 1024
+
+function safeFileSize(path) {
+	try {
+		return existsSync(path) ? statSync(path).size : 0
+	} catch {
+		return 0
+	}
+}
+
+function databaseFileBytes(db, dbPath) {
+	if (typeof dbPath === 'string' && dbPath !== '' && dbPath !== ':memory:') {
+		const main = safeFileSize(dbPath)
+		const wal = safeFileSize(dbPath + '-wal')
+		if (main > 0 || wal > 0) return main + wal
+	}
+	return databaseBytes(db)
+}
+
+function freelistInfo(db) {
+	try {
+		const freelistCount = Math.max(0, Number(db.prepare('PRAGMA freelist_count').get()?.freelist_count ?? 0))
+		const pageSize = Math.max(0, Number(db.prepare('PRAGMA page_size').get()?.page_size ?? 0))
+		return { freelistCount, pageSize, freelistBytes: freelistCount * pageSize }
+	} catch {
+		return { freelistCount: 0, pageSize: 0, freelistBytes: 0 }
+	}
+}
+
 function estimateTableBytes(db, tables) {
 	if (tables.length === 0) return 0
 	try {
@@ -116,8 +145,16 @@ export function createLegacyTableCleanup({ db, prepare, dbPath, now, inTransacti
 		const dryRun = options?.dryRun === true || options?.preview === true
 		const existing = existingLegacyTables()
 		const names = existing.map((row) => row.name)
-		const bytesBefore = databaseBytes(db)
+		const realFile = dbPath !== '' && dbPath !== ':memory:'
+		const bytesBefore = databaseFileBytes(db, dbPath)
+		const freelist = freelistInfo(db)
+		const walBytes = realFile ? safeFileSize(dbPath + '-wal') : 0
 		const estimatedReclaimedBytes = estimateTableBytes(db, names)
+		const needsCompaction = freelist.freelistBytes > 0 || walBytes >= WAL_COMPACT_THRESHOLD_BYTES
+		const reclaimableBytes =
+			estimatedReclaimedBytes +
+			freelist.freelistBytes +
+			(walBytes >= WAL_COMPACT_THRESHOLD_BYTES ? walBytes : 0)
 		const baseReport = {
 			ok: true,
 			dryRun,
@@ -131,12 +168,46 @@ export function createLegacyTableCleanup({ db, prepare, dbPath, now, inTransacti
 			reclaimedBytes: 0,
 			backupBytes: 0,
 			estimatedReclaimedBytes,
-			reclaimableBytes: estimatedReclaimedBytes,
+			reclaimableBytes,
+			freelistCount: freelist.freelistCount,
+			freelistBytes: freelist.freelistBytes,
+			walBytes,
+			compactable: names.length > 0 || needsCompaction,
 		}
 		if (dryRun) return baseReport
-		if (names.length === 0) return baseReport
-		if (dbPath === '' || dbPath === ':memory:') {
+		if (names.length === 0 && !needsCompaction) return baseReport
+		if (!realFile) {
 			return { ...baseReport, skipped: 'memory', removed: [] }
+		}
+
+		if (names.length === 0) {
+			// No legacy tables to drop, but the database still has free pages or a
+			// large WAL. Compaction is non-destructive, so no backup is needed.
+			try {
+				db.exec('VACUUM')
+			} catch {
+				// VACUUM reclaims space but is not required for correctness.
+			}
+			try {
+				db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+			} catch {
+				// Best-effort WAL truncation.
+			}
+			try {
+				db.exec('PRAGMA optimize')
+			} catch {
+				// Best-effort optimizer hint refresh.
+			}
+			const bytesAfter = databaseFileBytes(db, dbPath)
+			return {
+				...baseReport,
+				dryRun: false,
+				bytesAfter,
+				reclaimedBytes: Math.max(0, bytesBefore - bytesAfter),
+				compacted: true,
+				freelistBytesAfter: freelistInfo(db).freelistBytes,
+				walBytesAfter: safeFileSize(dbPath + '-wal'),
+			}
 		}
 
 		const nowMs = Number.isFinite(options?.now) ? options.now : typeof now === 'function' ? now() : Date.now()
@@ -184,6 +255,11 @@ export function createLegacyTableCleanup({ db, prepare, dbPath, now, inTransacti
 			// VACUUM reclaims space but is not required for correctness.
 		}
 		try {
+			db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+		} catch {
+			// Best-effort WAL truncation.
+		}
+		try {
 			db.exec('PRAGMA optimize')
 		} catch {
 			// Best-effort optimizer hint refresh.
@@ -194,7 +270,7 @@ export function createLegacyTableCleanup({ db, prepare, dbPath, now, inTransacti
 				.map((row) => row.name),
 		)
 		const removed = names.filter((name) => !afterNames.has(name))
-		const bytesAfter = databaseBytes(db)
+		const bytesAfter = databaseFileBytes(db, dbPath)
 		let backupBytes = 0
 		try {
 			if (existsSync(backupPath)) backupBytes = statSync(backupPath).size
@@ -212,6 +288,11 @@ export function createLegacyTableCleanup({ db, prepare, dbPath, now, inTransacti
 			reclaimedBytes: Math.max(0, bytesBefore - bytesAfter),
 			backupBytes,
 			estimatedReclaimedBytes,
+			reclaimableBytes,
+			freelistBytes: freelist.freelistBytes,
+			walBytes,
+			freelistBytesAfter: freelistInfo(db).freelistBytes,
+			walBytesAfter: safeFileSize(dbPath + '-wal'),
 		}
 	}
 

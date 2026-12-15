@@ -33,9 +33,11 @@ import { detectSecret } from './secrets.js'
 import { createConsolidateSnapshot } from './slim-snapshots.js'
 import { tokenizeForIndex } from './tokenize.js'
 
-const CORE_SECTIONS = new Set(['关于你', '这是什么', '当前状态'])
+const CORE_SECTIONS = new Set(['关于你', '这是什么'])
+const SOFT_CORE_SECTIONS = new Set(['当前状态'])
 const SHARD_TRIGGER_RATIO = 0.85
 const SHARD_TARGET_RATIO = 0.75
+const HOT_DATE_WINDOW_MS = 7 * 86_400_000
 const SIMILARITY_THRESHOLD = 0.68
 const SEMANTIC_DUPLICATE_THRESHOLD = 0.86
 const SEMANTIC_CONFLICT_THRESHOLD = 0.72
@@ -294,7 +296,7 @@ export function parseKeyValueBullet(line) {
 	return null
 }
 
-function splitIntoSections(markdown) {
+export function splitIntoSections(markdown) {
 	const lines = String(markdown ?? '').split(/\r?\n/)
 	const sections = []
 	let current = { heading: '', level: 0, headingLine: '', lines: [] }
@@ -311,7 +313,7 @@ function splitIntoSections(markdown) {
 	return sections
 }
 
-function joinSections(sections) {
+export function joinSections(sections) {
 	const blocks = []
 	for (const sec of sections) {
 		const parts = []
@@ -355,7 +357,7 @@ function isProtectedLabelLine(line) {
 	return false
 }
 
-function parseSectionBlocks(lines) {
+export function parseSectionBlocks(lines) {
 	const blocks = []
 	let i = 0
 	while (i < lines.length) {
@@ -648,8 +650,18 @@ export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏�
 }
 
 const TAIL_DATE_RE = /[（(\[]\s*(\d{2,4})[-/年](\d{1,2})(?:[-/月](\d{1,2})日?)?(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[~～\-—]\s*(?:\d{2,4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?\s+)?\d{1,2}:\d{2}(?::\d{2})?)?)?\s*[）)\]]\s*$/
+const FULL_DATE_RE = /(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?/g
 
-function extractTailDateMs(block) {
+function dateMsFromParts(year, month, day) {
+	if (year < 100) year += 2000
+	if (month < 1 || month > 12 || day < 1 || day > 31) return null
+	const ts = Date.UTC(year, month - 1, day)
+	const d = new Date(ts)
+	if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return null
+	return ts
+}
+
+export function extractTailDateMs(block) {
 	const sources = []
 	const kv = parseKeyValueBullet(block.parentLine)
 	if (kv) sources.push(kv.key)
@@ -661,26 +673,64 @@ function extractTailDateMs(block) {
 	for (const source of sources) {
 		const m = TAIL_DATE_RE.exec(String(source).trim())
 		if (!m) continue
-		let year = Number(m[1])
-		if (year < 100) year += 2000
-		const month = Number(m[2])
-		const day = m[3] ? Number(m[3]) : 1
-		if (month < 1 || month > 12 || day < 1 || day > 31) continue
-		const ts = Date.UTC(year, month - 1, day)
-		if (Number.isFinite(ts)) return ts
+		const ts = dateMsFromParts(Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : 1)
+		if (ts !== null) return ts
 	}
 	return Number.POSITIVE_INFINITY
 }
 
-function compareCold(a, b) {
+function extractLatestDateMsFromText(text) {
+	const source = String(text ?? '')
+	let latest = null
+	const tail = TAIL_DATE_RE.exec(source.trim())
+	if (tail) latest = dateMsFromParts(Number(tail[1]), Number(tail[2]), tail[3] ? Number(tail[3]) : 1)
+	FULL_DATE_RE.lastIndex = 0
+	let m
+	while ((m = FULL_DATE_RE.exec(source)) !== null) {
+		const ts = dateMsFromParts(Number(m[1]), Number(m[2]), Number(m[3]))
+		if (ts !== null && (latest === null || ts > latest)) latest = ts
+	}
+	FULL_DATE_RE.lastIndex = 0
+	return latest
+}
+
+export function extractBlockDateMs(block) {
+	const sources = []
+	const kv = parseKeyValueBullet(block?.parentLine)
+	if (kv && kv.key) sources.push(kv.key)
+	const parentLine = String(block?.parentLine ?? '')
+		.replace(/^[-*•]\s+/, '')
+		.replace(/^(?:\[pin\]|📌)\s*/i, '')
+	sources.push(parentLine)
+	if (block && typeof block.text === 'string') sources.push(block.text)
+	let latest = null
+	for (const source of sources) {
+		const ts = extractLatestDateMsFromText(source)
+		if (ts !== null && (latest === null || ts > latest)) latest = ts
+	}
+	return latest === null ? Number.POSITIVE_INFINITY : latest
+}
+
+function coldBucket(item) {
+	if (!Number.isFinite(item.dateMs)) return 1
+	return item.freshDate === true ? 2 : 0
+}
+
+export function compareCold(a, b) {
+	const tierDiff = (a.tier ?? 0) - (b.tier ?? 0)
+	if (tierDiff !== 0) return tierDiff
 	const aHas = Number.isFinite(a.dateMs)
 	const bHas = Number.isFinite(b.dateMs)
-	if (aHas && bHas && a.dateMs !== b.dateMs) return a.dateMs - b.dateMs
-	if (aHas !== bHas) return aHas ? -1 : 1
+	if (aHas && bHas) {
+		if (a.dateMs !== b.dateMs) return a.dateMs - b.dateMs
+	} else {
+		const bucketDiff = coldBucket(a) - coldBucket(b)
+		if (bucketDiff !== 0) return bucketDiff
+	}
 	if (a.chars !== b.chars) return b.chars - a.chars
-	if (a.position !== b.position) return b.position - a.position
-	if (a.blockIndex !== b.blockIndex) return b.blockIndex - a.blockIndex
-	return b.sectionIndex - a.sectionIndex
+	if (a.position !== b.position) return a.position - b.position
+	if (a.blockIndex !== b.blockIndex) return a.blockIndex - b.blockIndex
+	return a.sectionIndex - b.sectionIndex
 }
 
 function buildShardedContent(sections, sectionPlans, movedBySection, nowMs) {
@@ -733,7 +783,9 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 	const sectionPlans = sections.map((sec, idx) => {
 		const blocks = parseSectionBlocks(sec.lines)
 		const isCore = CORE_SECTIONS.has(sec.heading)
-		const slug = topicSlug(sec.heading)
+		const isSoftCore = SOFT_CORE_SECTIONS.has(sec.heading)
+		const slug = sec.heading === '当前状态' ? '历史状态' : topicSlug(sec.heading)
+		const topicTitle = sec.heading === '当前状态' ? '历史状态' : sec.heading
 		let topicLoc = null
 		if (!isCore && sec.heading.trim() !== '' && slug !== '') {
 			topicLoc = scopeKind === SCOPE_PROJECT
@@ -743,7 +795,7 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 		const movable = !isCore && topicLoc !== null
 			? blocks.filter((b) => b.type === 'bullet' && !b.pointer && !b.pinned && !b.protectedLabel)
 			: []
-		return { idx, sec, blocks, isCore, slug, topicLoc, movable }
+		return { idx, sec, blocks, isCore, isSoftCore, slug, topicTitle, topicLoc, movable }
 	})
 
 	let globalOrder = 0
@@ -765,12 +817,24 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 				position: block.globalOrder,
 				block,
 				chars: charLen(block.text),
-				dateMs: extractTailDateMs(block),
+				dateMs: extractBlockDateMs(block),
+				freshDate: false,
+				tier: sp.isSoftCore ? 1 : 0,
 				sectionCap: cap,
 			})
 		}
 	}
 	if (candidates.length === 0) return empty
+	let maxDateMs = Number.NEGATIVE_INFINITY
+	for (const cand of candidates) {
+		if (Number.isFinite(cand.dateMs) && cand.dateMs > maxDateMs) maxDateMs = cand.dateMs
+	}
+	if (Number.isFinite(maxDateMs)) {
+		for (const cand of candidates) {
+			if (!Number.isFinite(cand.dateMs) || cand.dateMs < maxDateMs) continue
+			if (!Number.isFinite(nowMs) || nowMs - cand.dateMs <= HOT_DATE_WINDOW_MS) cand.freshDate = true
+		}
+	}
 	candidates.sort(compareCold)
 
 	const movedBySection = new Map()
@@ -798,7 +862,7 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 		const path = sp.topicLoc.path
 		let group = groups.get(path)
 		if (!group) {
-			group = { path, slug: sp.slug, heading: sp.sec.heading, blocks: [] }
+			group = { path, slug: sp.slug, heading: sp.topicTitle, blocks: [] }
 			groups.set(path, group)
 		}
 		for (const block of sp.blocks) {
@@ -1119,6 +1183,8 @@ function syncPlanFacts({ home, store, plan, target, nowMs }) {
 
 function serializeDocReport(plan, changedFiles) {
 	return {
+		label: plan.target.label,
+		budget: plan.target.maxChars,
 		changed: plan.changed,
 		deduplicated: plan.deduplicated,
 		shardedTopics: plan.shardedTopics,
@@ -1299,6 +1365,18 @@ function runConsolidation(options = {}, targetLookups = null) {
 	const deduplicated = plans.reduce((sum, p) => sum + p.deduplicated, 0)
 	const shardedTopics = plans.flatMap((p) => p.shardedTopics)
 	const factsSynced = plans.reduce((sum, p) => sum + (p.factsSynced ?? 0), 0)
+	const shardTargets = []
+	const shardTargetKeys = new Set()
+	for (const plan of plans) {
+		const scope = plan.target.scope === 'workspace' ? 'workspace' : 'global'
+		const scopeKey = scope === 'workspace' ? plan.target.displayScopeKey : ''
+		for (const slug of plan.shardedTopics ?? []) {
+			const key = scope + '\0' + scopeKey + '\0' + slug
+			if (shardTargetKeys.has(key)) continue
+			shardTargetKeys.add(key)
+			shardTargets.push({ slug, scope, scopeKey })
+		}
+	}
 
 	const globalPlan = plans.find((p) => p.target.scope === 'global')
 	const workspacePlans = plans.filter((p) => p.target.scope === 'workspace')
@@ -1314,7 +1392,21 @@ function runConsolidation(options = {}, targetLookups = null) {
 		workspaceName: plan.target.workspaceName || plan.target.displayScopeKey,
 		...serializeDocReport(plan, docChangedFiles(plan)),
 	}))
+	const overBudgetDocs = [globalReport, ...workspaceReports].flatMap((rep) => {
+		const budget = Number(rep.budget) || 0
+		if (budget <= 0 || !(Number(rep.charsAfter) > budget * SHARD_TRIGGER_RATIO)) return []
+		return [{
+			label: rep.label || 'MEMORY.md',
+			chars: Number(rep.charsAfter),
+			budget,
+			ratio: Number((Number(rep.charsAfter) / budget).toFixed(4)),
+		}]
+	})
 
+	const changedWorkspaces = workspaceReports.filter((r) => r.changed || (r.deduplicated ?? 0) > 0 || (r.shardedTopics ?? []).length > 0)
+	const globalUnchanged = !globalReport.changed && (globalReport.deduplicated ?? 0) === 0 && (globalReport.shardedTopics ?? []).length === 0
+	const onlySingleWorkspace = workspaceReports.length === 1 && changedWorkspaces.length === 1 && globalUnchanged
+	const activityScopeKey = onlySingleWorkspace ? workspaceReports[0].scopeKey : ''
 	if (!dryRun && !aborted && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || factsSynced > 0)) {
 		try {
 			store.recordActivity({
@@ -1322,12 +1414,14 @@ function runConsolidation(options = {}, targetLookups = null) {
 				kind: 'consolidate',
 				title: '完成了记忆整理',
 				subtitle: '去重 ' + deduplicated + ' 条 · 拆页 ' + shardedTopics.length + ' 个 · 事实 ' + factsSynced + ' 条',
-				target: 'global-memory',
+				target: activityScopeKey !== '' ? 'ws:' + activityScopeKey : 'global-memory',
 				detail: {
 					deduplicated,
 					shardedTopics,
+					shardTargets,
 					factsSynced,
 					edgesRemoved: graphPruned.edgesRemoved,
+					scopeKey: activityScopeKey,
 				},
 			})
 		} catch {
@@ -1382,6 +1476,7 @@ function runConsolidation(options = {}, targetLookups = null) {
 		dryRun,
 		deduplicated,
 		shardedTopics,
+		shardTargets,
 		retiredPreview,
 		shardPreviews,
 		factsSynced,
@@ -1398,6 +1493,7 @@ function runConsolidation(options = {}, targetLookups = null) {
 		items,
 		radar: items,
 		conflicts,
+		overBudgetDocs,
 	}
 	if (snapshotError !== null) report.snapshotError = snapshotError
 	return report

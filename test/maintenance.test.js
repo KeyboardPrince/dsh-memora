@@ -92,7 +92,7 @@ test('shouldRunIdleMaintenance fires once per idle window and respects disabled/
 	assert.equal(shouldRunIdleMaintenance({ now, lastActivityAt: now - 5000, idleMs: 1 }), false)
 })
 
-test('health reminders flag docs over 80% budget and report read-only storage sizes', () => {
+test('health reminders flag docs at or over 85% budget and report read-only storage sizes', () => {
 	const home = makeHome()
 	const store = openStore(join(home, 'mind', 'mind.db'))
 	try {
@@ -105,7 +105,7 @@ test('health reminders flag docs over 80% budget and report read-only storage si
 		const budget = result.reminders.find((r) => r.kind === 'budget')
 		assert.ok(budget, 'over-budget doc should raise a gentle reminder')
 		assert.equal(budget.scope, 'person')
-		assert.ok(budget.ratio >= 0.8)
+		assert.ok(budget.ratio >= BUDGET_REMINDER_RATIO)
 		assert.ok(result.health.storage.dbBytes > 0)
 		assert.ok(result.health.engine.raws === 0)
 	} finally {

@@ -15,9 +15,6 @@ export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-dige
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const EXCERPT_MAX_CHARS = 380
-// SQL-side cosine stays a dormant, never-loaded path: vecReady is false by
-// default and the engine has no extension permission.
-const COSINE_DISTANCE_SQL = 'vec_distance_cosine(embedding, ?)'
 const CHUNK_READ_TEXT_SQL =
 	'COALESCE(rc.text, substr(r.text, rc.char_start + 1, rc.char_end - rc.char_start))'
 
@@ -118,7 +115,6 @@ export function createRawMethods({
 	prepare = (sql) => db.prepare(sql),
 	now,
 	inTransaction,
-	vecReady = false,
 	DEFAULT_RAW_LIST_LIMIT,
 	assertNoSecret,
 	RAW_COLUMNS,
@@ -810,7 +806,7 @@ export function createRawMethods({
 	function tidyLegacyDigests(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const rows = prepare(
-			'SELECT rowid, id, summary, entities, task_hint AS taskHint FROM tool_digest WHERE deleted_at IS NULL',
+			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE deleted_at IS NULL',
 		).all()
 		const cleanedIds = []
 		const upd = prepare('UPDATE tool_digest SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
@@ -818,7 +814,7 @@ export function createRawMethods({
 		inTransaction(() => {
 			for (const row of rows) {
 				const entities = parseJsonArray(row.entities)
-				if (!isLegacyShellOnlyDigest(row.summary, entities, row.taskHint)) continue
+				if (!isLegacyShellOnlyDigest(row.summary, entities, row.taskHint, { metaJson: row.metaJson })) continue
 				if (upd.run(at, row.id).changes > 0) {
 					delFts.run(row.rowid)
 					deleteAuxEmbedding('digest', row.id)
@@ -1102,29 +1098,16 @@ export function createRawMethods({
 
 	function listEmbeddedRaw(options = {}) {
 		const tier = selectScopeFilter(options.scope, options.includePerson === true)
-		const queryVector = options.similarityVector
-		const queryBytes = encodeVector(queryVector)
-		const useSql = vecReady && queryBytes !== null
-		const rows = useSql
-			? prepare(
-						'SELECT ' + RAW_COLUMNS_QUALIFIED + ', raw.embedding AS blob, (1 - ' + COSINE_DISTANCE_SQL + ') AS sim FROM raw' +
-							' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) % 4 = 0 AND raw.' + LIVE_FILTER + tier.sql +
-							' ORDER BY raw.ts DESC, raw.rowid DESC LIMIT ?',
-					)
-					.all(queryBytes, ...tier.args, options.limit ?? MAX_VECTOR_SCAN)
-			: prepare(
-						'SELECT ' + RAW_COLUMNS_QUALIFIED + ', raw.embedding AS blob FROM raw' +
-							' WHERE raw.embedding IS NOT NULL AND raw.' + LIVE_FILTER + tier.sql +
-							' ORDER BY raw.ts DESC, raw.rowid DESC LIMIT ?',
-					)
-					.all(...tier.args, options.limit ?? MAX_VECTOR_SCAN)
+		const rows = prepare(
+			'SELECT ' + RAW_COLUMNS_QUALIFIED + ', raw.embedding AS blob FROM raw' +
+				' WHERE raw.embedding IS NOT NULL AND raw.' + LIVE_FILTER + tier.sql +
+				' ORDER BY raw.ts DESC, raw.rowid DESC LIMIT ?',
+		).all(...tier.args, options.limit ?? MAX_VECTOR_SCAN)
 		const embedded = []
-		for (const { blob, sim, ...row } of rows) {
+		for (const { blob, ...row } of rows) {
 			const vector = decodeVector(blob)
 			if (vector === null) continue
-			const entry = { ...row, vector }
-			if (useSql) entry.similarity = Number.isFinite(sim) ? sim : Number.NaN
-			embedded.push(entry)
+			embedded.push({ ...row, vector })
 		}
 		return embedded
 	}
@@ -1205,24 +1188,6 @@ export function createRawMethods({
 		}
 
 		// Fallback for mixed-dimension edge cases.
-		const tier = selectScopeFilter(options.scope, includePerson)
-		const extra = extraRawFilters(options, true)
-		const bytes = encodeVector(vector)
-		if (vecReady && bytes !== null) {
-			const orderBoost = isProjectScoped && includePerson
-				? " (CASE WHEN raw.scope_kind = 'project' THEN 1.08 ELSE 1.0 END) * sim DESC"
-				: ' sim DESC'
-			const rows = prepare(
-					'SELECT ' + RAW_COLUMNS_QUALIFIED + ', (1 - ' + COSINE_DISTANCE_SQL + ') AS sim FROM raw' +
-						' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) = ? AND raw.' + LIVE_FILTER + tier.sql + extra.sql +
-						' ORDER BY' + orderBoost + ', raw.ts DESC, raw.rowid DESC LIMIT ?',
-				)
-				.all(bytes, bytes.byteLength, ...tier.args, ...extra.args, topK)
-			const mapped = rows
-				.filter(({ sim }) => Number.isFinite(sim))
-				.map(({ sim, ...row }) => ({ ...row, similarity: sim }))
-			return resolveRawExcerpts(mapped, { vector })
-		}
 		const scored = []
 		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
 		for (const row of listEmbeddedRaw({ scope: options.scope, includePerson })) {

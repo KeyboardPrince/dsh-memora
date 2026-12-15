@@ -3,7 +3,7 @@
  * - Real DSH PTC `tool/ptc-dispatch` / `deliverables/presented` / `user/message` tool digests
  * - Choice A read-only command filtering, wrapper stripping, error->edit->fix folding, session dedup
  * - `parseKeyValueBullet` timestamp/parenthesis/URL safety & `normalizeFactPredicate` date-tail normalization
- * - `consolidateMemory` `CORE_SECTIONS` (`当前状态`) & `[pin]` protection
+ * - `consolidateMemory` permanent `CORE_SECTIONS` & soft-core `当前状态` sharding / `[pin]` protection
  * - `graph.js` 10-min coalescing, `retractFact`/`restoreFact`, `syncDocumentFacts` (pre-v6 & v6 `origin`),
  *   grouped `listFacts`, inclusive `searchFacts`, and clean `getFactRelations`
  * - `muse-tools.js` instant doc -> timeline sync
@@ -328,6 +328,25 @@ test('tool_digest folds error->edit->pass into fixed experience, discards transi
 	assert.equal(isLegacyShellOnlyDigest('遇到错误: NativeCommandError: database is locked'), false)
 	assert.equal(isLegacyShellOnlyDigest('遇到错误: CodeRunFailedError', ['CodeRunFailedError'], '修复锁库'), false)
 	assert.equal(isLegacyShellOnlyDigest('修改文件: src/db.js；遇到错误: CodeRunFailedError', ['src/db.js']), false)
+	// Passing explicit empty metaJson identifies pre-upgrade shell-only rows,
+	// while modern structured errors, task hints, and detailed prose are kept.
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SQLITE_BUSY', ['SQLITE_BUSY'], null, { metaJson: null }), true)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SecurityError', [], null, { metaJson: null }), true)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SecurityError', [], null, { metaJson: '' }), true)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: NativeCommandError, ERR_MODULE_NOT_FOUND, SecurityError', [], null, { metaJson: null }), true)
+	assert.equal(
+		isLegacyShellOnlyDigest('遇到错误: NativeCommandError, ERR_MODULE_NOT_FOUND, SecurityError', ['SecurityError'], null, { metaJson: null }),
+		true,
+	)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SQLITE_BUSY', ['SQLITE_BUSY'], null, {}), false, 'options without explicit metaJson preserves old behavior')
+	assert.equal(
+		isLegacyShellOnlyDigest('遇到错误: SQLITE_BUSY', [], null, { metaJson: '{"errors":["SQLITE_BUSY: database is locked"]}' }),
+		false,
+		'structured metaJson keeps the digest even when summary is a bare identifier',
+	)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SecurityError', [], '修复登录', { metaJson: null }), false)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SecurityError: database is locked', [], null, { metaJson: null }), false)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SecurityError', ['src/a.js'], null, { metaJson: null }), false, 'path entities keep the digest')
 })
 
 test('parseKeyValueBullet handles 22:39 timestamps, parentheses, URLs, and normalizeFactPredicate chains dated bullets', () => {
@@ -367,7 +386,7 @@ test('parseKeyValueBullet handles 22:39 timestamps, parentheses, URLs, and norma
 	assert.equal(facts[1].pinned, true)
 })
 
-test('consolidateMemory never hollows out CORE_SECTIONS (当前状态) and never deletes [pin] bullets', () => {
+test('consolidateMemory never splits permanent CORE_SECTIONS (关于你), keeps pins, and archives only cold half of oversized 当前状态', () => {
 	const dedup = deduplicateMarkdown(
 		[
 			'# 全体记忆',
@@ -385,22 +404,90 @@ test('consolidateMemory never hollows out CORE_SECTIONS (当前状态) and never
 	const store = openStore(join(home, 'mind', 'mind.db'))
 	try {
 		const paths = resolveMusePaths(home)
-		// Oversized global MEMORY.md whose ONLY big section is `当前状态` (a CORE_SECTION).
+		// Oversized global MEMORY.md whose ONLY big section is `关于你` (permanently locked).
 		const topics = ['认证', '路由', '缓存', '队列', '索引', '日志', '监控', '打包', '部署', '测试']
 		const bigCoreBody = Array.from(
 			{ length: 70 },
 			(_, i) =>
 				`- **${topics[i % topics.length]}_${i + 1}_项_${i * 19 + 7}**：独立子系统_${i + 200} 启用参数 alpha_${i} 与 beta_${i * 3}，完成第 ${i + 1} 轮灰度校验与回滚演练记录。`,
 		).join('\n')
-		const md = ['# 本项目记忆', '', '## 当前状态', bigCoreBody, ''].join('\n')
-		assert.ok(Array.from(md).length > GLOBAL_MEMORY_PROMPT_MAX_CHARS)
-		writeMuseFile(paths.globalMemory, md)
+		const mdAbout = ['# 全体记忆', '', '## 关于你', bigCoreBody, ''].join('\n')
+		assert.ok(Array.from(mdAbout).length > GLOBAL_MEMORY_PROMPT_MAX_CHARS)
+		writeMuseFile(paths.globalMemory, mdAbout)
 
-		const report = consolidateMemory({ home, store, now: 1_700_000_000_000 })
-		assert.equal(report.shardedTopics.length, 0, 'CORE_SECTIONS like 当前状态 must never be hollowed out into a shard')
-		const after = readMuseFile(paths.globalMemory).content
-		assert.match(after, /认证_1_项_7/)
-		assert.equal(after.includes('详见专题分片：'), false)
+		const reportAbout = consolidateMemory({ home, store, now: 1_700_000_000_000 })
+		assert.equal(reportAbout.shardedTopics.length, 0, 'permanent CORE_SECTIONS like 关于你 must never be split into a shard')
+		const afterAbout = readMuseFile(paths.globalMemory).content
+		assert.equal(afterAbout, mdAbout)
+		assert.match(afterAbout, /认证_1_项_7/)
+		assert.equal(afterAbout.includes('详见专题分片：'), false)
+
+		// Oversized 当前状态 is soft core: archive cold entries to topics/历史状态.md,
+		// while retaining at least the newest half in the main document.
+		const oldLines = Array.from({ length: 40 }, (_, i) =>
+			`- **状态记录_${i}_项_${i * 19 + 7}（2026-12-14 三个提交）**：独立状态_${i + 200} 启用参数 alpha_${i} 与 beta_${i * 3}，完成第 ${i + 1} 轮灰度校验与回滚演练记录。`,
+		)
+		const freshLines = Array.from({ length: 20 }, (_, i) =>
+			`- **热状态_${i}_项_${i * 19 + 7}（2026-12-15 晚，本地 main=abc_${i}）**：最新状态_${i + 400} 启用参数 gamma_${i} 与 delta_${i * 3}，完成第 ${i + 1} 轮发布与验证记录。`,
+		)
+		const mdStatus = ['# 全体记忆', '', '## 当前状态', ...oldLines, ...freshLines, ''].join('\n')
+		assert.ok(Array.from(mdStatus).length > GLOBAL_MEMORY_PROMPT_MAX_CHARS * 1.5)
+		writeMuseFile(paths.globalMemory, mdStatus)
+
+		const reportStatus = consolidateMemory({ home, store, now: Date.UTC(2026, 11, 15, 12) })
+		assert.equal(reportStatus.shardedTopics.includes('历史状态'), true)
+		const topicAfter = readMuseFile(join(paths.root, 'topics', '历史状态.md')).content
+		assert.match(topicAfter, /^# 历史状态/)
+		const movedCold = reportStatus.moves.find((m) => /状态记录_/.test(m.text))
+		assert.ok(movedCold, 'a cold dated entry is archived')
+		assert.match(movedCold.text, /（2026-12-14 三个提交）/)
+		assert.equal(reportStatus.moves.some((m) => /热状态_/.test(m.text)), false, 'fresh entries stay in main')
+		const movedColdKey = /状态记录_\d+_项_\d+/.exec(movedCold.text)[0]
+		assert.ok(topicAfter.includes(movedColdKey), 'cold dated entry archived')
+		const afterStatus = readMuseFile(paths.globalMemory).content
+		assert.ok(Array.from(afterStatus).length < Array.from(mdStatus).length, 'main document shrinks')
+		assert.equal(afterStatus.includes(movedColdKey), false, 'cold entry leaves main document')
+		for (const line of freshLines) assert.ok(afterStatus.includes(line), 'fresh entry stays in main document: ' + line.slice(0, 24))
+		assert.match(afterStatus, /详见专题分片：\[topics\/历史状态\.md\]\(topics\/历史状态\.md\)/)
+		assert.ok(afterStatus.includes('## 当前状态'))
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('tidyNoiseRaws removes legacy meta_json=NULL shell errors but preserves structured and taskHint digests', () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-digest-legacy-'))
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const legacyOne = store.insertToolDigest({ summary: '遇到错误: SecurityError', ts: 1001 })
+		const legacyTwo = store.insertToolDigest({
+			summary: '遇到错误: NativeCommandError, ERR_MODULE_NOT_FOUND, SecurityError',
+			entities: ['NativeCommandError', 'ERR_MODULE_NOT_FOUND', 'SecurityError'],
+			ts: 1002,
+		})
+		const structured = store.insertToolDigest({
+			summary: '遇到错误: SQLITE_BUSY',
+			entities: ['SQLITE_BUSY'],
+			meta: { errors: ['SQLITE_BUSY: database is locked'] },
+			ts: 1003,
+		})
+		const taskHinted = store.insertToolDigest({ summary: '遇到错误: SecurityError', taskHint: '修复登录', ts: 1004 })
+		const prose = store.insertToolDigest({ summary: '遇到错误: NativeCommandError: database is locked', ts: 1005 })
+		const metaRows = store.db.prepare('SELECT id, meta_json AS metaJson FROM tool_digest WHERE id IN (?, ?, ?)').all(legacyOne, legacyTwo, structured)
+		assert.equal(metaRows.find((r) => r.id === legacyOne).metaJson, null, 'legacy fixture has NULL meta_json')
+		assert.equal(metaRows.find((r) => r.id === legacyTwo).metaJson, null)
+		assert.match(metaRows.find((r) => r.id === structured).metaJson, /SQLITE_BUSY: database is locked/)
+
+		const res = store.tidyNoiseRaws({ includeDigests: true })
+		assert.equal(res.digestsCleaned, 2)
+		assert.deepEqual(res.digestIds.slice().sort(), [legacyOne, legacyTwo].sort())
+		const liveIds = store.listToolDigests({ limit: 20 }).rows.map((d) => d.id)
+		assert.equal(liveIds.includes(legacyOne), false)
+		assert.equal(liveIds.includes(legacyTwo), false)
+		assert.equal(liveIds.includes(structured), true, 'structured metaJson digest is preserved')
+		assert.equal(liveIds.includes(taskHinted), true, 'taskHint digest is preserved')
+		assert.equal(liveIds.includes(prose), true, 'colon-detailed error digest is preserved')
 	} finally {
 		store.close()
 		rmSync(home, { recursive: true, force: true })
