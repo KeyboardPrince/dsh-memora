@@ -69,6 +69,12 @@ function normalizePanelSettings(parsed) {
 	if (parsed !== null && typeof parsed.proactiveRecall === 'boolean') {
 		out.proactiveRecall = parsed.proactiveRecall
 	}
+	if (parsed !== null && typeof parsed.idleMaintenance === 'boolean') {
+		out.idleMaintenance = parsed.idleMaintenance
+	}
+	if (parsed !== null && Number.isInteger(parsed.aiSlimDays) && parsed.aiSlimDays >= 1) {
+		out.aiSlimDays = parsed.aiSlimDays
+	}
 	return out
 }
 
@@ -149,6 +155,11 @@ export function writePanelSettings(patch, homeOrOptions) {
 	if (typeof patch?.enabled === 'boolean') next.enabled = patch.enabled
 	if (typeof patch?.rawSlim === 'boolean') next.rawSlim = patch.rawSlim
 	if (typeof patch?.proactiveRecall === 'boolean') next.proactiveRecall = patch.proactiveRecall
+	if (typeof patch?.idleMaintenance === 'boolean') next.idleMaintenance = patch.idleMaintenance
+	if (patch?.aiSlimDays !== undefined) {
+		const n = Math.floor(Number(patch.aiSlimDays))
+		if (Number.isFinite(n) && n >= 1) next.aiSlimDays = n
+	}
 	if (patch?.rawKeepDays !== undefined) next.rawKeepDays = normalizeRawKeepDays(patch.rawKeepDays)
 	if (Number.isInteger(patch?.trashDays) && patch.trashDays >= 0) next.trashDays = patch.trashDays
 	mkdirSync(dir, { recursive: true })

@@ -1,0 +1,256 @@
+/**
+ * Idle silent maintenance & gentle health reminders.
+ *
+ * Zero-risk maintenance only: it may touch derived ledgers/indexes, but it must
+ * NEVER rewrite any user-facing Markdown document. Document slimming is always
+ * an explicit preview + user-confirmed action in `consolidate.js`.
+ *
+ * @module @local/dsh-mind/maintenance
+ */
+
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { extractFactsFromMarkdown } from './consolidate.js'
+import {
+	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	listTopicMemories,
+	listWorkspaceMemories,
+	readMuseFile,
+	resolveMusePaths,
+} from './muse-files.js'
+import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
+
+export const DEFAULT_IDLE_MINUTES = 5
+export const IDLE_MIN_INTERVAL_MS = 60_000
+export const BUDGET_REMINDER_RATIO = 0.8
+
+function charCount(text) {
+	return Array.from(String(text ?? '')).length
+}
+
+function fileSize(path) {
+	try {
+		return statSync(path).size
+	} catch {
+		return 0
+	}
+}
+
+function safeCall(fn, fallback) {
+	try {
+		return fn()
+	} catch {
+		return fallback
+	}
+}
+
+/**
+ * Sync the derived `mem_fact` ledger from the current Markdown documents
+ * without modifying any document or fact that the user pinned / wrote manually.
+ */
+export function syncDocumentLedger({ home, store, now = Date.now() }) {
+	if (!store || typeof store.syncDocumentFacts !== 'function') {
+		return { scopes: 0, upserted: 0, unchanged: 0, retired: 0, skipped: true }
+	}
+	const paths = resolveMusePaths(home)
+	const totals = { scopes: 0, upserted: 0, unchanged: 0, retired: 0, coalesced: 0, skipped: false }
+	const runScope = (scopeKind, scopeKey, docs, defaultSubject) => {
+		const facts = []
+		for (const doc of docs) {
+			if (!doc || typeof doc.content !== 'string' || doc.content.trim() === '') continue
+			facts.push(...extractFactsFromMarkdown(doc.content, defaultSubject))
+		}
+		const res = safeCall(
+			() =>
+				store.syncDocumentFacts({
+					scopeKind,
+					scopeKey,
+					facts,
+					eventTs: now,
+					coalesceWindowMs: 0,
+				}),
+			null,
+		)
+		if (res === null || typeof res !== 'object') return
+		totals.scopes += 1
+		totals.upserted += Number(res.upserted ?? 0)
+		totals.unchanged += Number(res.unchanged ?? 0)
+		totals.retired += Number(res.retired ?? 0)
+		totals.coalesced += Number(res.coalesced ?? 0)
+	}
+	try {
+		const globalDoc = readMuseFile(paths.globalMemory)
+		const globalTopics = listTopicMemories(home).map((t) => ({ content: t.content }))
+		runScope(SCOPE_PERSON, PERSON_SCOPE_KEY, [globalDoc, ...globalTopics], '全局偏好')
+		for (const ws of listWorkspaceMemories(home)) {
+			const wsFile = readMuseFile(ws.path)
+			const wsTopics = listTopicMemories(home, { scopeKey: ws.scopeKey }).map((t) => ({ content: t.content }))
+			runScope(SCOPE_PROJECT, ws.scopeKey, [wsFile, ...wsTopics], ws.workspaceName || '项目')
+		}
+	} catch {
+		// Best-effort: an unreadable doc must never break idle maintenance.
+	}
+	return totals
+}
+
+/**
+ * Run one silent maintenance pass. Pure derived-state upkeep only.
+ *
+ * @param options - `{ home, store, now?, onResumeIndex? }`.
+ */
+export function runIdleMaintenance(options = {}) {
+	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
+	const store = options.store ?? null
+	const home = options.home
+	const report = {
+		at: nowMs,
+		documentsTouched: 0,
+		echo: null,
+		segmentedFts: 0,
+		graphPruned: null,
+		ledger: null,
+		optimized: false,
+		indexResumeRequested: false,
+	}
+
+	if (store) {
+		if (typeof store.stripEchoRaws === 'function') {
+			report.echo = safeCall(() => store.stripEchoRaws(), null)
+		}
+		if (typeof store.syncSegmentedFts === 'function') {
+			report.segmentedFts = Number(safeCall(() => store.syncSegmentedFts(), 0) ?? 0)
+		}
+		report.ledger = syncDocumentLedger({ home, store, now: nowMs })
+		if (typeof store.pruneOrphanGraphEdges === 'function') {
+			report.graphPruned = safeCall(() => store.pruneOrphanGraphEdges(), null)
+		}
+		try {
+			store.db?.exec('PRAGMA optimize')
+			report.optimized = true
+		} catch {
+			// Best-effort SQLite stats refresh.
+		}
+		try {
+			store.db
+				?.prepare(
+					"INSERT INTO meta (key, value, updated_at) VALUES ('last_idle_maintenance_at', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+				)
+				.run(String(nowMs), nowMs)
+		} catch {
+			// Meta table may be absent in mocked stores.
+		}
+	}
+	if (typeof options.onResumeIndex === 'function') {
+		try {
+			options.onResumeIndex()
+			report.indexResumeRequested = true
+		} catch {
+			// Best-effort resume of unfinished embedding work.
+		}
+	}
+	return report
+}
+
+/** Decide whether an idle window has opened since the last pass. Pure function. */
+export function shouldRunIdleMaintenance(input = {}) {
+	if (input.enabled === false) return false
+	const nowMs = Number(input.now)
+	if (!Number.isFinite(nowMs)) return false
+	const idleMs = Math.max(IDLE_MIN_INTERVAL_MS, Number(input.idleMs) || DEFAULT_IDLE_MINUTES * 60_000)
+	const lastActivityAt = Number(input.lastActivityAt) || 0
+	const lastRunAt = Number(input.lastRunAt) || 0
+	if (lastActivityAt <= 0) return false
+	if (nowMs - lastActivityAt < idleMs) return false
+	if (lastRunAt >= lastActivityAt) return false
+	return true
+}
+
+/**
+ * Gentle, read-only health reminders shown in the UI. Nothing here mutates.
+ *
+ * @returns { reminders: Array, health: Object }
+ */
+export function computeHealthReminders(options = {}) {
+	const home = options.home
+	const store = options.store ?? null
+	const reminders = []
+	const paths = resolveMusePaths(home)
+	const inspectDoc = (scope, scopeKey, label, filePath, budget) => {
+		const file = safeCall(() => readMuseFile(filePath), { exists: false, content: '' })
+		if (!file.exists) return null
+		const chars = charCount(file.content)
+		const ratio = budget > 0 ? chars / budget : 0
+		const entry = { scope, scopeKey, label, chars, budget, ratio: Number(ratio.toFixed(4)), updatedAt: file.updatedAt ?? null }
+		if (ratio >= BUDGET_REMINDER_RATIO) {
+			reminders.push({
+				id: 'budget:' + scope + ':' + (scopeKey || 'global'),
+				kind: 'budget',
+				severity: ratio >= 1 ? 'warn' : 'info',
+				scope,
+				scopeKey,
+				label,
+				chars,
+				budget,
+				ratio: entry.ratio,
+				message: label + ' 已用 ' + Math.round(ratio * 100) + '% 预算，可预览后整理',
+			})
+		}
+		return entry
+	}
+	const docs = []
+	const globalDoc = inspectDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, GLOBAL_MEMORY_PROMPT_MAX_CHARS)
+	if (globalDoc) docs.push(globalDoc)
+	for (const ws of safeCall(() => listWorkspaceMemories(home), [])) {
+		const entry = inspectDoc(
+			SCOPE_PROJECT,
+			ws.scopeKey,
+			ws.workspaceName || ws.scopeKey,
+			ws.path,
+			WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+		)
+		if (entry) docs.push(entry)
+	}
+
+	let dbBytes = 0
+	let walBytes = 0
+	let vecBytes = 0
+	const dbPath = typeof store?.path === 'string' ? store.path : join(paths.root, 'mind.db')
+	dbBytes = fileSize(dbPath)
+	walBytes = fileSize(dbPath + '-wal')
+	vecBytes = fileSize(join(paths.root, 'mind.vec.bin'))
+	const engine = safeCall(() => (typeof store?.getEngineStats === 'function' ? store.getEngineStats() : null), null)
+
+	let lastMaintenanceAt = null
+	try {
+		const row = store?.db?.prepare("SELECT value FROM meta WHERE key = 'last_idle_maintenance_at'").get()
+		if (row && Number.isFinite(Number(row.value))) lastMaintenanceAt = Number(row.value)
+	} catch {
+		// optional meta
+	}
+
+	return {
+		reminders,
+		health: {
+			docs,
+			storage: { dbBytes, walBytes, vecBytes, totalBytes: dbBytes + walBytes + vecBytes },
+			engine: engine
+				? {
+						raws: Number(engine.raws ?? 0),
+						embeddedRaws: Number(engine.embeddedRaws ?? 0),
+						chunks: Number(engine.chunks ?? 0),
+						digests: Number(engine.digests ?? 0),
+						activeFacts: Number(engine.activeFacts ?? 0),
+						supersededFacts: Number(engine.supersededFacts ?? 0),
+						totalFacts: Number(engine.totalFacts ?? 0),
+						nodes: Number(engine.nodes ?? 0),
+						edges: Number(engine.edges ?? 0),
+					}
+				: null,
+			lastMaintenanceAt,
+		},
+	}
+}
+
+export default runIdleMaintenance
