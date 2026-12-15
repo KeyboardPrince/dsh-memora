@@ -143,12 +143,32 @@ export function extractEntities(text, extraEntities = []) {
  * @returns `{ relation, weight }`.
  */
 function relationForMention(entity, hasAnyError, entityCount, text) {
-	if (FIX_CUE_RE.test(text)) return { relation: 'fixes', weight: 1.35 }
+	if (FIX_CUE_RE.test(text) && (hasAnyError || entity.kind === 'error' || entity.kind === 'file')) {
+		return { relation: 'fixes', weight: 1.35 }
+	}
 	if ((entity.kind === 'error' || hasAnyError) && CAUSE_CUE_RE.test(text)) {
 		return { relation: 'causes', weight: 1.25 }
 	}
 	if (entityCount > 1) return { relation: 'co_occur', weight: 1.0 }
 	return { relation: 'mentions', weight: 1.0 }
+}
+
+/** Inclusive fact scope helper: project scope can optionally include global `person` facts. */
+function inclusiveFactScope(scope, includePerson = false) {
+	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope.kind === SCOPE_PROJECT) {
+		if (includePerson) {
+			return {
+				sql: ' AND ((scope_kind = ? AND scope_key = ?) OR scope_kind = ?)',
+				args: [SCOPE_PROJECT, scope.key, SCOPE_PERSON],
+			}
+		}
+		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PROJECT, scope.key] }
+	}
+	if (scope.kind === SCOPE_PERSON) {
+		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
+	}
+	return { sql: '', args: [] }
 }
 
 function relationBoost(relation) {
@@ -166,6 +186,14 @@ function strongerRelation(left, right) {
  * Create graph and bi-temporal fact methods attached to one opened store.
  */
 export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter }) {
+	// Detect schema v6 `mem_fact.origin` column once so both pre-merge v5 and v6 work seamlessly.
+	const factTableCols = new Set(
+		prepare('PRAGMA table_info(mem_fact)')
+			.all()
+			.map((col) => col.name),
+	)
+	const hasOriginCol = factTableCols.has('origin')
+
 	// Node ids are stable for the life of a database, so the second mention of
 	// an entity only needs the cheap UPDATE. The cache is bounded, and a hit that
 	// updates nothing means the node is gone (pruned) — the key is dropped and
@@ -393,15 +421,18 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 	}
 
+	const DEFAULT_COALESCE_WINDOW_MS = 10 * 60 * 1000
+
 	/**
 	 * Insert or evolve a bi-temporal structured fact (`mem_fact`).
 	 *
 	 * If an active fact (`valid_to IS NULL`) exists for the same `(scope, subject, predicate)`:
 	 * - Same value -> idempotent refresh (merges `source_raw_ids`, zero duplication).
+	 * - Different value within `coalesceWindowMs` (when coalescing enabled) -> updates active row in-place.
 	 * - New value  -> stamps `valid_to = eventTs` on the old fact and links `supersedes_id`.
 	 *
-	 * @param input - `{ scopeKind?, scopeKey?, subject, predicate, object, summary?, eventTs?, sourceRawIds?, confidence?, pinned? }`.
-	 * @returns `{ id, supersededId, unchanged }`.
+	 * @param input - `{ scopeKind?, scopeKey?, subject, predicate, object, summary?, eventTs?, sourceRawIds?, confidence?, pinned?, origin?, coalesce?, coalesceWindowMs?, forceVersion? }`.
+	 * @returns `{ id, supersededId, unchanged, coalesced? }`.
 	 */
 	function upsertFact(input) {
 		const subject = typeof input?.subject === 'string' ? input.subject.trim() : ''
@@ -422,22 +453,38 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const sourceRawIds = Array.isArray(input.sourceRawIds) ? input.sourceRawIds.filter((s) => typeof s === 'string' && s !== '') : []
 		const confidence = Number.isFinite(input.confidence) ? input.confidence : 0.9
 		const pinned = input.pinned === true || input.pinned === 1 ? 1 : 0
+		const origin = typeof input.origin === 'string' && input.origin.trim() !== '' ? input.origin.trim() : 'doc'
+		const coalesceWindowMs =
+			input.forceVersion === true
+				? 0
+				: Number.isFinite(input.coalesceWindowMs)
+					? Math.max(0, input.coalesceWindowMs)
+					: input.coalesce === true
+						? DEFAULT_COALESCE_WINDOW_MS
+						: 0
 
 		return inTransaction(() => {
 			const existing = prepare(
-				'SELECT id, object, summary, source_raw_ids AS sourceRawIds FROM mem_fact' +
+				'SELECT rowid, id, object, summary, event_ts AS eventTs, valid_from AS validFrom, source_raw_ids AS sourceRawIds' +
+					(hasOriginCol ? ', origin' : '') +
+					' FROM mem_fact' +
 					' WHERE scope_kind = ? AND scope_key = ? AND lower(subject) = lower(?) AND lower(predicate) = lower(?) AND valid_to IS NULL' +
 					' ORDER BY valid_from DESC LIMIT 1',
 			).get(scopeKind, scopeKey, subject, predicate)
 
-			if (existing && existing.object.trim().toLowerCase() === object.toLowerCase()) {
-				let mergedSources = sourceRawIds
+			const mergeSources = (prevJson) => {
+				let merged = sourceRawIds
 				try {
-					const prev = JSON.parse(existing.sourceRawIds ?? '[]')
-					if (Array.isArray(prev)) mergedSources = [...new Set([...prev, ...sourceRawIds])]
+					const prev = JSON.parse(prevJson ?? '[]')
+					if (Array.isArray(prev)) merged = [...new Set([...prev, ...sourceRawIds])]
 				} catch {
 					// Keep new sources.
 				}
+				return merged
+			}
+
+			if (existing && existing.object.trim().toLowerCase() === object.toLowerCase()) {
+				const mergedSources = mergeSources(existing.sourceRawIds)
 				prepare('UPDATE mem_fact SET event_ts = MAX(event_ts, ?), source_raw_ids = ?, confidence = MAX(confidence, ?), pinned = MAX(pinned, ?) WHERE id = ?').run(
 					eventTs,
 					JSON.stringify(mergedSources),
@@ -445,7 +492,39 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					pinned,
 					existing.id,
 				)
-				return { id: existing.id, supersededId: null, unchanged: true }
+				return { id: existing.id, supersededId: null, unchanged: true, coalesced: false }
+			}
+
+			if (
+				existing &&
+				coalesceWindowMs > 0 &&
+				Math.abs(eventTs - Number(existing.eventTs ?? existing.validFrom ?? 0)) <= coalesceWindowMs
+			) {
+				const mergedSources = mergeSources(existing.sourceRawIds)
+				const nextOriginSql = hasOriginCol
+					? ", origin = CASE WHEN origin = 'manual' THEN 'manual' ELSE ? END"
+					: ''
+				const nextOriginArgs = hasOriginCol ? [origin] : []
+				prepare(
+					'UPDATE mem_fact SET object = ?, summary = ?, event_ts = MAX(event_ts, ?), source_raw_ids = ?, confidence = MAX(confidence, ?), pinned = MAX(pinned, ?)' +
+						nextOriginSql +
+						' WHERE id = ?',
+				).run(object, summary, eventTs, JSON.stringify(mergedSources), confidence, pinned, ...nextOriginArgs, existing.id)
+
+				const rowid = Number(existing.rowid)
+				prepare('DELETE FROM mem_fact_fts WHERE rowid = ?').run(rowid)
+				const tokens = tokenizeForIndex(`${subject} ${predicate} ${object} ${summary}`)
+				if (tokens !== '') {
+					prepare('INSERT INTO mem_fact_fts (rowid, tokens) VALUES (?, ?)').run(rowid, tokens)
+				}
+				indexEntitiesForRef({
+					refType: 'fact',
+					refId: existing.id,
+					text: summary,
+					scopeKey,
+					ts: eventTs,
+				})
+				return { id: existing.id, supersededId: null, unchanged: false, coalesced: true }
 			}
 
 			let supersededId = null
@@ -455,27 +534,50 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			}
 
 			const id = input.id ?? mintFactId()
-			const info = prepare(
-				`INSERT INTO mem_fact (
-					id, scope_kind, scope_key, subject, predicate, object, summary,
-					event_ts, valid_from, valid_to, supersedes_id, source_raw_ids,
-					confidence, pinned, hit_count, last_hit_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, NULL)`,
-			).run(
-				id,
-				scopeKind,
-				scopeKey,
-				subject,
-				predicate,
-				object,
-				summary,
-				eventTs,
-				eventTs,
-				supersededId,
-				JSON.stringify(sourceRawIds),
-				confidence,
-				pinned,
-			)
+			const info = hasOriginCol
+				? prepare(
+						`INSERT INTO mem_fact (
+							id, scope_kind, scope_key, subject, predicate, object, summary,
+							event_ts, valid_from, valid_to, supersedes_id, source_raw_ids,
+							confidence, pinned, origin, hit_count, last_hit_at
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0, NULL)`,
+					).run(
+						id,
+						scopeKind,
+						scopeKey,
+						subject,
+						predicate,
+						object,
+						summary,
+						eventTs,
+						eventTs,
+						supersededId,
+						JSON.stringify(sourceRawIds),
+						confidence,
+						pinned,
+						origin,
+					)
+				: prepare(
+						`INSERT INTO mem_fact (
+							id, scope_kind, scope_key, subject, predicate, object, summary,
+							event_ts, valid_from, valid_to, supersedes_id, source_raw_ids,
+							confidence, pinned, hit_count, last_hit_at
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, NULL)`,
+					).run(
+						id,
+						scopeKind,
+						scopeKey,
+						subject,
+						predicate,
+						object,
+						summary,
+						eventTs,
+						eventTs,
+						supersededId,
+						JSON.stringify(sourceRawIds),
+						confidence,
+						pinned,
+					)
 
 			const tokens = tokenizeForIndex(`${subject} ${predicate} ${object} ${summary}`)
 			if (tokens !== '') {
@@ -490,7 +592,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				ts: eventTs,
 			})
 
-			return { id, supersededId, unchanged: false }
+			return { id, supersededId, unchanged: false, coalesced: false }
 		})
 	}
 
@@ -518,20 +620,147 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			sourceRawIds,
 			confidence: row.confidence,
 			pinned: row.pinned === 1,
+			origin: typeof row.origin === 'string' && row.origin !== '' ? row.origin : 'doc',
 		}
 	}
 
 	const FACT_COLS =
-		'mf.id, mf.scope_kind AS scopeKind, mf.scope_key AS scopeKey, mf.subject, mf.predicate, mf.object, mf.summary, mf.event_ts AS eventTs, mf.valid_from AS validFrom, mf.valid_to AS validTo, mf.supersedes_id AS supersedesId, mf.source_raw_ids AS sourceRawIds, mf.confidence, mf.pinned'
+		'mf.id, mf.scope_kind AS scopeKind, mf.scope_key AS scopeKey, mf.subject, mf.predicate, mf.object, mf.summary, mf.event_ts AS eventTs, mf.valid_from AS validFrom, mf.valid_to AS validTo, mf.supersedes_id AS supersedesId, mf.source_raw_ids AS sourceRawIds, mf.confidence, mf.pinned' +
+		(hasOriginCol ? ', mf.origin' : '')
+
+	/**
+	 * Retract (mark superseded) an active fact by setting `valid_to = ts ?? now()`.
+	 */
+	function retractFact(id, ts) {
+		if (typeof id !== 'string' || id === '') return null
+		const stamp = Number.isFinite(ts) ? ts : now()
+		const info = prepare('UPDATE mem_fact SET valid_to = ? WHERE id = ? AND valid_to IS NULL').run(stamp, id)
+		if (Number(info.changes ?? 0) === 0) return null
+		const row = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
+		return row ? decodeFact(row) : null
+	}
+
+	/**
+	 * Restore a superseded fact (`valid_to = NULL`) if no other active row conflicts
+	 * on `(scope_kind, scope_key, lower(subject), lower(predicate))`.
+	 */
+	function restoreFact(id) {
+		if (typeof id !== 'string' || id === '') return null
+		return inTransaction(() => {
+			const row = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
+			if (!row) return null
+			if (row.validTo === null || row.validTo === undefined) return decodeFact(row)
+			const conflict = prepare(
+				'SELECT id FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND lower(subject) = lower(?) AND lower(predicate) = lower(?) AND valid_to IS NULL AND id != ? LIMIT 1',
+			).get(row.scopeKind, row.scopeKey, row.subject, row.predicate, id)
+			if (conflict) return null
+			prepare('UPDATE mem_fact SET valid_to = NULL WHERE id = ? AND valid_to IS NOT NULL').run(id)
+			const restored = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
+			return restored ? decodeFact(restored) : null
+		})
+	}
+
+	/**
+	 * Atomically synchronize a document's current extracted facts into `mem_fact`.
+	 *
+	 * - Upserts every fact currently in `facts` (with `origin: 'doc'`).
+	 * - Retires any previously active doc-origin fact in `(scopeKind, scopeKey)` (or
+	 *   matching `subjects` when provided) that is no longer in `facts`, NEVER retiring
+	 *   `pinned === 1` or `origin === 'manual'` facts.
+	 */
+	function syncDocumentFacts(options = {}) {
+		const scopeKind = options.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
+		const scopeKey = scopeKind === SCOPE_PROJECT ? String(options.scopeKey ?? '') : PERSON_SCOPE_KEY
+		const eventTs = Number.isFinite(options.eventTs) ? options.eventTs : now()
+		const coalesceWindowMs = Number.isFinite(options.coalesceWindowMs)
+			? Math.max(0, options.coalesceWindowMs)
+			: DEFAULT_COALESCE_WINDOW_MS
+		const sourceRawIds = Array.isArray(options.sourceRawIds)
+			? options.sourceRawIds.filter((s) => typeof s === 'string' && s !== '')
+			: []
+
+		const deduped = new Map()
+		if (Array.isArray(options.facts)) {
+			for (const item of options.facts) {
+				const subject = typeof item?.subject === 'string' ? item.subject.trim() : ''
+				const predicate = typeof item?.predicate === 'string' ? item.predicate.trim() : ''
+				const object = typeof item?.object === 'string' ? item.object.trim() : ''
+				if (subject === '' || predicate === '' || object === '') continue
+				const key = `${asciiLower(subject)}\0${asciiLower(predicate)}`
+				deduped.set(key, {
+					subject,
+					predicate,
+					object,
+					summary: typeof item?.summary === 'string' ? item.summary.trim() : undefined,
+					pinned: item?.pinned === true || item?.pinned === 1,
+				})
+			}
+		}
+
+		const subjectFilter =
+			Array.isArray(options.subjects) && options.subjects.length > 0
+				? new Set(options.subjects.map((s) => asciiLower(String(s ?? '').trim())).filter(Boolean))
+				: null
+
+		return inTransaction(() => {
+			let upserted = 0
+			let unchanged = 0
+			let coalesced = 0
+			let retired = 0
+			const ids = []
+
+			for (const fact of deduped.values()) {
+				const res = upsertFact({
+					scopeKind,
+					scopeKey,
+					subject: fact.subject,
+					predicate: fact.predicate,
+					object: fact.object,
+					summary: fact.summary,
+					pinned: fact.pinned,
+					origin: 'doc',
+					sourceRawIds,
+					eventTs,
+					coalesceWindowMs,
+				})
+				ids.push(res.id)
+				if (res.unchanged) unchanged += 1
+				else if (res.coalesced) coalesced += 1
+				else upserted += 1
+			}
+
+			const activeRows = prepare(
+				'SELECT id, subject, predicate, pinned' +
+					(hasOriginCol ? ', origin' : '') +
+					' FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND valid_to IS NULL',
+			).all(scopeKind, scopeKey)
+
+			const retireStmt = prepare('UPDATE mem_fact SET valid_to = ? WHERE id = ? AND valid_to IS NULL')
+			for (const row of activeRows) {
+				if (row.pinned === 1) continue
+				if (hasOriginCol && row.origin === 'manual') continue
+				if (subjectFilter !== null && !subjectFilter.has(asciiLower(row.subject))) continue
+				const key = `${asciiLower(row.subject)}\0${asciiLower(row.predicate)}`
+				if (!deduped.has(key)) {
+					const info = retireStmt.run(eventTs, row.id)
+					retired += Number(info.changes ?? 0)
+				}
+			}
+
+			return { upserted, unchanged, coalesced, retired, ids }
+		})
+	}
 
 	/**
 	 * Search bi-temporal facts. Defaults to active (`valid_to IS NULL`) facts;
-	 * pass `atTs` for point-in-time queries or `includeHistory: true` for audit chains.
+	 * pass `atTs` for point-in-time queries, `includeHistory: true` for audit chains,
+	 * or `includePerson: true` to include global `person` facts alongside project facts.
 	 */
 	function searchFacts(options = {}) {
 		const parsed = buildSegmentedQuery(options.query)
 		if (parsed === null) return []
-		const tier = tierFilter(options.scope)
+		const includePerson = options.includePerson === true
+		const tier = inclusiveFactScope(options.scope, includePerson)
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 6
 
 		let timeSql = ''
@@ -543,6 +772,11 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			timeSql = ' AND mf.valid_to IS NULL'
 		}
 
+		const projectRankSql =
+			includePerson && options.scope?.kind === SCOPE_PROJECT
+				? " (CASE WHEN mf.scope_kind = 'project' THEN 0 ELSE 1 END) ASC,"
+				: ''
+
 		const sql =
 			'SELECT ' +
 			FACT_COLS +
@@ -551,7 +785,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			' WHERE mem_fact_fts MATCH ?' +
 			tier.sql.replaceAll('scope_', 'mf.scope_') +
 			timeSql +
-			' ORDER BY mf.pinned DESC, score DESC, mf.valid_from DESC LIMIT ?'
+			' ORDER BY mf.pinned DESC,' +
+			projectRankSql +
+			' score DESC, mf.valid_from DESC LIMIT ?'
 
 		const andHits = prepare(sql).all(parsed.andMatch, ...tier.args, ...timeArgs, limit).map(decodeFact)
 		if (parsed.orMatch === null || andHits.length >= limit) return andHits
@@ -599,6 +835,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	function listFacts(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const status = options.status === 'superseded' || options.status === 'all' ? options.status : 'active'
+		const grouped = options.grouped === true && status === 'all'
 		const tier = tierFilter(options.scope)
 		const tierSql = tier.sql.replaceAll('scope_', 'mf.scope_')
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
@@ -626,15 +863,33 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					' FROM mem_fact WHERE lower(subject) IN (SELECT lower(value) FROM json_each(?))' +
 					' GROUP BY scope_kind, scope_key, lower(subject), lower(predicate)',
 			).all(JSON.stringify(rawSubjects))
-			const counts = new Map()
+			const versionMap = new Map()
 			for (const row of counted) {
-				counts.set(`${row.scopeKind}\0${row.scopeKey}\0${row.subj}\0${row.pred}`, Number(row.c ?? 1))
+				versionMap.set(`${row.scopeKind}\0${row.scopeKey}\0${row.subj}\0${row.pred}`, Number(row.c ?? 1))
 			}
 			return rows.map((row) => ({
 				...row,
 				versionCount:
-					counts.get(`${row.scopeKind}\0${row.scopeKey}\0${asciiLower(row.subject)}\0${asciiLower(row.predicate)}`) ?? 1,
+					versionMap.get(`${row.scopeKind}\0${row.scopeKey}\0${asciiLower(row.subject)}\0${asciiLower(row.predicate)}`) ?? 1,
 			}))
+		}
+
+		const groupFactRows = (rows) => {
+			const bestByTopic = new Map()
+			for (const row of rows) {
+				const key = `${row.scopeKind}\0${row.scopeKey}\0${asciiLower(row.subject)}\0${asciiLower(row.predicate)}`
+				const prev = bestByTopic.get(key)
+				if (prev === undefined) {
+					bestByTopic.set(key, row)
+					continue
+				}
+				if (!prev.active && row.active) {
+					bestByTopic.set(key, row)
+				} else if (prev.active === row.active && Number(row.validFrom ?? 0) > Number(prev.validFrom ?? 0)) {
+					bestByTopic.set(key, row)
+				}
+			}
+			return [...bestByTopic.values()]
 		}
 
 		if (query !== '') {
@@ -645,17 +900,42 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				includeHistory: status !== 'active',
 				limit: pool,
 			})
-			const filtered =
+			let filtered =
 				status === 'superseded'
 					? matched.filter((r) => !r.active)
 					: status === 'active'
 						? matched.filter((r) => r.active)
 						: matched
+			if (grouped) filtered = groupFactRows(filtered)
 			return {
 				rows: attachVersionCounts(filtered.slice(offset, offset + limit)),
 				total: filtered.length,
 				counts,
 			}
+		}
+
+		if (grouped) {
+			const groupedTotalRow = prepare(
+				'SELECT COUNT(*) AS c FROM (SELECT 1 FROM mem_fact mf WHERE 1=1' +
+					tierSql +
+					' GROUP BY mf.scope_kind, mf.scope_key, lower(mf.subject), lower(mf.predicate))',
+			).get(...tier.args)
+			const total = Number(groupedTotalRow?.c ?? 0)
+			const groupedSql =
+				'SELECT id, scopeKind, scopeKey, subject, predicate, object, summary, eventTs, validFrom, validTo, supersedesId, sourceRawIds, confidence, pinned' +
+				(hasOriginCol ? ', origin' : '') +
+				' FROM (SELECT ' +
+				FACT_COLS +
+				', mf.rowid AS _rowid, ROW_NUMBER() OVER (' +
+				'PARTITION BY mf.scope_kind, mf.scope_key, lower(mf.subject), lower(mf.predicate) ' +
+				'ORDER BY (CASE WHEN mf.valid_to IS NULL THEN 0 ELSE 1 END) ASC, mf.valid_from DESC, mf.rowid DESC' +
+				') AS _rn FROM mem_fact mf WHERE 1=1' +
+				tierSql +
+				') WHERE _rn = 1 ORDER BY pinned DESC, validFrom DESC, _rowid DESC LIMIT ? OFFSET ?'
+			const rows = prepare(groupedSql)
+				.all(...tier.args, limit, offset)
+				.map(decodeFact)
+			return { rows: attachVersionCounts(rows), total, counts }
 		}
 
 		const statusSql =
@@ -749,7 +1029,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 
 		const topNeighborIds = [...neighborScores.entries()]
 			.sort((a, b) => b[1].weight - a[1].weight)
-			.slice(0, 10)
+			.slice(0, 16)
 			.map(([id]) => id)
 		let neighbors = []
 		if (topNeighborIds.length > 0) {
@@ -757,18 +1037,28 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?))',
 			).all(JSON.stringify(topNeighborIds))
 			const byId = new Map(rows.map((r) => [Number(r.id), r]))
+			const directHasErrorOrFile = directNodes.some((n) => n.kind === 'error' || n.kind === 'file')
 			neighbors = topNeighborIds
 				.map((id) => {
 					const r = byId.get(id)
 					if (!r) return null
+					let rel = neighborScores.get(id)?.relation ?? 'co_occur'
+					// Suppress low-value single-occurrence backtick symbol noise.
+					if (r.kind === 'symbol' && Number(r.degree ?? 1) <= 1 && (rel === 'mentions' || rel === 'co_occur')) {
+						return null
+					}
+					if ((rel === 'fixes' || rel === 'causes') && r.kind === 'symbol' && !directHasErrorOrFile) {
+						rel = 'co_occur'
+					}
 					return {
 						name: r.displayName,
 						normName: r.normName,
 						kind: r.kind,
-						relation: neighborScores.get(id)?.relation ?? 'co_occur',
+						relation: rel,
 					}
 				})
 				.filter(Boolean)
+				.slice(0, 10)
 		}
 
 		return {
@@ -826,6 +1116,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		indexEntitiesForRef,
 		expandGraph,
 		upsertFact,
+		retractFact,
+		restoreFact,
+		syncDocumentFacts,
 		searchFacts,
 		getFactHistory,
 		listFacts,

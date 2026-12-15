@@ -71,16 +71,86 @@ function formatDate(ts) {
 }
 
 /**
+ * Strip trailing date/time tags (e.g. `（2026-12-14）`, `(2026-12-13)`,
+ * `（2026-12-13 22:39~23:42）`) and pin markers from a bullet key when
+ * deriving a stable fact `predicate`.
+ */
+export function normalizeFactPredicate(key) {
+	const trimmed = String(key ?? '').trim()
+	if (trimmed === '') return ''
+	let cleaned = trimmed
+	let prev
+	do {
+		prev = cleaned
+		cleaned = cleaned
+			.replace(/\s*(?:\[pin\]|📌)\s*$/i, '')
+			.replace(
+				/\s*[（(\[]\s*\d{2,4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[~～\-—]\s*(?:\d{2,4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?\s+)?\d{1,2}:\d{2}(?::\d{2})?)?)?\s*[）)\]]\s*$/,
+				'',
+			)
+			.trim()
+	} while (cleaned !== prev && cleaned !== '')
+	return cleaned !== '' ? cleaned : trimmed
+}
+
+/**
  * Parse a bullet line like `- **数据库**: PostgreSQL` or `- 备份路径：D 盘` into `{ key, value }`.
+ *
+ * Never splits on colons inside timestamps (`22:39`, `14:04:16`), URLs
+ * (`https://...`), backticks, or parentheses `(...)` / `（...）`.
  */
 export function parseKeyValueBullet(line) {
 	const trimmed = String(line ?? '').trim()
-	const m = /^[-*•]\s+\*{0,2}([^:*：\n]{2,24}?)\*{0,2}\s*[:：]\s*(.+)$/.exec(trimmed)
-	if (!m) return null
-	const key = m[1].trim()
-	const value = m[2].trim()
-	if (key === '' || value === '' || key.startsWith('http')) return null
-	return { key, value }
+	const bulletMatch = /^[-*•]\s+(.+)$/.exec(trimmed)
+	if (!bulletMatch) return null
+	const body = bulletMatch[1].replace(/^(?:(?:\[pin\]|📌)\s*)+/i, '').trim()
+	if (body === '') return null
+
+	// 1. Prefer bold-key pattern: `- **Key**：Value` or `- **Key**: Value`
+	const boldMatch = /^\*\*([^*\n]{2,80}?)\*\*\s*[:：]\s*(.+)$/.exec(body)
+	if (boldMatch) {
+		const key = boldMatch[1].trim()
+		const value = boldMatch[2].trim()
+		if (key === '' || value === '' || key.startsWith('http') || /https?:\/\//i.test(key)) return null
+		return { key, value }
+	}
+
+	// 2. Unbolded key: only split on a colon outside parentheses/backticks and not between digits or URL schemes.
+	let parenDepth = 0
+	let inBacktick = false
+	for (let i = 0; i < body.length; i += 1) {
+		const ch = body[i]
+		if (ch === '`') {
+			inBacktick = !inBacktick
+			continue
+		}
+		if (inBacktick) continue
+		if (ch === '(' || ch === '（') {
+			parenDepth += 1
+			continue
+		}
+		if (ch === ')' || ch === '）') {
+			if (parenDepth > 0) parenDepth -= 1
+			continue
+		}
+		if (parenDepth > 0) continue
+
+		if (ch === '：' || ch === ':') {
+			if (ch === ':') {
+				const prev = i > 0 ? body[i - 1] : ''
+				const next = i + 1 < body.length ? body[i + 1] : ''
+				if (/\d/.test(prev) && /\d/.test(next)) continue
+				if (body.slice(i, i + 3) === '://') continue
+			}
+			const key = body.slice(0, i).trim()
+			const value = body.slice(i + 1).trim()
+			const keyChars = Array.from(key).length
+			if (keyChars < 2 || keyChars > 60) return null
+			if (value === '' || key.startsWith('http') || /https?:\/\//i.test(key)) return null
+			return { key, value }
+		}
+	}
+	return null
 }
 
 function splitIntoSections(markdown) {
@@ -115,8 +185,10 @@ function joinSections(sections) {
 function areSimilarBullets(a, b) {
 	const kvA = parseKeyValueBullet(a)
 	const kvB = parseKeyValueBullet(b)
-	if (kvA && kvB && kvA.key.toLowerCase() === kvB.key.toLowerCase()) {
-		return true
+	if (kvA && kvB) {
+		const predA = normalizeFactPredicate(kvA.key).toLowerCase()
+		const predB = normalizeFactPredicate(kvB.key).toLowerCase()
+		if (predA !== '' && predA === predB) return true
 	}
 	const setA = wordSetOf(a)
 	const setB = wordSetOf(b)
@@ -130,9 +202,12 @@ function areSimilarBullets(a, b) {
 	return union > 0 && shared / union >= 0.68
 }
 
+const PINNED_LINE_RE = /\[pin\]|📌/i
+
 /**
  * Deduplicate near-identical or superseded bullet items inside each section,
  * keeping the newest (bottom-most) line and returning retired lines.
+ * `[pin]` / `📌` bullets are never deleted by deduplication.
  */
 export function deduplicateMarkdown(markdown) {
 	const sections = splitIntoSections(markdown)
@@ -146,6 +221,11 @@ export function deduplicateMarkdown(markdown) {
 			const line = sec.lines[i]
 			const isBullet = /^\s*[-*•]\s+/.test(line)
 			if (!isBullet) {
+				keptReversed.push(line)
+				continue
+			}
+			if (PINNED_LINE_RE.test(line)) {
+				seenBullets.push(line)
 				keptReversed.push(line)
 				continue
 			}
@@ -177,12 +257,13 @@ export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏�
 		for (const line of sec.lines) {
 			const kv = parseKeyValueBullet(line)
 			if (!kv) continue
+			const predicate = normalizeFactPredicate(kv.key)
 			facts.push({
 				subject,
-				predicate: kv.key,
+				predicate,
 				object: kv.value,
-				summary: `${subject} · ${kv.key}：${kv.value}`,
-				pinned: /\[pin\]|📌/i.test(line),
+				summary: `${subject} · ${predicate}：${kv.value}`,
+				pinned: PINNED_LINE_RE.test(line),
 			})
 		}
 	}
@@ -213,22 +294,28 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 		for (const item of retired) {
 			const oldKv = parseKeyValueBullet(item.oldLine)
 			const newKv = parseKeyValueBullet(item.keptLine)
-			if (oldKv && newKv && oldKv.key.toLowerCase() === newKv.key.toLowerCase()) {
+			const oldPred = oldKv ? normalizeFactPredicate(oldKv.key) : ''
+			const newPred = newKv ? normalizeFactPredicate(newKv.key) : ''
+			if (oldKv && newKv && oldPred !== '' && oldPred.toLowerCase() === newPred.toLowerCase()) {
 				try {
 					store.upsertFact({
 						scopeKind,
 						scopeKey,
 						subject: item.section || (workspaceName || '全局偏好'),
-						predicate: oldKv.key,
+						predicate: oldPred,
 						object: oldKv.value,
+						origin: 'doc',
+						forceVersion: true,
 						eventTs: nowMs - 1,
 					})
 					store.upsertFact({
 						scopeKind,
 						scopeKey,
 						subject: item.section || (workspaceName || '全局偏好'),
-						predicate: newKv.key,
+						predicate: newPred,
 						object: newKv.value,
+						origin: 'doc',
+						forceVersion: true,
 						eventTs: nowMs,
 					})
 					factsSynced += 1
@@ -239,7 +326,8 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 		}
 	}
 
-	// Auto-shard overflowing sections into L1 topics/<slug>.md when > 85% budget.
+	// Auto-shard overflowing non-core sections into L1 topics/<slug>.md when > 85% budget.
+	// CORE_SECTIONS (`关于你`, `这是什么`, `当前状态`) and `[pin]` lines are NEVER hollowed out.
 	const shardedTopics = []
 	const shardPreviews = []
 	const triggerChars = Math.floor(maxChars * SHARD_TRIGGER_RATIO)
@@ -247,7 +335,6 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 
 	if (charLen(content) > triggerChars) {
 		const sections = splitIntoSections(content)
-		// Rank shardable sections: non-core largest first, then oversized core sections.
 		const candidates = sections
 			.map((sec, idx) => ({
 				idx,
@@ -256,8 +343,8 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 				isCore: CORE_SECTIONS.has(sec.heading),
 				slug: topicSlug(sec.heading),
 			}))
-			.filter((c) => c.sec.heading !== '' && c.slug !== '' && c.size >= MIN_SHARD_SECTION_CHARS)
-			.sort((a, b) => (a.isCore === b.isCore ? b.size - a.size : a.isCore ? 1 : -1))
+			.filter((c) => !c.isCore && c.sec.heading !== '' && c.slug !== '' && c.size >= MIN_SHARD_SECTION_CHARS)
+			.sort((a, b) => b.size - a.size)
 
 		for (const cand of candidates) {
 			if (charLen(joinSections(sections)) <= targetChars) break
@@ -268,7 +355,9 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 			const topicLoc = resolveTopicLocation(home, topicTarget)
 			if (topicLoc === null) continue
 
-			const bodyLines = cand.sec.lines.join('\n').trim()
+			const pinnedLines = cand.sec.lines.filter((l) => PINNED_LINE_RE.test(l))
+			const shardLines = cand.sec.lines.filter((l) => !PINNED_LINE_RE.test(l))
+			const bodyLines = shardLines.join('\n').trim()
 			if (bodyLines === '' || bodyLines.includes('详见专题分片：')) continue
 
 			if (!dryRun) {
@@ -281,6 +370,7 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 			}
 
 			cand.sec.lines = [
+				...pinnedLines,
 				`- 详见专题分片：[topics/${cand.slug}.md](topics/${cand.slug}.md)（已于 ${formatDate(nowMs)} 自动整理归档）`,
 			]
 			shardedTopics.push(cand.slug)
