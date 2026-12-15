@@ -164,3 +164,26 @@ test('panel cleanup-raws uses 30-day AI-only skeleton policy and never deletes o
 		env.cleanup()
 	}
 })
+
+test('fact-upsert writeDoc appends a long-term conclusion to the memory doc and updates in place on revision', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		writeMuseFile(paths.globalMemory, '# MEMORY.md\n\n## 当前状态\n- **已有条目**：旧值\n')
+		resetMuseFileCache()
+		const first = await env.post({ op: 'fact-upsert', subject: '当前状态', predicate: '部署端口', object: '8787', writeDoc: true })
+		assert.equal(first.body.ok, true)
+		assert.equal(first.body.docWrite.ok, true)
+		let doc = readFileSync(paths.globalMemory, 'utf8')
+		assert.match(doc, /- \*\*部署端口\*\*：8787/)
+		const second = await env.post({ op: 'fact-upsert', subject: '当前状态', predicate: '部署端口', object: '9090', writeDoc: true })
+		assert.equal(second.body.ok, true)
+		assert.equal(second.body.docWrite.updated, true)
+		doc = readFileSync(paths.globalMemory, 'utf8')
+		assert.match(doc, /- \*\*部署端口\*\*：9090/)
+		assert.equal((doc.match(/\*\*部署端口\*\*/g) || []).length, 1, 'revision updates the same doc line instead of duplicating')
+		assert.equal(second.body.docWrite.ok, true)
+	} finally {
+		env.cleanup()
+	}
+})

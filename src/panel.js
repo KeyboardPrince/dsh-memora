@@ -1075,7 +1075,46 @@ export function createPanelHandler(options = {}) {
 					predicate,
 					scope: { kind: scopeKind, key: scopeKey },
 				})
-				return json({ ok: true, result, history })
+				let docWrite = null
+				if (body.writeDoc === true) {
+					const resolvedHome = home ?? resolveSoulHome()
+					try {
+						const bullet = '- **' + predicate + '**：' + object.replace(/\r?\n/g, ' ')
+						const docPath = scopeKind === SCOPE_PROJECT
+							? resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey, projectRoot: project?.root ?? '' })?.path
+							: resolveMusePaths(resolvedHome).globalMemory
+						let replaced = false
+						if (typeof docPath === 'string' && docPath !== '') {
+							const current = readMuseFile(docPath)
+							if (current.exists && current.content !== '') {
+								const esc = predicate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+								const lineRe = new RegExp('^\\s*[-*•]\\s+(?:\\*\\*)?' + esc + '(?:\\*\\*)?\\s*[:：].*$', 'm')
+								if (lineRe.test(current.content)) {
+									const next = current.content.replace(lineRe, bullet)
+									const saved = writeMuseFile(docPath, next)
+									if (saved.ok) {
+										replaced = true
+										docWrite = { ok: true, updated: true, file: docPath }
+									} else {
+										docWrite = { ok: false, error: saved.message || '写入记忆文档失败' }
+									}
+								}
+							}
+						}
+						if (!replaced && docWrite === null) {
+							const sectionArg = typeof body.section === 'string' && body.section.trim() !== '' ? body.section.trim() : (body.document === true ? '' : subject)
+							const toolArgs = { append: bullet }
+							if (sectionArg !== '' && sectionArg !== '会话摘录' && sectionArg !== '项目结论') toolArgs.section = sectionArg
+							const toolResult = scopeKind === SCOPE_PROJECT
+								? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey }, toolArgs, { store })
+								: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+							docWrite = toolResult.ok ? { ok: true, updated: false, file: toolResult.file } : { ok: false, error: toolResult.message || '写入记忆文档失败' }
+						}
+					} catch (error) {
+						docWrite = { ok: false, error: error?.message || String(error) }
+					}
+				}
+				return json({ ok: true, result, history, docWrite })
 			} catch (error) {
 				if (error instanceof SecretRefusedError) {
 					recordSecretBlocked(store, 'fact:' + subject, { rule: error.rule })
