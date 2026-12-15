@@ -1,20 +1,20 @@
 /**
- * Zero-LLM deterministic Sleep-Time Consolidation engine (`consolidateMemory`).
+ * Zero-LLM deterministic Sleep-Time Consolidation engine (consolidateMemory).
  *
- * Runs cleanly on-demand (workbench button / API `op: 'consolidate'`) or during
- * idle windows without spending a single LLM token:
- * 1. Deduplicates near-identical or superseded bullet lines inside each section
- *    of `MEMORY.md` (keeping the newest tail entry and archiving retired lines
- *    as superseded bi-temporal facts in `mem_fact` so nothing is ever lost).
- * 2. Auto-shards oversized sections into L1 `topics/<slug>.md` when `MEMORY.md`
- *    exceeds 85% of its standing prompt budget, leaving a 1-line pointer in
- *    `MEMORY.md` so the standing prompt stays lean and high-signal.
- * 3. Extracts structured `key: value` facts from Markdown into bi-temporal
- *    `mem_fact` (automatically versioning updates over time).
- * 4. Prunes orphan `mem_mention` / `mem_node` graph entries and runs `PRAGMA optimize`.
+ * Runs cleanly on-demand (workbench button / API op consolidate) or during
+ * idle windows without spending a single LLM token. This phase-2 rewrite adds:
+ * 1. Zero-misdelete guards: protected labels, pin immunity, indented sub-list
+ *    blocks as indivisible units.
+ * 2. Local duplicate/conflict radar with optional injected local embeddings
+ *    (consolidateMemoryWithSemantic or precomputed semanticVectors).
+ * 3. Per-item cold/hot incremental topic sharding (never locks after one split;
+ *    core sections, pins and protected labels never move).
+ * 4. Pre-write snapshots for one-click undo (via slim-snapshots.js).
  *
  * @module @local/dsh-mind/consolidate
  */
+
+import { createHash } from 'node:crypto'
 
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
@@ -29,12 +29,35 @@ import {
 	writeMuseFile,
 } from './muse-files.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
+import { detectSecret } from './secrets.js'
+import { createConsolidateSnapshot } from './slim-snapshots.js'
 import { tokenizeForIndex } from './tokenize.js'
 
 const CORE_SECTIONS = new Set(['关于你', '这是什么', '当前状态'])
 const SHARD_TRIGGER_RATIO = 0.85
 const SHARD_TARGET_RATIO = 0.75
-const MIN_SHARD_SECTION_CHARS = 180
+const SIMILARITY_THRESHOLD = 0.68
+const SEMANTIC_DUPLICATE_THRESHOLD = 0.86
+const SEMANTIC_CONFLICT_THRESHOLD = 0.72
+
+/** Labels whose bullet entries must never be auto-deleted or moved. */
+export const PROTECTED_LABELS = Object.freeze([
+	'注意',
+	'避坑',
+	'踩坑',
+	'原则',
+	'待办',
+	'建议',
+	'提醒',
+	'风险',
+	'禁止',
+	'约定',
+])
+
+const PINNED_LINE_RE = /\[pin\]|📌/i
+const TOP_BULLET_RE = /^[-*•]\s+/
+const INDENTED_LINE_RE = /^[ \t]+\S/
+const POINTER_RE = /详见专题分片[：:]/
 
 let segInstance = null
 function wordSetOf(text) {
@@ -70,10 +93,129 @@ function formatDate(ts) {
 	return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
 }
 
+function normalizeForChars(text) {
+	return String(text ?? '')
+		.toLowerCase()
+		.replace(/[\s\p{P}\p{S}]+/gu, '')
+}
+
+function charBigramSet(text) {
+	const s = normalizeForChars(text)
+	const set = new Set()
+	if (s.length === 0) return set
+	if (s.length === 1) {
+		set.add(s)
+		return set
+	}
+	for (let i = 0; i < s.length - 1; i += 1) set.add(s.slice(i, i + 2))
+	return set
+}
+
+function jaccard(setA, setB) {
+	if (setA.size === 0 || setB.size === 0) return 0
+	let shared = 0
+	for (const t of setA) if (setB.has(t)) shared += 1
+	if (shared === 0) return 0
+	const union = setA.size + setB.size - shared
+	return union > 0 ? shared / union : 0
+}
+
+function wordSimilarity(a, b) {
+	const wa = wordSetOf(a)
+	const wb = wordSetOf(b)
+	if (wa.size < 2 || wb.size < 2) return 0
+	let shared = 0
+	for (const t of wa) if (wb.has(t)) shared += 1
+	if (shared < 2) return 0
+	const union = wa.size + wb.size - shared
+	return union > 0 ? shared / union : 0
+}
+
+function bigramSimilarity(a, b) {
+	return jaccard(charBigramSet(a), charBigramSet(b))
+}
+
+function textSimilarity(a, b) {
+	const na = normalizeForChars(a)
+	const nb = normalizeForChars(b)
+	if (na !== '' && na === nb) return 1
+	if (na === '' || nb === '') return 0
+	return Math.max(wordSimilarity(a, b), bigramSimilarity(a, b))
+}
+
+function normalizeVector(vec) {
+	if (vec === null || vec === undefined || typeof vec !== 'object') return null
+	if (typeof vec.length !== 'number' || vec.length === 0) return null
+	const out = new Float64Array(vec.length)
+	let norm = 0
+	for (let i = 0; i < vec.length; i += 1) {
+		const v = Number(vec[i])
+		if (!Number.isFinite(v)) return null
+		out[i] = v
+		norm += v * v
+	}
+	if (!(norm > 0)) return null
+	const inv = 1 / Math.sqrt(norm)
+	for (let i = 0; i < out.length; i += 1) out[i] *= inv
+	return out
+}
+
+function cosineSimilarity(a, b) {
+	if (!a || !b || a.length !== b.length || a.length === 0) return null
+	let dot = 0
+	for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i]
+	if (!Number.isFinite(dot)) return null
+	return Math.max(-1, Math.min(1, dot))
+}
+
+function isRawVectorList(input) {
+	if (!Array.isArray(input) || input.length === 0) return false
+	const first = input[0]
+	if (Array.isArray(first)) return first.length > 0 && typeof first[0] === 'number'
+	return ArrayBuffer.isView(first)
+}
+
+function buildVectorLookup(input) {
+	const map = new Map()
+	if (!input) return map
+	const add = (text, vec) => {
+		if (typeof text !== 'string' || text.trim() === '') return
+		const unit = normalizeVector(vec)
+		if (unit === null) return
+		map.set(text.trim(), unit)
+	}
+	if (input instanceof Map) {
+		for (const [key, vec] of input.entries()) add(key, vec)
+		return map
+	}
+	if (Array.isArray(input)) {
+		if (isRawVectorList(input)) return map
+		for (const item of input) {
+			if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'string') {
+				add(item[0], item[1])
+			} else if (item && typeof item === 'object') {
+				const text = item.text ?? item.line ?? item.content ?? item.oldLine ?? item.keptLine
+				const vec = item.vector ?? item.embedding ?? item.vec
+				if (typeof text === 'string') add(text, vec)
+			}
+		}
+		return map
+	}
+	if (typeof input === 'object') {
+		for (const [key, vec] of Object.entries(input)) add(key, vec)
+	}
+	return map
+}
+
+function vectorForBlock(lookup, block) {
+	if (!lookup || typeof lookup.get !== 'function' || lookup.size === 0) return null
+	return lookup.get(block.text.trim()) ?? lookup.get(block.parentLine.trim()) ?? null
+}
+
 /**
- * Strip trailing date/time tags (e.g. `（2026-12-14）`, `(2026-12-13)`,
- * `（2026-12-13 22:39~23:42）`) and pin markers from a bullet key when
- * deriving a stable fact `predicate`.
+ * Strip trailing date/time tags (e.g. （2026-12-14）, (2026-12-13),
+ * （2026-12-13 22:39~23:42）) and pin markers from a bullet key when
+ * deriving a stable fact predicate.
  */
 export function normalizeFactPredicate(key) {
 	const trimmed = String(key ?? '').trim()
@@ -94,10 +236,11 @@ export function normalizeFactPredicate(key) {
 }
 
 /**
- * Parse a bullet line like `- **数据库**: PostgreSQL` or `- 备份路径：D 盘` into `{ key, value }`.
+ * Parse a bullet line like - **数据库**: PostgreSQL or - 备份路径：D 盘
+ * into { key, value }.
  *
- * Never splits on colons inside timestamps (`22:39`, `14:04:16`), URLs
- * (`https://...`), backticks, or parentheses `(...)` / `（...）`.
+ * Never splits on colons inside timestamps (22:39, 14:04:16), URLs
+ * (https://...), backticks, or parentheses (...) / （...）.
  */
 export function parseKeyValueBullet(line) {
 	const trimmed = String(line ?? '').trim()
@@ -106,7 +249,6 @@ export function parseKeyValueBullet(line) {
 	const body = bulletMatch[1].replace(/^(?:(?:\[pin\]|📌)\s*)+/i, '').trim()
 	if (body === '') return null
 
-	// 1. Prefer bold-key pattern: `- **Key**：Value` or `- **Key**: Value`
 	const boldMatch = /^\*\*([^*\n]{2,80}?)\*\*\s*[:：]\s*(.+)$/.exec(body)
 	if (boldMatch) {
 		const key = boldMatch[1].trim()
@@ -115,12 +257,11 @@ export function parseKeyValueBullet(line) {
 		return { key, value }
 	}
 
-	// 2. Unbolded key: only split on a colon outside parentheses/backticks and not between digits or URL schemes.
 	let parenDepth = 0
 	let inBacktick = false
 	for (let i = 0; i < body.length; i += 1) {
 		const ch = body[i]
-		if (ch === '`') {
+		if (ch === '\x60') {
 			inBacktick = !inBacktick
 			continue
 		}
@@ -182,67 +323,303 @@ function joinSections(sections) {
 	return blocks.length > 0 ? blocks.join('\n\n') + '\n' : ''
 }
 
-function areSimilarBullets(a, b) {
-	const kvA = parseKeyValueBullet(a)
-	const kvB = parseKeyValueBullet(b)
-	if (kvA && kvB) {
-		const predA = normalizeFactPredicate(kvA.key).toLowerCase()
-		const predB = normalizeFactPredicate(kvB.key).toLowerCase()
-		if (predA !== '' && predA === predB) return true
-	}
-	const setA = wordSetOf(a)
-	const setB = wordSetOf(b)
-	if (setA.size < 2 || setB.size < 2) return false
-	let shared = 0
-	for (const t of setA) {
-		if (setB.has(t)) shared += 1
-	}
-	if (shared < 2) return false
-	const union = setA.size + setB.size - shared
-	return union > 0 && shared / union >= 0.68
+function labelsOfBulletLine(line) {
+	const out = []
+	const kv = parseKeyValueBullet(line)
+	if (kv) out.push(kv.key)
+	const body = String(line ?? '')
+		.trim()
+		.replace(/^[-*•]\s+/, '')
+		.replace(/^(?:\[pin\]|📌)\s*/i, '')
+	const bold = /^\*\*([^*\n]{1,80}?)\*\*/.exec(body)
+	if (bold) out.push(bold[1])
+	const tag = /^[【\[]([^】\]]{1,80})[】\]]/.exec(body)
+	if (tag) out.push(tag[1])
+	return out
 }
 
-const PINNED_LINE_RE = /\[pin\]|📌/i
+function isProtectedLabelLine(line) {
+	const labels = labelsOfBulletLine(line)
+	for (const label of labels) {
+		for (const word of PROTECTED_LABELS) {
+			if (label.includes(word)) return true
+		}
+	}
+	const body = String(line ?? '')
+		.trim()
+		.replace(/^[-*•]\s+/, '')
+		.replace(/^(?:\[pin\]|📌)\s*/i, '')
+	for (const word of PROTECTED_LABELS) {
+		if (body.startsWith(word)) return true
+	}
+	return false
+}
+
+function parseSectionBlocks(lines) {
+	const blocks = []
+	let i = 0
+	while (i < lines.length) {
+		const line = lines[i]
+		if (TOP_BULLET_RE.test(line)) {
+			const blockLines = [line]
+			i += 1
+			while (i < lines.length) {
+				const cur = lines[i]
+				if (INDENTED_LINE_RE.test(cur)) {
+					blockLines.push(cur)
+					i += 1
+					continue
+				}
+				if (cur.trim() === '') {
+					let j = i + 1
+					while (j < lines.length && lines[j].trim() === '') j += 1
+					if (j < lines.length && INDENTED_LINE_RE.test(lines[j])) {
+						while (i < j) {
+							blockLines.push(lines[i])
+							i += 1
+						}
+						continue
+					}
+				}
+				break
+			}
+			const text = blockLines.join('\n')
+			const parentLine = line.trim()
+			const pointer = POINTER_RE.test(parentLine)
+			const pinned = PINNED_LINE_RE.test(text)
+			const protectedLabel = blockLines.some((l) => isProtectedLabelLine(l))
+			blocks.push({
+				index: blocks.length,
+				type: pointer ? 'pointer' : 'bullet',
+				lines: blockLines,
+				text,
+				parentLine,
+				pointer,
+				pinned,
+				protectedLabel,
+				protected: pinned || protectedLabel,
+			})
+		} else {
+			blocks.push({
+				index: blocks.length,
+				type: 'raw',
+				lines: [line],
+				text: line,
+				parentLine: line,
+				pointer: false,
+				pinned: false,
+				protectedLabel: false,
+				protected: false,
+			})
+			i += 1
+		}
+	}
+	return blocks
+}
+
+function isDedupeEligible(block) {
+	return block.type === 'bullet' && !block.pointer && !block.pinned && !block.protectedLabel
+}
+
+function classifyPair(oldBlock, newBlock, lookup) {
+	const oldKv = parseKeyValueBullet(oldBlock.parentLine)
+	const newKv = parseKeyValueBullet(newBlock.parentLine)
+	const oldKey = oldKv ? normalizeFactPredicate(oldKv.key).toLowerCase() : ''
+	const newKey = newKv ? normalizeFactPredicate(newKv.key).toLowerCase() : ''
+	const wordSim = wordSimilarity(oldBlock.text, newBlock.text)
+	const bigramSim = bigramSimilarity(oldBlock.text, newBlock.text)
+	const simLine = Math.max(wordSim, bigramSim)
+	const vecOld = vectorForBlock(lookup, oldBlock)
+	const vecNew = vectorForBlock(lookup, newBlock)
+	const sem = vecOld !== null && vecNew !== null ? cosineSimilarity(vecOld, vecNew) : null
+
+	if (oldKv && newKv && oldKey !== '' && oldKey === newKey) {
+		if (normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)) {
+			return { kind: 'duplicate', similarity: 1, reason: '同主题同取值' }
+		}
+		if (sem !== null) {
+			if (sem >= SEMANTIC_DUPLICATE_THRESHOLD) {
+				return { kind: 'duplicate', similarity: sem, reason: '同主题且语义相近' }
+			}
+			return { kind: 'conflict', similarity: sem, reason: '同主题但取值不同' }
+		}
+		// Different version numbers, ports, paths or identifiers are a real value
+		// conflict even when the surrounding wording is nearly identical.
+		const tokensOf = (text) => String(text ?? '').toLowerCase().match(/[a-z0-9]+/g) ?? []
+		const oldTokens = tokensOf(oldKv.value)
+		const newTokens = tokensOf(newKv.value)
+		const tokensSame = oldTokens.length === newTokens.length && oldTokens.every((tok, i) => tok === newTokens[i])
+		if (!tokensSame) {
+			return { kind: 'conflict', similarity: sem !== null ? sem : simLine, reason: '同主题但取值不同' }
+		}
+		const simVal = textSimilarity(oldKv.value, newKv.value)
+		if (simVal >= SIMILARITY_THRESHOLD) {
+			return { kind: 'duplicate', similarity: simVal, reason: '同主题且取值相近' }
+		}
+		return { kind: 'conflict', similarity: simLine, reason: '同主题但取值不同' }
+	}
+
+	if (sem !== null && sem >= SEMANTIC_DUPLICATE_THRESHOLD) {
+		return { kind: 'duplicate', similarity: sem, reason: '语义相近' }
+	}
+	if (oldKv && newKv && oldKey !== newKey) {
+		// Two differently-keyed structured facts sharing a long template are not
+		// duplicates when their values differ; require the classic word-set
+		// Jaccard signal in that case so bigram overlap cannot mass-retire
+		// numbered/template bullets.
+		const valuesEqual = normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)
+		const lineSim = valuesEqual ? simLine : wordSim
+		if (lineSim >= SIMILARITY_THRESHOLD) {
+			return { kind: 'duplicate', similarity: lineSim, reason: '字面高度相似' }
+		}
+	} else if (simLine >= SIMILARITY_THRESHOLD) {
+		return { kind: 'duplicate', similarity: simLine, reason: '字面高度相似' }
+	}
+	if (oldKv && newKv && sem !== null && sem >= SEMANTIC_CONFLICT_THRESHOLD) {
+		const valuesEqual = normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)
+		const simVal = textSimilarity(oldKv.value, newKv.value)
+		if (!valuesEqual && simVal < SIMILARITY_THRESHOLD) {
+			return { kind: 'conflict', similarity: sem, reason: '主题相近但取值不一致' }
+		}
+	}
+	return null
+}
+
+function makeCandidateId(scope, scopeKey, section, kind, oldBlock, keptBlock) {
+	const seed = JSON.stringify([
+		scope,
+		scopeKey,
+		section,
+		kind,
+		oldBlock.index,
+		oldBlock.text.trim(),
+		keptBlock.index,
+		keptBlock.text.trim(),
+	])
+	return 'c_' + createHash('sha1').update(seed).digest('hex').slice(0, 12)
+}
 
 /**
- * Deduplicate near-identical or superseded bullet items inside each section,
- * keeping the newest (bottom-most) line and returning retired lines.
- * `[pin]` / `📌` bullets are never deleted by deduplication.
+ * Deduplicate near-identical bullets inside each section, keeping the newest
+ * (bottom-most) block and returning retired items.
+ *
+ * Safety contract:
+ * - Pinned blocks ([pin] / 📌) and PROTECTED_LABELS entries are skipped.
+ * - Indented sub-lists belong to their parent bullet block and move/retire as
+ *   one indivisible unit.
+ * - Same-key different-value pairs are conflict candidates (never retired
+ *   unless explicitly selected via options.selectedIds).
+ * - Obvious duplicates are retired by default unless options.selectedIds is
+ *   provided, in which case only selected candidate ids are retired.
  */
-export function deduplicateMarkdown(markdown) {
+export function deduplicateMarkdown(markdown, options = {}) {
 	const sections = splitIntoSections(markdown)
 	const retired = []
+	const items = []
+	const protectedEntries = []
+	const lookup = options.vectorLookup instanceof Map ? options.vectorLookup : buildVectorLookup(options.semanticVectors)
+	const scope = typeof options.scope === 'string' ? options.scope : 'global'
+	const scopeKey = typeof options.scopeKey === 'string' ? options.scopeKey : ''
+	const selectedIds = Array.isArray(options.selectedIds) ? options.selectedIds : null
 
 	for (const sec of sections) {
-		// Walk bottom-to-top so newer bullets always win over older ones.
-		const keptReversed = []
-		const seenBullets = []
-		for (let i = sec.lines.length - 1; i >= 0; i -= 1) {
-			const line = sec.lines[i]
-			const isBullet = /^\s*[-*•]\s+/.test(line)
-			if (!isBullet) {
-				keptReversed.push(line)
-				continue
+		const blocks = parseSectionBlocks(sec.lines)
+		for (const block of blocks) {
+			if (block.type === 'pointer') continue
+			if (block.pinned || block.protectedLabel) {
+				protectedEntries.push({
+					section: sec.heading,
+					line: block.parentLine,
+					block: block.text.trim(),
+					protected: true,
+					reason: block.pinned ? 'pin' : 'protected_label',
+				})
 			}
-			if (PINNED_LINE_RE.test(line)) {
-				seenBullets.push(line)
-				keptReversed.push(line)
-				continue
-			}
-			const supersededBy = seenBullets.find((newer) => areSimilarBullets(line, newer))
-			if (supersededBy !== undefined) {
-				retired.push({ section: sec.heading, oldLine: line.trim(), keptLine: supersededBy.trim() })
-				continue
-			}
-			seenBullets.push(line)
-			keptReversed.push(line)
 		}
-		sec.lines = keptReversed.reverse()
+
+		const seen = []
+		const candidates = []
+		for (let i = blocks.length - 1; i >= 0; i -= 1) {
+			const block = blocks[i]
+			if (!isDedupeEligible(block)) continue
+			let bestDup = null
+			let bestConflict = null
+			for (const newer of seen) {
+				const rel = classifyPair(block, newer, lookup)
+				if (!rel) continue
+				if (rel.kind === 'duplicate') {
+					if (bestDup === null || rel.similarity > bestDup.similarity) {
+						bestDup = { ...rel, newer }
+					}
+				} else if (bestConflict === null || rel.similarity > bestConflict.similarity) {
+					bestConflict = { ...rel, newer }
+				}
+			}
+			const chosen = bestDup ?? bestConflict
+			if (chosen !== null) {
+				const id = makeCandidateId(scope, scopeKey, sec.heading, chosen.kind, block, chosen.newer)
+				const oldKv = parseKeyValueBullet(block.parentLine)
+				const newKv = parseKeyValueBullet(chosen.newer.parentLine)
+				const groupKey = oldKv && newKv
+					? 'key:' + normalizeFactPredicate(oldKv.key).toLowerCase()
+					: 'sec:' + sec.heading
+				const item = {
+					id,
+					section: sec.heading,
+					scope,
+					scopeKey,
+					kind: chosen.kind,
+					oldLine: block.parentLine,
+					keptLine: chosen.newer.parentLine,
+					oldBlock: block.text.trim(),
+					keptBlock: chosen.newer.text.trim(),
+					similarity: chosen.similarity,
+					defaultSelected: chosen.kind === 'duplicate',
+					selected: false,
+					group: groupKey,
+					reason: chosen.reason,
+					protected: false,
+				}
+				items.push(item)
+				candidates.push({ item, blockIndex: block.index })
+			}
+			// Auto-retired duplicates are not added to seen so older duplicates
+			// always point at the newest surviving block. Conflicts stay kept.
+			if (bestDup === null) seen.push(block)
+		}
+
+		const retireIds = new Set()
+		for (const cand of candidates) {
+			const id = cand.item.id
+			if (selectedIds !== null) {
+				if (selectedIds.includes(id)) retireIds.add(id)
+			} else if (cand.item.kind === 'duplicate' && cand.item.defaultSelected) {
+				retireIds.add(id)
+			}
+		}
+		const removeIndices = new Set()
+		for (const cand of candidates) {
+			const selected = retireIds.has(cand.item.id)
+			cand.item.selected = selected
+			if (selected) {
+				removeIndices.add(cand.blockIndex)
+				retired.push({ ...cand.item })
+			}
+		}
+		const keptLines = []
+		for (const block of blocks) {
+			if (removeIndices.has(block.index)) continue
+			keptLines.push(...block.lines)
+		}
+		sec.lines = keptLines
 	}
 
 	return {
 		content: joinSections(sections),
 		retired,
+		items,
+		protectedEntries,
+		protectedSkipped: protectedEntries.length,
 	}
 }
 
@@ -262,7 +639,7 @@ export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏�
 				subject,
 				predicate,
 				object: kv.value,
-				summary: `${subject} · ${predicate}：${kv.value}`,
+				summary: subject + ' · ' + predicate + '：' + kv.value,
 				pinned: PINNED_LINE_RE.test(line),
 			})
 		}
@@ -270,120 +647,456 @@ export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏�
 	return facts
 }
 
-function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind, scopeKey, workspaceName, dryRun, nowMs }) {
-	const existing = readMuseFile(filePath)
-	if (!existing.exists || existing.content.trim() === '') {
-		return {
-			changed: false,
-			deduplicated: 0,
-			shardedTopics: [],
-			retiredPreview: [],
-			shardPreviews: [],
-			factsSynced: 0,
-			charsBefore: 0,
-			charsAfter: 0,
+const TAIL_DATE_RE = /[（(\[]\s*(\d{2,4})[-/年](\d{1,2})(?:[-/月](\d{1,2})日?)?(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[~～\-—]\s*(?:\d{2,4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?\s+)?\d{1,2}:\d{2}(?::\d{2})?)?)?\s*[）)\]]\s*$/
+
+function extractTailDateMs(block) {
+	const sources = []
+	const kv = parseKeyValueBullet(block.parentLine)
+	if (kv) sources.push(kv.key)
+	sources.push(
+		block.parentLine
+			.replace(/^[-*•]\s+/, '')
+			.replace(/^(?:\[pin\]|📌)\s*/i, ''),
+	)
+	for (const source of sources) {
+		const m = TAIL_DATE_RE.exec(String(source).trim())
+		if (!m) continue
+		let year = Number(m[1])
+		if (year < 100) year += 2000
+		const month = Number(m[2])
+		const day = m[3] ? Number(m[3]) : 1
+		if (month < 1 || month > 12 || day < 1 || day > 31) continue
+		const ts = Date.UTC(year, month - 1, day)
+		if (Number.isFinite(ts)) return ts
+	}
+	return Number.POSITIVE_INFINITY
+}
+
+function compareCold(a, b) {
+	const aHas = Number.isFinite(a.dateMs)
+	const bHas = Number.isFinite(b.dateMs)
+	if (aHas && bHas && a.dateMs !== b.dateMs) return a.dateMs - b.dateMs
+	if (aHas !== bHas) return aHas ? -1 : 1
+	if (a.chars !== b.chars) return b.chars - a.chars
+	if (a.position !== b.position) return b.position - a.position
+	if (a.blockIndex !== b.blockIndex) return b.blockIndex - a.blockIndex
+	return b.sectionIndex - a.sectionIndex
+}
+
+function buildShardedContent(sections, sectionPlans, movedBySection, nowMs) {
+	const nextSections = sections.map((sec, idx) => {
+		const moveSet = movedBySection.get(idx)
+		if (!moveSet || moveSet.size === 0) return sec
+		const sp = sectionPlans[idx]
+		const kept = []
+		for (const block of sp.blocks) {
+			if (moveSet.has(block.index)) continue
+			if (block.type === 'pointer') continue
+			kept.push(...block.lines)
+		}
+		while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop()
+		const slug = sp.slug
+		kept.push(
+			'- 详见专题分片：[topics/' + slug + '.md](topics/' + slug + '.md)（已于 ' + formatDate(nowMs) + ' 自动整理归档）',
+		)
+		return { ...sec, lines: kept }
+	})
+	return joinSections(nextSections)
+}
+
+function collectBlockTextsInContent(markdown) {
+	const out = new Set()
+	for (const sec of splitIntoSections(markdown)) {
+		for (const block of parseSectionBlocks(sec.lines)) {
+			if (block.type !== 'bullet' || block.pointer) continue
+			const key = block.text.trim()
+			if (key !== '') out.add(key)
 		}
 	}
+	return out
+}
 
-	const charsBefore = charLen(existing.content)
-	let { content, retired } = deduplicateMarkdown(existing.content)
-
-	// Record retired -> kept transitions into bi-temporal mem_fact before saving.
-	let factsSynced = 0
-	if (!dryRun && store && typeof store.upsertFact === 'function') {
-		for (const item of retired) {
-			const oldKv = parseKeyValueBullet(item.oldLine)
-			const newKv = parseKeyValueBullet(item.keptLine)
-			const oldPred = oldKv ? normalizeFactPredicate(oldKv.key) : ''
-			const newPred = newKv ? normalizeFactPredicate(newKv.key) : ''
-			if (oldKv && newKv && oldPred !== '' && oldPred.toLowerCase() === newPred.toLowerCase()) {
-				try {
-					store.upsertFact({
-						scopeKind,
-						scopeKey,
-						subject: item.section || (workspaceName || '全局偏好'),
-						predicate: oldPred,
-						object: oldKv.value,
-						origin: 'doc',
-						forceVersion: true,
-						eventTs: nowMs - 1,
-					})
-					store.upsertFact({
-						scopeKind,
-						scopeKey,
-						subject: item.section || (workspaceName || '全局偏好'),
-						predicate: newPred,
-						object: newKv.value,
-						origin: 'doc',
-						forceVersion: true,
-						eventTs: nowMs,
-					})
-					factsSynced += 1
-				} catch {
-					// Skip secret-refused or invalid lines cleanly.
-				}
-			}
-		}
+function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeDisplayKey, maxChars, nowMs }) {
+	const empty = {
+		content,
+		changed: false,
+		shardedTopics: [],
+		shardPreviews: [],
+		moves: [],
+		topicWrites: [],
 	}
-
-	// Auto-shard overflowing non-core sections into L1 topics/<slug>.md when > 85% budget.
-	// CORE_SECTIONS (`关于你`, `这是什么`, `当前状态`) and `[pin]` lines are NEVER hollowed out.
-	const shardedTopics = []
-	const shardPreviews = []
 	const triggerChars = Math.floor(maxChars * SHARD_TRIGGER_RATIO)
 	const targetChars = Math.floor(maxChars * SHARD_TARGET_RATIO)
+	if (charLen(content) <= triggerChars) return empty
 
-	if (charLen(content) > triggerChars) {
-		const sections = splitIntoSections(content)
-		const candidates = sections
-			.map((sec, idx) => ({
-				idx,
-				sec,
-				size: charLen(sec.lines.join('\n')),
-				isCore: CORE_SECTIONS.has(sec.heading),
-				slug: topicSlug(sec.heading),
-			}))
-			.filter((c) => !c.isCore && c.sec.heading !== '' && c.slug !== '' && c.size >= MIN_SHARD_SECTION_CHARS)
-			.sort((a, b) => b.size - a.size)
-
-		for (const cand of candidates) {
-			if (charLen(joinSections(sections)) <= targetChars) break
-			const topicTarget =
-				scopeKind === SCOPE_PROJECT
-					? { scopeKey, topic: cand.slug }
-					: { topic: cand.slug }
-			const topicLoc = resolveTopicLocation(home, topicTarget)
-			if (topicLoc === null) continue
-
-			const pinnedLines = cand.sec.lines.filter((l) => PINNED_LINE_RE.test(l))
-			const shardLines = cand.sec.lines.filter((l) => !PINNED_LINE_RE.test(l))
-			const bodyLines = shardLines.join('\n').trim()
-			if (bodyLines === '' || bodyLines.includes('详见专题分片：')) continue
-
-			if (!dryRun) {
-				const prevTopic = readMuseFile(topicLoc.path)
-				const nextTopicBody = prevTopic.exists
-					? prevTopic.content.replace(/\s+$/, '') + '\n\n' + bodyLines + '\n'
-					: '# ' + cand.sec.heading + '\n\n' + bodyLines + '\n'
-				const savedTopic = writeMuseFile(topicLoc.path, nextTopicBody)
-				if (!savedTopic.ok) continue
-			}
-
-			cand.sec.lines = [
-				...pinnedLines,
-				`- 详见专题分片：[topics/${cand.slug}.md](topics/${cand.slug}.md)（已于 ${formatDate(nowMs)} 自动整理归档）`,
-			]
-			shardedTopics.push(cand.slug)
-			shardPreviews.push({ slug: cand.slug, heading: cand.sec.heading, chars: cand.size })
+	const sections = splitIntoSections(content)
+	const sectionPlans = sections.map((sec, idx) => {
+		const blocks = parseSectionBlocks(sec.lines)
+		const isCore = CORE_SECTIONS.has(sec.heading)
+		const slug = topicSlug(sec.heading)
+		let topicLoc = null
+		if (!isCore && sec.heading.trim() !== '' && slug !== '') {
+			topicLoc = scopeKind === SCOPE_PROJECT
+				? resolveTopicLocation(home, { scopeKey, topic: slug })
+				: resolveTopicLocation(home, { topic: slug })
 		}
+		const movable = !isCore && topicLoc !== null
+			? blocks.filter((b) => b.type === 'bullet' && !b.pointer && !b.pinned && !b.protectedLabel)
+			: []
+		return { idx, sec, blocks, isCore, slug, topicLoc, movable }
+	})
 
-		content = joinSections(sections)
+	let globalOrder = 0
+	for (const sp of sectionPlans) {
+		for (const block of sp.blocks) {
+			block.globalOrder = globalOrder
+			globalOrder += 1
+		}
+	}
+	const candidates = []
+	for (const sp of sectionPlans) {
+		if (sp.movable.length < 2) continue
+		const cap = Math.floor(sp.movable.length / 2)
+		if (cap < 1) continue
+		for (const block of sp.movable) {
+			candidates.push({
+				sectionIndex: sp.idx,
+				blockIndex: block.index,
+				position: block.globalOrder,
+				block,
+				chars: charLen(block.text),
+				dateMs: extractTailDateMs(block),
+				sectionCap: cap,
+			})
+		}
+	}
+	if (candidates.length === 0) return empty
+	candidates.sort(compareCold)
+
+	const movedBySection = new Map()
+	let accepted = 0
+	let finalContent = content
+	for (const cand of candidates) {
+		let set = movedBySection.get(cand.sectionIndex)
+		if (!set) {
+			set = new Set()
+			movedBySection.set(cand.sectionIndex, set)
+		}
+		if (set.size >= cand.sectionCap) continue
+		set.add(cand.blockIndex)
+		accepted += 1
+		const built = buildShardedContent(sections, sectionPlans, movedBySection, nowMs)
+		finalContent = built
+		if (charLen(built) <= targetChars) break
+	}
+	if (accepted === 0) return empty
+
+	const groups = new Map()
+	for (const sp of sectionPlans) {
+		const set = movedBySection.get(sp.idx)
+		if (!set || set.size === 0) continue
+		const path = sp.topicLoc.path
+		let group = groups.get(path)
+		if (!group) {
+			group = { path, slug: sp.slug, heading: sp.sec.heading, blocks: [] }
+			groups.set(path, group)
+		}
+		for (const block of sp.blocks) {
+			if (set.has(block.index)) group.blocks.push(block)
+		}
 	}
 
-	// Sync current structured facts into bi-temporal mem_fact.
-	if (!dryRun && store && typeof store.upsertFact === 'function') {
-		const subjectBase = workspaceName || '全局偏好'
-		for (const fact of extractFactsFromMarkdown(content, subjectBase)) {
+	const topicWrites = []
+	for (const group of groups.values()) {
+		const prev = readMuseFile(group.path)
+		const existed = prev.exists
+		const originalContent = prev.content
+		let baseContent = prev.content
+		let baseChanged = false
+		if (prev.exists && prev.content.trim() !== '') {
+			const dd = deduplicateMarkdown(prev.content, { scope: scopeDisplay, scopeKey: scopeDisplayKey })
+			if (dd.retired.length > 0) {
+				baseContent = dd.content
+				baseChanged = true
+			}
+		}
+		const existingTexts = collectBlockTextsInContent(baseContent)
+		const appendBlocks = []
+		for (const block of group.blocks) {
+			const key = block.text.trim()
+			if (existingTexts.has(key)) continue
+			existingTexts.add(key)
+			appendBlocks.push(block.text)
+		}
+		let finalTopic
+		if (prev.exists && prev.content.trim() !== '') {
+			if (baseChanged || appendBlocks.length > 0) {
+				let head = baseContent.replace(/\s+$/, '')
+				if (appendBlocks.length > 0) head = (head ? head + '\n\n' : '') + appendBlocks.join('\n\n')
+				finalTopic = head + '\n'
+			} else {
+				finalTopic = prev.content
+			}
+		} else if (appendBlocks.length > 0) {
+			finalTopic = '# ' + group.heading + '\n\n' + appendBlocks.join('\n\n') + '\n'
+		} else {
+			finalTopic = prev.content
+		}
+		if (finalTopic !== prev.content && detectSecret(finalTopic) !== null) {
+			return empty
+		}
+		if (finalTopic !== prev.content) {
+			topicWrites.push({
+				path: group.path,
+				existed,
+				originalContent,
+				content: finalTopic,
+				changed: true,
+			})
+		}
+	}
+
+	const moves = []
+	const shardPreviews = []
+	const shardedTopics = []
+	for (const sp of sectionPlans) {
+		const set = movedBySection.get(sp.idx)
+		if (!set || set.size === 0) continue
+		const movedBlocks = sp.blocks.filter((b) => set.has(b.index))
+		let movedChars = 0
+		for (const block of movedBlocks) {
+			const chars = charLen(block.text)
+			movedChars += chars
+			moves.push({
+				scope: scopeDisplay,
+				scopeKey: scopeDisplayKey,
+				slug: sp.slug,
+				heading: sp.sec.heading,
+				lines: block.lines.slice(),
+				text: block.text.trim(),
+				chars,
+			})
+		}
+		shardPreviews.push({
+			slug: sp.slug,
+			heading: sp.sec.heading,
+			chars: movedChars,
+			movedCount: movedBlocks.length,
+		})
+		if (!shardedTopics.includes(sp.slug)) shardedTopics.push(sp.slug)
+	}
+
+	return {
+		content: finalContent,
+		changed: finalContent !== content,
+		shardedTopics,
+		shardPreviews,
+		moves,
+		topicWrites,
+	}
+}
+
+function resolveConsolidationTargets(home, options = {}) {
+	const paths = resolveMusePaths(home)
+	const targets = [
+		{
+			scope: 'global',
+			scopeKind: SCOPE_PERSON,
+			storeScopeKey: PERSON_SCOPE_KEY,
+			displayScopeKey: '',
+			workspaceName: '',
+			label: 'MEMORY.md',
+			filePath: paths.globalMemory,
+			maxChars: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+		},
+	]
+	const addWorkspace = (ws) => {
+		targets.push({
+			scope: 'workspace',
+			scopeKind: SCOPE_PROJECT,
+			storeScopeKey: ws.scopeKey,
+			displayScopeKey: ws.scopeKey,
+			workspaceName: ws.workspaceName ?? '',
+			label: (ws.workspaceName || ws.scopeKey) + ' / MEMORY.md',
+			filePath: ws.path,
+			maxChars: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+		})
+	}
+	if (options.allWorkspaces === true) {
+		for (const ws of listWorkspaceMemories(home)) addWorkspace(ws)
+	} else if (options.projectRoot || options.scopeKey) {
+		const loc = resolveWorkspaceMemoryLocation(home, {
+			projectRoot: options.projectRoot,
+			scopeKey: options.scopeKey,
+		})
+		if (loc !== null) addWorkspace(loc)
+	}
+	return targets
+}
+
+function emptyPlan(target, existing) {
+	return {
+		target,
+		filePath: target.filePath,
+		existed: existing.exists,
+		existingContent: existing.content,
+		charsBefore: 0,
+		finalContent: existing.content,
+		changed: false,
+		deduplicated: 0,
+		retired: [],
+		retiredPreview: [],
+		items: [],
+		radar: [],
+		conflicts: [],
+		protectedEntries: [],
+		protectedSkipped: 0,
+		shardedTopics: [],
+		shardPreviews: [],
+		moves: [],
+		movePreviews: [],
+		topicWrites: [],
+		plannedChangedFiles: [],
+		factsSynced: 0,
+	}
+}
+
+function planDocument({ home, target, options, nowMs, vectorLookup }) {
+	const existing = readMuseFile(target.filePath)
+	if (!existing.exists || existing.content.trim() === '') return emptyPlan(target, existing)
+	const charsBefore = charLen(existing.content)
+	const dedup = deduplicateMarkdown(existing.content, {
+		scope: target.scope,
+		scopeKey: target.displayScopeKey,
+		selectedIds: options.selectedIds,
+		vectorLookup,
+	})
+	const items = dedup.items.map((it) => ({
+		...it,
+		scope: target.scope,
+		scopeKey: target.displayScopeKey,
+		label: target.label,
+	}))
+	const retired = dedup.retired.map((it) => ({
+		...it,
+		scope: target.scope,
+		scopeKey: target.displayScopeKey,
+		label: target.label,
+	}))
+	const protectedEntries = (dedup.protectedEntries ?? []).map((entry) => ({
+		...entry,
+		scope: target.scope,
+		scopeKey: target.displayScopeKey,
+		label: target.label,
+	}))
+	const shard = planSharding({
+		home,
+		content: dedup.content,
+		scopeKind: target.scopeKind,
+		scopeKey: target.storeScopeKey,
+		scopeDisplay: target.scope,
+		scopeDisplayKey: target.displayScopeKey,
+		maxChars: target.maxChars,
+		nowMs,
+	})
+	const finalContent = shard.content
+	const changed = finalContent !== existing.content
+	const plannedChangedFiles = []
+	if (changed) plannedChangedFiles.push(target.filePath)
+	for (const tw of shard.topicWrites) {
+		if (tw.changed && !plannedChangedFiles.includes(tw.path)) plannedChangedFiles.push(tw.path)
+	}
+	const conflicts = items.filter((it) => it.kind === 'conflict')
+	return {
+		target,
+		filePath: target.filePath,
+		existed: existing.exists,
+		existingContent: existing.content,
+		charsBefore,
+		finalContent,
+		changed,
+		deduplicated: retired.length,
+		retired,
+		retiredPreview: retired.slice(0, 12),
+		items,
+		radar: items,
+		conflicts,
+		protectedEntries,
+		protectedSkipped: protectedEntries.length,
+		shardedTopics: shard.shardedTopics,
+		shardPreviews: shard.shardPreviews,
+		moves: shard.moves,
+		movePreviews: shard.moves,
+		topicWrites: shard.topicWrites,
+		plannedChangedFiles,
+		factsSynced: 0,
+	}
+}
+
+function syncPlanFacts({ home, store, plan, target, nowMs }) {
+	if (!store || typeof store.upsertFact !== 'function') return 0
+	const scopeKind = target.scopeKind
+	const scopeKey = target.storeScopeKey
+	const workspaceName = target.workspaceName
+	let factsSynced = 0
+
+	for (const item of plan.retired) {
+		const oldKv = parseKeyValueBullet(item.oldLine)
+		const newKv = parseKeyValueBullet(item.keptLine)
+		const oldPred = oldKv ? normalizeFactPredicate(oldKv.key) : ''
+		const newPred = newKv ? normalizeFactPredicate(newKv.key) : ''
+		if (oldKv && newKv && oldPred !== '' && oldPred.toLowerCase() === newPred.toLowerCase()) {
+			try {
+				store.upsertFact({
+					scopeKind,
+					scopeKey,
+					subject: item.section || (workspaceName || '全局偏好'),
+					predicate: oldPred,
+					object: oldKv.value,
+					origin: 'doc',
+					forceVersion: true,
+					eventTs: nowMs - 1,
+				})
+				store.upsertFact({
+					scopeKind,
+					scopeKey,
+					subject: item.section || (workspaceName || '全局偏好'),
+					predicate: newPred,
+					object: newKv.value,
+					origin: 'doc',
+					forceVersion: true,
+					eventTs: nowMs,
+				})
+				factsSynced += 1
+			} catch {
+				// Skip secret-refused or invalid lines cleanly.
+			}
+		}
+	}
+
+	const subjectBase = workspaceName || '全局偏好'
+	for (const fact of extractFactsFromMarkdown(plan.finalContent, subjectBase)) {
+		try {
+			const res = store.upsertFact({
+				scopeKind,
+				scopeKey,
+				subject: fact.subject,
+				predicate: fact.predicate,
+				object: fact.object,
+				summary: fact.summary,
+				pinned: fact.pinned,
+				eventTs: nowMs,
+			})
+			if (!res.unchanged) factsSynced += 1
+		} catch {
+			// Best-effort fact sync.
+		}
+	}
+	const topics = scopeKind === SCOPE_PROJECT
+		? listTopicMemories(home, { scopeKey })
+		: listTopicMemories(home)
+	for (const t of topics) {
+		for (const fact of extractFactsFromMarkdown(t.content, t.topic)) {
 			try {
 				const res = store.upsertFact({
 					scopeKind,
@@ -397,123 +1110,178 @@ function consolidateSingleDocument({ home, store, filePath, maxChars, scopeKind,
 				})
 				if (!res.unchanged) factsSynced += 1
 			} catch {
-				// Best-effort fact sync.
-			}
-		}
-		// Also sync facts from topic shards.
-		const topics =
-			scopeKind === SCOPE_PROJECT
-				? listTopicMemories(home, { scopeKey })
-				: listTopicMemories(home)
-		for (const t of topics) {
-			for (const fact of extractFactsFromMarkdown(t.content, t.topic)) {
-				try {
-					const res = store.upsertFact({
-						scopeKind,
-						scopeKey,
-						subject: fact.subject,
-						predicate: fact.predicate,
-						object: fact.object,
-						summary: fact.summary,
-						pinned: fact.pinned,
-						eventTs: nowMs,
-					})
-					if (!res.unchanged) factsSynced += 1
-				} catch {
-					// Best-effort topic fact sync.
-				}
+				// Best-effort topic fact sync.
 			}
 		}
 	}
+	return factsSynced
+}
 
-	const changed = content !== existing.content
-	if (changed && !dryRun) {
-		writeMuseFile(filePath, content)
-	}
-
+function serializeDocReport(plan, changedFiles) {
 	return {
-		changed,
-		deduplicated: retired.length,
-		shardedTopics,
-		retiredPreview: retired.slice(0, 12),
-		shardPreviews,
-		factsSynced,
-		charsBefore,
-		charsAfter: charLen(content),
+		changed: plan.changed,
+		deduplicated: plan.deduplicated,
+		shardedTopics: plan.shardedTopics,
+		retiredPreview: plan.retiredPreview,
+		shardPreviews: plan.shardPreviews,
+		factsSynced: plan.factsSynced ?? 0,
+		charsBefore: plan.charsBefore,
+		charsAfter: charLen(plan.finalContent),
+		moves: plan.moves,
+		movePreviews: plan.movePreviews,
+		items: plan.items,
+		radar: plan.radar,
+		conflicts: plan.conflicts,
+		protectedSkipped: plan.protectedSkipped,
+		protectedEntries: plan.protectedEntries,
+		protectedLabels: [...PROTECTED_LABELS],
+		changedFiles,
 	}
 }
 
-/**
- * Run a deterministic consolidation pass across global `MEMORY.md`, workspace
- * `MEMORY.md`(s), `mem_fact`, and `mem_mention` / `mem_node` graph tables.
- *
- * @param options - `{ home, store?, projectRoot?, scopeKey?, allWorkspaces?, dryRun?, now? }`.
- * @returns structured consolidation report.
- */
-export function consolidateMemory(options = {}) {
+function collectCandidateTexts(markdown) {
+	const out = []
+	const seen = new Set()
+	for (const sec of splitIntoSections(markdown)) {
+		for (const block of parseSectionBlocks(sec.lines)) {
+			if (!isDedupeEligible(block)) continue
+			const text = block.text.trim()
+			if (text === '' || seen.has(text)) continue
+			seen.add(text)
+			out.push(text)
+		}
+	}
+	return out
+}
+
+function runConsolidation(options = {}, targetLookups = null) {
 	const home = options.home
 	const store = options.store ?? null
 	const dryRun = options.dryRun === true
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
+	const targets = resolveConsolidationTargets(home, options)
+	const baseLookup = buildVectorLookup(options.semanticVectors)
 
-	const paths = resolveMusePaths(home)
-	const globalReport = consolidateSingleDocument({
-		home,
-		store,
-		filePath: paths.globalMemory,
-		maxChars: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
-		scopeKind: SCOPE_PERSON,
-		scopeKey: PERSON_SCOPE_KEY,
-		workspaceName: '',
-		dryRun,
-		nowMs,
+	const plans = targets.map((target) => {
+		let lookup = baseLookup
+		if (baseLookup.size === 0 && isRawVectorList(options.semanticVectors)) {
+			const existing = readMuseFile(target.filePath)
+			if (existing.exists && existing.content.trim() !== '') {
+				const texts = collectCandidateTexts(existing.content)
+				const positional = new Map()
+				const limit = Math.min(texts.length, options.semanticVectors.length)
+				for (let i = 0; i < limit; i += 1) {
+					const unit = normalizeVector(options.semanticVectors[i])
+					if (unit !== null) positional.set(texts[i], unit)
+				}
+				lookup = positional
+			}
+		}
+		const extra = targetLookups?.get(target.filePath)
+		if (extra && extra.size > 0) {
+			lookup = new Map(lookup)
+			for (const [text, vec] of extra.entries()) lookup.set(text, vec)
+		}
+		return planDocument({ home, target, options, nowMs, vectorLookup: lookup })
 	})
 
-	const workspaceReports = []
-	if (options.allWorkspaces === true) {
-		for (const ws of listWorkspaceMemories(home)) {
-			workspaceReports.push({
-				scopeKey: ws.scopeKey,
-				workspaceName: ws.workspaceName,
-				...consolidateSingleDocument({
-					home,
-					store,
-					filePath: ws.path,
-					maxChars: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
-					scopeKind: SCOPE_PROJECT,
-					scopeKey: ws.scopeKey,
-					workspaceName: ws.workspaceName,
-					dryRun,
-					nowMs,
-				}),
-			})
+	const plannedFiles = []
+	{
+		const seen = new Set()
+		for (const plan of plans) {
+			for (const p of plan.plannedChangedFiles) {
+				if (seen.has(p)) continue
+				seen.add(p)
+				plannedFiles.push(p)
+			}
 		}
-	} else if (options.projectRoot || options.scopeKey) {
-		const loc = resolveWorkspaceMemoryLocation(home, {
-			projectRoot: options.projectRoot,
-			scopeKey: options.scopeKey,
-		})
-		if (loc !== null) {
-			workspaceReports.push({
-				scopeKey: loc.scopeKey,
-				workspaceName: loc.workspaceName,
-				...consolidateSingleDocument({
-					home,
-					store,
-					filePath: loc.path,
-					maxChars: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
-					scopeKind: SCOPE_PROJECT,
-					scopeKey: loc.scopeKey,
-					workspaceName: loc.workspaceName,
-					dryRun,
-					nowMs,
-				}),
-			})
+	}
+
+	let snapshotId = null
+	let snapshotError = null
+	let aborted = false
+	const actualChangedFiles = []
+	const actualSeen = new Set()
+	const pushActual = (p) => {
+		if (actualSeen.has(p)) return
+		actualSeen.add(p)
+		actualChangedFiles.push(p)
+	}
+
+	if (!dryRun) {
+		if (plannedFiles.length > 0) {
+			const preimages = []
+			const preSeen = new Set()
+			const addPre = (path, existed, content) => {
+				if (preSeen.has(path)) return
+				preSeen.add(path)
+				preimages.push({ path, existed, content })
+			}
+			for (const plan of plans) {
+				if (plan.changed) addPre(plan.filePath, plan.existed, plan.existingContent)
+				for (const tw of plan.topicWrites) {
+					if (tw.changed) addPre(tw.path, tw.existed, tw.originalContent)
+				}
+			}
+			try {
+				const snap = createConsolidateSnapshot(home, preimages)
+				snapshotId = snap.snapshotId
+			} catch (error) {
+				snapshotError = String(error?.message ?? error)
+				aborted = true
+			}
+		}
+
+		if (!aborted) {
+			for (const plan of plans) {
+				let ok = true
+				const writtenTopics = []
+				for (const tw of plan.topicWrites) {
+					if (!tw.changed) continue
+					const res = writeMuseFile(tw.path, tw.content)
+					if (!res.ok) {
+						ok = false
+						break
+					}
+					writtenTopics.push(tw.path)
+				}
+				if (!ok) {
+					plan.committed = false
+					continue
+				}
+				if (plan.changed) {
+					const res = writeMuseFile(plan.filePath, plan.finalContent)
+					if (!res.ok) {
+						plan.committed = false
+						continue
+					}
+				}
+				plan.committed = true
+				plan.actualChangedFiles = []
+				if (plan.changed) {
+					pushActual(plan.filePath)
+					plan.actualChangedFiles.push(plan.filePath)
+				}
+				for (const p of writtenTopics) {
+					pushActual(p)
+					plan.actualChangedFiles.push(p)
+				}
+			}
+			for (const plan of plans) {
+				if (plan.committed === false) continue
+				plan.factsSynced = syncPlanFacts({ home, store, plan, target: plan.target, nowMs })
+			}
+		}
+	}
+
+	if (dryRun) {
+		for (const plan of plans) {
+			plan.actualChangedFiles = plan.plannedChangedFiles.slice()
 		}
 	}
 
 	let graphPruned = { edgesRemoved: 0, nodesRemoved: 0 }
-	if (!dryRun && store) {
+	if (!dryRun && !aborted && store) {
 		if (typeof store.pruneOrphanGraphEdges === 'function') {
 			try {
 				graphPruned = store.pruneOrphanGraphEdges()
@@ -528,22 +1296,32 @@ export function consolidateMemory(options = {}) {
 		}
 	}
 
-	const deduplicated =
-		globalReport.deduplicated + workspaceReports.reduce((sum, r) => sum + r.deduplicated, 0)
-	const shardedTopics = [
-		...globalReport.shardedTopics,
-		...workspaceReports.flatMap((r) => r.shardedTopics),
-	]
-	const factsSynced =
-		globalReport.factsSynced + workspaceReports.reduce((sum, r) => sum + r.factsSynced, 0)
+	const deduplicated = plans.reduce((sum, p) => sum + p.deduplicated, 0)
+	const shardedTopics = plans.flatMap((p) => p.shardedTopics)
+	const factsSynced = plans.reduce((sum, p) => sum + (p.factsSynced ?? 0), 0)
 
-	if (!dryRun && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || factsSynced > 0)) {
+	const globalPlan = plans.find((p) => p.target.scope === 'global')
+	const workspacePlans = plans.filter((p) => p.target.scope === 'workspace')
+	const docChangedFiles = (plan) => {
+		if (dryRun) return plan.plannedChangedFiles.slice()
+		if (aborted) return []
+		if (plan.committed === false) return []
+		return (plan.actualChangedFiles ?? []).slice()
+	}
+	const globalReport = serializeDocReport(globalPlan, docChangedFiles(globalPlan))
+	const workspaceReports = workspacePlans.map((plan) => ({
+		scopeKey: plan.target.displayScopeKey,
+		workspaceName: plan.target.workspaceName || plan.target.displayScopeKey,
+		...serializeDocReport(plan, docChangedFiles(plan)),
+	}))
+
+	if (!dryRun && !aborted && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || factsSynced > 0)) {
 		try {
 			store.recordActivity({
 				actor: 'system',
 				kind: 'consolidate',
 				title: '完成了记忆整理',
-				subtitle: `去重 ${deduplicated} 条 · 拆页 ${shardedTopics.length} 个 · 事实 ${factsSynced} 条`,
+				subtitle: '去重 ' + deduplicated + ' 条 · 拆页 ' + shardedTopics.length + ' 个 · 事实 ' + factsSynced + ' 条',
 				target: 'global-memory',
 				detail: {
 					deduplicated,
@@ -558,7 +1336,12 @@ export function consolidateMemory(options = {}) {
 	}
 
 	const retiredPreview = [
-		...globalReport.retiredPreview.map((item) => ({ ...item, scope: 'global', scopeKey: '', label: 'MEMORY.md' })),
+		...globalReport.retiredPreview.map((item) => ({
+			...item,
+			scope: 'global',
+			scopeKey: '',
+			label: 'MEMORY.md',
+		})),
 		...workspaceReports.flatMap((r) =>
 			(r.retiredPreview ?? []).map((item) => ({
 				...item,
@@ -579,8 +1362,23 @@ export function consolidateMemory(options = {}) {
 			})),
 		),
 	]
+	const items = [
+		...globalReport.items,
+		...workspaceReports.flatMap((r) => r.items),
+	]
+	const conflicts = items.filter((item) => item.kind === 'conflict')
+	const moves = [
+		...globalReport.moves,
+		...workspaceReports.flatMap((r) => r.moves),
+	]
+	const protectedEntries = [
+		...globalReport.protectedEntries,
+		...workspaceReports.flatMap((r) => r.protectedEntries),
+	]
+	const protectedSkipped = globalReport.protectedSkipped + workspaceReports.reduce((sum, r) => sum + r.protectedSkipped, 0)
+	const changedFiles = dryRun ? plannedFiles.slice() : (aborted ? [] : actualChangedFiles.slice())
 
-	return {
+	const report = {
 		dryRun,
 		deduplicated,
 		shardedTopics,
@@ -590,7 +1388,71 @@ export function consolidateMemory(options = {}) {
 		graphPruned,
 		global: globalReport,
 		workspaces: workspaceReports,
+		snapshotId,
+		changedFiles,
+		protectedSkipped,
+		protectedLabels: [...PROTECTED_LABELS],
+		protectedEntries,
+		moves,
+		movePreviews: moves,
+		items,
+		radar: items,
+		conflicts,
 	}
+	if (snapshotError !== null) report.snapshotError = snapshotError
+	return report
+}
+
+/**
+ * Run a deterministic consolidation pass synchronously across global MEMORY.md,
+ * selected workspace MEMORY.md(s), topics, facts and graph tables.
+ *
+ * @param options - { home, store?, projectRoot?, scopeKey?, allWorkspaces?, dryRun?, now?, selectedIds?, semanticVectors? }.
+ * @returns structured consolidation report.
+ */
+export function consolidateMemory(options = {}) {
+	return runConsolidation(options, null)
+}
+
+/**
+ * Async semantic-enhanced consolidation entry. Uses options.embedPassages
+ * (injected local embedding function) in one batch per scope; when missing,
+ * rejected or malformed it falls back to heuristic dedup without throwing.
+ */
+export async function consolidateMemoryWithSemantic(options = {}) {
+	const targets = resolveConsolidationTargets(options.home, options)
+	const embed = options.embedPassages
+	const byTarget = new Map()
+	if (typeof embed === 'function') {
+		for (const target of targets) {
+			const existing = readMuseFile(target.filePath)
+			if (!existing.exists || existing.content.trim() === '') {
+				byTarget.set(target.filePath, new Map())
+				continue
+			}
+			const texts = collectCandidateTexts(existing.content)
+			if (texts.length === 0) {
+				byTarget.set(target.filePath, new Map())
+				continue
+			}
+			let vectors = null
+			try {
+				vectors = await embed(texts)
+			} catch {
+				vectors = null
+			}
+			const map = new Map()
+			if (Array.isArray(vectors)) {
+				const limit = Math.min(texts.length, vectors.length)
+				for (let i = 0; i < limit; i += 1) {
+					const unit = normalizeVector(vectors[i])
+					if (unit !== null) map.set(texts[i], unit)
+				}
+			}
+			byTarget.set(target.filePath, map)
+		}
+	}
+	return runConsolidation(options, byTarget)
 }
 
 export default consolidateMemory

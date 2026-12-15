@@ -603,7 +603,7 @@ test('v3 panel views and ops: topics, inspector, timeline, fact-history, digests
 		assert.equal(recentOnly.body.rows.some((r) => r.id === rawSourceId), true)
 
 		// 7. consolidate dryRun returns retiredPreview without modifying files
-		writeMuseFile(loc.path, '# 本项目记忆\n\n## 数据库\n- 数据库：PostgreSQL\n- 数据库：SQLite WAL\n')
+		writeMuseFile(loc.path, '# 本项目记忆\n\n## 数据库\n- 数据库：PostgreSQL\n- 数据库：PostgreSQL\n')
 		const preview = await env.post({ op: 'consolidate', dryRun: true })
 		assert.equal(preview.status, 200)
 		assert.equal(preview.body.report.dryRun, true)
@@ -778,7 +778,7 @@ test('op consolidate respects explicit scopeKey for a non-active workspace (Scre
 		writeMuseFile(locActive.path, '# 本项目记忆\n\n## 当前状态\n- 状态：保持不动\n')
 		writeMuseFile(
 			locOther.path,
-			'# 本项目记忆\n\n## 技术栈\n- **样式方案**：Tailwind CSS v3\n- **样式方案**：Tailwind CSS v4\n',
+			'# 本项目记忆\n\n## 技术栈\n- **样式方案**：Tailwind CSS v4\n- **样式方案**：Tailwind CSS v4\n',
 		)
 
 		const dry = await env.post({ op: 'consolidate', dryRun: true, scopeKey: locOther.scopeKey })
@@ -791,7 +791,7 @@ test('op consolidate respects explicit scopeKey for a non-active workspace (Scre
 		const exec = await env.post({ op: 'consolidate', dryRun: false, scopeKey: locOther.scopeKey })
 		assert.equal(exec.status, 200)
 		assert.equal(exec.body.report.deduplicated, 1)
-		assert.equal(readMuseFile(locOther.path).content.includes('Tailwind CSS v3'), false)
+		assert.equal((readMuseFile(locOther.path).content.match(/Tailwind CSS v4/g) ?? []).length, 1)
 		assert.match(readMuseFile(locOther.path).content, /Tailwind CSS v4/)
 		assert.match(readMuseFile(locActive.path).content, /保持不动/)
 
