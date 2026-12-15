@@ -242,6 +242,36 @@ test('retireRaw and unretireRaw hide and restore raws across FTS5, vecIndex, and
 	}
 })
 
+test('retired raws are excluded from vecIndex reload after closing and reopening the store', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-retire-reopen-'))
+	const dbPath = join(dir, 'mind.db')
+	try {
+		const s1 = openStore(dbPath)
+		const activeId = s1.insertRaw({ text: '有效配置：冷备放在 D 盘', role: ROLE_USER, ts: 1000 })
+		const retiredId = s1.insertRaw({ text: '过时配置：冷备放在 C 盘', role: ROLE_USER, ts: 1001 })
+		s1.setRawEmbedding(activeId, [1, 0, 0, 0])
+		s1.setRawEmbedding(retiredId, [0.99, 0.1, 0, 0])
+		assert.equal(s1.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 }).length, 2)
+		assert.equal(s1.vecIndexStats().liveCount, 2)
+		assert.equal(s1.retireRaw(retiredId, 2000), true)
+		assert.equal(s1.vecIndexStats().liveCount, 1)
+		s1.close()
+
+		const s2 = openStore(dbPath)
+		try {
+			const hits = s2.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 })
+			assert.deepEqual(hits.map((h) => h.id), [activeId])
+			const stats = s2.vecIndexStats()
+			assert.equal(stats.liveCount, 1, 'reopened vecIndex liveCount excludes retired raws')
+			assert.equal(stats.count, 1, 'retired raw is not loaded back into vecIndex')
+		} finally {
+			s2.close()
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
 test('fact-cited raws are protected from expiration and report accurate refCount & countRawCitations', () => {
 	const { store, cleanup } = makeStore()
 	try {

@@ -335,8 +335,8 @@ function rawRowOf(row) {
 		retiredAt: row.retiredAt ?? null,
 		scopeKind: row.scopeKind,
 		scopeKey: row.scopeKey,
-		refCount: 0,
-		citingTexts: [],
+		refCount: Number.isFinite(row.refCount) ? row.refCount : 0,
+		citingTexts: Array.isArray(row.citingTexts) ? row.citingTexts : [],
 		trace: null,
 	}
 	if (typeof row.matchKind === 'string' && row.matchKind !== '') out.matchKind = row.matchKind

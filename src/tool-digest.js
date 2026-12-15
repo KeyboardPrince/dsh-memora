@@ -54,6 +54,8 @@ const WRAPPER_ERROR_NAMES = new Set([
 	'EQUIV',
 ])
 
+const WRAPPER_ERROR_LOWER = new Set([...WRAPPER_ERROR_NAMES].map((name) => name.toLowerCase()))
+
 const WRAPPER_PREFIX_RE = /^(?:CodeRunFailedError|ToolCallError|NativeCommandError|JsonSchemaError|HarnessError|Error)\s*[:：]\s*/i
 
 const ERROR_CODE_RE =
@@ -484,31 +486,43 @@ function formatCommandDisplay(entry) {
 
 /**
  * Identify legacy boilerplate-only digests (only `遇到错误:` with wrapper or
- * false-positive regex tokens, zero real edits/commands/deliverables) so
- * cleanup can purge them safely.
+ * false-positive regex tokens >= 50%, zero real edits/commands/deliverables/taskHint/explanation)
+ * so cleanup can purge them safely while preserving real error digests.
  *
  * @param summary - digest summary string.
  * @param entities - optional entity array.
+ * @param taskHint - optional taskHint string.
  * @returns true when the digest is purely legacy wrapper/false-positive noise.
  */
-export function isLegacyShellOnlyDigest(summary, entities = []) {
+export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null) {
+	if (typeof taskHint === 'string' && taskHint.trim() !== '') return false
 	if (typeof summary !== 'string') return false
 	const trimmed = summary.trim()
 	if (trimmed === '') return false
-	if (/(?:修改文件|执行命令|交付文件|修复了|✓|✗)/.test(trimmed)) return false
-	if (!trimmed.startsWith('遇到错误:') && !trimmed.startsWith('遇到错误：')) return false
+	if (/(?:修改文件|修改了|执行命令|交付|任务[:：]|修复了|✓|✗|\|)/.test(trimmed)) return false
+	const m = /^遇到错误[:：]\s*(.*)$/.exec(trimmed)
+	if (m === null) return false
 
-	const rest = trimmed.slice('遇到错误:'.length).trim()
-	const tokens = rest
-		.split(/[\s,;；]+/)
+	const entList = Array.isArray(entities) ? entities.filter((e) => typeof e === 'string' && e.trim() !== '') : []
+	if (entList.some((e) => /[/\\]|^https?:\/\//i.test(e.trim()))) return false
+
+	const body = m[1].trim()
+	if (body === '' && entList.length === 0) return true
+
+	const rawClauses = body
+		.split(/[,，;；]+/)
 		.map((t) => t.trim())
 		.filter(Boolean)
-	const entList = Array.isArray(entities) ? entities.filter((e) => typeof e === 'string' && e.trim() !== '') : []
+	if (rawClauses.length === 0) {
+		if (entList.length === 0) return true
+		const wrapperCount = entList.filter((e) => WRAPPER_ERROR_LOWER.has(e.trim().toLowerCase())).length
+		return wrapperCount >= 1 && wrapperCount * 2 >= entList.length
+	}
+	// Detailed error explanations (colons, spaces inside a clause, paths, sentences) are kept.
+	if (rawClauses.some((clause) => !/^[A-Za-z0-9_.-]+$/.test(clause))) return false
 
-	if (tokens.length === 0 && entList.length === 0) return true
-	const allTokensNoise = tokens.every((t) => WRAPPER_ERROR_NAMES.has(t))
-	const allEntsNoise = entList.every((e) => WRAPPER_ERROR_NAMES.has(e.trim()))
-	return allTokensNoise && allEntsNoise
+	const wrapperCount = rawClauses.filter((t) => WRAPPER_ERROR_LOWER.has(t.toLowerCase())).length
+	return wrapperCount >= 1 && wrapperCount * 2 >= rawClauses.length
 }
 
 /**

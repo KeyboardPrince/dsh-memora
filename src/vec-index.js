@@ -102,6 +102,20 @@ export function createFlatVectorIndex(db, options = {}) {
 	let countsStmt = null
 	let rawExactStmt = null
 	let chunkExactStmt = null
+	let hasRetiredCol = null
+
+	const retiredFilterFor = (alias = '') => {
+		if (hasRetiredCol === null) {
+			try {
+				const cols = db.prepare('PRAGMA table_info(raw)').all()
+				hasRetiredCol = cols.some((c) => c.name === 'retired_at')
+			} catch {
+				hasRetiredCol = false
+			}
+		}
+		if (!hasRetiredCol) return ''
+		return alias ? ` AND ${alias}.retired_at IS NULL` : ' AND retired_at IS NULL'
+	}
 
 	const internScope = (kind, key) => {
 		const composite = scopeKeyStr(kind, key)
@@ -219,10 +233,12 @@ export function createFlatVectorIndex(db, options = {}) {
 	const countEmbedded = () => {
 		try {
 			if (countsStmt === null) {
+				const rawRetired = retiredFilterFor()
+				const joinRetired = retiredFilterFor('r')
 				countsStmt = db.prepare(
-					'SELECT (SELECT COUNT(*) FROM raw WHERE embedding IS NOT NULL AND deleted_at IS NULL) AS raws,' +
+					'SELECT (SELECT COUNT(*) FROM raw WHERE embedding IS NOT NULL AND deleted_at IS NULL' + rawRetired + ') AS raws,' +
 						' (SELECT COALESCE(MAX(rowid), 0) FROM raw) AS rawMax,' +
-						' (SELECT COUNT(*) FROM raw_chunk WHERE embedding IS NOT NULL) AS chunks,' +
+						' (SELECT COUNT(*) FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE rc.embedding IS NOT NULL AND r.deleted_at IS NULL' + joinRetired + ') AS chunks,' +
 						' (SELECT COALESCE(MAX(rowid), 0) FROM raw_chunk) AS chunkMax',
 				)
 			}
@@ -297,8 +313,11 @@ export function createFlatVectorIndex(db, options = {}) {
 			writeSlot(count, slotKey, parentId, kind, unit, row.ts, row.scopeKind, row.scopeKey, row.role)
 			count += 1
 		}
+		const rawRetired = retiredFilterFor()
+		const joinRetired = retiredFilterFor('r')
 		const rawStmt = db.prepare(
-			'SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role, embedding FROM raw WHERE embedding IS NOT NULL AND deleted_at IS NULL',
+			'SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role, embedding FROM raw WHERE embedding IS NOT NULL AND deleted_at IS NULL' +
+				rawRetired,
 		)
 		let sized = false
 		for (const row of rawStmt.iterate()) {
@@ -316,7 +335,8 @@ export function createFlatVectorIndex(db, options = {}) {
 			chunkStmt = db.prepare(
 				'SELECT rc.id AS chunkId, rc.raw_id AS id, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey, r.role AS role, rc.embedding AS embedding' +
 					' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
-					' WHERE rc.embedding IS NOT NULL AND r.deleted_at IS NULL',
+					' WHERE rc.embedding IS NOT NULL AND r.deleted_at IS NULL' +
+					joinRetired,
 			)
 		} catch {
 			chunkStmt = null
@@ -619,15 +639,22 @@ export function createFlatVectorIndex(db, options = {}) {
 		invalidate,
 		search,
 		flushCache,
-		stats: () => ({
-			loaded,
-			count,
-			dim,
-			capacity,
-			hasFloatArena: arena !== null,
-			mode: int8Only ? 'int8-flat' : 'float-flat',
-			cacheLoaded,
-		}),
+		stats: () => {
+			let liveCount = 0
+			for (let i = 0; i < count; i += 1) {
+				if (alive[i] === 1) liveCount += 1
+			}
+			return {
+				loaded,
+				count,
+				liveCount,
+				dim,
+				capacity,
+				hasFloatArena: arena !== null,
+				mode: int8Only ? 'int8-flat' : 'float-flat',
+				cacheLoaded,
+			}
+		},
 	}
 }
 

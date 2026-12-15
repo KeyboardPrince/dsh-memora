@@ -314,7 +314,19 @@ test('tool_digest folds error->edit->pass into fixed experience, discards transi
 
 	// Pure helper identifies legacy wrapper/false-positive boilerplate digests safely.
 	assert.equal(isLegacyShellOnlyDigest('遇到错误: CodeRunFailedError, EXISTS, EXIT, ERROR, EQUIV', ['EXISTS']), true)
+	assert.equal(
+		isLegacyShellOnlyDigest('遇到错误: NativeCommandError, TypeError, CodeRunFailedError, SyntaxError', [
+			'NativeCommandError',
+			'TypeError',
+			'CodeRunFailedError',
+			'SyntaxError',
+		]),
+		true,
+	)
 	assert.equal(isLegacyShellOnlyDigest('遇到错误: SQLITE_BUSY', ['SQLITE_BUSY']), false)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: SQLITE_BUSY, ECONNREFUSED, CodeRunFailedError'), false)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: NativeCommandError: database is locked'), false)
+	assert.equal(isLegacyShellOnlyDigest('遇到错误: CodeRunFailedError', ['CodeRunFailedError'], '修复锁库'), false)
 	assert.equal(isLegacyShellOnlyDigest('修改文件: src/db.js；遇到错误: CodeRunFailedError', ['src/db.js']), false)
 })
 

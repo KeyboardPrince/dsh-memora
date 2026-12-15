@@ -8,44 +8,13 @@ import { createFlatVectorIndex } from './vec-index.js'
 import { CHUNK_TRIGGER_CHARS, chunkText } from './chunk.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
+import { isLegacyShellOnlyDigest } from './tool-digest.js'
+
+export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-digest.js'
 
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const EXCERPT_MAX_CHARS = 380
-
-const EMPTY_SHELL_TOKENS = new Set([
-	'coderunfailederror',
-	'toolcallerror',
-	'nativecommanderror',
-	'jsonschemaerror',
-	'harnesserror',
-	'exists',
-	'exit',
-	'error',
-	'equiv',
-	'failed',
-	'fail',
-])
-
-/**
- * Whether a `tool_digest.summary` is a legacy empty-shell error wrapper with
- * no real file/command/error detail (e.g. `遇到错误: CodeRunFailedError, EXIT`).
- */
-export function isLegacyEmptyShellDigest(summary) {
-	if (typeof summary !== 'string') return false
-	const trimmed = summary.trim()
-	if (trimmed === '') return true
-	const m = /^遇到错误[:：]\s*(.*)$/.exec(trimmed)
-	if (m === null) return false
-	const body = m[1].trim()
-	if (body === '') return true
-	const tokens = body
-		.split(/[\s,;|·()[\]{}"'`:：/\\]+/)
-		.map((t) => t.trim().toLowerCase())
-		.filter((t) => t !== '')
-	if (tokens.length === 0) return true
-	return tokens.every((t) => EMPTY_SHELL_TOKENS.has(t))
-}
 
 function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
 	const clean = typeof text === 'string' ? text.trim() : ''
@@ -710,13 +679,16 @@ export function createRawMethods({
 	 */
 	function tidyLegacyDigests(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
-		const rows = prepare('SELECT rowid, id, summary FROM tool_digest WHERE deleted_at IS NULL').all()
+		const rows = prepare(
+			'SELECT rowid, id, summary, entities, task_hint AS taskHint FROM tool_digest WHERE deleted_at IS NULL',
+		).all()
 		const cleanedIds = []
 		const upd = prepare('UPDATE tool_digest SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
 		const delFts = prepare('DELETE FROM tool_digest_fts WHERE rowid = ?')
 		inTransaction(() => {
 			for (const row of rows) {
-				if (!isLegacyEmptyShellDigest(row.summary)) continue
+				const entities = parseJsonArray(row.entities)
+				if (!isLegacyShellOnlyDigest(row.summary, entities, row.taskHint)) continue
 				if (upd.run(at, row.id).changes > 0) {
 					delFts.run(row.rowid)
 					deleteAuxEmbedding('digest', row.id)

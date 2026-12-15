@@ -947,6 +947,23 @@ test('Phase 1 panel retirement/retract ops and enriched timeline/digests/raws vi
 		assert.equal(unret.status, 200)
 		assert.equal(unret.body.retired, false)
 
+		// GET view=raws forwards real refCount and citingTexts from active mem_fact citations
+		env.store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: '',
+			subject: '服务',
+			predicate: '旧端口',
+			object: '3000',
+			sourceRawIds: [rId],
+			eventTs: 1500,
+		})
+		const rawsWithCites = await env.get('view=raws&limit=20')
+		assert.equal(rawsWithCites.status, 200)
+		const citedRow = rawsWithCites.body.rows.find((r) => r.id === rId)
+		assert.ok(citedRow, 'cited raw is present in view=raws')
+		assert.ok(citedRow.refCount >= 1, 'refCount must forward active mem_fact citation count')
+		assert.ok(Array.isArray(citedRow.citingTexts) && citedRow.citingTexts.length >= 1, 'citingTexts must forward citing fact summaries')
+
 		// Facts retract / restore + view=timeline (grouped + explicit scopeKey + workspaceName)
 		const f1 = env.store.upsertFact({
 			scopeKind: 'project',

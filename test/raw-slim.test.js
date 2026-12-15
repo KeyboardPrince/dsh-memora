@@ -134,13 +134,19 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 		const aKeep = store.insertRaw({ text: '已将 src/db.js 中的超时改成了 5000ms。', role: 'assistant', ts: 1004 })
 
 		const dShell = store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, ToolCallError, EXIT', ts: 1005 })
-		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1006 })
+		const dMixedShell = store.insertToolDigest({
+			summary: '遇到错误: NativeCommandError, TypeError, CodeRunFailedError, SyntaxError',
+			entities: ['NativeCommandError', 'TypeError', 'CodeRunFailedError', 'SyntaxError'],
+			ts: 1006,
+		})
+		const dRealErr = store.insertToolDigest({ summary: '遇到错误: SQLITE_BUSY', entities: ['SQLITE_BUSY'], ts: 1007 })
+		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1008 })
 
 		const res = store.tidyNoiseRaws({ includeDigests: true })
 		assert.equal(res.length, 3)
 		assert.equal(res.rawsCleaned, 3)
-		assert.equal(res.digestsCleaned, 1)
-		assert.equal(res.cleaned, 4)
+		assert.equal(res.digestsCleaned, 2)
+		assert.equal(res.cleaned, 5)
 
 		assert.equal(store.getRaw(uAck), null)
 		assert.equal(store.getRaw(aProgress), null)
@@ -150,6 +156,8 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 
 		const digests = store.listToolDigests({ limit: 20 }).rows.map((d) => d.id)
 		assert.equal(digests.includes(dShell), false)
+		assert.equal(digests.includes(dMixedShell), false)
+		assert.equal(digests.includes(dRealErr), true)
 		assert.equal(digests.includes(dKeep), true)
 	} finally {
 		store.close()
