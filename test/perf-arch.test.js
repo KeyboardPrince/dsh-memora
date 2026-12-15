@@ -1110,10 +1110,10 @@ test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', 
 	seeded.exec('PRAGMA user_version = 4')
 	seeded.close()
 
-	assert.equal(SCHEMA_VERSION, 6, 'schema v6 bumps the schema version')
+	assert.equal(SCHEMA_VERSION, 7, 'schema v7 bumps the schema version')
 	const store = openStore(path)
 	try {
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6)
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 7)
 		assert.ok(
 			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
 			'the partial index exists after the upgrade',

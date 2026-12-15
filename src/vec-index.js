@@ -30,6 +30,7 @@
  */
 
 import { normalizeVector } from './vector.js'
+import { decodeVector } from './vector-codec.js'
 import { readVecCache, writeVecCache } from './vec-cache-file.js'
 
 const INITIAL_CAPACITY = 256
@@ -54,17 +55,8 @@ function scopeKeyStr(scopeKind, scopeKey) {
 }
 
 function decodeNormalized(blob) {
-	if (!ArrayBuffer.isView(blob) || blob.byteLength === 0 || blob.byteLength % 4 !== 0) return null
-	const dim = blob.byteLength / 4
-	let floats
-	if (blob.byteOffset % 4 === 0) {
-		floats = new Float32Array(blob.buffer, blob.byteOffset, dim)
-	} else {
-		const copy = new Uint8Array(blob.byteLength)
-		copy.set(new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength))
-		floats = new Float32Array(copy.buffer)
-	}
-	return normalizeVector(floats)
+	const floats = decodeVector(blob)
+	return floats === null ? null : normalizeVector(floats)
 }
 
 /**
@@ -128,12 +120,23 @@ export function createFlatVectorIndex(db, options = {}) {
 		return code
 	}
 
+	const quantizeArenaInto = (target, source, slots) => {
+		for (let slot = 0; slot < slots; slot += 1) {
+			const offset = slot * dim
+			for (let d = 0; d < dim; d += 1) {
+				const q = Math.round(source[offset + d] * 127)
+				target[offset + d] = q > 127 ? 127 : q < -127 ? -127 : q
+			}
+		}
+	}
+
 	const ensureCapacity = (needed, vectorDim) => {
 		if (dim === 0) dim = vectorDim
-		// The buffers that have to exist depend on the mode: the float arena is
-		// optional once the int8 mirror covers the corpus, and a narrow corpus
-		// never gets a mirror at all.
-		const ready = (int8Only || arena !== null) && (dim < QUANTIZE_MIN_DIM || qArena !== null)
+		// Small databases (<2048 slots) and narrow vectors (<32 dims) keep only
+		// the Float32 arena. The Int8 mirror is allocated lazily only when the
+		// corpus actually reaches the quantized tier.
+		const wantQArena = dim >= QUANTIZE_MIN_DIM && (int8Only || qArena !== null || needed >= QUANTIZE_MIN_ROWS)
+		const ready = (int8Only || arena !== null) && (!wantQArena || qArena !== null)
 		if (needed <= capacity && ready) return
 		let nextCap = capacity > 0 ? capacity : INITIAL_CAPACITY
 		while (nextCap < needed) nextCap *= 2
@@ -144,9 +147,10 @@ export function createFlatVectorIndex(db, options = {}) {
 			arena = nextArena
 		}
 
-		if (dim >= QUANTIZE_MIN_DIM) {
+		if (wantQArena) {
 			const nextQArena = new Int8Array(nextCap * dim)
 			if (qArena !== null && count > 0) nextQArena.set(qArena.subarray(0, count * dim))
+			else if (arena !== null && count > 0) quantizeArenaInto(nextQArena, arena, count)
 			qArena = nextQArena
 		}
 
@@ -223,8 +227,9 @@ export function createFlatVectorIndex(db, options = {}) {
 
 	/** Drop the float arena once the int8 mirror can answer on its own. */
 	const maybeReleaseArena = () => {
-		if (int8Only || qArena === null) return
+		if (int8Only) return
 		if (dim < QUANTIZE_MIN_DIM || count < QUANTIZE_MIN_ROWS) return
+		if (qArena === null) return
 		arena = null
 		int8Only = true
 	}
@@ -437,6 +442,22 @@ export function createFlatVectorIndex(db, options = {}) {
 		}
 	}
 
+	/**
+	 * Drop every slot belonging to one parent raw (used when chunks are purged).
+	 * The slot keys leave the maps, so a later restore forces a clean reload
+	 * instead of resurrecting slots whose database rows are gone.
+	 */
+	function forgetParent(id) {
+		if (!loaded) return
+		const slots = parentToSlots.get(id)
+		if (slots === undefined) return
+		for (const slot of slots) {
+			alive[slot] = 0
+			keyToSlot.delete(slotKeys[slot])
+		}
+		parentToSlots.delete(id)
+	}
+
 	/** Force reload on next search (used after bulk mutations). */
 	function invalidate() {
 		if (loaded) reset()
@@ -635,6 +656,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		upsert,
 		markDeleted,
 		markDeletedMany,
+		forgetParent,
 		restore,
 		invalidate,
 		search,

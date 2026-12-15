@@ -635,6 +635,52 @@ export function listTopicNames(home, target = {}) {
 }
 
 /**
+ * Lightweight metadata listing of L1 topic shards: stats each file and never
+ * reads its Markdown content. Health panels can show topic byte/character
+ * estimates without pulling the whole directory into memory.
+ *
+ * @param home - optional harness home override.
+ * @param target - optional `{ projectRoot?, scopeKey? }` for workspace topics.
+ * @returns array of `{ topic, path, bytes, updatedAt }`, newest first.
+ */
+export function listTopicStats(home, target = {}) {
+	const hasWorkspace =
+		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
+		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
+	let dir
+	if (hasWorkspace) {
+		const wsLoc = resolveWorkspaceMemoryLocation(home, target)
+		if (wsLoc === null) return []
+		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
+	} else {
+		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+	}
+	if (!existsSync(dir)) return []
+	const rows = []
+	try {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+			const filePath = join(dir, entry.name)
+			try {
+				const info = statSync(filePath, { bigint: true })
+				rows.push({
+					topic: entry.name.slice(0, -3),
+					path: filePath,
+					bytes: Number(info.size),
+					updatedAt: Number(info.mtimeMs),
+				})
+			} catch {
+				// File disappeared between readdir and stat; skip it.
+			}
+		}
+	} catch {
+		return []
+	}
+	rows.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.topic.localeCompare(b.topic))
+	return rows
+}
+
+/**
  * List all L1 topic Markdown shards in either global `topics/` or one workspace's `topics/`.
  *
  * @param home - optional harness home override.

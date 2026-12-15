@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { performance } from 'node:perf_hooks'
 
-import { resolveSoulDbPath } from '../src/db.js'
+import { SCHEMA_VERSION, resolveSoulDbPath } from '../src/db.js'
 import { resolveSoulHome } from '../src/identity.js'
 import { searchMuseNotes } from '../src/muse-files.js'
 
@@ -65,7 +65,7 @@ try {
 
 	db = new DatabaseSync(copyPath, { readOnly: true })
 	const userVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-	console.log(`[schema] 副本 user_version=${userVersion} (当前代码 SCHEMA_VERSION=5, ${userVersion === 5 ? '已对齐' : '落后, 下次开库会升级'})`)
+	console.log(`[schema] 副本 user_version=${userVersion} (当前代码 SCHEMA_VERSION=${SCHEMA_VERSION}, ${userVersion === SCHEMA_VERSION ? '已对齐' : '落后, 下次开库会升级'})`)
 	const count = (sql, ...args) => {
 		try {
 			return Number(db.prepare(sql).get(...args)?.n ?? 0)

@@ -36,7 +36,7 @@
  */
 
 /** One day in milliseconds — the tier's whole unit. */
-const DAY_MS = 86_400_000
+export const DAY_MS = 86_400_000
 
 /** 一页读多少行原话；翻页直到取完，避免默认展示上限把判定截断。 */
 const PAGE_SIZE = 500
