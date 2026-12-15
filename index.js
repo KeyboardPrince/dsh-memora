@@ -303,6 +303,12 @@ export function apply(ctx, config = {}) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: skeleton slim failed: ' + errorForWarning(error))
 		}
 		try {
+			// Legacy chunks that still copied their parent text are rebuilt as offset slices.
+			if (typeof opened.rechunkLegacyRawChunks === 'function') opened.rechunkLegacyRawChunks()
+		} catch (error) {
+			logSafely(ctx.logger, 'warn', 'dsh-memora: rechunk legacy raws failed: ' + errorForWarning(error))
+		}
+		try {
 			const trashDays = effectiveTrashDays()
 			if (trashDays > 0) {
 				opened.purgeDeletedRaws({ olderThanMs: trashDays * DAY_MS })
