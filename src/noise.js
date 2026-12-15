@@ -124,3 +124,62 @@ export function isJunkRaw(text) {
 	if (folded === '') return false
 	return ACK_WORDS.has(folded) || GREETING_WORDS.has(folded) || PROCESS_WORDS.has(folded)
 }
+
+const ASSISTANT_DISQUALIFIER_RE =
+	/```|`[^`\n]+`|[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+|\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|json|md|yml|yaml|sql|db|css|html|sh|ps1)\b|https?:\/\/|[A-Za-z]:\\|(?:[A-Z]\s*盘)|\b(?:SQLITE_[A-Z_]+|ERR_[A-Z0-9_]+|HTTP\s+[45]\d\d|v\d+(?:\.\d+)*)\b|\d+(?:ms|s|px|MB|GB|KB|%|行|个错误|条测试|天|次)|报错|异常|失败原因|原因是|因为|导致|修复了|已修复|改成了|改为|决定|结论|配置在|路径在|端口|命令|PR\s*#\d+|^#{1,6}\s|^[-*]\s|^\d+\.\s/im
+
+const PROGRESS_CLAUSE_RE =
+	/^(?:(?:好[的吧]?|收到|明白|了解|行|嗯|ok|okay)[，,\s]*)?(?:让我先|我先|先|让我|我来|正在|继续|接下来|再|现在|马上){0,2}(?:帮你)?(?:查看|检查|查一下|查下|看一下|看下|看看|读取|读一下|读下|搜索|搜一下|搜下|检索|浏览|打开|定位|排查|分析|确认|核对|梳理|扫描|找一下|找到)(?:一下|下)?(?:(?:相关|这几个|这两个|两个|几个|那几个|对应|当前|它们的?|它的?|这个|这些|那个|那些|项目的?)\s*){0,3}(?:(?:的|里|中)?\s*(?:仓库|代码|文件|配置|说明|文档|日志|目录|内容|实现|结构|情况|信息|测试|依赖|报错|问题)){0,2}[的\s]*[。….,，]*$/i
+
+const CLOSER_TAIL_RE =
+	/^(?:(?:好[的吧]?|收到|明白|了解|没问题|不客气|不用谢)[，,\s]*)?(?:有需要|有其他问题|有问题|如有需要|若需调整|随时)(?:再)?(?:随时)?(?:叫我|告诉我|联系我|问我|说一声|沟通)[。！!~～.\s]*$/i
+
+const CLOSER_WAIT_LEAD_RE =
+	/^(?:(?:好[的吧]?|收到|明白|了解|没问题|不客气|不用谢)[，,\s]*)?(?:那就?)?(?:等.{1,16}(?:合并|完成|结束|跑完|上线)?即可|先这样|就这样|已(?:完成|搞定|处理))[。！!.\s]*$/i
+
+/**
+ * Conservative, high-precision detector for pure assistant noise:
+ * - Pure progress narrations with no findings/code/decisions (e.g.
+ *   "找到两个相关仓库。读取它们的说明。", "好的，我先检查一下相关文件。", "正在查看配置...")
+ * - Pure courtesy closers (e.g. "好，那就等两个 PR 合并即可。有需要再叫我。",
+ *   "好的，有需要随时告诉我。", "收到，有其他问题再叫我。")
+ *
+ * Hard disqualifiers ensure substantive answers, paths, error explanations,
+ * code blocks, or decisions are NEVER matched.
+ *
+ * @param text - assistant fragment text.
+ * @returns true only for unmistakable assistant chatter or courtesy closers.
+ */
+export function isAssistantNoise(text) {
+	if (typeof text !== 'string') return false
+	const trimmed = text.trim()
+	if (trimmed === '') return false
+	if (Array.from(trimmed).length > 90) return false
+	if (trimmed.split(/\r?\n/).length > 2) return false
+	if (ASSISTANT_DISQUALIFIER_RE.test(trimmed)) return false
+
+	if (isJunkRaw(trimmed)) return true
+
+	const clauses = trimmed
+		.split(/[。！？!?…\n]+/)
+		.map((c) => c.trim())
+		.filter((c) => c !== '')
+	if (clauses.length === 0) return false
+
+	// 1. Every clause is a pure progress narration (or bare ack).
+	if (clauses.every((c) => isJunkRaw(c) || PROGRESS_CLAUSE_RE.test(c))) {
+		return true
+	}
+
+	// 2. Ends with a pure courtesy closer and all leading clauses are pure ack/wait/wrap-up.
+	const last = clauses[clauses.length - 1]
+	if (CLOSER_TAIL_RE.test(last)) {
+		if (clauses.length === 1) return true
+		const leading = clauses.slice(0, -1)
+		if (leading.every((c) => isJunkRaw(c) || CLOSER_WAIT_LEAD_RE.test(c))) {
+			return true
+		}
+	}
+
+	return false
+}

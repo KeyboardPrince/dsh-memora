@@ -58,7 +58,10 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
+
+/** Meta key storing the active embedding model fingerprint (`modelId:dim`). */
+export const EMBED_MODEL_FINGERPRINT_KEY = 'embed_model_fingerprint'
 
 /** Meta key saying the trigram index is still waiting to be retired. */
 const RAW_FTS_RETIRE_KEY = 'raw_fts_pending_retire'
@@ -128,7 +131,8 @@ export const SCHEMA_STATEMENTS = [
 		deleted_at INTEGER,
 		role TEXT,
 		use_count INTEGER,
-		last_used_at INTEGER
+		last_used_at INTEGER,
+		retired_at INTEGER DEFAULT NULL
 	)`,
 	// Retrieval filters `raw` on the tier it is allowed to look in, so the
 	// scope columns are the index the keyword leg reads through.
@@ -194,7 +198,13 @@ export const SCHEMA_STATEMENTS = [
 		scope_kind TEXT NOT NULL,
 		scope_key TEXT NOT NULL,
 		summary TEXT NOT NULL,
-		entities TEXT
+		entities TEXT,
+		deleted_at INTEGER DEFAULT NULL,
+		retired_at INTEGER DEFAULT NULL,
+		task_hint TEXT DEFAULT NULL,
+		source_raw_ids TEXT DEFAULT NULL,
+		status TEXT DEFAULT NULL,
+		meta_json TEXT DEFAULT NULL
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_scope_ts ON tool_digest (scope_kind, scope_key, ts DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_session ON tool_digest (session_id, seq)',
@@ -220,7 +230,8 @@ export const SCHEMA_STATEMENTS = [
 		confidence REAL NOT NULL DEFAULT 0.9,
 		pinned INTEGER NOT NULL DEFAULT 0,
 		hit_count INTEGER NOT NULL DEFAULT 0,
-		last_hit_at INTEGER
+		last_hit_at INTEGER,
+		origin TEXT NOT NULL DEFAULT 'doc'
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_mem_fact_active ON mem_fact (scope_kind, scope_key, valid_to, subject)',
 	'CREATE INDEX IF NOT EXISTS idx_mem_fact_valid ON mem_fact (valid_from, valid_to)',
@@ -254,6 +265,18 @@ export const SCHEMA_STATEMENTS = [
 	// covering-index scan that sorts nothing.
 	'CREATE INDEX IF NOT EXISTS idx_mem_mention_node_rank ON mem_mention (node_id, weight DESC, ts DESC, ref_type, ref_id, relation)',
 	'CREATE INDEX IF NOT EXISTS idx_mem_mention_ref ON mem_mention (ref_type, ref_id, node_id, relation, weight)',
+	// Lightweight multi-source semantic embedding store for facts, digests, and topics.
+	`CREATE TABLE IF NOT EXISTS aux_vec (
+		ref_type TEXT NOT NULL,
+		ref_id TEXT NOT NULL,
+		scope_kind TEXT NOT NULL,
+		scope_key TEXT NOT NULL,
+		text_hash TEXT,
+		embedding BLOB NOT NULL,
+		ts INTEGER NOT NULL,
+		PRIMARY KEY (ref_type, ref_id)
+	)`,
+	'CREATE INDEX IF NOT EXISTS idx_aux_vec_scope ON aux_vec (scope_kind, scope_key, ref_type)',
 ]
 
 /**
@@ -279,6 +302,18 @@ const COLUMN_ADDITIONS = {
 		{ name: 'role', sql: 'ALTER TABLE raw ADD COLUMN role TEXT' },
 		{ name: 'use_count', sql: 'ALTER TABLE raw ADD COLUMN use_count INTEGER' },
 		{ name: 'last_used_at', sql: 'ALTER TABLE raw ADD COLUMN last_used_at INTEGER' },
+		{ name: 'retired_at', sql: 'ALTER TABLE raw ADD COLUMN retired_at INTEGER DEFAULT NULL' },
+	],
+	mem_fact: [
+		{ name: 'origin', sql: "ALTER TABLE mem_fact ADD COLUMN origin TEXT NOT NULL DEFAULT 'doc'" },
+	],
+	tool_digest: [
+		{ name: 'deleted_at', sql: 'ALTER TABLE tool_digest ADD COLUMN deleted_at INTEGER DEFAULT NULL' },
+		{ name: 'retired_at', sql: 'ALTER TABLE tool_digest ADD COLUMN retired_at INTEGER DEFAULT NULL' },
+		{ name: 'task_hint', sql: 'ALTER TABLE tool_digest ADD COLUMN task_hint TEXT DEFAULT NULL' },
+		{ name: 'source_raw_ids', sql: 'ALTER TABLE tool_digest ADD COLUMN source_raw_ids TEXT DEFAULT NULL' },
+		{ name: 'status', sql: 'ALTER TABLE tool_digest ADD COLUMN status TEXT DEFAULT NULL' },
+		{ name: 'meta_json', sql: 'ALTER TABLE tool_digest ADD COLUMN meta_json TEXT DEFAULT NULL' },
 	],
 	memory: [
 		{ name: 'embedding', sql: 'ALTER TABLE memory ADD COLUMN embedding BLOB' },
@@ -349,10 +384,14 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_deleted_at ON raw (deleted_at)' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_retired_at ON raw (retired_at)' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_active_ts ON raw (deleted_at, retired_at, ts DESC)' },
 	// Counts live embedded fragments out of the index itself, so the health
 	// overview never walks the embedding BLOBs. It has to wait for the column
 	// upgrade: a raw table from before M3 has no deleted_at to index on.
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
+	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded_live ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL AND retired_at IS NULL' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_live ON tool_digest (deleted_at, retired_at, ts DESC)' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
 
@@ -480,6 +519,24 @@ function backupBeforeMemEdgeMigration(db, dbPath) {
 }
 
 /**
+ * Create a mandatory transactionally consistent `VACUUM INTO` backup before
+ * running a schema v5->v6 (or earlier->v6) upgrade on an existing database.
+ * Aborts migration if the backup cannot be created.
+ */
+function backupBeforeV6Migration(db, dbPath) {
+	if (dbPath === '' || dbPath === ':memory:') return
+	const hasTables = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1`).get()
+	if (!hasTables) return
+	const backedUp = atomicProduce(dbPath + '.pre-v6.bak', (temporary) => {
+		db.prepare('VACUUM INTO ?').run(temporary)
+	})
+	if (!backedUp) {
+		db.close()
+		throw new Error('dsh-memora: failed to create pre-v6 backup before schema migration')
+	}
+}
+
+/**
  * Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape.
  *
  * Every endpoint of every edge becomes one mention, so nothing an edge
@@ -587,6 +644,7 @@ export function openDatabase(dbPath) {
 	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
 	if (version !== SCHEMA_VERSION) {
 		if (version < 4) backupBeforeMemEdgeMigration(db, dbPath)
+		if (version < 6) backupBeforeV6Migration(db, dbPath)
 		withTransaction(db, () => {
 			for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
 			const existingTables = new Set(

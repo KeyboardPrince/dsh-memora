@@ -7,14 +7,16 @@
  * actually wired to the table it indexes.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
 
 import {
 	DB_FILE_NAME,
+	EMBED_MODEL_FINGERPRINT_KEY,
 	SCHEMA_STATEMENTS,
+	SCHEMA_VERSION,
 	openDatabase,
 	resolveSoulDbPath,
 	resolveSoulDir,
@@ -110,6 +112,7 @@ test('the schema carries the columns the spec names', () => {
 		'role',
 		'use_count',
 		'last_used_at',
+		'retired_at',
 	])
 	assert.deepEqual(columns('mem_fact'), [
 		'id',
@@ -128,6 +131,32 @@ test('the schema carries the columns the spec names', () => {
 		'pinned',
 		'hit_count',
 		'last_hit_at',
+		'origin',
+	])
+	assert.deepEqual(columns('tool_digest'), [
+		'id',
+		'session_id',
+		'seq',
+		'ts',
+		'scope_kind',
+		'scope_key',
+		'summary',
+		'entities',
+		'deleted_at',
+		'retired_at',
+		'task_hint',
+		'source_raw_ids',
+		'status',
+		'meta_json',
+	])
+	assert.deepEqual(columns('aux_vec'), [
+		'ref_type',
+		'ref_id',
+		'scope_kind',
+		'scope_key',
+		'text_hash',
+		'embedding',
+		'ts',
 	])
 })
 
@@ -317,4 +346,54 @@ test('a database written before M5 gains its vector column and keeps its rows', 
 	// And the new column reads as "no vector" rather than as an error: the
 	// near-duplicate gate falls back to its literal half for these.
 	assert.deepEqual(upgraded.prepare('SELECT embedding FROM memory').all().map((row) => row.embedding), [null])
+})
+
+test('schema v5->v6 migration creates mandatory VACUUM INTO backup, adds new columns & aux_vec, and aborts if backup fails', () => {
+	assert.equal(SCHEMA_VERSION, 6)
+	const path = temporaryDbPath('dsh-soul-v6-upgrade-')
+	mkdirSync(dirname(path), { recursive: true })
+	const old = new DatabaseSync(path)
+	old.exec(`CREATE TABLE raw (id TEXT PRIMARY KEY, text TEXT, session_id TEXT, seq INTEGER, ts INTEGER,
+		scope_kind TEXT, scope_key TEXT, topic_key TEXT, embedding BLOB, deleted_at INTEGER,
+		role TEXT, use_count INTEGER, last_used_at INTEGER)`)
+	old.exec(`CREATE TABLE mem_fact (id TEXT PRIMARY KEY, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL,
+		subject TEXT NOT NULL, predicate TEXT NOT NULL, object TEXT NOT NULL, summary TEXT NOT NULL,
+		event_ts INTEGER NOT NULL, valid_from INTEGER NOT NULL, valid_to INTEGER, supersedes_id TEXT,
+		source_raw_ids TEXT, confidence REAL NOT NULL DEFAULT 0.9, pinned INTEGER NOT NULL DEFAULT 0,
+		hit_count INTEGER NOT NULL DEFAULT 0, last_hit_at INTEGER)`)
+	old.exec(`CREATE TABLE tool_digest (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, ts INTEGER NOT NULL,
+		scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, summary TEXT NOT NULL, entities TEXT)`)
+	old.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)`)
+	old.exec("INSERT INTO raw (id, text, ts, scope_kind, scope_key) VALUES ('r_v5', '老原话', 100, 'person', '')")
+	old.exec("INSERT INTO mem_fact (id, scope_kind, scope_key, subject, predicate, object, summary, event_ts, valid_from) VALUES ('f_v5', 'person', '', 'S', 'P', 'O', 'S · P：O', 100, 100)")
+	old.exec('PRAGMA user_version = 5')
+	old.close()
+
+	const upgraded = openDatabase(path)
+	opened.push(upgraded)
+	assert.equal(existsSync(path + '.pre-v6.bak'), true, 'pre-v6 VACUUM INTO backup was created')
+	assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 6)
+	assert.equal(upgraded.prepare("SELECT origin FROM mem_fact WHERE id = 'f_v5'").get().origin, 'doc')
+	assert.equal(upgraded.prepare("SELECT retired_at FROM raw WHERE id = 'r_v5'").get().retired_at, null)
+	assert.doesNotThrow(() => upgraded.prepare('SELECT ref_type, ref_id FROM aux_vec').all())
+	upgraded.prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?)').run(EMBED_MODEL_FINGERPRINT_KEY, 'bge-small-zh-v1.5:512', 123)
+	assert.equal(
+		upgraded.prepare('SELECT value FROM meta WHERE key = ?').get(EMBED_MODEL_FINGERPRINT_KEY).value,
+		'bge-small-zh-v1.5:512',
+	)
+
+	// Mandatory backup failure aborts v5->v6 migration before any DDL runs.
+	const failPath = temporaryDbPath('dsh-soul-v6-fail-')
+	mkdirSync(dirname(failPath), { recursive: true })
+	const old2 = new DatabaseSync(failPath)
+	old2.exec('CREATE TABLE raw (id TEXT PRIMARY KEY, text TEXT)')
+	old2.exec('PRAGMA user_version = 5')
+	old2.close()
+	// Make `<failPath>.pre-v6.bak` a non-empty directory so atomicProduce's renameSync fails.
+	mkdirSync(failPath + '.pre-v6.bak', { recursive: true })
+	writeFileSync(join(failPath + '.pre-v6.bak', 'blocker.txt'), 'lock', 'utf8')
+	assert.throws(() => openDatabase(failPath), /pre-v6 backup/)
+	const check = new DatabaseSync(failPath)
+	opened.push(check)
+	assert.equal(check.prepare('PRAGMA user_version').get().user_version, 5, 'user_version unchanged after aborted migration')
 })

@@ -467,7 +467,7 @@ test('openDatabase sets PRAGMA user_version, opens fresh DB cleanly without POST
 		for (const dead of DEAD_LEGACY_TABLES) {
 			assert.equal(names.has(dead), false, dead + ' is not created in a fresh database')
 		}
-		assert.equal(ACTIVE_TABLES.length, 12, 'twelve tables are still live')
+		assert.equal(ACTIVE_TABLES.length, 13, 'thirteen tables are still live')
 		for (const active of ACTIVE_TABLES) {
 			assert.equal(names.has(active), true, active + ' exists')
 		}
@@ -1110,10 +1110,10 @@ test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', 
 	seeded.exec('PRAGMA user_version = 4')
 	seeded.close()
 
-	assert.equal(SCHEMA_VERSION, 5, 'a new index bumps the schema version')
+	assert.equal(SCHEMA_VERSION, 6, 'schema v6 bumps the schema version')
 	const store = openStore(path)
 	try {
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 5)
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6)
 		assert.ok(
 			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
 			'the partial index exists after the upgrade',

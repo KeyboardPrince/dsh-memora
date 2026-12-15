@@ -1,16 +1,76 @@
-import { SCOPE_PERSON, PERSON_SCOPE_KEY } from './scope.js'
-import { isJunkRaw, normalizeAck } from './noise.js'
+import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
+import { isAssistantNoise, isJunkRaw, normalizeAck } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
-import { cosineSimilarity } from './vector.js'
+import { cosineSimilarity, normalizeVector } from './vector.js'
 import { COSINE_DISTANCE_SQL } from './vec-ext.js'
-import { buildSegmentedQuery, tokenizeForIndex } from './tokenize.js'
+import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
 import { createFlatVectorIndex } from './vec-index.js'
 import { CHUNK_TRIGGER_CHARS, chunkText } from './chunk.js'
 import { createGraphMethods } from './graph.js'
+import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
 
-const NO_CLOCK = -1
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
+const EXCERPT_MAX_CHARS = 380
+
+const EMPTY_SHELL_TOKENS = new Set([
+	'coderunfailederror',
+	'toolcallerror',
+	'nativecommanderror',
+	'jsonschemaerror',
+	'harnesserror',
+	'exists',
+	'exit',
+	'error',
+	'equiv',
+	'failed',
+	'fail',
+])
+
+/**
+ * Whether a `tool_digest.summary` is a legacy empty-shell error wrapper with
+ * no real file/command/error detail (e.g. `遇到错误: CodeRunFailedError, EXIT`).
+ */
+export function isLegacyEmptyShellDigest(summary) {
+	if (typeof summary !== 'string') return false
+	const trimmed = summary.trim()
+	if (trimmed === '') return true
+	const m = /^遇到错误[:：]\s*(.*)$/.exec(trimmed)
+	if (m === null) return false
+	const body = m[1].trim()
+	if (body === '') return true
+	const tokens = body
+		.split(/[\s,;|·()[\]{}"'`:：/\\]+/)
+		.map((t) => t.trim().toLowerCase())
+		.filter((t) => t !== '')
+	if (tokens.length === 0) return true
+	return tokens.every((t) => EMPTY_SHELL_TOKENS.has(t))
+}
+
+function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
+	const clean = typeof text === 'string' ? text.trim() : ''
+	if (clean === '') return ''
+	const chars = Array.from(clean)
+	return chars.length > maxChars ? chars.slice(0, maxChars).join('').trimEnd() + '…' : clean
+}
+
+function scoreChunkByQuery(chunkTextValue, terms) {
+	if (typeof chunkTextValue !== 'string' || chunkTextValue === '' || terms.length === 0) return 0
+	const lower = chunkTextValue.toLowerCase()
+	let hits = 0
+	for (const term of terms) {
+		const lt = term.toLowerCase()
+		if (lower.includes(lt)) {
+			hits += 1
+		} else if (/^[a-z0-9]+[\u3400-\u9fff]$/i.test(lt)) {
+			// Match `D盘` against `D 盘` inside chunk text.
+			const head = lt.slice(0, -1)
+			const tail = lt.slice(-1)
+			if (lower.includes(head) && lower.includes(tail)) hits += 0.85
+		}
+	}
+	return hits / terms.length
+}
 
 function stableRowTie(left, right) {
 	if (left.id === right.id) return 0
@@ -32,22 +92,131 @@ function extraRawFilters(options = {}, qualified = false) {
 	return { sql, args }
 }
 
-export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, inTransaction, vecReady, DEFAULT_RAW_LIST_LIMIT, assertNoSecret, RAW_COLUMNS, RAW_COLUMNS_QUALIFIED, NOT_DELETED, MAX_VECTOR_SCAN, tierFilter, encodeVector, decodeVector, mintRawId, likePattern, cachePath = null }) {
+function parseJsonArray(raw) {
+	if (typeof raw !== 'string' || raw === '') return []
+	try {
+		const parsed = JSON.parse(raw)
+		return Array.isArray(parsed) ? parsed : []
+	} catch {
+		return []
+	}
+}
+
+function parseJsonObject(raw) {
+	if (typeof raw !== 'string' || raw === '') return null
+	try {
+		const parsed = JSON.parse(raw)
+		return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : null
+	} catch {
+		return null
+	}
+}
+
+function decodeDigestRow(row) {
+	const entities = parseJsonArray(row.entities).filter((e) => typeof e === 'string' && e !== '')
+	const sourceRawIds = parseJsonArray(row.sourceRawIds).filter((e) => typeof e === 'string' && e !== '')
+	const meta = parseJsonObject(row.metaJson)
+	return {
+		id: row.id,
+		sessionId: row.sessionId,
+		seq: row.seq,
+		ts: row.ts,
+		scopeKind: row.scopeKind,
+		scopeKey: row.scopeKey,
+		summary: row.summary,
+		entities,
+		taskHint: row.taskHint ?? null,
+		sourceRawIds,
+		status: row.status ?? null,
+		meta,
+		deletedAt: row.deletedAt ?? null,
+		retiredAt: row.retiredAt ?? null,
+	}
+}
+
+const DIGEST_COLS =
+	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, deleted_at AS deletedAt, retired_at AS retiredAt'
+const DIGEST_COLS_TD =
+	'td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, td.task_hint AS taskHint, td.source_raw_ids AS sourceRawIds, td.status, td.meta_json AS metaJson, td.deleted_at AS deletedAt, td.retired_at AS retiredAt'
+
+export function createRawMethods({
+	db,
+	prepare = (sql) => db.prepare(sql),
+	now,
+	inTransaction,
+	vecReady,
+	DEFAULT_RAW_LIST_LIMIT,
+	assertNoSecret,
+	RAW_COLUMNS,
+	RAW_COLUMNS_QUALIFIED,
+	NOT_DELETED,
+	LIVE_FILTER = 'deleted_at IS NULL AND retired_at IS NULL',
+	MAX_VECTOR_SCAN,
+	tierFilter,
+	tierFilterInclusive = tierFilter,
+	encodeVector,
+	decodeVector,
+	mintRawId,
+	likePattern,
+	cachePath = null,
+}) {
 	const vecIndex = createFlatVectorIndex(db, { cachePath })
 	const graphMethods = createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter })
 	let ftsSegSyncedRowid = -1
-	// The trigram index is retired on the open path and a retired index is never
-	// created here, so this is read once: retrieval must not run DDL, and a leg
-	// whose table is gone answers with nothing instead.
 	const hasTrigramFts = Boolean(
 		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts'").get(),
 	)
-	// The partial index over the embedded live rows is created by the schema, so
-	// this is read once too: forcing `INDEXED BY` on a file that does not have it
-	// would be an error rather than a slower plan.
 	const hasEmbeddedPartialIndex = Boolean(
 		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
 	)
+
+	// Lightweight in-memory mirror of `aux_vec` for sub-ms semantic recall across facts/digests/topics.
+	let auxLoaded = false
+	const auxMap = new Map()
+	const auxKey = (refType, refId) => refType + '\0' + refId
+
+	function loadAuxIfNeeded() {
+		if (auxLoaded) return
+		auxLoaded = true
+		auxMap.clear()
+		try {
+			const rows = prepare(
+				'SELECT ref_type AS refType, ref_id AS refId, scope_kind AS scopeKind, scope_key AS scopeKey, text_hash AS textHash, embedding, ts FROM aux_vec',
+			).all()
+			for (const row of rows) {
+				const rawVec = decodeVector(row.embedding)
+				if (rawVec === null) continue
+				const unit = normalizeVector(rawVec)
+				if (unit === null) continue
+				auxMap.set(auxKey(row.refType, row.refId), {
+					refType: row.refType,
+					refId: row.refId,
+					scopeKind: row.scopeKind,
+					scopeKey: row.scopeKey,
+					textHash: row.textHash ?? null,
+					unitVec: unit,
+					ts: Number(row.ts ?? 0),
+				})
+			}
+		} catch {
+			// Table might not exist in mocked DBs.
+		}
+	}
+
+	function selectScopeFilter(scope, includePerson = false) {
+		return includePerson ? tierFilterInclusive(scope) : tierFilter(scope)
+	}
+
+	function getMetaValue(key) {
+		const row = prepare('SELECT value FROM meta WHERE key = ?').get(key)
+		return row ? String(row.value) : null
+	}
+
+	function setMetaValue(key, value) {
+		prepare(
+			'INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+		).run(key, String(value), now())
+	}
 
 	function getMetaInt(key) {
 		const row = prepare('SELECT value FROM meta WHERE key = ?').get(key)
@@ -57,9 +226,20 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	}
 
 	function setMetaInt(key, value) {
-		prepare(
-			'INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-		).run(key, String(value), now())
+		setMetaValue(key, String(value))
+	}
+
+	function getModelFingerprint() {
+		return getMetaValue(EMBED_MODEL_FINGERPRINT_KEY)
+	}
+
+	function setModelFingerprint(fp) {
+		if (typeof fp !== 'string' || fp.trim() === '') {
+			throw new TypeError('setModelFingerprint requires a non-empty string')
+		}
+		const trimmed = fp.trim()
+		setMetaValue(EMBED_MODEL_FINGERPRINT_KEY, trimmed)
+		return trimmed
 	}
 
 	function indexSegmentedRow(rowid, text) {
@@ -81,15 +261,17 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		const maxRow = prepare('SELECT MAX(rowid) AS maxId FROM raw').get()
 		const maxId = Number.isFinite(maxRow?.maxId) ? Number(maxRow.maxId) : 0
 		if (maxId <= ftsSegSyncedRowid) return 0
-		const rows = prepare('SELECT rowid, text FROM raw WHERE rowid > ?').all(ftsSegSyncedRowid)
+		const rows = prepare('SELECT rowid, text, retired_at AS retiredAt FROM raw WHERE rowid > ?').all(ftsSegSyncedRowid)
 		if (rows.length > 0) {
 			const delStmt = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
 			const insStmt = prepare('INSERT INTO raw_fts_seg (rowid, tokens) VALUES (?, ?)')
 			inTransaction(() => {
 				for (const row of rows) {
-					const tokens = tokenizeForIndex(row.text)
 					delStmt.run(row.rowid)
-					if (tokens !== '') insStmt.run(row.rowid, tokens)
+					if (row.retiredAt === null || row.retiredAt === undefined) {
+						const tokens = tokenizeForIndex(row.text)
+						if (tokens !== '') insStmt.run(row.rowid, tokens)
+					}
 				}
 				setMetaInt(FTS_SEG_WATERMARK_KEY, maxId)
 			})
@@ -100,17 +282,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return rows.length
 	}
 
-	/**
-	 * Write one verbatim fragment.
-	 *
-	 * The FTS5 trigram index is maintained by triggers on `raw`, while
-	 * `raw_fts_seg` (CJK bi-gram + Intl.Segmenter + code tokens) is kept in
-	 * sync here so every search hits an inverted index without LIKE scans.
-	 *
-	 * @param input - `text` is required; `id` is minted when absent.
-	 * @returns the stored row's id.
-	 * @throws {SecretRefusedError} when the text looks like a credential.
-	 */
 	function syncChunksForRaw(rawId, text) {
 		prepare('DELETE FROM raw_chunk WHERE raw_id = ?').run(rawId)
 		if (typeof text !== 'string' || text.length <= CHUNK_TRIGGER_CHARS) return 0
@@ -123,6 +294,117 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 			stmt.run(rawId + '_c' + idx, rawId, idx, chunks[idx])
 		}
 		return chunks.length
+	}
+
+	/**
+	 * Query `mem_fact.source_raw_ids` for citations of the given raw IDs.
+	 *
+	 * @param ids - array of raw IDs.
+	 * @param options - `{ activeOnly?: boolean }` (defaults to true).
+	 * @returns `Map<string, { count: number, citingTexts: string[] }>`.
+	 */
+	function citationsForRawIds(ids, options = {}) {
+		const map = new Map()
+		const clean = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
+		if (clean.length === 0) return map
+		const activeOnly = options.activeOnly !== false
+		const rows = prepare(
+			'SELECT j.value AS rawId, mf.summary AS summary' +
+				' FROM mem_fact mf,' +
+				" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
+				" WHERE mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]'" +
+				(activeOnly ? ' AND mf.valid_to IS NULL' : '') +
+				' AND j.value IN (SELECT value FROM json_each(?))',
+		).all(JSON.stringify(clean))
+		for (const row of rows) {
+			let entry = map.get(row.rawId)
+			if (entry === undefined) {
+				entry = { count: 0, citingTexts: [] }
+				map.set(row.rawId, entry)
+			}
+			entry.count += 1
+			if (typeof row.summary === 'string' && row.summary !== '') {
+				entry.citingTexts.push(row.summary)
+			}
+		}
+		return map
+	}
+
+	/**
+	 * Count how many facts cite a raw fragment (or batch of fragments) via `mem_fact.source_raw_ids`.
+	 */
+	function countRawCitations(idOrIds, options = {}) {
+		if (typeof idOrIds === 'string') {
+			if (idOrIds === '') return 0
+			return citationsForRawIds([idOrIds], options).get(idOrIds)?.count ?? 0
+		}
+		if (Array.isArray(idOrIds)) {
+			return citationsForRawIds(idOrIds, options)
+		}
+		return 0
+	}
+
+	/**
+	 * Resolve `matchedExcerpt` (~200-380 chars) and `matchedChunkIdx` for raw rows
+	 * by scoring their `raw_chunk` slices against `vector` and/or `query`.
+	 */
+	function resolveRawExcerpts(rows, options = {}) {
+		if (!Array.isArray(rows) || rows.length === 0) return rows
+		const vector = options.vector
+		const hasVec = ArrayBuffer.isView(vector) || (Array.isArray(vector) && vector.length > 0)
+		const query = typeof options.query === 'string' ? options.query.trim() : ''
+		const terms = query !== '' ? extractSearchTerms(query, { dropStopWords: true }) : []
+
+		const ids = [...new Set(rows.map((r) => r?.id).filter((id) => typeof id === 'string' && id !== ''))]
+		const chunksByRaw = new Map()
+		if (ids.length > 0) {
+			const chunkRows = prepare(
+				'SELECT raw_id AS rawId, chunk_index AS chunkIndex, text, embedding' +
+					' FROM raw_chunk WHERE raw_id IN (SELECT value FROM json_each(?)) ORDER BY chunk_index ASC',
+			).all(JSON.stringify(ids))
+			for (const c of chunkRows) {
+				let list = chunksByRaw.get(c.rawId)
+				if (list === undefined) {
+					list = []
+					chunksByRaw.set(c.rawId, list)
+				}
+				list.push(c)
+			}
+		}
+
+		return rows.map((row) => {
+			if (!row || !row.id) return row
+			const chunks = chunksByRaw.get(row.id)
+			if (!chunks || chunks.length === 0) {
+				return {
+					...row,
+					matchedChunkIdx: row.matchedChunkIdx ?? null,
+					matchedExcerpt: row.matchedExcerpt ?? clipExcerpt(row.text),
+				}
+			}
+			let bestChunk = chunks[0]
+			let bestScore = -Infinity
+			for (const chunk of chunks) {
+				let score = 0
+				if (hasVec && chunk.embedding) {
+					const cVec = decodeVector(chunk.embedding)
+					const sim = cVec !== null ? cosineSimilarity(vector, cVec) : Number.NaN
+					if (Number.isFinite(sim)) score += sim * 2.0
+				}
+				if (terms.length > 0) {
+					score += scoreChunkByQuery(chunk.text, terms)
+				}
+				if (score > bestScore) {
+					bestScore = score
+					bestChunk = chunk
+				}
+			}
+			return {
+				...row,
+				matchedChunkIdx: Number(bestChunk.chunkIndex),
+				matchedExcerpt: clipExcerpt(bestChunk.text),
+			}
+		})
 	}
 
 	function insertRaw(input) {
@@ -168,12 +450,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return id
 	}
 
-	/**
-	 * Insert a batch of raw fragments inside one SQLite transaction.
-	 *
-	 * @param items - array of raw fragment inputs.
-	 * @returns `{ inserted: string[], refused: Array<{ item, error }>, failed: Array<{ item, error }> }`.
-	 */
 	function insertRawBatch(items) {
 		const list = Array.isArray(items) ? items : []
 		const inserted = []
@@ -196,32 +472,15 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return { inserted, refused, failed }
 	}
 
-	/**
-	 * Read one verbatim fragment by id.
-	 *
-	 * @param id - the fragment id.
-	 * @param options - `includeDeleted` also returns a forgotten fragment.
-	 * @returns the row, or null.
-	 */
 	function getRaw(id, options = {}) {
-		const sql =
-			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id = ?' +
-			(options.includeDeleted === true ? '' : ' AND ' + NOT_DELETED)
+		let filter = ''
+		if (options.includeDeleted !== true) {
+			filter = options.liveOnly === true || options.includeRetired === false ? ' AND ' + LIVE_FILTER : ' AND ' + NOT_DELETED
+		}
+		const sql = 'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id = ?' + filter
 		return prepare(sql).get(id) ?? null
 	}
 
-	/**
-	 * Soft-delete one verbatim fragment.
-	 *
-	 * Soft for the same reason a memory is: forgetting has a rollback window,
-	 * and the row is what a retrieval that already happened can be explained
-	 * against. What makes a forgotten fragment stop being recalled is the
-	 * `deleted_at IS NULL` filter every raw read carries.
-	 *
-	 * @param id - the fragment id.
-	 * @param at - the deletion timestamp; defaults to now.
-	 * @returns whether a live row was stamped.
-	 */
 	function softDeleteRaw(id, at = now()) {
 		const result = prepare('UPDATE raw SET deleted_at = ? WHERE id = ? AND ' + NOT_DELETED)
 			.run(at, id)
@@ -233,12 +492,79 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	}
 
 	/**
-	 * Soft-delete all expired (or all live, when `immediate: true`) raw rows in
-	 * one single indexed SQL statement inside a transaction.
-	 *
-	 * @param options - `{ cutoff?: number | null, immediate?: boolean, now?: number }`.
-	 * @returns array of soft-deleted raw ids.
+	 * Mark one raw fragment as retired/obsolete ("标为过时"): excludes it from
+	 * all live keyword/vector searches while preserving it for audit/unretire.
 	 */
+	function retireRaw(id, at = now()) {
+		if (typeof id !== 'string' || id === '') return false
+		const row = prepare('SELECT rowid, text FROM raw WHERE id = ? AND ' + LIVE_FILTER).get(id)
+		if (!row) return false
+		const changed = inTransaction(() => {
+			const res = prepare('UPDATE raw SET retired_at = ? WHERE id = ? AND ' + LIVE_FILTER).run(at, id)
+			if (res.changes <= 0) return false
+			prepare('DELETE FROM raw_fts_seg WHERE rowid = ?').run(row.rowid)
+			if (hasTrigramFts) {
+				try {
+					prepare("INSERT INTO raw_fts (raw_fts, rowid, text) VALUES ('delete', ?, ?)").run(row.rowid, row.text)
+				} catch {
+					// Best-effort legacy trigram cleanup.
+				}
+			}
+			return true
+		})
+		if (changed) {
+			vecIndex.markDeleted(id)
+			return true
+		}
+		return false
+	}
+
+	/**
+	 * Unretire an obsolete raw fragment: clears `retired_at`, re-indexes into
+	 * FTS5 and restores/re-upserts into `vecIndex`.
+	 */
+	function unretireRaw(id) {
+		if (typeof id !== 'string' || id === '') return false
+		const row = prepare(
+			'SELECT rowid, id, text, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role, embedding FROM raw WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
+		).get(id)
+		if (!row) return false
+		const changed = inTransaction(() => {
+			const res = prepare('UPDATE raw SET retired_at = NULL WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL').run(id)
+			if (res.changes <= 0) return false
+			indexSegmentedRow(row.rowid, row.text)
+			if (hasTrigramFts) {
+				try {
+					prepare('INSERT INTO raw_fts (rowid, text) VALUES (?, ?)').run(row.rowid, row.text)
+				} catch {
+					// Best-effort legacy trigram restore.
+				}
+			}
+			return true
+		})
+		if (changed) {
+			vecIndex.restore(id)
+			if (vecIndex.stats().loaded) {
+				if (row.embedding) {
+					const vec = decodeVector(row.embedding)
+					if (vec !== null) vecIndex.upsert(row, vec)
+				}
+				const chunks = prepare('SELECT id, embedding FROM raw_chunk WHERE raw_id = ? AND embedding IS NOT NULL').all(id)
+				for (const chunk of chunks) {
+					const cVec = decodeVector(chunk.embedding)
+					if (cVec !== null) vecIndex.upsert(row, cVec, chunk.id)
+				}
+			}
+			return true
+		}
+		return false
+	}
+
+	const FACT_CITED_RAW_SUBQUERY =
+		'SELECT DISTINCT j.value FROM mem_fact mf,' +
+		" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
+		" WHERE mf.valid_to IS NULL AND mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL"
+
 	function softDeleteExpiredRaws(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const immediate = options.immediate === true
@@ -247,11 +573,19 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		const rows = inTransaction(() => {
 			if (immediate) {
 				return prepare(
-					'UPDATE raw SET deleted_at = ? WHERE ' + NOT_DELETED + ' RETURNING id',
+					'UPDATE raw SET deleted_at = ? WHERE ' +
+						LIVE_FILTER +
+						' AND id NOT IN (' +
+						FACT_CITED_RAW_SUBQUERY +
+						') RETURNING id',
 				).all(at)
 			}
 			return prepare(
-				'UPDATE raw SET deleted_at = ? WHERE ' + NOT_DELETED + ' AND ts IS NOT NULL AND ts <= ? RETURNING id',
+				'UPDATE raw SET deleted_at = ? WHERE ' +
+					LIVE_FILTER +
+					' AND ts IS NOT NULL AND ts <= ? AND id NOT IN (' +
+					FACT_CITED_RAW_SUBQUERY +
+					') RETURNING id',
 			).all(at, cutoff)
 		})
 		const ids = rows.map((row) => row.id)
@@ -259,20 +593,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return ids
 	}
 
-	/**
-	 * Bring one soft-deleted fragment back.
-	 *
-	 * Ticket 94: deletion was already soft, so this is the whole recovery — the
-	 * words never left the row, only the stamp that hides them did. That is why
-	 * a fragment can be recovered days later, after a restart, with no backup.
-	 *
-	 * @param id - the fragment id.
-	 * @param options - `at` (additive) restores only a row stamped at that exact
-	 *   instant. An undo passes the timestamp its own forget wrote, so a fragment
-	 *   another forget deleted later is left where it is. Omitted, the door keeps
-	 *   its old whole meaning: any forgotten fragment comes back.
-	 * @returns whether a forgotten row was brought back.
-	 */
 	function restoreRaw(id, options = {}) {
 		const at = options !== null && typeof options === 'object' && Number.isFinite(options.at) ? options.at : null
 		const result = at === null
@@ -285,27 +605,27 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return false
 	}
 
-	/**
-	 * Permanently delete recycled fragments that no live memory or portrait still
-	 * cites (ticket 108). The recycle bin only holds soft-deleted rows, so this is
-	 * the one place words truly leave the database. Two guards keep it safe: a live
-	 * fragment (deleted_at NULL) is never touched, and a deleted fragment a live
-	 * memory/portrait still points at is skipped. A plain DELETE keeps the
-	 * segmented index in step here, rowid by rowid.
-	 *
-	 * @param options - `{ olderThanMs, maxKeep, all, includeCited, now }`.
-	 * @returns how many rows were removed.
-	 */
 	function purgeDeletedRaws(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const purgeAll = options.all === true
+		const includeCited = options.includeCited === true
 		const cutoff = Number.isFinite(options.olderThanMs) ? at - options.olderThanMs : null
 		const maxKeep = Number.isFinite(options.maxKeep) && options.maxKeep >= 0 ? options.maxKeep : null
 		const deleted = prepare('SELECT rowid, id, deleted_at FROM raw WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC')
 			.all()
 		if (deleted.length === 0) return 0
+
+		const citedSet = new Set()
+		if (!includeCited) {
+			const citations = citationsForRawIds(deleted.map((r) => r.id), { activeOnly: true })
+			for (const [rawId, info] of citations) {
+				if (info.count > 0) citedSet.add(rawId)
+			}
+		}
+
 		const doomed = []
 		deleted.forEach((row, index) => {
+			if (citedSet.has(row.id)) return
 			const expired = purgeAll || (cutoff !== null && Number.isFinite(row.deleted_at) && row.deleted_at <= cutoff)
 			const overCap = maxKeep !== null && index >= maxKeep
 			if (expired || overCap) doomed.push(row)
@@ -331,13 +651,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return removed
 	}
 
-	/**
-	 * Clean the echo out of the live raw table incrementally using a persisted
-	 * `rowid` watermark in `meta`, so reopening a large database is O(1) instead
-	 * of scanning every historical fragment into memory.
-	 *
-	 * @returns `{ scanned, cleaned, removed }`.
-	 */
 	function stripEchoRaws() {
 		const watermark = getMetaInt(ECHO_WATERMARK_KEY)
 		const maxRow = prepare('SELECT MAX(rowid) AS maxId FROM raw').get()
@@ -376,19 +689,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return { scanned: rows.length, cleaned, removed }
 	}
 
-	/**
-	 * Record that the person deleted one short, exact turn — ticket 106's
-	 * learning signal for the auto-tidy vocabulary.
-	 *
-	 * Only an exact folded token is counted, and only when the caller has already
-	 * decided the turn was short and the person's own (see panel.js's forget-raw).
-	 * A token that reaches {@link learnedNoiseTokens}'s threshold is auto-collected
-	 * from then on; one deletion is not enough, so a single 「做2」 the person
-	 * happened to prune never becomes a rule.
-	 *
-	 * @param text - the deleted fragment's text.
-	 * @returns the token's new delete count (0 for a non-learnable text).
-	 */
 	function recordNoiseDeletion(text) {
 		const token = normalizeAck(text)
 		if (token === '') return 0
@@ -399,84 +699,107 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return row?.deletes ?? 0
 	}
 
-	/**
-	 * The tokens learned so far: those deleted at least `minDeletes` times.
-	 *
-	 * @param minDeletes - the threshold (default 2: more than once).
-	 * @returns a Set of folded tokens to add to the auto-tidy vocabulary.
-	 */
 	function learnedNoiseTokens(minDeletes = 2) {
 		const rows = prepare('SELECT token FROM noise_token WHERE deletes >= ?').all(minDeletes)
 		return new Set(rows.map((row) => row.token))
 	}
 
 	/**
-	 * Soft-delete the person's own pure-acknowledgement fragments — ticket 106.
+	 * Soft-delete legacy empty-shell `tool_digest` rows whose summary only
+	 * contains `遇到错误:` with generic wrapper tokens.
+	 */
+	function tidyLegacyDigests(options = {}) {
+		const at = Number.isFinite(options.now) ? options.now : now()
+		const rows = prepare('SELECT rowid, id, summary FROM tool_digest WHERE deleted_at IS NULL').all()
+		const cleanedIds = []
+		const upd = prepare('UPDATE tool_digest SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+		const delFts = prepare('DELETE FROM tool_digest_fts WHERE rowid = ?')
+		inTransaction(() => {
+			for (const row of rows) {
+				if (!isLegacyEmptyShellDigest(row.summary)) continue
+				if (upd.run(at, row.id).changes > 0) {
+					delFts.run(row.rowid)
+					deleteAuxEmbedding('digest', row.id)
+					cleanedIds.push(row.id)
+				}
+			}
+		})
+		return cleanedIds
+	}
+
+	/**
+	 * Soft-delete user pure-acknowledgement fragments, assistant pure progress/courtesy
+	 * noise, and optionally legacy empty-shell `tool_digest` rows.
 	 *
-	 * The target set is the closed {@link ./noise.js} vocabulary plus any learned
-	 * token. Only `role='user'` rows are touched, only ones no live memory cites
-	 * (a cited fragment is evidence and must stay), and deletion is the same soft
-	 * delete the 原话 recycle bin uses, so every one is restorable. The caller
-	 * decides *when* to run; this never fires from a read path.
-	 *
-	 * @param options - `ids` limits the sweep to those fragments; `extraTokens`
-	 *   adds learned tokens; `role` defaults to `'user'`.
-	 * @returns the ids that were collected.
+	 * Preserves array return shape (`result.length`, `assert.deepEqual(result, [...])`)
+	 * while exposing `{ cleaned, rawsCleaned, digestsCleaned }` as properties.
 	 */
 	function tidyNoiseRaws(options = {}) {
-		const role = typeof options.role === 'string' ? options.role : 'user'
-		const extra = options.extraTokens instanceof Set ? options.extraTokens : new Set(Array.isArray(options.extraTokens) ? options.extraTokens : [])
-		const isNoise = (text) => isJunkRaw(text) || extra.has(normalizeAck(text))
+		const explicitRole = typeof options.role === 'string' && options.role !== '' ? options.role : null
+		const extra = options.extraTokens instanceof Set
+			? options.extraTokens
+			: new Set(Array.isArray(options.extraTokens) ? options.extraTokens : [])
+
+		const isUserNoise = (text) => isJunkRaw(text) || extra.has(normalizeAck(text))
 		let rows
 		if (Array.isArray(options.ids) && options.ids.length > 0) {
-			rows = options.ids.map((id) => getRaw(id)).filter((row) => row !== null)
+			rows = options.ids.map((id) => getRaw(id, { liveOnly: true })).filter((row) => row !== null)
+		} else if (explicitRole !== null) {
+			rows = prepare('SELECT id, text, role FROM raw WHERE role = ? AND ' + LIVE_FILTER).all(explicitRole)
 		} else {
-			rows = prepare('SELECT id, text, role FROM raw WHERE role = ? AND ' + NOT_DELETED).all(role)
+			rows = prepare("SELECT id, text, role FROM raw WHERE role IN ('user', 'assistant') AND " + LIVE_FILTER).all()
 		}
-		const removed = []
+
+		const candidateIds = []
 		for (const row of rows) {
 			if (row === null) continue
-			if (row.role !== role) continue
-			if (!isNoise(row.text)) continue
-			if (softDeleteRaw(row.id)) removed.push(row.id)
+			if (explicitRole !== null && row.role !== explicitRole) continue
+			if (row.role === 'user') {
+				if (isUserNoise(row.text)) candidateIds.push(row.id)
+			} else if (row.role === 'assistant') {
+				if (isAssistantNoise(row.text)) candidateIds.push(row.id)
+			}
 		}
-		return removed
+
+		// Protect fact-cited raws from noise sweeping.
+		const citations = citationsForRawIds(candidateIds, { activeOnly: true })
+		const rawsCleanedIds = []
+		for (const id of candidateIds) {
+			if ((citations.get(id)?.count ?? 0) > 0) continue
+			if (softDeleteRaw(id)) rawsCleanedIds.push(id)
+		}
+
+		const includeDigests = options.includeDigests === true || options.cleanDigests === true
+		const digestsCleanedIds = includeDigests ? tidyLegacyDigests(options) : []
+
+		const result = [...rawsCleanedIds]
+		const totalCleaned = rawsCleanedIds.length + digestsCleanedIds.length
+		Object.defineProperties(result, {
+			cleaned: { value: totalCleaned, enumerable: false },
+			rawsCleaned: { value: rawsCleanedIds.length, enumerable: false },
+			digestsCleaned: { value: digestsCleanedIds.length, enumerable: false },
+			rawIds: { value: rawsCleanedIds, enumerable: false },
+			digestIds: { value: digestsCleanedIds, enumerable: false },
+		})
+		return result
 	}
-	/**
-	 * One page of fragments, each with how many live memories cite it.
-	 *
-	 * Ticket 94's listing. Three things the older reads could not do:
-	 *
-	 * 1. It can see the deleted rows (`includeDeleted`), because the panel's
-	 *    recycle bin is a page of this same list — a second query would be a
-	 *    second definition of "which rows exist".
-	 * 2. It can narrow to one speaker (`role`), because the panel opens on the
-	 *    person's own words and the model's are the ones that never become a
-	 *    summary.
-	 * 3. It carries the citation count, so the delete notice and the list agree
-	 *    without the browser making one request per row.
-	 *
-	 * The count comes from the page's own citation query (ticket 147-5): one pass
-	 * over `memory` for the rows this page holds, instead of a join that expanded
-	 * every live summary's `raw_ids` for every page.
-	 *
-	 * @param options - `query`, `role`, `includeDeleted`, `limit`, `offset`, or
-	 *   `id` for one exact fragment regardless of deletion.
-	 * @returns `{ rows, total }`; each row carries `refCount` and `trace`
-	 *   (`null` for a fragment written before the trajectory tables existed).
-	 */
+
 	function listRawPage(options = {}) {
 		const query = options.query
 		const narrowed = typeof query === 'string' && query !== ''
 		const role = typeof options.role === 'string' && options.role !== '' ? options.role : null
-		const deleted = options.includeDeleted === true
+		const deleted = options.includeDeleted === true || options.status === 'deleted'
+		const retired = !deleted && options.status === 'retired'
+		const allLive = !deleted && !retired && options.status === 'all'
 		const id = typeof options.id === 'string' && options.id !== '' ? options.id : null
-		// One id is an exact lookup, not a page: the caller is jumping to a
-		// specific quote, so deletion and every list filter are irrelevant. The
-		// row still carries the same citation count and trajectory as a page row.
-		const where = id !== null ? ['raw.id = ?'] : [
-			deleted ? 'raw.deleted_at IS NOT NULL' : 'raw.' + NOT_DELETED,
-		]
+
+		let statusClause
+		if (deleted) statusClause = 'raw.deleted_at IS NOT NULL'
+		else if (retired) statusClause = 'raw.deleted_at IS NULL AND raw.retired_at IS NOT NULL'
+		else if (allLive) statusClause = 'raw.deleted_at IS NULL'
+		else statusClause = 'raw.' + LIVE_FILTER
+
+		const where = id !== null ? ['raw.id = ?'] : [statusClause]
 		const args = []
 		if (id !== null) args.push(id)
 		if (id === null && narrowed) {
@@ -494,10 +817,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		const clause = ' WHERE ' + where.join(' AND ')
 		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
 		const offset = options.offset ?? 0
-		// Ticket 147-5: the reference count is computed from this page's own
-		// citation query below, not from a LEFT JOIN that re-expanded every live
-		// summary's raw_ids for every page. The two read the same predicate
-		// (`memory.deleted_at IS NULL` over `raw_ids`), so the number is the same.
 		const rows = id !== null
 			? prepare('SELECT ' + RAW_COLUMNS_QUALIFIED + ' FROM raw' + clause).all(...args)
 			: prepare(
@@ -506,21 +825,25 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 				)
 				.all(...args, limit, offset)
 		const counted = id !== null ? { total: rows.length } : prepare('SELECT COUNT(*) AS total FROM raw' + clause).get(...args)
+		const citations = citationsForRawIds(rows.map((r) => r.id), { activeOnly: true })
 		return {
-			rows: rows.map((row) => ({ ...row, refCount: 0, citingTexts: [], trace: null })),
+			rows: rows.map((row) => {
+				const cite = citations.get(row.id)
+				return {
+					...row,
+					refCount: cite?.count ?? 0,
+					citingTexts: cite?.citingTexts ?? [],
+					trace: null,
+				}
+			}),
 			total: counted?.total ?? 0,
 		}
 	}
 
-	/**
-	 * List verbatim fragments, newest first.
-	 *
-	 * @param options - `limit`; an explicit `scopeKind` / `scopeKey` narrows to one tier.
-	 * @returns the rows, newest first.
-	 */
 	function listRaw(options = {}) {
 		const scoped = typeof options.scopeKind === 'string' && options.scopeKind !== ''
-		const where = NOT_DELETED + (scoped ? ' AND scope_kind = ? AND scope_key = ?' : '')
+		const filter = options.includeRetired === true ? NOT_DELETED : LIVE_FILTER
+		const where = filter + (scoped ? ' AND scope_kind = ? AND scope_key = ?' : '')
 		const args = scoped ? [options.scopeKind, typeof options.scopeKey === 'string' ? options.scopeKey : ''] : []
 		return prepare(
 				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE ' + where +
@@ -529,40 +852,20 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 			.all(...args, options.limit ?? DEFAULT_RAW_LIST_LIMIT)
 	}
 
-	/**
-	 * Find fragments whose text contains a keyword.
-	 *
-	 * A substring scan, not the retrieval leg: `/memory <关键词>` is a management
-	 * question and its answer has to be predictable, while the leg that feeds
-	 * the prompt is ranked and deliberately is not.
-	 *
-	 * The query is split on whitespace into distinct words. One word is the
-	 * historical substring scan; several words are an `AND` scan, so 「备份 路径」
-	 * finds a row where the two words sit apart — which neither FTS5 `trigram`
-	 * (no index for a 2-character Chinese word) nor a whole-string `LIKE` can do.
-	 * When the `AND` scan leaves room and there are several words, the rows
-	 * matching any one word are appended after the `AND` hits, never before.
-	 *
-	 * `scope` is the tier filter every other retrieval read carries: a project
-	 * fragment from another repository must not answer this repository's query.
-	 *
-	 * @param options - `query` (required), `scope` (`{ kind, key }`) and `limit`.
-	 * @returns the rows, newest first.
-	 */
 	function findRaw(options = {}) {
 		const query = options.query
 		if (typeof query !== 'string' || query === '') {
 			throw new TypeError('findRaw needs a non-empty query')
 		}
 		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, false)
 		const words = [...new Set(query.split(/\s+/).filter((word) => word !== ''))]
 		if (words.length === 0) return []
 		const patterns = words.map(likePattern)
 		const scan = (clause) =>
 			prepare(
-				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE ' + NOT_DELETED + ' AND ' + clause + tier.sql + extra.sql +
+				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE ' + LIVE_FILTER + ' AND ' + clause + tier.sql + extra.sql +
 					' ORDER BY ts DESC, rowid DESC LIMIT ?',
 			)
 				.all(...patterns, ...tier.args, ...extra.args, limit)
@@ -579,27 +882,17 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return rows
 	}
 
-	/**
-	 * Count fragments, optionally narrowing to a keyword or to one speaker.
-	 *
-	 * Separate from {@link findRaw} for the same reason the memory pair is
-	 * separate: the display limit must not be able to become the answer.
-	 *
-	 * `role` and `includeDeleted` were added for ticket 94's panel, whose
-	 * headline counts the person's own live fragments. They default to the old
-	 * behaviour, so every existing caller answers what it always did.
-	 *
-	 * @param options - `query` to narrow, `role` to one speaker, `includeDeleted`.
-	 * @returns the count.
-	 */
 	function countRaw(options = {}) {
 		const query = options.query
 		const narrowed = typeof query === 'string' && query !== ''
 		const role = typeof options.role === 'string' && options.role !== '' ? options.role : null
 		const args = []
-		let statement =
-			'SELECT COUNT(*) AS total FROM raw WHERE ' +
-			(options.includeDeleted === true ? 'deleted_at IS NOT NULL' : NOT_DELETED)
+		let baseFilter
+		if (options.includeDeleted === true || options.status === 'deleted') baseFilter = 'deleted_at IS NOT NULL'
+		else if (options.status === 'retired') baseFilter = 'deleted_at IS NULL AND retired_at IS NOT NULL'
+		else if (options.includeRetired === true || options.status === 'all') baseFilter = NOT_DELETED
+		else baseFilter = LIVE_FILTER
+		let statement = 'SELECT COUNT(*) AS total FROM raw WHERE ' + baseFilter
 		if (narrowed) {
 			statement += ` AND text LIKE ? ESCAPE '\\'`
 			args.push(likePattern(query))
@@ -612,101 +905,69 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return row?.total ?? 0
 	}
 
-	/**
-	 * The keyword leg of retrieval: FTS5 over `raw`, ranked by BM25.
-	 *
-	 * Three things about this query are load-bearing.
-	 *
-	 * 1. The match expression is built by the caller, never spliced from user
-	 *    text here. FTS5 has its own query syntax — `"`, `*`, `:`, `NEAR`, `-` —
-	 *    and a chat message contains all of them; an expression that reached
-	 *    MATCH unquoted would be a syntax error at best and a different query at
-	 *    worst.
-	 *
-	 * 2. `bm25()` is negated. SQLite returns it as a negative number where
-	 *    smaller is more relevant (§7.3); every other score in this plugin is
-	 *    "bigger is better", and one leg with the opposite convention is how a
-	 *    fusion ends up ranking the worst hit first.
-	 *
-	 * 3. The tier filter is here rather than after the fact, because a project
-	 *    fragment from another repository must not be able to fill one of the
-	 *    thirty slots in this project's ranking.
-	 *
-	 * A forgotten fragment keeps its place in the FTS index — soft deletion is an
-	 * UPDATE, and the index is an index of text — so `deleted_at IS NULL` is what
-	 * actually stops it from being recalled.
-	 *
-	 * @param options - `match` (required FTS5 expression), `scope`, `limit`.
-	 * @returns the matching rows with a `score` where bigger is better.
-	 */
 	function searchRawText(options = {}) {
 		const match = options.match
 		if (typeof match !== 'string' || match === '') {
 			throw new TypeError('searchRawText needs a non-empty match expression')
 		}
 		if (!hasTrigramFts) return []
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, true)
 		const sql =
 			'SELECT ' + RAW_COLUMNS_QUALIFIED + ', -bm25(raw_fts) AS score' +
 			' FROM raw_fts JOIN raw ON raw.rowid = raw_fts.rowid' +
-			' WHERE raw_fts MATCH ? AND raw.' + NOT_DELETED + tier.sql + extra.sql +
+			' WHERE raw_fts MATCH ? AND raw.' + LIVE_FILTER + tier.sql + extra.sql +
 			' ORDER BY score DESC, raw.ts DESC LIMIT ?'
 		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
 		return prepare(sql).all(match, ...tier.args, ...extra.args, limit)
 	}
 
-	/**
-	 * Segmented CJK bi-gram + code-token FTS5 search with SQL-level `scope`,
-	 * `since` (time window), and `role` predicate pushdown.
-	 *
-	 * Replaces unconditional O(N) LIKE scans for 2-character Chinese words and
-	 * spaced multi-word queries while keeping AND hits strictly ahead of OR hits.
-	 *
-	 * @param options - `{ query, scope?, since?, role?, limit? }`.
-	 * @returns `{ andHits, orHits, hasSingleCjk }`.
-	 */
 	function searchRawSegmented(options = {}) {
 		const parsed = buildSegmentedQuery(options.query)
-		if (parsed === null) return { andHits: [], orHits: [], hasSingleCjk: false }
+		if (parsed === null) return { andHits: [], quorumHits: [], orHits: [], orOnlyHits: [], hasSingleCjk: false }
 		syncSegmentedFts()
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, true)
 		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
 		const sql =
 			'SELECT ' + RAW_COLUMNS_QUALIFIED + ', -bm25(raw_fts_seg) AS score' +
 			' FROM raw_fts_seg JOIN raw ON raw.rowid = raw_fts_seg.rowid' +
-			' WHERE raw_fts_seg MATCH ? AND raw.' + NOT_DELETED + tier.sql + extra.sql +
+			' WHERE raw_fts_seg MATCH ? AND raw.' + LIVE_FILTER + tier.sql + extra.sql +
 			' ORDER BY score DESC, raw.ts DESC LIMIT ?'
 
 		const andHits = prepare(sql).all(parsed.andMatch, ...tier.args, ...extra.args, limit)
-		if (parsed.orMatch === null || andHits.length >= limit) {
-			return { andHits, orHits: [], hasSingleCjk: parsed.hasSingleCjk }
-		}
 		const seen = new Set(andHits.map((row) => row.id))
-		const orRaw = prepare(sql).all(parsed.orMatch, ...tier.args, ...extra.args, limit)
-		const orHits = []
-		for (const row of orRaw) {
-			if (seen.has(row.id)) continue
-			seen.add(row.id)
-			orHits.push(row)
-			if (andHits.length + orHits.length >= limit) break
+		const quorumHits = []
+		if (parsed.quorumMatch !== null && andHits.length < limit) {
+			const qRaw = prepare(sql).all(parsed.quorumMatch, ...tier.args, ...extra.args, limit)
+			for (const row of qRaw) {
+				if (seen.has(row.id)) continue
+				seen.add(row.id)
+				quorumHits.push(row)
+				if (andHits.length + quorumHits.length >= limit) break
+			}
 		}
-		return { andHits, orHits, hasSingleCjk: parsed.hasSingleCjk }
+
+		const orOnlyHits = []
+		if (parsed.orMatch !== null && andHits.length + quorumHits.length < limit) {
+			const orRaw = prepare(sql).all(parsed.orMatch, ...tier.args, ...extra.args, limit)
+			for (const row of orRaw) {
+				if (seen.has(row.id)) continue
+				seen.add(row.id)
+				orOnlyHits.push(row)
+				if (andHits.length + quorumHits.length + orOnlyHits.length >= limit) break
+			}
+		}
+
+		const orHits = [...quorumHits, ...orOnlyHits]
+		return { andHits, quorumHits, orHits, orOnlyHits, hasSingleCjk: parsed.hasSingleCjk }
 	}
 
-	/**
-	 * Write one fragment's embedding and incrementally sync the flat vector index.
-	 *
-	 * @param id - the fragment id.
-	 * @param vector - the embedding, as numbers.
-	 * @returns whether a live row was written.
-	 */
 	function setRawEmbedding(id, vector) {
 		const bytes = encodeVector(vector)
 		if (bytes === null) throw new TypeError('setRawEmbedding needs a non-empty vector')
 		const changed =
-			prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + NOT_DELETED).run(bytes, id).changes > 0
+			prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + LIVE_FILTER).run(bytes, id).changes > 0
 		if (changed && vecIndex.stats().loaded) {
 			const meta = prepare('SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role FROM raw WHERE id = ?').get(id)
 			if (meta) vecIndex.upsert(meta, vector)
@@ -714,16 +975,10 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return changed
 	}
 
-	/**
-	 * Persist a batch of embeddings in a single SQLite transaction.
-	 *
-	 * @param entries - array of `{ id, vector }`.
-	 * @returns number of rows updated.
-	 */
 	function setRawEmbeddingsBatch(entries) {
 		const list = Array.isArray(entries) ? entries : []
 		if (list.length === 0) return 0
-		const upd = prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + NOT_DELETED)
+		const upd = prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + LIVE_FILTER)
 		const metaStmt = prepare('SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role FROM raw WHERE id = ?')
 		const indexLoaded = vecIndex.stats().loaded
 		let written = 0
@@ -743,34 +998,21 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return written
 	}
 
-	/**
-	 * The embedded fragments this tier may retrieve, newest first, with the BLOB
-	 * decoded into a vector.
-	 *
-	 * The whole leg is here rather than in SQL because SQLite has no cosine:
-	 * §11.3 stores the vector as a BLOB and ranks it in JavaScript, which is why
-	 * there is no `sqlite-vec` extension to install. Rows whose bytes are not a
-	 * vector are skipped rather than ranked — a NaN would sort somewhere and be
-	 * injected.
-	 *
-	 * @param options - `scope`, `limit`.
-	 * @returns the rows, each with a `vector`.
-	 */
 	function listEmbeddedRaw(options = {}) {
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const queryVector = options.similarityVector
 		const queryBytes = encodeVector(queryVector)
 		const useSql = vecReady && queryBytes !== null
 		const rows = useSql
 			? prepare(
 						'SELECT ' + RAW_COLUMNS_QUALIFIED + ', raw.embedding AS blob, (1 - ' + COSINE_DISTANCE_SQL + ') AS sim FROM raw' +
-							' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) % 4 = 0 AND raw.' + NOT_DELETED + tier.sql +
+							' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) % 4 = 0 AND raw.' + LIVE_FILTER + tier.sql +
 							' ORDER BY raw.ts DESC, raw.rowid DESC LIMIT ?',
 					)
 					.all(queryBytes, ...tier.args, options.limit ?? MAX_VECTOR_SCAN)
 			: prepare(
 						'SELECT ' + RAW_COLUMNS_QUALIFIED + ', raw.embedding AS blob FROM raw' +
-							' WHERE raw.embedding IS NOT NULL AND raw.' + NOT_DELETED + tier.sql +
+							' WHERE raw.embedding IS NOT NULL AND raw.' + LIVE_FILTER + tier.sql +
 							' ORDER BY raw.ts DESC, raw.rowid DESC LIMIT ?',
 					)
 					.all(...tier.args, options.limit ?? MAX_VECTOR_SCAN)
@@ -778,9 +1020,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		for (const { blob, sim, ...row } of rows) {
 			const vector = decodeVector(blob)
 			if (vector === null) continue
-			// With the extension the cosine came back from SQL (float32-rounded);
-			// without it there is no similarity on the row and the caller computes
-			// one the way it always has (ticket 31's degradation).
 			const entry = { ...row, vector }
 			if (useSql) entry.similarity = Number.isFinite(sim) ? sim : Number.NaN
 			embedded.push(entry)
@@ -788,41 +1027,65 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return embedded
 	}
 
-	/**
-	 * The fragments closest to a vector, best first — ticket 31's KNN door.
-	 *
-	 * With sqlite-vec the ranking is `vec_distance_cosine` in C, against the
-	 * stored float32 BLOB, and the corpus stays in SQLite. Without it this is
-	 * the same brute force {@link listEmbeddedRaw} feeds the fusion, in the same
-	 * order, so the answer does not depend on whether the extension is present.
-	 * Rows without a vector are skipped rather than ranked, exactly as before.
-	 *
-	 * @param options - `vector` (required), `scope`, `topK`.
-	 * @returns the rows, each with `vector` and `similarity`, best first.
-	 */
 	function searchRawByVector(options = {}) {
 		const vector = options.vector
 		if (!ArrayBuffer.isView(vector) && !Array.isArray(vector)) return []
 		const topK = options.topK ?? DEFAULT_RAW_LIST_LIMIT
 		const includeVector = options.includeVector === true
+		const includePerson = options.includePerson !== false
+		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT
 
-		// Primary fast path: contiguous in-memory flat vector index covering 100%
-		// of live embedded rows (no 2000-row cliff), with native scope/since/role
-		// pre-filtering and zero per-query SQLite BLOB scans.
-		const ranked = vecIndex.search({
-			vector,
-			scope: options.scope,
-			since: options.since,
-			role: options.role,
-			topK,
-			minSimilarity: options.minSimilarity,
-		})
+		// Primary fast path: contiguous in-memory flat vector index.
+		let ranked = null
+		if (isProjectScoped && includePerson) {
+			const projHits = vecIndex.search({
+				vector,
+				scope: options.scope,
+				since: options.since,
+				role: options.role,
+				topK,
+				minSimilarity: options.minSimilarity,
+			})
+			const personHits = vecIndex.search({
+				vector,
+				scope: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY },
+				since: options.since,
+				role: options.role,
+				topK,
+				minSimilarity: options.minSimilarity,
+			})
+			if (projHits !== null && personHits !== null) {
+				const merged = new Map()
+				for (const h of projHits) {
+					merged.set(h.id, { ...h, _boosted: h.similarity * 1.08 })
+				}
+				for (const h of personHits) {
+					const prev = merged.get(h.id)
+					if (!prev || h.similarity > prev.similarity) {
+						merged.set(h.id, { ...h, _boosted: h.similarity })
+					}
+				}
+				ranked = [...merged.values()]
+					.sort((a, b) => b._boosted - a._boosted || b.ts - a.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+					.slice(0, topK)
+			}
+		} else {
+			ranked = vecIndex.search({
+				vector,
+				scope: options.scope,
+				since: options.since,
+				role: options.role,
+				topK,
+				minSimilarity: options.minSimilarity,
+			})
+		}
+
 		if (ranked !== null) {
 			if (ranked.length === 0) return []
 			const ids = ranked.map((hit) => hit.id)
 			const cols = includeVector ? RAW_COLUMNS + ', embedding AS blob' : RAW_COLUMNS
 			const fetched = prepare(
-				'SELECT ' + cols + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + NOT_DELETED,
+				'SELECT ' + cols + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + LIVE_FILTER,
 			).all(JSON.stringify(ids))
 			const byId = new Map(fetched.map((row) => [row.id, row]))
 			const out = []
@@ -836,95 +1099,77 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 					out.push({ ...row, similarity: hit.similarity })
 				}
 			}
-			return out
+			return resolveRawExcerpts(out, { vector })
 		}
 
 		// Fallback for mixed-dimension edge cases.
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, includePerson)
 		const extra = extraRawFilters(options, true)
 		const bytes = encodeVector(vector)
 		if (vecReady && bytes !== null) {
+			const orderBoost = isProjectScoped && includePerson
+				? " (CASE WHEN raw.scope_kind = 'project' THEN 1.08 ELSE 1.0 END) * sim DESC"
+				: ' sim DESC'
 			const rows = prepare(
 					'SELECT ' + RAW_COLUMNS_QUALIFIED + ', (1 - ' + COSINE_DISTANCE_SQL + ') AS sim FROM raw' +
-						' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) = ? AND raw.' + NOT_DELETED + tier.sql + extra.sql +
-						' ORDER BY sim DESC, raw.ts DESC, raw.rowid DESC LIMIT ?',
+						' WHERE raw.embedding IS NOT NULL AND length(raw.embedding) = ? AND raw.' + LIVE_FILTER + tier.sql + extra.sql +
+						' ORDER BY' + orderBoost + ', raw.ts DESC, raw.rowid DESC LIMIT ?',
 				)
 				.all(bytes, bytes.byteLength, ...tier.args, ...extra.args, topK)
-			return rows
+			const mapped = rows
 				.filter(({ sim }) => Number.isFinite(sim))
 				.map(({ sim, ...row }) => ({ ...row, similarity: sim }))
+			return resolveRawExcerpts(mapped, { vector })
 		}
 		const scored = []
-		for (const row of listEmbeddedRaw({ scope: options.scope })) {
+		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
+		for (const row of listEmbeddedRaw({ scope: options.scope, includePerson })) {
 			if (Number.isFinite(options.since) && !(Number.isFinite(row.ts) && row.ts >= options.since)) continue
 			if (typeof options.role === 'string' && options.role !== '' && row.role !== options.role) continue
 			const similarity = cosineSimilarity(vector, row.vector)
-			if (!Number.isFinite(similarity)) continue
-			scored.push({ ...row, similarity })
+			if (!Number.isFinite(similarity) || similarity < minSim) continue
+			const _boosted = isProjectScoped && includePerson && row.scopeKind === SCOPE_PROJECT ? similarity * 1.08 : similarity
+			scored.push({ ...row, similarity, _boosted })
 		}
 		scored.sort(
 			(left, right) =>
-				right.similarity - left.similarity ||
+				right._boosted - left._boosted ||
 				(right.ts ?? 0) - (left.ts ?? 0) ||
 				((options.stableTieBreak ?? true)
 					? stableRowTie(left, right, options)
 					: (left.id < right.id ? 1 : left.id > right.id ? -1 : 0)),
 		)
-		return scored.slice(0, topK)
+		const trimmed = scored.slice(0, topK).map(({ _boosted: _b, ...row }) => row)
+		return resolveRawExcerpts(trimmed, { vector })
 	}
 
-	/**
-	 * The fragments that have no embedding yet, newest first.
-	 *
-	 * The vector leg can only rank what has been embedded, and embedding happens
-	 * in a subprocess that may not have been ready when a turn was written down
-	 * (a first run downloads the model; a missing one never loads at all). This
-	 * is the query that closes that gap: whatever the backfill reads here, it
-	 * embeds and writes back, so a fragment is not permanently invisible to
-	 * semantic recall because of when it happened to be written.
-	 *
-	 * Deliberately not filtered by tier: an embedding is a property of the text,
-	 * and the tier filter belongs to the read that ranks them.
-	 *
-	 * A fragment that was sliced into `raw_chunk` rows is embedded chunk by chunk
-	 * and never as a whole: the chunks carry the vectors, the parent stays
-	 * recallable through them, and embedding the 1,200-char original as well
-	 * would spend a second pass of the model on text the chunks already cover.
-	 * Fragments written before chunks existed keep the whole-text vector they
-	 * have.
-	 *
-	 * @param options - `limit`.
-	 * @returns the rows, newest first.
-	 */
 	function listRawWithoutEmbedding(options = {}) {
 		return prepare(
 				'SELECT ' + RAW_COLUMNS + ' FROM raw' +
-					' WHERE embedding IS NULL AND ' + NOT_DELETED +
+					' WHERE embedding IS NULL AND ' + LIVE_FILTER +
 					' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
 					' ORDER BY ts DESC, rowid DESC LIMIT ?',
 			)
 			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
 	}
 
-	/** List unembedded semantic chunks belonging to live long raw fragments. */
 	function listRawChunksWithoutEmbedding(options = {}) {
 		return prepare(
 				'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, rc.text AS text' +
 					' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
-					' WHERE rc.embedding IS NULL AND r.' + NOT_DELETED +
+					' WHERE rc.embedding IS NULL AND r.' + LIVE_FILTER +
 					' ORDER BY r.ts DESC, rc.chunk_index ASC LIMIT ?',
 			)
 			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
 	}
 
-	/** Persist a batch of semantic chunk embeddings in one transaction. */
 	function setRawChunkEmbeddingsBatch(entries) {
 		const list = Array.isArray(entries) ? entries : []
 		if (list.length === 0) return 0
 		const upd = prepare('UPDATE raw_chunk SET embedding = ? WHERE id = ?')
 		const metaStmt = prepare(
 			'SELECT rc.id AS chunkId, r.id AS id, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey, r.role AS role' +
-				' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE rc.id = ? AND r.' + NOT_DELETED,
+				' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE rc.id = ? AND r.' + LIVE_FILTER,
 		)
 		const indexLoaded = vecIndex.stats().loaded
 		let written = 0
@@ -944,7 +1189,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return written
 	}
 
-	/** List semantic chunks stored for one parent raw fragment. */
 	function listRawChunks(rawId) {
 		if (typeof rawId !== 'string' || rawId === '') return []
 		return prepare(
@@ -953,29 +1197,159 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 	}
 
 	/**
-	 * Persist one zero-LLM structured engineering action digest (`tool_digest`)
-	 * and index it in `tool_digest_fts`.
+	 * Upsert one embedding into `aux_vec` (and update the in-memory index if loaded).
 	 */
+	function upsertAuxEmbedding(input = {}) {
+		const refType = typeof input.refType === 'string' ? input.refType.trim() : ''
+		const refId = typeof input.refId === 'string' ? input.refId.trim() : ''
+		if (!refType || !refId) throw new TypeError('upsertAuxEmbedding requires refType and refId')
+		const bytes = encodeVector(input.embedding)
+		if (bytes === null) throw new TypeError('upsertAuxEmbedding requires a non-empty embedding')
+		const unit = normalizeVector(input.embedding)
+		if (unit === null) throw new TypeError('upsertAuxEmbedding requires a non-zero finite embedding')
+		const scopeKind = input.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
+		const scopeKey = scopeKind === SCOPE_PROJECT ? String(input.scopeKey ?? '') : PERSON_SCOPE_KEY
+		const textHash = typeof input.textHash === 'string' ? input.textHash : null
+		const ts = Number.isFinite(input.ts) ? input.ts : now()
+
+		prepare(
+			`INSERT INTO aux_vec (ref_type, ref_id, scope_kind, scope_key, text_hash, embedding, ts)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(ref_type, ref_id) DO UPDATE SET
+				scope_kind = excluded.scope_kind,
+				scope_key = excluded.scope_key,
+				text_hash = excluded.text_hash,
+				embedding = excluded.embedding,
+				ts = excluded.ts`,
+		).run(refType, refId, scopeKind, scopeKey, textHash, bytes, ts)
+
+		if (auxLoaded) {
+			auxMap.set(auxKey(refType, refId), {
+				refType,
+				refId,
+				scopeKind,
+				scopeKey,
+				textHash,
+				unitVec: unit,
+				ts,
+			})
+		}
+		return true
+	}
+
+	function deleteAuxEmbedding(refType, refId) {
+		if (typeof refType !== 'string' || refType === '' || typeof refId !== 'string' || refId === '') return false
+		const changes = prepare('DELETE FROM aux_vec WHERE ref_type = ? AND ref_id = ?').run(refType, refId).changes
+		if (auxLoaded) auxMap.delete(auxKey(refType, refId))
+		return changes > 0
+	}
+
+	function getAuxEmbeddingMeta(refType, refId) {
+		if (!refType || !refId) return null
+		loadAuxIfNeeded()
+		const entry = auxMap.get(auxKey(refType, refId))
+		if (!entry) return null
+		return {
+			refType: entry.refType,
+			refId: entry.refId,
+			scopeKind: entry.scopeKind,
+			scopeKey: entry.scopeKey,
+			textHash: entry.textHash,
+			ts: entry.ts,
+		}
+	}
+
+	/**
+	 * Sub-millisecond cosine search over `aux_vec` (facts, digests, topics).
+	 */
+	function searchAuxByVector(options = {}) {
+		const qUnit = normalizeVector(options.vector)
+		if (qUnit === null) return []
+		loadAuxIfNeeded()
+		if (auxMap.size === 0) return []
+
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8
+		const minScore = Number.isFinite(options.minScore) ? options.minScore : -Infinity
+		const includePerson = options.includePerson !== false
+		const scope = options.scope
+		const refTypeSet = Array.isArray(options.refTypes) && options.refTypes.length > 0
+			? new Set(options.refTypes)
+			: options.refTypes instanceof Set && options.refTypes.size > 0
+				? options.refTypes
+				: null
+
+		const hits = []
+		const dim = qUnit.length
+		for (const entry of auxMap.values()) {
+			if (refTypeSet !== null && !refTypeSet.has(entry.refType)) continue
+			if (entry.unitVec.length !== dim) continue
+			if (scope?.kind === SCOPE_PROJECT) {
+				const matchProj = entry.scopeKind === SCOPE_PROJECT && entry.scopeKey === scope.key
+				const matchPerson = includePerson && entry.scopeKind === SCOPE_PERSON
+				if (!matchProj && !matchPerson) continue
+			} else if (scope?.kind === SCOPE_PERSON) {
+				if (entry.scopeKind !== SCOPE_PERSON) continue
+			}
+
+			let dot = 0
+			const v = entry.unitVec
+			for (let d = 0; d < dim; d += 1) dot += qUnit[d] * v[d]
+			if (!Number.isFinite(dot) || dot < minScore) continue
+			const sortScore = scope?.kind === SCOPE_PROJECT && entry.scopeKind === SCOPE_PROJECT ? dot * 1.06 : dot
+			hits.push({
+				refType: entry.refType,
+				refId: entry.refId,
+				scopeKind: entry.scopeKind,
+				scopeKey: entry.scopeKey,
+				textHash: entry.textHash,
+				similarity: dot,
+				ts: entry.ts,
+				_sort: sortScore,
+			})
+		}
+
+		hits.sort((a, b) => b._sort - a._sort || b.ts - a.ts)
+		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => item)
+	}
+
 	function insertToolDigest(input) {
 		const summary = typeof input?.summary === 'string' ? input.summary.trim() : ''
 		if (summary === '') return null
 		assertNoSecret(summary)
+		const taskHint = typeof input?.taskHint === 'string' && input.taskHint.trim() !== '' ? input.taskHint.trim() : null
+		if (taskHint !== null) assertNoSecret(taskHint)
 		const id = input.id ?? 'd_' + mintRawId().slice(2)
 		const entities = Array.isArray(input.entities) ? input.entities.filter((e) => typeof e === 'string' && e !== '') : []
+		const sourceRawIds = Array.isArray(input.sourceRawIds)
+			? input.sourceRawIds.filter((s) => typeof s === 'string' && s !== '')
+			: null
+		const status = typeof input.status === 'string' && input.status.trim() !== '' ? input.status.trim() : null
+		const metaJson = input.meta !== undefined && input.meta !== null && typeof input.meta === 'object'
+			? JSON.stringify(input.meta)
+			: typeof input.metaJson === 'string' && input.metaJson !== ''
+				? input.metaJson
+				: null
+		const ts = Number.isFinite(input.ts) ? input.ts : now()
+
 		const info = prepare(
-			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities, deleted_at, retired_at, task_hint, source_raw_ids, status, meta_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
 		).run(
 			id,
 			input.sessionId ?? null,
 			Number.isFinite(input.seq) ? input.seq : null,
-			Number.isFinite(input.ts) ? input.ts : now(),
+			ts,
 			input.scopeKind ?? SCOPE_PERSON,
 			input.scopeKey ?? PERSON_SCOPE_KEY,
 			summary,
 			JSON.stringify(entities),
+			taskHint,
+			sourceRawIds !== null ? JSON.stringify(sourceRawIds) : null,
+			status,
+			metaJson,
 		)
-		const tokens = tokenizeForIndex(summary + ' ' + entities.join(' '))
+		const tokenInput = summary + ' ' + entities.join(' ') + (taskHint ? ' ' + taskHint : '')
+		const tokens = tokenizeForIndex(tokenInput)
 		if (tokens !== '') {
 			prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(Number(info.lastInsertRowid), tokens)
 		}
@@ -984,33 +1358,144 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 			refId: id,
 			text: summary,
 			scopeKey: input.scopeKey ?? PERSON_SCOPE_KEY,
-			ts: Number.isFinite(input.ts) ? input.ts : now(),
+			ts,
 			extraEntities: entities,
 		})
 		return id
 	}
 
-	/**
-	 * Fetch live raw rows for an explicit list of ids, applying optional scope/since/role filters.
-	 */
+	function retireToolDigest(id, at = now()) {
+		if (typeof id !== 'string' || id === '') return false
+		const row = prepare('SELECT rowid FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL').get(id)
+		if (!row) return false
+		const changed = inTransaction(() => {
+			const res = prepare('UPDATE tool_digest SET retired_at = ? WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL').run(at, id)
+			if (res.changes <= 0) return false
+			prepare('DELETE FROM tool_digest_fts WHERE rowid = ?').run(row.rowid)
+			return true
+		})
+		if (changed) {
+			deleteAuxEmbedding('digest', id)
+			return true
+		}
+		return false
+	}
+
+	function unretireToolDigest(id) {
+		if (typeof id !== 'string' || id === '') return false
+		const row = prepare(
+			'SELECT rowid, summary, entities, task_hint AS taskHint FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
+		).get(id)
+		if (!row) return false
+		return inTransaction(() => {
+			const res = prepare('UPDATE tool_digest SET retired_at = NULL WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL').run(id)
+			if (res.changes <= 0) return false
+			const entities = parseJsonArray(row.entities).filter((e) => typeof e === 'string' && e !== '')
+			const tokens = tokenizeForIndex(row.summary + ' ' + entities.join(' ') + (row.taskHint ? ' ' + row.taskHint : ''))
+			prepare('DELETE FROM tool_digest_fts WHERE rowid = ?').run(row.rowid)
+			if (tokens !== '') {
+				prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(row.rowid, tokens)
+			}
+			return true
+		})
+	}
+
+	function deleteToolDigest(id, at = now()) {
+		if (typeof id !== 'string' || id === '') return false
+		const row = prepare('SELECT rowid FROM tool_digest WHERE id = ? AND deleted_at IS NULL').get(id)
+		if (!row) return false
+		const changed = inTransaction(() => {
+			const res = prepare('UPDATE tool_digest SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(at, id)
+			if (res.changes <= 0) return false
+			prepare('DELETE FROM tool_digest_fts WHERE rowid = ?').run(row.rowid)
+			return true
+		})
+		if (changed) {
+			deleteAuxEmbedding('digest', id)
+			return true
+		}
+		return false
+	}
+
 	function getRawsByIds(ids, options = {}) {
 		const clean = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
 		if (clean.length === 0) return []
-		const tier = tierFilter(options.scope)
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, false)
+		const filter = options.includeRetired === true ? NOT_DELETED : LIVE_FILTER
 		return prepare(
-			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + NOT_DELETED + tier.sql + extra.sql,
+			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + filter + tier.sql + extra.sql,
 		).all(JSON.stringify(clean), ...tier.args, ...extra.args)
 	}
 
 	/**
-	 * Search zero-LLM engineering action digests by segmented FTS5 with SQL
-	 * `scope` and `since` pre-filtering.
+	 * Resolve linked user+assistant raw rows for a `tool_digest` (either via
+	 * `sourceRawIds` or nearest `(session_id, seq)` turn pair).
 	 */
+	function getDigestTurnRaws(digestOrId) {
+		let digest = digestOrId
+		if (typeof digestOrId === 'string') {
+			if (digestOrId === '') return []
+			const row = prepare('SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE id = ?').get(digestOrId)
+			if (!row) return []
+			digest = decodeDigestRow(row)
+		}
+		if (!digest || typeof digest !== 'object') return []
+
+		const sourceIds = Array.isArray(digest.sourceRawIds)
+			? digest.sourceRawIds.filter((id) => typeof id === 'string' && id !== '')
+			: []
+		let raws = []
+		if (sourceIds.length > 0) {
+			raws = getRawsByIds(sourceIds, { includeRetired: true }).sort(
+				(a, b) => (a.seq ?? 0) - (b.seq ?? 0) || (a.ts ?? 0) - (b.ts ?? 0),
+			)
+		} else if (typeof digest.sessionId === 'string' && digest.sessionId !== '' && Number.isFinite(digest.seq)) {
+			const userRow = prepare(
+				"SELECT " + RAW_COLUMNS + " FROM raw WHERE session_id = ? AND deleted_at IS NULL AND role = 'user' AND seq <= ? ORDER BY seq DESC LIMIT 1",
+			).get(digest.sessionId, digest.seq) ?? null
+			let assistantRow = prepare(
+				"SELECT " + RAW_COLUMNS + " FROM raw WHERE session_id = ? AND deleted_at IS NULL AND role = 'assistant' AND seq <= ? ORDER BY seq DESC LIMIT 1",
+			).get(digest.sessionId, digest.seq) ?? null
+			if (userRow !== null && (assistantRow === null || (assistantRow.seq ?? -1) < (userRow.seq ?? 0))) {
+				const nextAssistant = prepare(
+					"SELECT " + RAW_COLUMNS + " FROM raw WHERE session_id = ? AND deleted_at IS NULL AND role = 'assistant' AND seq > ? ORDER BY seq ASC LIMIT 1",
+				).get(digest.sessionId, userRow.seq) ?? null
+				if (nextAssistant !== null) assistantRow = nextAssistant
+			}
+			const seen = new Set()
+			for (const candidate of [userRow, assistantRow]) {
+				if (candidate && !seen.has(candidate.id)) {
+					seen.add(candidate.id)
+					raws.push(candidate)
+				}
+			}
+			raws.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || (a.ts ?? 0) - (b.ts ?? 0))
+		}
+
+		const user = raws.find((r) => r.role === 'user') ?? null
+		const assistant = raws.find((r) => r.role === 'assistant') ?? null
+		const result = [...raws]
+		Object.defineProperties(result, {
+			user: { value: user, enumerable: false },
+			assistant: { value: assistant, enumerable: false },
+		})
+		return result
+	}
+
+	function digestStatusClause(options = {}, prefix = '') {
+		const p = prefix
+		if (options.includeDeleted === true || options.status === 'deleted') return p + 'deleted_at IS NOT NULL'
+		if (options.status === 'retired') return p + 'deleted_at IS NULL AND ' + p + 'retired_at IS NOT NULL'
+		if (options.includeRetired === true || options.status === 'all') return p + 'deleted_at IS NULL'
+		return p + 'deleted_at IS NULL AND ' + p + 'retired_at IS NULL'
+	}
+
 	function searchToolDigests(options = {}) {
 		const parsed = buildSegmentedQuery(options.query)
 		if (parsed === null) return []
-		const tier = tierFilter(options.scope)
+		const includePerson = options.includePerson !== false
+		const tier = selectScopeFilter(options.scope, includePerson)
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 4
 		let extraSql = ''
 		const extraArgs = []
@@ -1018,46 +1503,40 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 			extraSql += ' AND td.ts >= ?'
 			extraArgs.push(options.since)
 		}
+		const liveSql = ' AND ' + digestStatusClause(options, 'td.')
+		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT && includePerson
+		const orderExpr = isProjectScoped
+			? " (CASE WHEN td.scope_kind = 'project' THEN 1.15 ELSE 1.0 END) * (-bm25(tool_digest_fts)) DESC, td.ts DESC"
+			: ' score DESC, td.ts DESC'
 		const sql =
-			'SELECT td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, -bm25(tool_digest_fts) AS score' +
+			'SELECT ' + DIGEST_COLS_TD + ', -bm25(tool_digest_fts) AS score' +
 			' FROM tool_digest_fts JOIN tool_digest td ON td.rowid = tool_digest_fts.rowid' +
-			' WHERE tool_digest_fts MATCH ?' + tier.sql.replaceAll('scope_', 'td.scope_') + extraSql +
-			' ORDER BY score DESC, td.ts DESC LIMIT ?'
-		const decode = (row) => {
-			let entities = []
-			try {
-				const p = JSON.parse(row.entities ?? '[]')
-				if (Array.isArray(p)) entities = p
-			} catch {
-				entities = []
-			}
-			return {
-				id: row.id,
-				sessionId: row.sessionId,
-				seq: row.seq,
-				ts: row.ts,
-				scopeKind: row.scopeKind,
-				scopeKey: row.scopeKey,
-				summary: row.summary,
-				entities,
+			' WHERE tool_digest_fts MATCH ?' + liveSql + tier.sql.replaceAll('scope_', 'td.scope_') + extraSql +
+			' ORDER BY' + orderExpr + ' LIMIT ?'
+
+		const andHits = prepare(sql).all(parsed.andMatch, ...tier.args, ...extraArgs, limit).map(decodeDigestRow)
+		const seen = new Set(andHits.map((r) => r.id))
+		if (parsed.quorumMatch !== null && andHits.length < limit) {
+			const qHits = prepare(sql).all(parsed.quorumMatch, ...tier.args, ...extraArgs, limit).map(decodeDigestRow)
+			for (const row of qHits) {
+				if (seen.has(row.id)) continue
+				seen.add(row.id)
+				andHits.push(row)
+				if (andHits.length >= limit) break
 			}
 		}
-		const andHits = prepare(sql).all(parsed.andMatch, ...tier.args, ...extraArgs, limit).map(decode)
-		if (parsed.orMatch === null || andHits.length >= limit) return andHits
-		const seen = new Set(andHits.map((r) => r.id))
-		const orHits = prepare(sql).all(parsed.orMatch, ...tier.args, ...extraArgs, limit).map(decode)
-		for (const row of orHits) {
-			if (seen.has(row.id)) continue
-			seen.add(row.id)
-			andHits.push(row)
-			if (andHits.length >= limit) break
+		if (parsed.orMatch !== null && andHits.length < limit) {
+			const orHits = prepare(sql).all(parsed.orMatch, ...tier.args, ...extraArgs, limit).map(decodeDigestRow)
+			for (const row of orHits) {
+				if (seen.has(row.id)) continue
+				seen.add(row.id)
+				andHits.push(row)
+				if (andHits.length >= limit) break
+			}
 		}
 		return andHits
 	}
 
-	/**
-	 * List or search engineering action digests for the workbench Quotes/Digests explorer.
-	 */
 	function listToolDigests(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
@@ -1067,6 +1546,10 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 			const hits = searchToolDigests({
 				query,
 				scope: options.scope,
+				includePerson: options.includePerson,
+				includeRetired: options.includeRetired,
+				includeDeleted: options.includeDeleted,
+				status: options.status,
 				since: options.since,
 				limit: pool,
 			})
@@ -1075,8 +1558,9 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 				total: hits.length,
 			}
 		}
-		const tier = tierFilter(options.scope)
-		const where = ['1=1']
+		const includePerson = options.includePerson === true
+		const tier = selectScopeFilter(options.scope, includePerson)
+		const where = [digestStatusClause(options, '')]
 		const args = []
 		if (tier.sql !== '') {
 			where.push(tier.sql.replace(/^\s*AND\s+/i, ''))
@@ -1088,57 +1572,28 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		}
 		const clause = ' WHERE ' + where.join(' AND ')
 		const rows = prepare(
-			'SELECT id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities FROM tool_digest' +
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest' +
 				clause +
 				' ORDER BY ts DESC, rowid DESC LIMIT ? OFFSET ?',
 		)
 			.all(...args, limit, offset)
-			.map((row) => {
-				let entities = []
-				try {
-					const parsed = JSON.parse(row.entities ?? '[]')
-					if (Array.isArray(parsed)) entities = parsed
-				} catch {
-					entities = []
-				}
-				return {
-					id: row.id,
-					sessionId: row.sessionId,
-					seq: row.seq,
-					ts: row.ts,
-					scopeKind: row.scopeKind,
-					scopeKey: row.scopeKey,
-					summary: row.summary,
-					entities,
-				}
-			})
+			.map(decodeDigestRow)
 		const counted = prepare('SELECT COUNT(*) AS total FROM tool_digest' + clause).get(...args)
 		return { rows, total: Number(counted?.total ?? 0) }
 	}
 
-	/**
-	 * Lightweight index health counters for the workbench Settings overview.
-	 *
-	 * The two `raw` counters have to describe one instant: read separately, a
-	 * backfill writing a vector or a delete landing in between makes the overview
-	 * show more embedded fragments than fragments. A deferred transaction pins the
-	 * WAL snapshot and takes no write lock, so they agree without blocking a
-	 * writer. The embedded count is forced through `idx_raw_embedded`, which
-	 * answers it from the index entries alone — counting never pulls the 2KB
-	 * embedding BLOBs it is counting.
-	 */
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
 		try {
-			const raws = prepare('SELECT COUNT(*) AS c FROM raw WHERE ' + NOT_DELETED).get()
+			const raws = prepare('SELECT COUNT(*) AS c FROM raw WHERE ' + LIVE_FILTER).get()
 			const embedded = prepare(
 				hasEmbeddedPartialIndex
-					? 'SELECT COUNT(*) AS c FROM raw INDEXED BY idx_raw_embedded WHERE embedding IS NOT NULL AND ' + NOT_DELETED
-					: 'SELECT COUNT(*) AS c FROM raw WHERE embedding IS NOT NULL AND ' + NOT_DELETED,
+					? 'SELECT COUNT(*) AS c FROM raw INDEXED BY idx_raw_embedded WHERE embedding IS NOT NULL AND ' + LIVE_FILTER
+					: 'SELECT COUNT(*) AS c FROM raw WHERE embedding IS NOT NULL AND ' + LIVE_FILTER,
 			).get()
-			const c = prepare('SELECT COUNT(*) AS chunks FROM raw_chunk').get()
-			const d = prepare('SELECT COUNT(*) AS digests FROM tool_digest').get()
+			const c = prepare('SELECT COUNT(*) AS chunks FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.' + LIVE_FILTER).get()
+			const d = prepare('SELECT COUNT(*) AS digests FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL').get()
 			const g = graphMethods.getGraphSummary()
 			if (outer) db.exec('COMMIT')
 			return {
@@ -1164,22 +1619,6 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		}
 	}
 
-	/**
-	 * The highest sequence number already stored for a session.
-	 *
-	 * This is the ingest watermark. A turn end asks "what have I not written
-	 * yet?" and the file answers, so re-ingesting a turn — a replayed event, a
-	 * second `turn/end` for the same turn — writes nothing twice. An in-memory
-	 * watermark would answer a different question after a restart: it would
-	 * either re-ingest the whole session or, seeded from the live log, silently
-	 * drop every turn that happened while the plugin was not loaded.
-	 *
-	 * Forgotten fragments count. The watermark is about what was written, not
-	 * about what is still readable.
-	 *
-	 * @param sessionId - the session whose fragments to look at.
-	 * @returns the highest stored `seq`, or null when nothing is stored yet.
-	 */
 	function latestRawSeq(sessionId) {
 		if (typeof sessionId !== 'string' || sessionId === '') return null
 		const row = prepare('SELECT MAX(seq) AS seq FROM raw WHERE session_id = ?')
@@ -1187,30 +1626,70 @@ export function createRawMethods({ db, prepare = (sql) => db.prepare(sql), now, 
 		return row?.seq ?? null
 	}
 
-	/**
-	 * The one fragment immediately before and after a row on the same session's
-	 * sequence — the sentence that completes a quote pulled out of a search.
-	 *
-	 * A hit read alone is a fragment of a conversation: 「备份路径改成 D 盘」 answers
-	 * nothing without the question it was answering. Adjacency is by `seq` inside
-	 * one `session_id`, which is what a turn is, and a forgotten row is not a
-	 * neighbour — it is not part of the conversation any more.
-	 *
-	 * @param sessionId - the hit's session.
-	 * @param seq - the hit's sequence number.
-	 * @returns `{ prev, next }`, either null when there is no such row.
-	 */
 	function getRawNeighbors(sessionId, seq) {
 		if (typeof sessionId !== 'string' || sessionId === '' || !Number.isFinite(seq)) {
 			return { prev: null, next: null }
 		}
 		const side = (clause, order) =>
 			prepare(
-				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + NOT_DELETED +
+				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
 					' AND seq ' + clause + ' ? ORDER BY seq ' + order + ' LIMIT 1',
 			).get(sessionId, seq) ?? null
 		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
 	}
 
-	return { insertRaw, insertRawBatch, getRaw, getRawsByIds, softDeleteRaw, softDeleteExpiredRaws, restoreRaw, purgeDeletedRaws, stripEchoRaws, recordNoiseDeletion, learnedNoiseTokens, tidyNoiseRaws, listRawPage, listRaw, findRaw, countRaw, searchRawText, hasTrigramFts: () => hasTrigramFts, searchRawSegmented, syncSegmentedFts, setRawEmbedding, setRawEmbeddingsBatch, listEmbeddedRaw, searchRawByVector, listRawWithoutEmbedding, listRawChunksWithoutEmbedding, setRawChunkEmbeddingsBatch, listRawChunks, insertToolDigest, searchToolDigests, listToolDigests, getEngineStats, flushVecCache: () => vecIndex.flushCache(), vecIndexStats: () => vecIndex.stats(), ...graphMethods, latestRawSeq, getRawNeighbors }
+	return {
+		insertRaw,
+		insertRawBatch,
+		getRaw,
+		getRawsByIds,
+		softDeleteRaw,
+		softDeleteExpiredRaws,
+		restoreRaw,
+		retireRaw,
+		unretireRaw,
+		countRawCitations,
+		resolveRawExcerpts,
+		purgeDeletedRaws,
+		stripEchoRaws,
+		recordNoiseDeletion,
+		learnedNoiseTokens,
+		tidyNoiseRaws,
+		tidyLegacyDigests,
+		listRawPage,
+		listRaw,
+		findRaw,
+		countRaw,
+		searchRawText,
+		hasTrigramFts: () => hasTrigramFts,
+		searchRawSegmented,
+		syncSegmentedFts,
+		setRawEmbedding,
+		setRawEmbeddingsBatch,
+		listEmbeddedRaw,
+		searchRawByVector,
+		listRawWithoutEmbedding,
+		listRawChunksWithoutEmbedding,
+		setRawChunkEmbeddingsBatch,
+		listRawChunks,
+		upsertAuxEmbedding,
+		deleteAuxEmbedding,
+		getAuxEmbeddingMeta,
+		searchAuxByVector,
+		getModelFingerprint,
+		setModelFingerprint,
+		insertToolDigest,
+		retireToolDigest,
+		unretireToolDigest,
+		deleteToolDigest,
+		getDigestTurnRaws,
+		searchToolDigests,
+		listToolDigests,
+		getEngineStats,
+		flushVecCache: () => vecIndex.flushCache(),
+		vecIndexStats: () => vecIndex.stats(),
+		...graphMethods,
+		latestRawSeq,
+		getRawNeighbors,
+	}
 }

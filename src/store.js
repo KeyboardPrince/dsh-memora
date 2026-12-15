@@ -37,15 +37,16 @@ export const DEFAULT_ACTIVITY_LIST_LIMIT = 30
 const STMT_CACHE_MAX = 256
 
 const NOT_DELETED = 'deleted_at IS NULL'
+const LIVE_FILTER = 'deleted_at IS NULL AND retired_at IS NULL'
 
 const ACTIVITY_COLUMNS =
 	'id, ts, actor, kind, title, subtitle, target, detail_json AS detailJson, reverted'
 
 const RAW_COLUMNS =
-	'id, text, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, topic_key AS topicKey, role, deleted_at AS deletedAt'
+	'id, text, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, topic_key AS topicKey, role, deleted_at AS deletedAt, retired_at AS retiredAt'
 
 const RAW_COLUMNS_QUALIFIED =
-	'raw.id AS id, raw.text AS text, raw.session_id AS sessionId, raw.seq AS seq, raw.ts AS ts, raw.scope_kind AS scopeKind, raw.scope_key AS scopeKey, raw.topic_key AS topicKey, raw.role AS role, raw.deleted_at AS deletedAt'
+	'raw.id AS id, raw.text AS text, raw.session_id AS sessionId, raw.seq AS seq, raw.ts AS ts, raw.scope_kind AS scopeKind, raw.scope_key AS scopeKey, raw.topic_key AS topicKey, raw.role AS role, raw.deleted_at AS deletedAt, raw.retired_at AS retiredAt'
 
 const MAX_VECTOR_SCAN = 2000
 
@@ -98,10 +99,33 @@ function likePattern(keyword) {
 	return '%' + keyword.replace(/[\\%_]/g, '\\$&') + '%'
 }
 
-function tierFilter(scope) {
+export function tierFilter(scope) {
 	if (scope === undefined || scope === null) return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PROJECT, scope.key] }
+	}
+	if (scope.kind === SCOPE_PERSON) {
+		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
+	}
+	return { sql: '', args: [] }
+}
+
+/**
+ * Inclusive tier filter: when `scope.kind === 'project'`, matches both
+ * project-scoped rows (`scope_kind = 'project' AND scope_key = ?`) AND
+ * person-scoped global rows (`scope_kind = 'person'`), while strictly
+ * isolating every other project.
+ *
+ * @param scope - `{ kind, key }` or undefined/null.
+ * @returns `{ sql: string, args: unknown[] }`.
+ */
+export function tierFilterInclusive(scope) {
+	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope.kind === SCOPE_PROJECT) {
+		return {
+			sql: ' AND ((scope_kind = ? AND scope_key = ?) OR scope_kind = ?)',
+			args: [SCOPE_PROJECT, scope.key, SCOPE_PERSON],
+		}
 	}
 	if (scope.kind === SCOPE_PERSON) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
@@ -225,8 +249,10 @@ export function openStore(dbPath, options = {}) {
 		RAW_COLUMNS,
 		RAW_COLUMNS_QUALIFIED,
 		NOT_DELETED,
+		LIVE_FILTER,
 		MAX_VECTOR_SCAN,
 		tierFilter,
+		tierFilterInclusive,
 		encodeVector,
 		decodeVector,
 		mintRawId,

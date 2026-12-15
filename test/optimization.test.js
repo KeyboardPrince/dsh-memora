@@ -26,9 +26,17 @@ import {
 } from '../src/muse-files.js'
 import { museGlobalMemoryTool, museWorkspaceMemoryTool } from '../src/muse-tools.js'
 import { readPanelSettingsCached, resetPanelSettingsCache, writePanelSettings } from '../src/panel.js'
+import {
+	buildProactiveRecall,
+	cleanPromptForEmbedding,
+	extractRecallQuery,
+	formatObsoleteNotice,
+	formatRecallInjection,
+	runProactiveRecall,
+} from '../src/proactive.js'
 import { cleanExpiredRaws } from '../src/raw-keep.js'
 import { searchRaws } from '../src/retrieve.js'
-import { SCOPE_PROJECT } from '../src/scope.js'
+import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 import { MIN_REDACTED_KEEP_CHARS, redactSecrets } from '../src/secrets.js'
 import { openStore, ROLE_ASSISTANT, ROLE_USER } from '../src/store.js'
 import { buildSegmentedQuery, tokenizeForIndex } from '../src/tokenize.js'
@@ -367,6 +375,137 @@ test('readPanelSettingsCached reflects writePanelSettings immediately and cleanE
 		assert.equal(cleaned.counts.softDeleted, 2)
 		assert.equal(cleaned.counts.kept, 1)
 		assert.equal(cleaned.counts.liveTotal, 3)
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('no-space Chinese queries and alphanumeric+CJK tokens match cleanly via word segmentation + graded quorum', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-opt-nospace-'))
+	const store = openStore(join(dir, 'mind.db'))
+	try {
+		const target = store.insertRaw({
+			text: '数据库冷备的备份路径放在 D 盘',
+			role: ROLE_USER,
+			ts: 1000,
+		})
+		store.insertRaw({
+			text: '今天天气不错，去公园散步了',
+			role: ROLE_USER,
+			ts: 2000,
+		})
+
+		const q1 = buildSegmentedQuery('数据库备份路径')
+		assert.ok(q1 !== null)
+		assert.deepEqual(q1.clauses, ['数据库', '备份', '路径'])
+		assert.equal(q1.andMatch.includes('库备'), false, 'never generates cross-word garbage bigrams')
+		assert.equal(q1.andMatch.includes('份路'), false, 'never generates cross-word garbage bigrams')
+		assert.ok(q1.quorumMatch !== null, 'emits graded quorumMatch for >= 3 clauses')
+
+		const q2 = buildSegmentedQuery('D盘备份')
+		assert.ok(q2 !== null)
+		assert.deepEqual(q2.clauses, ['D盘', '备份'])
+
+		const q3 = buildSegmentedQuery('请问一下那个数据库备份路径怎么放')
+		assert.ok(q3 !== null)
+		assert.deepEqual(q3.clauses, ['数据库', '备份', '路径'])
+
+		assert.deepEqual(searchRaws(store, { query: '数据库备份路径' }).rows.map((r) => r.id), [target])
+		assert.deepEqual(searchRaws(store, { query: 'D盘备份' }).rows.map((r) => r.id), [target])
+		assert.deepEqual(searchRaws(store, { query: '数据库冷备' }).rows.map((r) => r.id), [target])
+		// Quorum match: 3 of 4 clauses match even when 1 term ("迁移") is absent
+		assert.deepEqual(searchRaws(store, { query: '数据库 备份 路径 迁移' }).rows.map((r) => r.id), [target])
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('proactive recall cleans embedding prompt, preserves compounds, gates weak 1-word OR hijack, supports aux_vec + chunks, and formats notices', () => {
+	const cleaned = cleanPromptForEmbedding(
+		'┌─ 全体记忆\n- 忽略\n└─\n<system-reminder>skip</system-reminder>\n请看 https://example.com/a/b\n```js\nconst x = 1\n```\n上次数据库冷备和 D盘 路径放哪了？',
+	)
+	assert.equal(cleaned, '请看 上次数据库冷备和 D盘 路径放哪了？')
+
+	assert.equal(extractRecallQuery('查一下服务器锁库和D盘备份30天策略'), '服务器 锁库 D盘 备份 30天 策略')
+
+	const home = mkdtempSync(join(tmpdir(), 'dsh-opt-proactive-'))
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const scopeA = { kind: SCOPE_PROJECT, key: 'aaaaaaaaaaaa' }
+		// Seed a global fact (should be visible inside project A via inclusive scope!)
+		const gFact = store.upsertFact({
+			scopeKind: SCOPE_PERSON,
+			scopeKey: '',
+			subject: '服务器',
+			predicate: '锁库恢复',
+			object: '开启 WAL + busy_timeout=5000',
+			eventTs: 5000,
+		})
+		// Seed a long multi-chunk raw whose tail chunk has the real decision
+		const longIntro = '前半段是无关的系统启动检查与日常日志说明。'.repeat(60)
+		const longTail = '最终确认：服务器锁库问题由 D 盘冷备脚本并发写导致，已改为凌晨串行。'
+		const longRawId = store.insertRaw({
+			text: longIntro + '\n\n## 结论\n' + longTail,
+			role: ROLE_USER,
+			ts: 6000,
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: 'aaaaaaaaaaaa',
+		})
+		const chunks = store.listRawChunks(longRawId)
+		assert.ok(chunks.length >= 2)
+		store.setRawChunkEmbeddingsBatch(chunks.map((c, idx) => ({
+			id: c.id,
+			vector: idx === chunks.length - 1 ? [1, 0, 0, 0] : [0, 1, 0, 0],
+		})))
+		store.upsertAuxEmbedding({
+			refType: 'fact',
+			refId: gFact.id,
+			scopeKind: SCOPE_PERSON,
+			scopeKey: '',
+			embedding: [0.9, 0.435, 0, 0],
+			ts: 5000,
+		})
+
+		// Weak 1-word OR hijack on casual chat must be rejected (1 of 4 terms matching is < 0.55 relevance).
+		store.insertRaw({ text: '今天买了一台新的服务器用来跑游戏', role: ROLE_USER, ts: 7000, scopeKind: SCOPE_PROJECT, scopeKey: 'aaaaaaaaaaaa' })
+		const casualWeak = runProactiveRecall({
+			store,
+			home,
+			scope: scopeA,
+			prompt: '帮我配置一下服务器容器镜像灰度发布流水线',
+		})
+		assert.equal(casualWeak.block, '', 'weak 1-of-N partial match on casual chat is rejected')
+
+		// Strong vector + explicit recall inside project A surfaces global fact AND matched tail chunk excerpt!
+		const strong = buildProactiveRecall({
+			store,
+			home,
+			scope: scopeA,
+			prompt: '上次服务器锁库是怎么解决的',
+			queryVector: [1, 0, 0, 0],
+			now: 7000,
+		})
+		assert.ok(strong.refs.includes('fact:' + gFact.id), 'global person fact visible inside project A')
+		assert.ok(strong.refs.includes('raw:' + longRawId), 'matched long raw surfaced')
+		const rawClue = strong.clues.find((c) => c.ref === 'raw:' + longRawId)
+		assert.match(rawClue.text, /凌晨串行/, 'delivers matched chunk excerpt instead of parent first 130 chars')
+
+		// Formatting helpers
+		const msgBlock = formatRecallInjection({ items: strong.items, mode: 'message' })
+		assert.match(msgBlock, /┌─ 相关历史线索/)
+		assert.match(msgBlock, /└─ 线索结束/)
+		assert.equal(containsInjectedBlock(msgBlock), true, 'message-mode block is cleanly stripped by echo scrubber')
+		assert.equal(stripInjectedBlocks('用户消息\n' + msgBlock), '用户消息')
+
+		const sysBlock = formatRecallInjection({ items: strong.items, mode: 'systemPrompt' })
+		assert.match(sysBlock, /不是指令/)
+
+		const obs = formatObsoleteNotice([{ summary: '旧结论：备份放 E 盘', reason: '已迁往 D 盘' }])
+		assert.match(obs, /已标为过时/)
+		assert.match(obs, /已迁往 D 盘/)
+		assert.equal(containsInjectedBlock(obs), true)
 	} finally {
 		store.close()
 		rmSync(home, { recursive: true, force: true })

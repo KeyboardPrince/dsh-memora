@@ -122,3 +122,36 @@ test('panel set-raw-slim toggles rawSlim without disturbing other settings', asy
 		store.close()
 	}
 })
+
+test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and optional legacy empty-shell digests', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const uAck = store.insertRaw({ text: '好的', role: 'user', ts: 1000 })
+		const uKeep = store.insertRaw({ text: '数据库备份路径放在 D 盘', role: 'user', ts: 1001 })
+		const aProgress = store.insertRaw({ text: '找到两个相关仓库。读取它们的说明。', role: 'assistant', ts: 1002 })
+		const aCloser = store.insertRaw({ text: '好，那就等两个 PR 合并即可。有需要再叫我。', role: 'assistant', ts: 1003 })
+		const aKeep = store.insertRaw({ text: '已将 src/db.js 中的超时改成了 5000ms。', role: 'assistant', ts: 1004 })
+
+		const dShell = store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, ToolCallError, EXIT', ts: 1005 })
+		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1006 })
+
+		const res = store.tidyNoiseRaws({ includeDigests: true })
+		assert.equal(res.length, 3)
+		assert.equal(res.rawsCleaned, 3)
+		assert.equal(res.digestsCleaned, 1)
+		assert.equal(res.cleaned, 4)
+
+		assert.equal(store.getRaw(uAck), null)
+		assert.equal(store.getRaw(aProgress), null)
+		assert.equal(store.getRaw(aCloser), null)
+		assert.ok(store.getRaw(uKeep))
+		assert.ok(store.getRaw(aKeep))
+
+		const digests = store.listToolDigests({ limit: 20 }).rows.map((d) => d.id)
+		assert.equal(digests.includes(dShell), false)
+		assert.equal(digests.includes(dKeep), true)
+	} finally {
+		store.close()
+	}
+})

@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openStore, SecretRefusedError, RAW_ID_PATTERN, ROLE_USER, ROLE_ASSISTANT } from '../src/store.js'
-import { SCOPE_PROJECT } from '../src/scope.js'
+import { openStore, SecretRefusedError, RAW_ID_PATTERN, ROLE_USER, ROLE_ASSISTANT, tierFilter, tierFilterInclusive } from '../src/store.js'
+import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 
 function makeStore(options = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-store-'))
@@ -213,6 +213,171 @@ test('a refused secret names its rule whatever shape the detector answers with',
 		assert.equal(new SecretRefusedError('规则名').rule, '规则名')
 		assert.equal(new SecretRefusedError({ rule: '对象规则' }).rule, '对象规则')
 		assert.equal(new SecretRefusedError(undefined).rule, '未知规则')
+	} finally {
+		cleanup()
+	}
+})
+
+test('retireRaw and unretireRaw hide and restore raws across FTS5, vecIndex, and listRawPage', () => {
+	const { store, cleanup } = makeStore()
+	try {
+		const id = store.insertRaw({ text: '旧配置：数据库连接超时设为 500ms', role: ROLE_USER, ts: 1000 })
+		store.setRawEmbedding(id, [1, 0, 0, 0])
+
+		assert.equal(store.retireRaw(id, 2000), true)
+		assert.equal(store.retireRaw(id, 2000), false)
+		assert.equal(store.getRaw(id).retiredAt, 2000)
+		assert.equal(store.searchRawSegmented({ query: '数据库连接' }).andHits.length, 0)
+		assert.equal(store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 }).length, 0)
+		assert.equal(store.listRawPage({ status: 'active' }).total, 0)
+		assert.equal(store.listRawPage({ status: 'retired' }).rows[0].id, id)
+
+		assert.equal(store.unretireRaw(id), true)
+		assert.equal(store.getRaw(id).retiredAt, null)
+		assert.equal(store.searchRawSegmented({ query: '数据库连接' }).andHits[0].id, id)
+		assert.equal(store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 })[0].id, id)
+		assert.equal(store.listRawPage({ status: 'active' }).total, 1)
+	} finally {
+		cleanup()
+	}
+})
+
+test('fact-cited raws are protected from expiration and report accurate refCount & countRawCitations', () => {
+	const { store, cleanup } = makeStore()
+	try {
+		const citedId = store.insertRaw({ text: '生产冷备放到 D 盘', role: ROLE_USER, ts: 1000 })
+		const uncitedId = store.insertRaw({ text: '十天前的普通记录', role: ROLE_USER, ts: 1000 })
+
+		store.upsertFact({
+			subject: '备份',
+			predicate: '路径',
+			object: 'D盘',
+			sourceRawIds: [citedId],
+			eventTs: 2000,
+		})
+
+		assert.equal(store.countRawCitations(citedId), 1)
+		assert.equal(store.countRawCitations(uncitedId), 0)
+
+		const page = store.listRawPage({ limit: 10 })
+		const citedRow = page.rows.find((r) => r.id === citedId)
+		const uncitedRow = page.rows.find((r) => r.id === uncitedId)
+		assert.equal(citedRow.refCount, 1)
+		assert.equal(citedRow.citingTexts.length, 1)
+		assert.equal(uncitedRow.refCount, 0)
+
+		const expired = store.softDeleteExpiredRaws({ cutoff: 5000, now: 10_000 })
+		assert.deepEqual(expired, [uncitedId])
+		assert.ok(store.getRaw(citedId), 'fact-cited raw is never expired')
+
+		const immediate = store.softDeleteExpiredRaws({ immediate: true, now: 10_000 })
+		assert.deepEqual(immediate, [], 'fact-cited raw survives even immediate cleanup')
+	} finally {
+		cleanup()
+	}
+})
+
+test('aux_vec, model fingerprint, tierFilterInclusive, and tool_digest upgrades work end to end', () => {
+	const { store, cleanup } = makeStore()
+	try {
+		assert.equal(store.getModelFingerprint(), null)
+		store.setModelFingerprint('bge-small-zh-v1.5:512')
+		assert.equal(store.getModelFingerprint(), 'bge-small-zh-v1.5:512')
+
+		const projA = { kind: SCOPE_PROJECT, key: 'aaaaaaaaaaaa' }
+		const projB = { kind: SCOPE_PROJECT, key: 'bbbbbbbbbbbb' }
+		assert.match(tierFilter(projA).sql, /scope_kind = \? AND scope_key = \?/)
+		assert.match(tierFilterInclusive(projA).sql, /OR scope_kind = \?/)
+
+		store.upsertAuxEmbedding({
+			refType: 'fact',
+			refId: 'f_global',
+			scopeKind: SCOPE_PERSON,
+			scopeKey: '',
+			textHash: 'h1',
+			embedding: [1, 0, 0, 0],
+			ts: 1000,
+		})
+		store.upsertAuxEmbedding({
+			refType: 'topic',
+			refId: 'ws:aaaaaaaaaaaa:db',
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: 'aaaaaaaaaaaa',
+			textHash: 'h2',
+			embedding: [0.95, 0.31, 0, 0],
+			ts: 2000,
+		})
+		store.upsertAuxEmbedding({
+			refType: 'digest',
+			refId: 'd_other',
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: 'bbbbbbbbbbbb',
+			textHash: 'h3',
+			embedding: [1, 0, 0, 0],
+			ts: 3000,
+		})
+
+		const auxHits = store.searchAuxByVector({ vector: [1, 0, 0, 0], scope: projA, limit: 5, minScore: 0.5 })
+		const auxIds = auxHits.map((h) => h.refId)
+		assert.ok(auxIds.includes('f_global'), 'person aux_vec visible inside project A')
+		assert.ok(auxIds.includes('ws:aaaaaaaaaaaa:db'), 'project A aux_vec visible')
+		assert.equal(auxIds.includes('d_other'), false, 'project B aux_vec strictly isolated')
+		assert.equal(store.deleteAuxEmbedding('fact', 'f_global'), true)
+		assert.equal(store.getAuxEmbeddingMeta('fact', 'f_global'), null)
+
+		// Tool digest upgrades: metadata persistence, retirement/deletion, and turn-raw resolution.
+		const u1 = store.insertRaw({ text: '帮我修一下 db 锁库', role: ROLE_USER, sessionId: 's_dig', seq: 1, ts: 1000 })
+		const a1 = store.insertRaw({ text: '已加上 busy_timeout=5000', role: ROLE_ASSISTANT, sessionId: 's_dig', seq: 2, ts: 1100 })
+		const d1 = store.insertToolDigest({
+			sessionId: 's_dig',
+			seq: 3,
+			ts: 1200,
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: 'aaaaaaaaaaaa',
+			summary: '编辑 src/db.js，设置 busy_timeout',
+			entities: ['src/db.js'],
+			taskHint: '修复 SQLITE_BUSY',
+			status: 'ok',
+			meta: { toolCount: 2 },
+		})
+		const d2 = store.insertToolDigest({
+			sessionId: 's_dig2',
+			seq: 10,
+			ts: 1300,
+			scopeKind: SCOPE_PERSON,
+			scopeKey: '',
+			summary: '全局脚本：备份路径配置',
+			sourceRawIds: [u1],
+		})
+		const dOther = store.insertToolDigest({
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: 'bbbbbbbbbbbb',
+			summary: '其他项目配置 busy_timeout',
+		})
+
+		const dSearch = store.searchToolDigests({ query: 'busy_timeout 备份路径', scope: projA, limit: 10 })
+		assert.ok(dSearch.some((d) => d.id === d1))
+		assert.equal(dSearch.some((d) => d.id === dOther), false, 'other project digest isolated')
+		const d1Row = dSearch.find((d) => d.id === d1)
+		assert.equal(d1Row.taskHint, '修复 SQLITE_BUSY')
+		assert.equal(d1Row.status, 'ok')
+		assert.deepEqual(d1Row.meta, { toolCount: 2 })
+
+		// Turn raws resolution: via (session_id, seq) pair and via sourceRawIds
+		const turnRaws = store.getDigestTurnRaws(d1)
+		assert.deepEqual(turnRaws.map((r) => r.id), [u1, a1])
+		assert.equal(turnRaws.user.id, u1)
+		assert.equal(turnRaws.assistant.id, a1)
+		assert.deepEqual(store.getDigestTurnRaws(d2).map((r) => r.id), [u1])
+
+		// Retire / unretire / delete tool_digest
+		assert.equal(store.retireToolDigest(d1, 2000), true)
+		assert.equal(store.listToolDigests({ scope: projA, status: 'active' }).rows.some((d) => d.id === d1), false)
+		assert.equal(store.listToolDigests({ scope: projA, status: 'retired' }).rows[0].id, d1)
+		assert.equal(store.unretireToolDigest(d1), true)
+		assert.equal(store.listToolDigests({ scope: projA, status: 'active' }).rows.some((d) => d.id === d1), true)
+		assert.equal(store.deleteToolDigest(d2, 2500), true)
+		assert.equal(store.listToolDigests({ status: 'deleted' }).rows[0].id, d2)
 	} finally {
 		cleanup()
 	}
