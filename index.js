@@ -67,7 +67,9 @@ import {
 	formatRecallInjection,
 	shouldProactiveRecall,
 } from './src/proactive.js'
-import { cleanExpiredRaws, normalizeRawKeepDays } from './src/raw-keep.js'
+import { normalizeRawKeepDays } from './src/raw-keep.js'
+import { DEFAULT_IDLE_MINUTES, runIdleMaintenance, shouldRunIdleMaintenance } from './src/maintenance.js'
+import { slimExpiredAiRaws } from './src/skeleton-slim.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './src/scope.js'
 import { MIN_REDACTED_KEEP_CHARS, redactSecrets } from './src/secrets.js'
 import {
@@ -170,6 +172,16 @@ export function apply(ctx, config = {}) {
 		return normalizeRawKeepDays(panel?.rawKeepDays)
 	}
 
+	const effectiveAiSlimDays = () => {
+		const panel = safePanelSettings()
+		return Number.isInteger(panel?.aiSlimDays) && panel.aiSlimDays >= 1 ? panel.aiSlimDays : 30
+	}
+
+	const idleMaintenanceEnabled = () => {
+		const panel = safePanelSettings()
+		return panel ? panel.idleMaintenance !== false : true
+	}
+
 	const effectiveTrashDays = () => {
 		const panel = safePanelSettings()
 		return Number.isInteger(panel?.trashDays) && panel.trashDays >= 0 ? panel.trashDays : 30
@@ -226,6 +238,18 @@ export function apply(ctx, config = {}) {
 		}
 	}
 
+	// Passage embeddings for the slimming radar (semantic duplicate/conflict detection).
+	// Never throws: consolidation falls back to its zero-dependency lexical radar.
+	const embedPassages = async (texts) => {
+		if (!Array.isArray(texts) || texts.length === 0) return []
+		try {
+			const vectors = await embedder.embed(texts, { waitMs: 1500, mode: 'passage' })
+			return Array.isArray(vectors) ? vectors : []
+		} catch {
+			return []
+		}
+	}
+
 	// Pre-warm the local embedding worker in the background on startup so the
 	// model is already ready before the user opens the workbench or searches.
 	if (!process.env.SOUL_EMBED_WORKER && memoryEnabled()) {
@@ -272,9 +296,11 @@ export function apply(ctx, config = {}) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: strip echo raws failed: ' + errorForWarning(error))
 		}
 		try {
-			cleanExpiredRaws(opened, { days: effectiveRawKeepDays() })
+			// 30-day skeleton slimming: only long unreferenced AI replies are unloaded;
+			// the user's own words, digests and cited quotes are never touched.
+			slimExpiredAiRaws(opened, { days: effectiveAiSlimDays(), now: Date.now() })
 		} catch (error) {
-			logSafely(ctx.logger, 'warn', 'dsh-memora: clean expired raws failed: ' + errorForWarning(error))
+			logSafely(ctx.logger, 'warn', 'dsh-memora: skeleton slim failed: ' + errorForWarning(error))
 		}
 		try {
 			const trashDays = effectiveTrashDays()
@@ -549,6 +575,35 @@ export function apply(ctx, config = {}) {
 		)
 	}
 
+	// Idle silent maintenance: after a few quiet minutes, sync derived ledgers and
+	// indexes once per idle window. It never rewrites any Markdown document.
+	ctx.effect(() => {
+		const envIdleMs = Number(process.env.DSH_MEMORA_IDLE_MS)
+		const idleMs = Number.isFinite(envIdleMs) && envIdleMs >= 60_000 ? envIdleMs : DEFAULT_IDLE_MINUTES * 60_000
+		const timer = setInterval(() => {
+			const now = Date.now()
+			if (!accepting || !memoryEnabled() || !idleMaintenanceEnabled()) return
+			if (!shouldRunIdleMaintenance({ enabled: true, now, lastActivityAt, lastRunAt: lastIdleRunAt, idleMs })) return
+			lastIdleRunAt = now
+			try {
+				if (store === null && !existsSync(resolveSoulDbPath())) return
+				const opened = getStore()
+				runIdleMaintenance({
+					home: resolveSoulHome(),
+					store: opened,
+					now,
+					onResumeIndex: () => {
+						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
+					},
+				})
+			} catch (error) {
+				logSafely(ctx.logger, 'warn', 'dsh-memora: idle maintenance failed: ' + errorForWarning(error))
+			}
+		}, 60_000)
+		try { timer.unref?.() } catch {}
+		return () => clearInterval(timer)
+	}, 'dsh-memora: idle maintenance')
+
 	let sections = { head: '', tail: '' }
 	// Per-agent assembled blocks. A single shared slot let one session overwrite
 	// another while the first was suspended on `await embedder.embed(...)`.
@@ -667,6 +722,73 @@ export function apply(ctx, config = {}) {
 	const recentTurnRawIdsBySession = new Map()
 	const obsoleteQueueBySession = new Map()
 	const turnRecallBySession = new Map()
+	const lastTurnRecallBySession = new Map()
+	const sessionModeBySession = new Map()
+	let lastActivityAt = Date.now()
+	let lastIdleRunAt = 0
+
+	const getSessionMode = (sessionId) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
+		const mode = sessionModeBySession.get(sessionId)
+		return mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+	}
+
+	const setSessionMode = (sessionId, mode) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
+		const normalized = mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+		if (normalized === 'normal') {
+			sessionModeBySession.delete(sessionId)
+		} else {
+			setBoundedSessionMap(sessionModeBySession, sessionId, normalized)
+		}
+		if (normalized === 'paused') {
+			buffer.clear(sessionId)
+			toolDigests.clear(sessionId)
+			turnRecallBySession.delete(sessionId)
+		}
+		if (normalized !== 'normal') {
+			turnRecallBySession.delete(sessionId)
+		}
+		return normalized
+	}
+
+	const getSessionRecall = (sessionId) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return []
+		const entry = lastTurnRecallBySession.get(sessionId) ?? turnRecallBySession.get(sessionId)
+		if (!entry || !Array.isArray(entry.items)) return []
+		const opened = store
+		return entry.items.map((it) => {
+			const ref = typeof it.ref === 'string' ? it.ref : ''
+			const sep = ref.indexOf(':')
+			const kind = sep > 0 ? ref.slice(0, sep) : (it.kind || '')
+			const id = sep > 0 ? ref.slice(sep + 1) : (it.id || '')
+			let retired = false
+			if (opened) {
+				try {
+					if (kind === 'raw') {
+						const row = opened.db.prepare('SELECT deleted_at AS deletedAt, retired_at AS retiredAt FROM raw WHERE id = ?').get(id)
+						retired = !row || row.deletedAt !== null || row.retiredAt !== null
+					} else if (kind === 'fact') {
+						const row = opened.db.prepare('SELECT valid_to AS validTo FROM mem_fact WHERE id = ?').get(id)
+						retired = !row || row.validTo !== null
+					} else if (kind === 'digest') {
+						const row = opened.db.prepare('SELECT deleted_at AS deletedAt, retired_at AS retiredAt FROM tool_digest WHERE id = ?').get(id)
+						retired = !row || row.deletedAt !== null || row.retiredAt !== null
+					}
+				} catch {}
+			}
+			return {
+				ref,
+				kind,
+				id,
+				line: typeof it.line === 'string' ? it.line : '',
+				summary: typeof it.line === 'string' ? it.line : '',
+				ts: Number.isFinite(it.ts) ? it.ts : null,
+				scopeKind: it.scopeKind ?? 'person',
+				retired,
+			}
+		})
+	}
 
 	const setBoundedSessionMap = (map, sessionId, value) => {
 		if (typeof sessionId !== 'string' || sessionId === '') return
@@ -826,7 +948,8 @@ export function apply(ctx, config = {}) {
 
 	const prepareRecallForTurn = async ({ session, promptOverride = '' } = {}) => {
 		const sessionId = typeof session?.id === 'string' ? session.id : ''
-		if (!memoryEnabled() || sessionId === '') {
+		const sessionMode = getSessionMode(sessionId)
+		if (!memoryEnabled() || sessionId === '' || sessionMode !== 'normal') {
 			return {
 				prompt: '',
 				items: [],
@@ -1026,6 +1149,12 @@ export function apply(ctx, config = {}) {
 		const event = second !== undefined ? second : first?.event
 		try {
 			if (isSubagentSession(session) || isInheritedForkEvent(session, event)) return
+			lastActivityAt = Date.now()
+			if (getSessionMode(session?.id) === 'paused') {
+				buffer.clear(session?.id)
+				toolDigests.clear(session?.id)
+				return
+			}
 			if (
 				event?.type === 'session/compacted' ||
 				event?.type === 'compact/done' ||
@@ -1051,7 +1180,14 @@ export function apply(ctx, config = {}) {
 			}
 			toolDigests.record(session?.id, event)
 			if (event?.type === 'turn/end') {
+				const recallEntry = turnRecallBySession.get(session?.id)
+				if (recallEntry && Array.isArray(recallEntry.items) && recallEntry.items.length > 0) {
+					setBoundedSessionMap(lastTurnRecallBySession, session?.id, { items: recallEntry.items.slice(), prompt: recallEntry.prompt ?? '', at: Date.now() })
+				} else if (recallEntry) {
+					setBoundedSessionMap(lastTurnRecallBySession, session?.id, { items: [], prompt: recallEntry.prompt ?? '', at: Date.now() })
+				}
 				turnRecallBySession.delete(session?.id)
+				lastActivityAt = Date.now()
 				const fragments = buffer.pending(session?.id)
 				buffer.clear(session?.id)
 				const insertedRawIds = fragments.length > 0 ? ingestTurn(session, fragments) : []
@@ -1227,6 +1363,13 @@ export function apply(ctx, config = {}) {
 							home: resolveSoulHome(),
 							resolveSessionCwd,
 							embedQuery,
+							embedPassages,
+							onResumeIndex: () => {
+								if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
+							},
+							getSessionRecall,
+							getSessionMode,
+							setSessionMode,
 							onMemoryRetired,
 							embeddingStatus: () => {
 								embedder.warm()

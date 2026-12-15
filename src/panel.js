@@ -12,7 +12,7 @@
 
 import { basename } from 'node:path'
 
-import { consolidateMemory } from './consolidate.js'
+import { consolidateMemory, consolidateMemoryWithSemantic, normalizeFactPredicate } from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
 import { findProjectRootOrNull, resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
@@ -56,6 +56,9 @@ import {
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
+import { computeHealthReminders, runIdleMaintenance } from './maintenance.js'
+import { previewExpiredAiRaws, slimExpiredAiRaws } from './skeleton-slim.js'
+import { listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
 import { searchRaws } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeKeyForPath } from './scope.js'
 import { secretRefusal } from './secrets.js'
@@ -496,7 +499,21 @@ export function panelFailureMessage(error) {
  * Create the fetch handler for `/api/dsh-mind/memory`.
  */
 export function createPanelHandler(options = {}) {
-	const { getStore, home, resolveSessionCwd, embeddingStatus, embedQuery, onIdentitySaved, onMemoryRetired, toolStatus } = options
+	const {
+		getStore,
+		home,
+		resolveSessionCwd,
+		embeddingStatus,
+		embedQuery,
+		embedPassages,
+		onIdentitySaved,
+		onMemoryRetired,
+		toolStatus,
+		onResumeIndex,
+		getSessionRecall,
+		getSessionMode,
+		setSessionMode,
+	} = options
 
 	const buildWorkspaceNameResolver = (resolvedHome, project) => {
 		const map = new Map()
@@ -592,6 +609,7 @@ export function createPanelHandler(options = {}) {
 			vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
 		const raw = rawPageOf(store, params ?? new URLSearchParams())
 		const engine = engineStatsOf(store, muse)
+		const healthView = computeHealthReminders({ home, store })
 		return {
 			ok: true,
 			enabled: settings.enabled,
@@ -600,6 +618,8 @@ export function createPanelHandler(options = {}) {
 			vector,
 			raw,
 			engine,
+			reminders: healthView.reminders,
+			health: healthView.health,
 			status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 			stats: {
 				total: raw.counts.all,
@@ -632,6 +652,10 @@ export function createPanelHandler(options = {}) {
 				const vector = vectorStateOf(embeddingStatus)
 				const vectorHealthy =
 					vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
+				const sessionId = params.get('sessionId') ?? ''
+				const sessionMode = typeof getSessionMode === 'function' ? getSessionMode(sessionId) : 'normal'
+				const recalled = typeof getSessionRecall === 'function' ? getSessionRecall(sessionId) : []
+				const healthView = computeHealthReminders({ home, store })
 				return json({
 					ok: true,
 					enabled: settings.enabled,
@@ -639,6 +663,11 @@ export function createPanelHandler(options = {}) {
 					muse,
 					vector,
 					engine: engineStatsOf(store, muse),
+					sessionId,
+					sessionMode,
+					recalled: Array.isArray(recalled) ? recalled : [],
+					reminders: healthView.reminders,
+					health: healthView.health,
 					status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 				})
 			}
@@ -1208,8 +1237,9 @@ export function createPanelHandler(options = {}) {
 			const rawsCleaned = Number(noiseRemoved.rawsCleaned ?? noiseRemoved.length ?? 0)
 			const digestsCleaned = Number(noiseRemoved.digestsCleaned ?? 0)
 			const settings = readPanelSettings(home)
-			const expired = cleanExpiredRaws(store, { days: settings.rawKeepDays })
-			const expiredRemoved = expired?.counts?.softDeleted ?? 0
+			const aiSlimDays = Number.isInteger(settings.aiSlimDays) && settings.aiSlimDays >= 1 ? settings.aiSlimDays : 30
+			const slimmer = slimExpiredAiRaws(store, { days: aiSlimDays })
+			const expiredRemoved = Number(slimmer?.counts?.unloaded ?? 0)
 			const cleaned = rawsCleaned + digestsCleaned + expiredRemoved
 			return json({
 				ok: true,
@@ -1226,7 +1256,7 @@ export function createPanelHandler(options = {}) {
 			const purged = store.purgeDeletedRaws({ all: true })
 			return json({ ok: true, purged, raw: rawPageOf(store, new URLSearchParams()) })
 		},
-		'consolidate': ({ body, project, store }) => {
+		'consolidate': async ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
 			const requestedScopeKey = typeof body.scopeKey === 'string' ? body.scopeKey.trim() : ''
 			if (requestedScopeKey !== '' && !isValidWorkspaceScopeKey(requestedScopeKey)) {
@@ -1234,15 +1264,133 @@ export function createPanelHandler(options = {}) {
 			}
 			const scopeKey = requestedScopeKey !== '' ? requestedScopeKey : (project?.key ?? '')
 			const projectRoot = requestedScopeKey !== '' && requestedScopeKey !== project?.key ? undefined : project?.root
-			const report = consolidateMemory({
-				home: resolvedHome,
-				store,
-				projectRoot,
-				scopeKey,
-				allWorkspaces: body.allWorkspaces === true,
-				dryRun: body.dryRun === true,
-			})
-			return json({ ok: true, report, muse: readMuseView(home, project, store) })
+			const dryRun = body.dryRun === true
+			const selectedIds = Array.isArray(body.selectedIds) ? body.selectedIds.filter((x) => typeof x === 'string') : undefined
+			const embed = typeof embedPassages === 'function' && body.semantic !== false && dryRun ? embedPassages : undefined
+			const report = embed
+				? await consolidateMemoryWithSemantic({
+						home: resolvedHome,
+						store,
+						projectRoot,
+						scopeKey,
+						allWorkspaces: body.allWorkspaces === true,
+						dryRun,
+						selectedIds,
+						embedPassages: embed,
+					})
+				: consolidateMemory({
+						home: resolvedHome,
+						store,
+						projectRoot,
+						scopeKey,
+						allWorkspaces: body.allWorkspaces === true,
+						dryRun,
+						selectedIds,
+					})
+			const snapshots = listConsolidateSnapshots(resolvedHome, { limit: 10 })
+			return json({ ok: true, report, snapshots, muse: readMuseView(home, project, store) })
+		},
+		'consolidate-undo': ({ body, project, store }) => {
+			const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
+			if (snapshotId === '') return json({ ok: false, error: '缺少要撤回的整理快照' }, 400)
+			const resolvedHome = home ?? resolveSoulHome()
+			const result = undoConsolidation({ home: resolvedHome, snapshotId })
+			if (!result.ok) return json({ ok: false, error: result.error || '无法撤回该次整理' }, 404)
+			try {
+				store.recordActivity({
+					actor: 'user',
+					kind: 'consolidate_undo',
+					title: '撤回了一次整理瘦身',
+					subtitle: snapshotId,
+					target: 'global-memory',
+					detail: { snapshotId, restored: result.restored ?? [], removed: result.removed ?? [] },
+				})
+			} catch {}
+			return json({ ok: true, ...result, snapshots: listConsolidateSnapshots(resolvedHome, { limit: 10 }), muse: readMuseView(home, project, store) })
+		},
+		'consolidate-snapshots': ({ body }) => {
+			const resolvedHome = home ?? resolveSoulHome()
+			return json({ ok: true, snapshots: listConsolidateSnapshots(resolvedHome, { limit: 20 }) })
+		},
+		'maintenance-run': ({ body, project, store }) => {
+			const resolvedHome = home ?? resolveSoulHome()
+			const report = runIdleMaintenance({ home: resolvedHome, store, onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined })
+			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store }), muse: readMuseView(home, project, store) })
+		},
+		'cleanup-legacy-tables': ({ body, store }) => {
+			if (typeof store.cleanupLegacyTables !== 'function') return json({ ok: false, error: '当前存储版本不支持清理历史废弃表' }, 400)
+			const result = store.cleanupLegacyTables({ dryRun: body.dryRun === true })
+			return json({ ok: true, ...result })
+		},
+		'set-idle-maintenance': ({ body }) => {
+			const settings = writePanelSettings({ idleMaintenance: Boolean(body.idleMaintenance) }, home)
+			return json({ ok: true, settings })
+		},
+		'set-ai-slim-days': ({ body, store }) => {
+			const daysNum = Math.floor(Number(body.aiSlimDays))
+			if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650) return json({ ok: false, error: 'AI 长回复瘦身天数必须是 1~3650 的整数' }, 400)
+			const settings = writePanelSettings({ aiSlimDays: daysNum }, home)
+			const preview = previewExpiredAiRaws(store, { days: daysNum })
+			return json({ ok: true, settings, preview })
+		},
+		'run-ai-slim': ({ body, store }) => {
+			const settings = readPanelSettings(home)
+			const days = Number.isInteger(settings.aiSlimDays) && settings.aiSlimDays >= 1 ? settings.aiSlimDays : 30
+			const result = slimExpiredAiRaws(store, { days, dryRun: body.dryRun === true })
+			return json({ ok: true, result, days, raw: body.dryRun === true ? undefined : rawPageOf(store, new URLSearchParams()) })
+		},
+		'promote-raw': ({ body, project, store }) => {
+			const rawId = typeof body.rawId === 'string' ? body.rawId.trim() : ''
+			if (!rawId) return json({ ok: false, error: '缺少原话 id' }, 400)
+			const raw = store.getRaw(rawId)
+			if (!raw) return json({ ok: false, error: '找不到该条原话或它已被删除' }, 404)
+			const text = typeof body.text === 'string' && body.text.trim() !== '' ? body.text.trim() : String(raw.text ?? '').trim()
+			if (text === '') return json({ ok: false, error: '这条原话没有可收进记忆的内容' }, 400)
+			const target = typeof body.target === 'string' ? body.target : 'global'
+			const resolvedHome = home ?? resolveSoulHome()
+			if (target === 'timeline' || target === 'fact') {
+				const scopeKind = body.scopeKind === SCOPE_PROJECT || raw.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
+				const scopeKey = scopeKind === SCOPE_PROJECT ? (typeof body.scopeKey === 'string' && body.scopeKey !== '' ? body.scopeKey : (raw.scopeKey || project?.key || '')) : PERSON_SCOPE_KEY
+				if (scopeKind === SCOPE_PROJECT && scopeKey === '') return json({ ok: false, error: '当前不在项目工作区，无法写入项目时间线' }, 400)
+				const subject = typeof body.subject === 'string' && body.subject.trim() !== '' ? body.subject.trim() : (scopeKind === SCOPE_PROJECT ? (project?.name || '项目结论') : '会话摘录')
+				const predicate = normalizeFactPredicate(typeof body.predicate === 'string' && body.predicate.trim() !== '' ? body.predicate.trim() : '长期结论')
+				if (!predicate) return json({ ok: false, error: '结论主题不能为空' }, 400)
+				const result = store.upsertFact({
+					scopeKind,
+					scopeKey,
+					subject,
+					predicate,
+					object: text,
+					origin: 'manual',
+					pinned: body.pinned === true,
+					sourceRawIds: [rawId],
+					forceVersion: body.forceVersion === true,
+				})
+				if (result.supersededId) {
+					try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
+					notifyRetired({ factIds: [result.supersededId], labels: [subject + ' · ' + predicate], items: [{ ref: 'fact:' + result.supersededId, id: result.supersededId, summary: subject + ' · ' + predicate, reason: '已被新结论取代' }] })
+				}
+				recordPanelActivity(store, { actor: 'user', kind: 'fact_write', title: '从原话收进时间线：' + subject + ' · ' + predicate, subtitle: text.slice(0, 48), target: scopeKind === SCOPE_PROJECT ? 'ws:' + scopeKey : 'global-memory', detail: { id: result.id, subject, predicate, object: text, sourceRawIds: [rawId] } })
+				return json({ ok: true, target, fact: result, muse: readMuseView(home, project, store) })
+			}
+			const wantWorkspace = target === 'workspace' || (target === 'topic' && raw.scopeKind === SCOPE_PROJECT && body.scope === 'workspace')
+			const topicName = typeof body.topic === 'string' ? topicSlug(body.topic) : ''
+			const appendText = /^\s*[-*]\s+/.test(text) ? text : '- ' + text
+			const toolArgs = topicName !== '' ? { append: appendText, topic: topicName } : { append: appendText }
+			const result = wantWorkspace
+				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey: project?.key ?? raw.scopeKey ?? '' }, toolArgs, { store })
+				: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+			if (!result.ok) return json({ ok: false, error: result.message || '收进记忆失败', code: result.code }, 400)
+			try { recordDocWrite(store, { actor: 'user', kind: topicName !== '' ? 'topic_write' : 'quick_note', target: topicName !== '' ? (wantWorkspace ? 'topic:ws:' + (project?.key ?? raw.scopeKey) + ':' + topicName : 'topic:global:' + topicName) : (wantWorkspace ? 'ws:' + (project?.key ?? raw.scopeKey) : 'global-memory'), title: '从原话收进记忆', subtitle: '原话 ' + rawId, mode: 'append', file: result.file, scopeKey: result.scopeKey ?? '', appendText, charCount: result.charCount, prevCharCount: result.prevCharCount, truncatedInPrompt: result.truncatedInPrompt }) } catch {}
+			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuseView(home, project, store) })
+		},
+		'set-session-mode': ({ body }) => {
+			const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+			const mode = body.mode === 'no-recall' || body.mode === 'paused' ? body.mode : 'normal'
+			if (sessionId === '') return json({ ok: false, error: '缺少会话标识' }, 400)
+			if (typeof setSessionMode !== 'function') return json({ ok: false, error: '当前宿主不支持按会话切换记忆模式' }, 400)
+			const saved = setSessionMode(sessionId, mode)
+			return json({ ok: true, sessionId, mode: saved || mode })
 		},
 		'export-markdown': ({ body }) => {
 			const markdown = renderReadableBackupMarkdown(home)
