@@ -15,7 +15,8 @@ import { openDatabase } from './db.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { detectSecret } from './secrets.js'
 import { createRawMethods } from './store-raw.js'
-import { tryLoadVectorExtension } from './vec-ext.js'
+import { encodeVector, decodeVector } from './vector-codec.js'
+import { createLegacyTableCleanup } from './legacy-tables.js'
 
 /** Speaker roles stored on verbatim raw rows. */
 export const ROLE_USER = 'user'
@@ -133,20 +134,6 @@ export function tierFilterInclusive(scope) {
 	return { sql: '', args: [] }
 }
 
-function encodeVector(vector) {
-	if (!ArrayBuffer.isView(vector) && !Array.isArray(vector)) return null
-	if (vector.length === 0) return null
-	const floats = vector instanceof Float32Array ? vector : Float32Array.from(vector)
-	return new Uint8Array(floats.buffer, floats.byteOffset, floats.byteLength)
-}
-
-function decodeVector(blob) {
-	if (!ArrayBuffer.isView(blob) || blob.byteLength === 0 || blob.byteLength % 4 !== 0) return null
-	const copy = new Uint8Array(blob.byteLength)
-	copy.set(new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength))
-	return new Float32Array(copy.buffer)
-}
-
 function encodeForgetHandle(receipt) {
 	const payload = {
 		v: FORGET_HANDLE_VERSION,
@@ -188,7 +175,9 @@ function decodeForgetHandle(handle) {
 export function openStore(dbPath, options = {}) {
 	const now = typeof options.now === 'function' ? options.now : () => Date.now()
 	const db = openDatabase(dbPath)
-	const vecReady = tryLoadVectorExtension(db)
+	// sqlite-vec is retired from the default open path; the pure-JS flat vector
+	// index is complete and keeps startup free of native extension loading.
+	const vecReady = false
 
 	const stmtCache = new Map()
 	const prepare = (sql) => {
@@ -238,6 +227,7 @@ export function openStore(dbPath, options = {}) {
 		return stamp
 	}
 
+	let legacyMethods = null
 	const rawMethods = createRawMethods({
 		db,
 		prepare,
@@ -261,6 +251,8 @@ export function openStore(dbPath, options = {}) {
 		// database has no directory to sit in and nothing to survive a restart.
 		cachePath: dbPath === ':memory:' || dbPath === '' ? null : join(dirname(dbPath), 'mind.vec.bin'),
 	})
+
+	legacyMethods = createLegacyTableCleanup({ db, prepare, dbPath, now, inTransaction })
 
 	function forgetRaw(id) {
 		const at = nextForgetStamp()
@@ -360,6 +352,7 @@ export function openStore(dbPath, options = {}) {
 		path: dbPath,
 		db,
 		...rawMethods,
+		...legacyMethods,
 		forgetRaw,
 		undoForget,
 		recordActivity,

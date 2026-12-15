@@ -2,10 +2,10 @@ import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
 import { isAssistantNoise, isJunkRaw, normalizeAck } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
 import { cosineSimilarity, normalizeVector } from './vector.js'
-import { COSINE_DISTANCE_SQL } from './vec-ext.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
 import { createFlatVectorIndex } from './vec-index.js'
-import { CHUNK_TRIGGER_CHARS, chunkText } from './chunk.js'
+import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
+import { encodeVectorCompact } from './vector-codec.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
 import { isLegacyShellOnlyDigest } from './tool-digest.js'
@@ -15,6 +15,11 @@ export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-dige
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const EXCERPT_MAX_CHARS = 380
+// SQL-side cosine stays a dormant, never-loaded path: vecReady is false by
+// default and the engine has no extension permission.
+const COSINE_DISTANCE_SQL = 'vec_distance_cosine(embedding, ?)'
+const CHUNK_READ_TEXT_SQL =
+	'COALESCE(rc.text, substr(r.text, rc.char_start + 1, rc.char_end - rc.char_start))'
 
 function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
 	const clean = typeof text === 'string' ? text.trim() : ''
@@ -113,7 +118,7 @@ export function createRawMethods({
 	prepare = (sql) => db.prepare(sql),
 	now,
 	inTransaction,
-	vecReady,
+	vecReady = false,
 	DEFAULT_RAW_LIST_LIMIT,
 	assertNoSecret,
 	RAW_COLUMNS,
@@ -254,13 +259,16 @@ export function createRawMethods({
 	function syncChunksForRaw(rawId, text) {
 		prepare('DELETE FROM raw_chunk WHERE raw_id = ?').run(rawId)
 		if (typeof text !== 'string' || text.length <= CHUNK_TRIGGER_CHARS) return 0
-		const chunks = chunkText(text)
+		const chunks = chunkTextWithOffsets(text)
 		if (chunks.length <= 1) return 0
+		// The chunk text lives in `raw`; only code-point offsets are stored here
+		// (legacy rows with no exact match may still carry `text`).
 		const stmt = prepare(
-			'INSERT INTO raw_chunk (id, raw_id, chunk_index, text, embedding) VALUES (?, ?, ?, ?, NULL)',
+			'INSERT INTO raw_chunk (id, raw_id, chunk_index, text, char_start, char_end, skip_embed, embedding) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL)',
 		)
 		for (let idx = 0; idx < chunks.length; idx += 1) {
-			stmt.run(rawId + '_c' + idx, rawId, idx, chunks[idx])
+			const chunk = chunks[idx]
+			stmt.run(rawId + '_c' + idx, rawId, idx, chunk.start, chunk.end, chunk.skipEmbed === true ? 1 : 0)
 		}
 		return chunks.length
 	}
@@ -328,8 +336,9 @@ export function createRawMethods({
 		const chunksByRaw = new Map()
 		if (ids.length > 0) {
 			const chunkRows = prepare(
-				'SELECT raw_id AS rawId, chunk_index AS chunkIndex, text, embedding' +
-					' FROM raw_chunk WHERE raw_id IN (SELECT value FROM json_each(?)) ORDER BY chunk_index ASC',
+				'SELECT rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, ' + CHUNK_READ_TEXT_SQL + ' AS text, rc.embedding' +
+					' FROM raw_chunk rc LEFT JOIN raw r ON r.id = rc.raw_id' +
+					' WHERE rc.raw_id IN (SELECT value FROM json_each(?)) ORDER BY rc.chunk_index ASC',
 			).all(JSON.stringify(ids))
 			for (const c of chunkRows) {
 				let list = chunksByRaw.get(c.rawId)
@@ -569,9 +578,94 @@ export function createRawMethods({
 			: prepare('UPDATE raw SET deleted_at = NULL WHERE id = ? AND deleted_at = ?').run(id, at)
 		if (result.changes > 0) {
 			vecIndex.restore(id)
+			// A skeleton-unloaded long reply had its chunk rows removed; rebuild
+			// the offset rows from the preserved raw text so it is fully usable.
+			const row = prepare('SELECT id, text, ts, scope_key AS scopeKey FROM raw WHERE id = ?').get(id)
+			if (row && typeof row.text === 'string' && row.text.length > CHUNK_TRIGGER_CHARS) {
+				const hasChunk = prepare('SELECT 1 FROM raw_chunk WHERE raw_id = ? LIMIT 1').get(id)
+				if (hasChunk === undefined) syncChunksForRaw(id, row.text)
+			}
+			if (row) {
+				const hasMention = prepare("SELECT 1 FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ? LIMIT 1").get(id)
+				if (hasMention === undefined) {
+					graphMethods.indexEntitiesForRef({
+						refType: 'raw',
+						refId: id,
+						text: row.text,
+						scopeKey: row.scopeKey ?? '',
+						ts: row.ts ?? now(),
+					})
+				}
+			}
 			return true
 		}
 		return false
+	}
+
+	/**
+	 * Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and
+	 * remove their chunk rows, vector-index slots and graph mentions. Used by the
+	 * 30-day skeleton slim; eligibility checks live in skeleton-slim.js.
+	 */
+	function unloadRawsForSlim(ids, options = {}) {
+		const list = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
+		if (list.length === 0) return { unloadedIds: [], chunksRemoved: 0, mentionsRemoved: 0 }
+		const at = Number.isFinite(options.at) ? options.at : now()
+		const hard = options.hard === true
+		const jsonIds = JSON.stringify(list)
+		const unloadedIds = []
+		let chunksRemoved = 0
+		let mentionsRemoved = 0
+		inTransaction(() => {
+			if (hard) {
+				const rows = prepare(
+					'SELECT rowid, id FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + LIVE_FILTER,
+				).all(jsonIds)
+				const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
+				const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
+				const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
+				const rawDel = prepare('DELETE FROM raw WHERE id = ? AND ' + LIVE_FILTER)
+				for (const row of rows) {
+					if (rawDel.run(row.id).changes > 0) {
+						unloadedIds.push(row.id)
+						chunksRemoved += Number(chunkDel.run(row.id).changes ?? 0)
+						mentionsRemoved += Number(mentionDel.run(row.id).changes ?? 0)
+						try {
+							segDel.run(row.rowid)
+						} catch {
+							// Legacy files may lack the segmented table in mocked handles.
+						}
+					}
+				}
+			} else {
+				const rows = prepare(
+					'UPDATE raw SET deleted_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND ' +
+						LIVE_FILTER + ' RETURNING id',
+				).all(at, jsonIds)
+				for (const row of rows) unloadedIds.push(row.id)
+				if (unloadedIds.length > 0) {
+					const jsonUnloaded = JSON.stringify(unloadedIds)
+					chunksRemoved = Number(
+						prepare('DELETE FROM raw_chunk WHERE raw_id IN (SELECT value FROM json_each(?))').run(jsonUnloaded).changes ?? 0,
+					)
+					mentionsRemoved = Number(
+						prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id IN (SELECT value FROM json_each(?))").run(jsonUnloaded).changes ?? 0,
+					)
+				}
+			}
+		})
+		if (unloadedIds.length > 0) {
+			for (const id of unloadedIds) {
+				if (typeof vecIndex.forgetParent === 'function') vecIndex.forgetParent(id)
+				else vecIndex.markDeleted(id)
+			}
+			try {
+				graphMethods.pruneOrphanGraphEdges()
+			} catch {
+				// Graph pruning is best-effort for mocked schemas.
+			}
+		}
+		return { unloadedIds, chunksRemoved, mentionsRemoved }
 	}
 
 	function purgeDeletedRaws(options = {}) {
@@ -1127,9 +1221,9 @@ export function createRawMethods({
 
 	function listRawChunksWithoutEmbedding(options = {}) {
 		return prepare(
-				'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, rc.text AS text' +
+				'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, ' + CHUNK_READ_TEXT_SQL + ' AS text' +
 					' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
-					' WHERE rc.embedding IS NULL AND r.' + LIVE_FILTER +
+					' WHERE rc.embedding IS NULL AND rc.skip_embed = 0 AND r.' + LIVE_FILTER +
 					' ORDER BY r.ts DESC, rc.chunk_index ASC LIMIT ?',
 			)
 			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
@@ -1138,7 +1232,7 @@ export function createRawMethods({
 	function setRawChunkEmbeddingsBatch(entries) {
 		const list = Array.isArray(entries) ? entries : []
 		if (list.length === 0) return 0
-		const upd = prepare('UPDATE raw_chunk SET embedding = ? WHERE id = ?')
+		const upd = prepare('UPDATE raw_chunk SET embedding = ? WHERE id = ? AND skip_embed = 0')
 		const metaStmt = prepare(
 			'SELECT rc.id AS chunkId, r.id AS id, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey, r.role AS role' +
 				' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE rc.id = ? AND r.' + LIVE_FILTER,
@@ -1147,7 +1241,7 @@ export function createRawMethods({
 		let written = 0
 		inTransaction(() => {
 			for (const entry of list) {
-				const bytes = encodeVector(entry?.vector)
+				const bytes = encodeVectorCompact(entry?.vector)
 				if (bytes === null) continue
 				if (upd.run(bytes, entry.id).changes > 0) {
 					written += 1
@@ -1164,7 +1258,9 @@ export function createRawMethods({
 	function listRawChunks(rawId) {
 		if (typeof rawId !== 'string' || rawId === '') return []
 		return prepare(
-			'SELECT id, raw_id AS rawId, chunk_index AS chunkIndex, text, (embedding IS NOT NULL) AS hasEmbedding FROM raw_chunk WHERE raw_id = ? ORDER BY chunk_index ASC',
+			'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, ' + CHUNK_READ_TEXT_SQL + ' AS text, ' +
+				'(rc.embedding IS NOT NULL) AS hasEmbedding' +
+				' FROM raw_chunk rc LEFT JOIN raw r ON r.id = rc.raw_id WHERE rc.raw_id = ? ORDER BY rc.chunk_index ASC',
 		).all(rawId)
 	}
 
@@ -1175,10 +1271,13 @@ export function createRawMethods({
 		const refType = typeof input.refType === 'string' ? input.refType.trim() : ''
 		const refId = typeof input.refId === 'string' ? input.refId.trim() : ''
 		if (!refType || !refId) throw new TypeError('upsertAuxEmbedding requires refType and refId')
-		const bytes = encodeVector(input.embedding)
-		if (bytes === null) throw new TypeError('upsertAuxEmbedding requires a non-empty embedding')
+		if ((!ArrayBuffer.isView(input.embedding) && !Array.isArray(input.embedding)) || input.embedding.length === 0) {
+			throw new TypeError('upsertAuxEmbedding requires a non-empty embedding')
+		}
 		const unit = normalizeVector(input.embedding)
 		if (unit === null) throw new TypeError('upsertAuxEmbedding requires a non-zero finite embedding')
+		const bytes = encodeVectorCompact(unit)
+		if (bytes === null) throw new TypeError('upsertAuxEmbedding requires a non-zero finite embedding')
 		const scopeKind = input.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
 		const scopeKey = scopeKind === SCOPE_PROJECT ? String(input.scopeKey ?? '') : PERSON_SCOPE_KEY
 		const textHash = typeof input.textHash === 'string' ? input.textHash : null
@@ -1617,6 +1716,7 @@ export function createRawMethods({
 		getRawsByIds,
 		softDeleteRaw,
 		softDeleteExpiredRaws,
+		unloadRawsForSlim,
 		restoreRaw,
 		retireRaw,
 		unretireRaw,

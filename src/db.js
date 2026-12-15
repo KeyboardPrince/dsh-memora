@@ -44,12 +44,14 @@
  * @module @local/dsh-soul/db
  */
 
-import { cpSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { LEGACY_SOUL_DIR_NAME, MIND_DIR_NAME, resolveMindDir, resolveSoulHome } from './identity.js'
 import { atomicProduce } from './atomic-write.js'
+import { isCodeOrTableHeavy } from './chunk.js'
+import { decodeVector, encodeVectorCompact, isCompactVector } from './vector-codec.js'
 
 /** Directory holding everything this plugin owns, under the harness home. */
 export const SOUL_DIR_NAME = MIND_DIR_NAME
@@ -58,7 +60,7 @@ export const SOUL_DIR_NAME = MIND_DIR_NAME
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 
 /** Meta key storing the active embedding model fingerprint (`modelId:dim`). */
 export const EMBED_MODEL_FINGERPRINT_KEY = 'embed_model_fingerprint'
@@ -184,7 +186,10 @@ export const SCHEMA_STATEMENTS = [
 		id TEXT PRIMARY KEY,
 		raw_id TEXT NOT NULL,
 		chunk_index INTEGER NOT NULL,
-		text TEXT NOT NULL,
+		text TEXT,
+		char_start INTEGER,
+		char_end INTEGER,
+		skip_embed INTEGER NOT NULL DEFAULT 0,
 		embedding BLOB
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_raw_chunk_raw_id ON raw_chunk (raw_id, chunk_index)',
@@ -372,6 +377,11 @@ const COLUMN_ADDITIONS = {
 	extract_cache: [
 		{ name: 'completed_at', sql: 'ALTER TABLE extract_cache ADD COLUMN completed_at INTEGER' },
 	],
+	raw_chunk: [
+		{ name: 'char_start', sql: 'ALTER TABLE raw_chunk ADD COLUMN char_start INTEGER' },
+		{ name: 'char_end', sql: 'ALTER TABLE raw_chunk ADD COLUMN char_end INTEGER' },
+		{ name: 'skip_embed', sql: 'ALTER TABLE raw_chunk ADD COLUMN skip_embed INTEGER NOT NULL DEFAULT 0' },
+	],
 }
 
 /**
@@ -537,6 +547,150 @@ function backupBeforeV6Migration(db, dbPath) {
 }
 
 /**
+ * Create a mandatory transactionally consistent backup before a schema v7
+ * upgrade on an existing database. A brand-new empty file needs no backup.
+ */
+function backupBeforeV7Migration(db, dbPath) {
+	if (dbPath === '' || dbPath === ':memory:') return
+	const hasTables = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1`).get()
+	if (!hasTables) return
+	const backedUp = atomicProduce(dbPath + '.pre-v7.bak', (temporary) => {
+		db.prepare('VACUUM INTO ?').run(temporary)
+	})
+	if (!backedUp) {
+		db.close()
+		throw new Error('dsh-memora: failed to create pre-v7 backup before schema migration')
+	}
+}
+
+/** Find the first occurrence of `needle` in `haystack` at or after `from`. */
+function findCodePointSubsequence(haystack, needle, from) {
+	if (needle.length === 0) return from
+	const lastStart = haystack.length - needle.length
+	if (lastStart < from) return -1
+	const first = needle[0]
+	const second = needle.length > 1 ? needle[1] : null
+	for (let i = from; i <= lastStart; i += 1) {
+		if (haystack[i] !== first) continue
+		if (second !== null && haystack[i + 1] !== second) continue
+		let matched = true
+		for (let k = 2; k < needle.length; k += 1) {
+			if (haystack[i + k] !== needle[k]) {
+				matched = false
+				break
+			}
+		}
+		if (matched) return i
+	}
+	return -1
+}
+
+/**
+ * Schema v6 -> v7 data migration:
+ * - rebuild `raw_chunk` when its legacy `text` column is NOT NULL so new
+ *   offset-only rows can store NULL there;
+ * - backfill `char_start`/`char_end` (Unicode code-point offsets) from the
+ *   parent `raw.text` and clear `text` for located chunks;
+ * - flag code/table-heavy chunks with `skip_embed = 1` and drop their
+ *   embeddings immediately;
+ * - convert `raw_chunk.embedding` and `aux_vec.embedding` from float32 BLOBs to
+ *   the compact Int8 codec.
+ *
+ * Legacy rows whose text cannot be found contiguously keep their `text`.
+ */
+function migrateSchemaToV7(db) {
+	const chunkColumns = db.prepare('PRAGMA table_info(raw_chunk)').all()
+	const textColumn = chunkColumns.find((column) => column.name === 'text')
+	if (textColumn && Number(textColumn.notnull) === 1) {
+		db.exec('DROP TABLE IF EXISTS raw_chunk_v7_new')
+		db.exec(`CREATE TABLE raw_chunk_v7_new (
+			id TEXT PRIMARY KEY,
+			raw_id TEXT NOT NULL,
+			chunk_index INTEGER NOT NULL,
+			text TEXT,
+			char_start INTEGER,
+			char_end INTEGER,
+			skip_embed INTEGER NOT NULL DEFAULT 0,
+			embedding BLOB
+		)`)
+		db.exec(`INSERT INTO raw_chunk_v7_new (id, raw_id, chunk_index, text, char_start, char_end, skip_embed, embedding)
+			SELECT id, raw_id, chunk_index, text, char_start, char_end, COALESCE(skip_embed, 0), embedding FROM raw_chunk`)
+		db.exec('DROP TABLE raw_chunk')
+		db.exec('ALTER TABLE raw_chunk_v7_new RENAME TO raw_chunk')
+		db.exec('CREATE INDEX IF NOT EXISTS idx_raw_chunk_raw_id ON raw_chunk (raw_id, chunk_index)')
+	}
+
+	const updateChunk = db.prepare(
+		'UPDATE raw_chunk SET char_start = ?, char_end = ?, text = ?, skip_embed = ?, embedding = ? WHERE id = ?',
+	)
+	const rows = db
+		.prepare(
+			`SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, rc.text AS chunkText,
+				rc.char_start AS charStart, rc.char_end AS charEnd, rc.skip_embed AS skipEmbed,
+				rc.embedding AS embedding, r.text AS rawText
+			FROM raw_chunk rc LEFT JOIN raw r ON r.id = rc.raw_id
+			ORDER BY rc.raw_id ASC, rc.chunk_index ASC`,
+		)
+		.all()
+	let currentRawId = null
+	let rawChars = null
+	let lastStart = -1
+	for (const row of rows) {
+		if (row.rawId !== currentRawId) {
+			currentRawId = row.rawId
+			rawChars = typeof row.rawText === 'string' ? Array.from(row.rawText) : null
+			lastStart = -1
+		}
+		let charStart = row.charStart
+		let charEnd = row.charEnd
+		let keptText = row.chunkText
+		let textForDetect = typeof row.chunkText === 'string' ? row.chunkText : ''
+		if ((charStart === null || charEnd === null) && typeof row.chunkText === 'string' && rawChars !== null) {
+			const needle = Array.from(row.chunkText)
+			const from = lastStart < 0 ? 0 : lastStart + 1
+			const found = findCodePointSubsequence(rawChars, needle, from)
+			if (found >= 0) {
+				charStart = found
+				charEnd = found + needle.length
+				lastStart = found
+				keptText = null
+				textForDetect = row.chunkText
+			}
+		} else if (charStart !== null && charEnd !== null && rawChars !== null && textForDetect === '') {
+			textForDetect = rawChars.slice(Number(charStart), Number(charEnd)).join('')
+		}
+		const heavy = textForDetect !== '' && isCodeOrTableHeavy(textForDetect)
+		const skipEmbed = heavy ? 1 : Number(row.skipEmbed ?? 0)
+		let embedding = row.embedding
+		if (heavy) {
+			embedding = null
+		} else if (embedding !== null && embedding !== undefined && !isCompactVector(embedding)) {
+			const decoded = decodeVector(embedding)
+			if (decoded !== null) embedding = encodeVectorCompact(decoded)
+		}
+		if (
+			charStart !== row.charStart ||
+			charEnd !== row.charEnd ||
+			keptText !== row.chunkText ||
+			skipEmbed !== Number(row.skipEmbed ?? 0) ||
+			embedding !== row.embedding
+		) {
+			updateChunk.run(charStart ?? null, charEnd ?? null, keptText ?? null, skipEmbed, embedding ?? null, row.id)
+		}
+	}
+
+	const auxRows = db.prepare('SELECT ref_type AS refType, ref_id AS refId, embedding FROM aux_vec WHERE embedding IS NOT NULL').all()
+	const updateAux = db.prepare('UPDATE aux_vec SET embedding = ? WHERE ref_type = ? AND ref_id = ?')
+	for (const row of auxRows) {
+		if (isCompactVector(row.embedding)) continue
+		const decoded = decodeVector(row.embedding)
+		if (decoded === null) continue
+		const compact = encodeVectorCompact(decoded)
+		if (compact !== null) updateAux.run(compact, row.refType, row.refId)
+	}
+}
+
+/**
  * Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape.
  *
  * Every endpoint of every edge becomes one mention, so nothing an edge
@@ -620,10 +774,10 @@ export function openDatabase(dbPath) {
 		migrateLegacySoulDir(dirname(parentDir))
 	}
 	mkdirSync(parentDir, { recursive: true })
-	// allowExtension only *permits* a later loadExtension call; nothing loads
-	// until src/vec-ext.js asks (ticket 31), and a deployment without the
-	// extension never asks successfully.
-	const db = new DatabaseSync(dbPath, { allowExtension: true })
+	// The optional sqlite-vec extension is retired from the open path: the JS
+	// flat index is complete, and opening without extension permission removes
+	// a cross-platform load failure mode at startup.
+	const db = new DatabaseSync(dbPath)
 	// The busy wait comes first: switching to WAL takes the database lock, and a
 	// second process opening the same file must already be waiting rather than
 	// failing with "database is locked".
@@ -645,6 +799,7 @@ export function openDatabase(dbPath) {
 	if (version !== SCHEMA_VERSION) {
 		if (version < 4) backupBeforeMemEdgeMigration(db, dbPath)
 		if (version < 6) backupBeforeV6Migration(db, dbPath)
+		if (version < 7) backupBeforeV7Migration(db, dbPath)
 		withTransaction(db, () => {
 			for (const statement of SCHEMA_STATEMENTS) db.exec(statement)
 			const existingTables = new Set(
@@ -660,8 +815,14 @@ export function openDatabase(dbPath) {
 			}
 			upgradeSegmentedFts(db)
 			migrateMemEdgeToMention(db)
+			if (version < 7) migrateSchemaToV7(db)
 			db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
 		})
+		if (version < 7 && dbPath !== '' && dbPath !== ':memory:') {
+			// The compact codec changes the chunk BLOB bytes, so an old Int8
+			// snapshot beside the database is no longer trustworthy.
+			rmSync(join(dirname(dbPath), 'mind.vec.bin'), { force: true })
+		}
 	}
 	tryRetireLegacyRawFts(db)
 	return db
