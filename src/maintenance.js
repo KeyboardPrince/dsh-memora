@@ -116,6 +116,9 @@ export function runIdleMaintenance(options = {}) {
 	}
 
 	if (store) {
+		if (typeof store.rechunkLegacyRawChunks === 'function') {
+			report.rechunked = safeCall(() => store.rechunkLegacyRawChunks(), null)
+		}
 		if (typeof store.stripEchoRaws === 'function') {
 			report.echo = safeCall(() => store.stripEchoRaws(), null)
 		}

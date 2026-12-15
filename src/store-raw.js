@@ -274,6 +274,42 @@ export function createRawMethods({
 	}
 
 	/**
+	 * Rebuild legacy chunk rows that still carry a copied `text` (or lack offsets)
+	 * from their parent raw, writing offset-only slices and dropping stale
+	 * embeddings so the background backfill re-embeds the fresh chunks.
+	 *
+	 * @returns `{ raws: number, chunks: number }`.
+	 */
+	function rechunkLegacyRawChunks() {
+		const rows = prepare(
+			'SELECT DISTINCT r.id AS id, r.text AS text FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
+				' WHERE rc.text IS NOT NULL OR rc.char_start IS NULL OR rc.char_end IS NULL',
+		).all()
+		if (rows.length === 0) return { raws: 0, chunks: 0 }
+		const del = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
+		const ins = prepare(
+			'INSERT INTO raw_chunk (id, raw_id, chunk_index, text, char_start, char_end, skip_embed, embedding) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL)',
+		)
+		let chunks = 0
+		inTransaction(() => {
+			for (const row of rows) {
+				del.run(row.id)
+				if (typeof row.text !== 'string' || row.text.length <= CHUNK_TRIGGER_CHARS) continue
+				const pieces = chunkTextWithOffsets(row.text)
+				if (pieces.length <= 1) continue
+				for (let idx = 0; idx < pieces.length; idx += 1) {
+					const piece = pieces[idx]
+					ins.run(row.id + '_c' + idx, row.id, idx, piece.start, piece.end, piece.skipEmbed === true ? 1 : 0)
+					chunks += 1
+				}
+			}
+		})
+		// Chunk slot keys changed meaning; force a clean reload on next search.
+		try { vecIndex.invalidate() } catch {}
+		return { raws: rows.length, chunks }
+	}
+
+	/**
 	 * Query `mem_fact.source_raw_ids` for citations of the given raw IDs.
 	 *
 	 * @param ids - array of raw IDs.
@@ -1030,7 +1066,7 @@ export function createRawMethods({
 	}
 
 	function setRawEmbedding(id, vector) {
-		const bytes = encodeVector(vector)
+		const bytes = encodeVectorCompact(vector)
 		if (bytes === null) throw new TypeError('setRawEmbedding needs a non-empty vector')
 		const changed =
 			prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + LIVE_FILTER).run(bytes, id).changes > 0
@@ -1050,7 +1086,7 @@ export function createRawMethods({
 		let written = 0
 		inTransaction(() => {
 			for (const entry of list) {
-				const bytes = encodeVector(entry?.vector)
+				const bytes = encodeVectorCompact(entry?.vector)
 				if (bytes === null) continue
 				if (upd.run(bytes, entry.id).changes > 0) {
 					written += 1
@@ -1736,6 +1772,7 @@ export function createRawMethods({
 		hasTrigramFts: () => hasTrigramFts,
 		searchRawSegmented,
 		syncSegmentedFts,
+		rechunkLegacyRawChunks,
 		setRawEmbedding,
 		setRawEmbeddingsBatch,
 		listEmbeddedRaw,

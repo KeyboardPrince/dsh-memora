@@ -181,6 +181,16 @@ try {
 	}
 	migration.migrated = migration.openedVersion !== migration.currentVersion
 	const stages = { migration }
+	if (typeof store.rechunkLegacyRawChunks === 'function') {
+		stages.rechunk = store.rechunkLegacyRawChunks()
+	} else {
+		stages.rechunk = { skipped: true }
+	}
+	if (typeof store.pruneOrphanGraphEdges === 'function') {
+		stages.graphPrune = store.pruneOrphanGraphEdges()
+	} else {
+		stages.graphPrune = { skipped: true }
+	}
 	if (args.slim) {
 		stages.slim = slimExpiredAiRaws(store, {
 			days: Number.isFinite(args.slimDays) ? args.slimDays : 30,

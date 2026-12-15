@@ -1091,19 +1091,32 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	/**
-	 * Remove mentions pointing to permanently deleted raws and prune isolated nodes.
+	 * Remove mentions pointing to permanently deleted raws and prune isolated
+	 * nodes. Also enforces the two-stage island threshold: an entity that has
+	 * only ever appeared in a single place can never link two memories, so it is
+	 * not kept in the relationship graph (default minMentions = 2).
 	 */
-	function pruneOrphanGraphEdges() {
+	function pruneOrphanGraphEdges(options = {}) {
+		const minMentions = Number.isInteger(options?.minMentions) && options.minMentions > 0 ? options.minMentions : 2
 		const result = inTransaction(() => {
 			const edgeDel = prepare(
 				"DELETE FROM mem_mention WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_mention.ref_id)",
 			).run()
+			let weakEdgesRemoved = 0
+			if (minMentions > 1) {
+				const weakEdgeDel = prepare(
+					'DELETE FROM mem_mention WHERE node_id IN (SELECT node_id FROM mem_mention GROUP BY node_id HAVING COUNT(*) < ?)',
+				).run(minMentions)
+				weakEdgesRemoved = Number(weakEdgeDel.changes ?? 0)
+			}
 			const nodeDel = prepare(
 				'DELETE FROM mem_node WHERE NOT EXISTS (SELECT 1 FROM mem_mention WHERE mem_mention.node_id = mem_node.id)',
 			).run()
 			return {
 				edgesRemoved: Number(edgeDel.changes ?? 0),
+				weakEdgesRemoved,
 				nodesRemoved: Number(nodeDel.changes ?? 0),
+				minMentions,
 			}
 		})
 		// Every cached id may now be gone; the UPDATE-then-check fallback would

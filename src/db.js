@@ -688,6 +688,18 @@ function migrateSchemaToV7(db) {
 		const compact = encodeVectorCompact(decoded)
 		if (compact !== null) updateAux.run(compact, row.refType, row.refId)
 	}
+
+	// Raw semantic fingerprints also move to the compact Int8 codec (the JS
+	// cosine path decodes transparently; the retired sqlite-vec path is gone).
+	const rawVecRows = db.prepare('SELECT id, embedding FROM raw WHERE embedding IS NOT NULL').all()
+	const updateRawVec = db.prepare('UPDATE raw SET embedding = ? WHERE id = ?')
+	for (const row of rawVecRows) {
+		if (isCompactVector(row.embedding)) continue
+		const decoded = decodeVector(row.embedding)
+		if (decoded === null) continue
+		const compact = encodeVectorCompact(decoded)
+		if (compact !== null) updateRawVec.run(compact, row.id)
+	}
 }
 
 /**
