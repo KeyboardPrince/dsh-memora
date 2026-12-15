@@ -171,9 +171,14 @@ test('consolidateMemory deduplicates superseded bullets, auto-shards overflow se
 			'- **数据库**: PostgreSQL 集群版',
 		].join('\n'),
 	)
-	assert.equal(dedup.retired.length, 1)
+	// Phase 2 safety rule: same-key different-value bullets are conflict
+	// candidates shown for manual choice, not auto-deleted.
+	assert.equal(dedup.retired.length, 0)
+	assert.equal(dedup.items.length, 1)
+	assert.equal(dedup.items[0].kind, 'conflict')
+	assert.equal(dedup.items[0].defaultSelected, false)
 	assert.match(dedup.content, /PostgreSQL 集群版/)
-	assert.equal(dedup.content.includes('SQLite 本地版'), false)
+	assert.match(dedup.content, /SQLite 本地版/)
 
 	const home = mkdtempSync(join(tmpdir(), 'dsh-phase3-consolidate-'))
 	const store = openStore(join(home, 'mind', 'mind.db'))
@@ -191,6 +196,7 @@ test('consolidateMemory deduplicates superseded bullets, auto-shards overflow se
 			'- **默认测试框架**: Vitest',
 			'- **默认测试框架**: node --test',
 			'- **回复风格**: 结论先行',
+			'- **回复风格**: 结论先行',
 			'',
 			'## 架构踩坑大全',
 			bigSection,
@@ -203,6 +209,7 @@ test('consolidateMemory deduplicates superseded bullets, auto-shards overflow se
 		const preview = consolidateMemory({ home, store, dryRun: true, now: 200 * DAY_MS })
 		assert.equal(preview.dryRun, true)
 		assert.equal(preview.deduplicated, 1)
+		assert.ok(preview.conflicts.some((item) => item.kind === 'conflict' && /默认测试框架/.test(item.oldLine)))
 		assert.ok(preview.shardedTopics.includes('架构踩坑大全'))
 		assert.equal(readMuseFile(paths.globalMemory).content, bloated, 'dryRun never mutates disk')
 
@@ -219,16 +226,18 @@ test('consolidateMemory deduplicates superseded bullets, auto-shards overflow se
 		assert.equal(body.ok, true)
 		assert.equal(body.report.deduplicated, 1)
 		assert.ok(body.report.shardedTopics.includes('架构踩坑大全'))
-		assert.ok(body.report.global.charsAfter < GLOBAL_MEMORY_PROMPT_MAX_CHARS, 'MEMORY.md shrunk back under budget')
+		assert.ok(body.report.moves.length > 0, 'cold items moved into topic shard')
+		assert.ok(body.report.global.charsAfter < preview.global.charsBefore, 'MEMORY.md shrunk incrementally')
 
 		// Verify topic shard was created and MEMORY.md keeps pointer + newest entry.
 		assert.ok(listTopicNames(home).includes('架构踩坑大全'))
 		const afterMem = readMuseFile(paths.globalMemory).content
 		assert.match(afterMem, /详见专题分片：\[topics\/架构踩坑大全\.md\]/)
 		assert.match(afterMem, /node --test/)
-		assert.equal(afterMem.includes('Vitest'), false)
+		assert.match(afterMem, /Vitest/, 'conflicting old value stays unless explicitly selected')
+		assert.equal((afterMem.match(/\*\*回复风格\*\*: 结论先行/g) ?? []).length, 1)
 
-		// Retired old bullet ('Vitest') + new bullet ('node --test') preserved in bi-temporal mem_fact!
+		// Both conflicting bullets stay in the document and sync into bi-temporal mem_fact history.
 		const factHistory = store.getFactHistory({ subject: '关于你', predicate: '默认测试框架' })
 		assert.equal(factHistory.length, 2)
 		assert.equal(factHistory[0].object, 'Vitest')
