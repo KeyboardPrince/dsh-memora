@@ -15,6 +15,7 @@
  * @module @local/dsh-mind/muse-tools
  */
 
+import { extractFactsFromMarkdown } from './consolidate.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	MUSE_IDENTITY_FILE,
@@ -30,7 +31,70 @@ import {
 	resolveWorkspaceMemoryLocation,
 	writeMuseFile,
 } from './muse-files.js'
+import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { tokenizeForIndex } from './tokenize.js'
+
+const DEFAULT_FACT_COALESCE_WINDOW_MS = 10 * 60 * 1000
+
+/**
+ * Extract structured facts from all Markdown documents in one scope (`MEMORY.md`
+ * plus its `topics/*.md` shards) and atomically sync them to `mem_fact`.
+ *
+ * Guarded and non-throwing: doc writes must never fail because of fact sync.
+ *
+ * @param options - `{ home, store, scopeKind?, scopeKey?, workspaceName?, sourceRawIds?, eventTs?, coalesceWindowMs? }`.
+ * @returns sync result from `store.syncDocumentFacts`, or `null` when skipped/unavailable.
+ */
+export function syncMuseScopeFacts(options = {}) {
+	const store = options?.store
+	if (!store || typeof store.syncDocumentFacts !== 'function') return null
+	try {
+		const isProject = options.scopeKind === SCOPE_PROJECT
+		const scopeKind = isProject ? SCOPE_PROJECT : SCOPE_PERSON
+		const scopeKey = isProject ? String(options.scopeKey ?? '') : PERSON_SCOPE_KEY
+		if (isProject && scopeKey === '') return null
+
+		const home = options.home
+		const facts = []
+		if (isProject) {
+			const wsLoc = resolveWorkspaceMemoryLocation(home, {
+				scopeKey,
+				workspaceName: options.workspaceName,
+			})
+			if (wsLoc !== null) {
+				const mainFile = readMuseFile(wsLoc.path)
+				if (mainFile.exists && mainFile.content.trim() !== '') {
+					facts.push(...extractFactsFromMarkdown(mainFile.content, wsLoc.workspaceName || '项目记忆'))
+				}
+			}
+			for (const topic of listTopicMemories(home, { scopeKey })) {
+				facts.push(...extractFactsFromMarkdown(topic.content, topic.topic))
+			}
+		} else {
+			const paths = resolveMusePaths(home)
+			const mainFile = readMuseFile(paths.globalMemory)
+			if (mainFile.exists && mainFile.content.trim() !== '') {
+				facts.push(...extractFactsFromMarkdown(mainFile.content, '全局偏好'))
+			}
+			for (const topic of listTopicMemories(home)) {
+				facts.push(...extractFactsFromMarkdown(topic.content, topic.topic))
+			}
+		}
+
+		return store.syncDocumentFacts({
+			scopeKind,
+			scopeKey,
+			facts,
+			sourceRawIds: Array.isArray(options.sourceRawIds) ? options.sourceRawIds : [],
+			eventTs: Number.isFinite(options.eventTs) ? options.eventTs : Date.now(),
+			coalesceWindowMs: Number.isFinite(options.coalesceWindowMs)
+				? options.coalesceWindowMs
+				: DEFAULT_FACT_COALESCE_WINDOW_MS,
+		})
+	} catch {
+		return null
+	}
+}
 
 /** Prompt guidance telling the conversation model how to maintain Mind Markdown files. */
 export const MUSE_MAINTAIN_NOTICE =
@@ -343,7 +407,7 @@ function conflictFields(mode, existingContent, appendedText) {
 /**
  * Read or update `~/.dsh/mind/MEMORY.md` (or an L1 topic shard `topics/<topic>.md`).
  */
-export function museGlobalMemoryTool(home, args = {}) {
+export function museGlobalMemoryTool(home, args = {}, options = {}) {
 	const rawTopic = typeof args?.topic === 'string' ? args.topic.trim() : ''
 	if (rawTopic !== '') {
 		const loc = resolveTopicLocation(home, { topic: rawTopic })
@@ -366,6 +430,15 @@ export function museGlobalMemoryTool(home, args = {}) {
 		const prevCharCount = charCountOf(existing.content)
 		const saved = writeMuseFile(loc.path, plan.content)
 		if (!saved.ok) return saved
+		syncMuseScopeFacts({
+			home,
+			store: options?.store,
+			scopeKind: SCOPE_PERSON,
+			scopeKey: PERSON_SCOPE_KEY,
+			sourceRawIds: options?.sourceRawIds,
+			eventTs: options?.eventTs,
+			coalesceWindowMs: options?.coalesceWindowMs,
+		})
 		return {
 			ok: true,
 			wrote: true,
@@ -408,6 +481,15 @@ export function museGlobalMemoryTool(home, args = {}) {
 	const prevCharCount = charCountOf(existing.content)
 	const saved = writeMuseFile(paths.globalMemory, plan.content)
 	if (!saved.ok) return saved
+	syncMuseScopeFacts({
+		home,
+		store: options?.store,
+		scopeKind: SCOPE_PERSON,
+		scopeKey: PERSON_SCOPE_KEY,
+		sourceRawIds: options?.sourceRawIds,
+		eventTs: options?.eventTs,
+		coalesceWindowMs: options?.coalesceWindowMs,
+	})
 	return {
 		ok: true,
 		wrote: true,
@@ -425,7 +507,7 @@ export function museGlobalMemoryTool(home, args = {}) {
  * Read or update `~/.dsh/mind/workspaces/<slug>-<key>/MEMORY.md` (or a workspace
  * L1 topic shard `topics/<topic>.md`).
  */
-export function museWorkspaceMemoryTool(home, target = {}, args = {}) {
+export function museWorkspaceMemoryTool(home, target = {}, args = {}, options = {}) {
 	const loc = resolveWorkspaceMemoryLocation(home, target)
 	if (loc === null) {
 		return { ok: false, code: 'no_project', message: '当前会话不在任何项目工作区，没有「本项目记忆」可写。' }
@@ -454,6 +536,16 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}) {
 		const prevCharCount = charCountOf(existing.content)
 		const saved = writeMuseFile(topicLoc.path, plan.content)
 		if (!saved.ok) return saved
+		syncMuseScopeFacts({
+			home,
+			store: options?.store,
+			scopeKind: SCOPE_PROJECT,
+			scopeKey: loc.scopeKey,
+			workspaceName: loc.workspaceName,
+			sourceRawIds: options?.sourceRawIds,
+			eventTs: options?.eventTs,
+			coalesceWindowMs: options?.coalesceWindowMs,
+		})
 		return {
 			ok: true,
 			wrote: true,
@@ -492,6 +584,16 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}) {
 	const prevCharCount = charCountOf(existing.content)
 	const saved = writeMuseFile(loc.path, plan.content)
 	if (!saved.ok) return saved
+	syncMuseScopeFacts({
+		home,
+		store: options?.store,
+		scopeKind: SCOPE_PROJECT,
+		scopeKey: loc.scopeKey,
+		workspaceName: loc.workspaceName,
+		sourceRawIds: options?.sourceRawIds,
+		eventTs: options?.eventTs,
+		coalesceWindowMs: options?.coalesceWindowMs,
+	})
 	return {
 		ok: true,
 		wrote: true,
@@ -505,6 +607,26 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}) {
 		...budgetFields(saved.content, WORKSPACE_MEMORY_PROMPT_MAX_CHARS),
 		...conflictFields(plan.mode, existing.content, args?.append),
 	}
+}
+
+/**
+ * Read or update a global or workspace L1 topic shard `topics/<topic>.md`.
+ */
+export function museTopicWriteTool(home, target = {}, args = {}, options = {}) {
+	const topic = typeof args?.topic === 'string' && args.topic.trim() !== ''
+		? args.topic.trim()
+		: (typeof target?.topic === 'string' ? target.topic.trim() : '')
+	if (topic === '') {
+		return { ok: false, code: 'invalid_topic', message: '无效的专题名称，请使用中文、字母、数字或连字符。' }
+	}
+	const hasWorkspace =
+		target?.scopeKind === SCOPE_PROJECT ||
+		(typeof target?.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
+		(typeof target?.scopeKey === 'string' && target.scopeKey.trim() !== '')
+	if (hasWorkspace) {
+		return museWorkspaceMemoryTool(home, target, { ...args, topic }, options)
+	}
+	return museGlobalMemoryTool(home, { ...args, topic }, options)
 }
 
 function readOrWritePersonaFile(filePath, fileName, args = {}, options = {}) {
