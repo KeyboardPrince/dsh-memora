@@ -912,7 +912,7 @@ test('the settings page writes each live control and exports Markdown, JSON and 
   }
 
   const switches = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')
-  assert.equal(switches.length, 3, 'memory switch, proactive recall, and quote slimming')
+  assert.equal(switches.length, 4, 'memory switch, proactive recall, idle maintenance, and quote slimming')
   click(switches[0])
   await rerender(session)
   assert.deepEqual(session.calls.find((call) => call.body && call.body.op === 'set-enabled').body, { op: 'set-enabled', enabled: false })
@@ -927,7 +927,7 @@ test('the settings page writes each live control and exports Markdown, JSON and 
   const saves = findAll(session.tree, (node) => node.type === 'button' && textOf(node) === t('save'))
   click(saves[0])
   await rerender(session)
-  assert.equal(session.calls.find((call) => call.body && call.body.op === 'set-raw-keep-days').body.rawKeepDays, 14)
+  assert.equal(session.calls.find((call) => call.body && call.body.op === 'set-ai-slim-days').body.aiSlimDays, 14)
 
   const trashInput = findAll(session.tree, (node) => node.type === 'input' && node.props.type === 'number')[1]
   trashInput.props.onChange({ target: { value: '60' } })
@@ -1047,7 +1047,7 @@ test('a corrupt settings file leaves every switch read-only and says why', async
   click(byText(session.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
   session.tree = await session.mini.render(session.plugin.panel, session.props)
   const switches = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')
-  assert.equal(switches.length, 3)
+  assert.equal(switches.length, 4)
   for (const control of switches) assert.equal(control.props.disabled, true, 'a corrupt file cannot be written through')
   assert.match(toHtml(session.tree), /soul-errbox/)
   // Pressing a read-only switch anyway must not reach the route either.
@@ -1448,7 +1448,7 @@ test('timeline view shows bi-temporal evolution rail, entity links, source quote
   // Inline revise
   click(byText(session.tree, t('mind_tl_revise_btn')))
   session.tree = await session.mini.render(session.plugin.panel, session.props)
-  const revInput = findAll(session.tree, (node) => node.type === 'input' && node.props.placeholder === t('mind_tl_revise_placeholder'))[0]
+  const revInput = findAll(session.tree, (node) => node.type === 'textarea' && node.props.placeholder === t('mind_tl_revise_placeholder'))[0]
   assert.ok(revInput)
   revInput.props.onChange({ target: { value: 'SQLite WAL + mmap 128MB' } })
   session.tree = await session.mini.render(session.plugin.panel, session.props)
@@ -1601,7 +1601,7 @@ test('the settings page mirrors a saved rawSlim of false, and one click turns sl
   click(byText(session.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
   session.tree = await rerender(session)
 
-  const slim = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')[2]
+  const slim = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')[3]
   assert.ok(slim, 'the quote-slimming switch is on the settings page')
   assert.equal(slim.props['aria-checked'], 'false', 'the switch mirrors the saved setting instead of defaulting to on')
 
@@ -1684,4 +1684,3 @@ test('openConsolidateModal sends the currently viewed workspace scopeKey for dry
   assert.ok(applyCall, 'apply consolidate triggered')
   assert.equal(applyCall.body.scopeKey, 'demo-abc', 'viewed workspace scopeKey is passed on confirm')
 })
-
