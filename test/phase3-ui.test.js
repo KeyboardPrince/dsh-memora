@@ -1,0 +1,1327 @@
+/**
+ * Client-half tests for the dsh-mind workbench.
+ *
+ * The browser half cannot be rendered without the harness React tree, so the
+ * panel is driven through a tiny synchronous React and a fake DOM: enough hooks
+ * to mount, enough selectors for the focus helpers, enough of `fetch` to watch
+ * which of the fourteen panel operations the UI actually speaks.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const clientPath = fileURLToPath(new URL('../client.js', import.meta.url))
+const localeZh = JSON.parse(readFileSync(fileURLToPath(new URL('../locale/zh.json', import.meta.url)), 'utf8'))
+const localeEn = JSON.parse(readFileSync(fileURLToPath(new URL('../locale/en.json', import.meta.url)), 'utf8'))
+
+/** The panel operations the client speaks. */
+const PANEL_OPS = [
+  'muse-save',
+  'muse-delete',
+  'topic-save',
+  'topic-delete',
+  'consolidate',
+  'fact-upsert',
+  'fact-pin',
+  'set-enabled',
+  'set-proactive-recall',
+  'set-raw-slim',
+  'set-raw-keep-days',
+  'set-trash-days',
+  'forget-raw',
+  'restore-raw',
+  'undo-forget',
+  'cleanup-raws',
+  'purge-trash',
+  'export-markdown',
+  'export-json',
+  'export-backup',
+  'import-json',
+  'quick-note',
+  'revert-activity',
+]
+
+/**
+ * Load the browser half the way the harness does, without a DOM.
+ *
+ * `options.timeout` captures scheduled timers instead of running them, so a
+ * test decides when a debounce or a toast countdown happens.
+ */
+function loadClient(ReactOverride, options) {
+  const source = readFileSync(clientPath, 'utf8')
+  let loaded
+  const window = Object.assign(
+    { __ModuleLoader__: { load(definition) { loaded = definition } } },
+    (options && options.window) || {},
+  )
+  const doc = (options && options.document) || {
+    getElementById() { return null },
+    createElement() { return { style: {}, setAttribute() {}, remove() {}, textContent: '' } },
+    head: { appendChild() {} },
+  }
+  const React = ReactOverride || { createElement() { return {} }, useState() {}, useEffect() {}, useRef() {} }
+  const requireStub = (name) => {
+    if (name === 'react') return React
+    throw new Error('unexpected require: ' + name)
+  }
+  const schedule = (options && options.timeout) || ((fn, ms) => setTimeout(fn, ms))
+  new Function('window', 'document', 'fetch', 'setTimeout', source)(window, doc, (input, init) => globalThis.fetch(input, init), schedule)
+  assert.ok(loaded, 'the module loader received a definition')
+  const plugin = loaded.factory(requireStub)
+  return { plugin, definition: loaded }
+}
+
+/** A tiny DOM facade: enough nodes/focus/selector matching for the focus helpers. */
+function createFakeDocument() {
+  const doc = {
+    activeElement: null,
+    _byId: {},
+    head: { appendChild(node) { if (node && node.id) doc._byId[node.id] = node } },
+    body: { appendChild() {}, removeChild() {} },
+    getElementById(id) { return doc._byId[id] || null },
+    createElement(type) { return createFakeElement(doc, type, {}) },
+    querySelectorAll() { return [] },
+    querySelector() { return null },
+  }
+  return doc
+}
+
+function flattenChildren(value, out) {
+  out = out || []
+  if (Array.isArray(value)) value.forEach((child) => flattenChildren(child, out))
+  else if (value !== null && value !== undefined && value !== false && value !== true) out.push(value)
+  return out
+}
+
+function matchOneFakeSelector(el, selector) {
+  let s = selector
+  const tag = /^([a-zA-Z][\w-]*)/.exec(s)
+  if (tag) {
+    if (String(el.type).toLowerCase() !== tag[1].toLowerCase()) return false
+    s = s.slice(tag[0].length)
+  }
+  while (s.length > 0) {
+    if (s.charAt(0) === '.') {
+      const m = /^\.([\w-]+)/.exec(s)
+      if (!m) return false
+      if (String(el.className || '').split(/\s+/).indexOf(m[1]) < 0) return false
+      s = s.slice(m[0].length)
+    } else if (s.charAt(0) === '[') {
+      const m = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(s)
+      if (!m) return false
+      const value = el.getAttribute(m[1])
+      if (m[2] === undefined) { if (value === null || value === undefined) return false }
+      else if (String(value) !== m[2]) return false
+      s = s.slice(m[0].length)
+    } else if (s.indexOf(':not(') === 0) {
+      const m = /^:not\(([^)]*)\)/.exec(s)
+      if (!m) return false
+      if (matchOneFakeSelector(el, m[1])) return false
+      s = s.slice(m[0].length)
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+function matchesFakeSelector(el, selector) {
+  return String(selector || '').split(',').some((part) => matchOneFakeSelector(el, part.trim()))
+}
+
+function descendantsOf(el, out, seen) {
+  out = out || []
+  seen = seen || new Set()
+  for (const child of el.childNodes) {
+    if (seen.has(child)) continue
+    seen.add(child)
+    out.push(child)
+    descendantsOf(child, out, seen)
+  }
+  return out
+}
+
+function createFakeElement(doc, type, props) {
+  const el = {
+    type,
+    props: props || {},
+    parentNode: null,
+    childNodes: [],
+    style: {},
+    scrollHeight: 0,
+    offsetWidth: 1,
+    offsetHeight: 1,
+    textContent: '',
+    focus() { doc.activeElement = el; return el },
+    getAttribute(name) {
+      if (name === 'disabled') return props.disabled === true ? '' : null
+      if (name === 'tabindex') return props.tabIndex === undefined || props.tabIndex === null ? null : String(props.tabIndex)
+      if (name === 'class') return typeof props.className === 'string' ? props.className : null
+      if (name === 'id') return typeof props.id === 'string' ? props.id : null
+      if (name === 'role') return props.role === undefined || props.role === null ? null : String(props.role)
+      if (name === 'href') return props.href === undefined || props.href === null ? null : String(props.href)
+      const value = props[name]
+      return value === undefined || value === null || value === false ? null : String(value)
+    },
+    setAttribute(name, value) { props[name] = value },
+    removeAttribute(name) { delete props[name] },
+    contains(node) {
+      let walk = node
+      while (walk) { if (walk === el) return true; walk = walk.parentNode }
+      return false
+    },
+    closest(selector) {
+      let walk = el
+      while (walk) { if (matchesFakeSelector(walk, selector)) return walk; walk = walk.parentNode }
+      return null
+    },
+    querySelectorAll(selector) { return descendantsOf(el).filter((node) => matchesFakeSelector(node, selector)) },
+    querySelector(selector) { return el.querySelectorAll(selector)[0] || null },
+    appendChild(node) { if (node) { node.parentNode = el; el.childNodes.push(node) } },
+    remove() { if (el.parentNode) el.parentNode.childNodes = el.parentNode.childNodes.filter((node) => node !== el); el.parentNode = null },
+    addEventListener() {},
+    removeEventListener() {},
+    click() { if (typeof props.onClick === 'function') props.onClick({ currentTarget: el, target: el, preventDefault() {}, stopPropagation() {} }) },
+  }
+  Object.defineProperty(el, 'className', { get() { return typeof props.className === 'string' ? props.className : '' } })
+  Object.defineProperty(el, 'id', { get() { return typeof props.id === 'string' ? props.id : '' } })
+  Object.defineProperty(el, 'disabled', { get() { return props.disabled === true } })
+  Object.defineProperty(el, 'isConnected', { get() { return true } })
+  if (el.id) doc._byId[el.id] = el
+  return el
+}
+
+/** A small synchronous React reconciler: supports nested function components, memo, useMemo, useCallback, and per-instance hooks. */
+function createMiniReact() {
+  const doc = createFakeDocument()
+  const instances = new Map()
+  let active = null
+  let pending = []
+  let dirty = false
+  let unmounted = false
+
+  const getInstance = (path, comp) => {
+    let inst = instances.get(path)
+    if (!inst || inst.comp !== comp) {
+      if (inst) {
+        inst.cleanups.forEach((fn) => { if (typeof fn === 'function') { try { fn() } catch {} } })
+      }
+      inst = { comp, states: [], refs: [], deps: [], cleanups: [], memos: [], cursor: 0 }
+      instances.set(path, inst)
+    }
+    return inst
+  }
+
+  const runCleanup = (inst, index) => {
+    const fn = inst.cleanups[index]
+    if (typeof fn !== 'function') return
+    inst.cleanups[index] = undefined
+    try { fn() } catch { /* a cleanup must not break the probe */ }
+  }
+
+  const React = {
+    createElement(type, props) {
+      const children = Array.prototype.slice.call(arguments, 2)
+      const next = Object.assign({}, props || {})
+      if (children.length > 0) next.children = children
+      return { type, props: next }
+    },
+    memo(Comp) { return Comp },
+    useState(initial) {
+      const inst = active
+      const index = inst.cursor++
+      if (!(index in inst.states)) inst.states[index] = typeof initial === 'function' ? initial() : initial
+      return [inst.states[index], (value) => {
+        inst.states[index] = typeof value === 'function' ? value(inst.states[index]) : value
+        dirty = true
+      }]
+    },
+    useEffect(fn, list) {
+      const inst = active
+      const index = inst.cursor++
+      const key = list === undefined ? null : JSON.stringify(list)
+      if (inst.deps[index] !== key) { inst.deps[index] = key; pending.push({ inst, index, fn }) }
+    },
+    useRef(initial) {
+      const inst = active
+      const index = inst.cursor++
+      if (!(index in inst.refs)) inst.refs[index] = { current: initial }
+      return inst.refs[index]
+    },
+    useMemo(fn, list) {
+      const inst = active
+      const index = inst.cursor++
+      const prev = inst.memos[index]
+      const same = prev && Array.isArray(list) && Array.isArray(prev.list) &&
+        list.length === prev.list.length && list.every((v, i) => Object.is(v, prev.list[i]))
+      if (same) return prev.value
+      const value = fn()
+      inst.memos[index] = { list: Array.isArray(list) ? list.slice() : null, value }
+      return value
+    },
+    useCallback(fn, list) {
+      return React.useMemo(() => fn, list)
+    },
+  }
+
+  function expand(node, path, seen) {
+    if (node === null || node === undefined || typeof node !== 'object') return node
+    if (Array.isArray(node)) return node.map((child, idx) => expand(child, path + '[' + idx + ']', seen))
+    if (typeof node.type === 'function') {
+      const keyPart = node.props && node.props.key !== undefined ? String(node.props.key) : '0'
+      const compPath = path + '/' + (node.type.name || 'fn') + '#' + keyPart
+      seen.add(compPath)
+      const inst = getInstance(compPath, node.type)
+      inst.cursor = 0
+      const prev = active
+      active = inst
+      let rendered
+      try { rendered = node.type(node.props || {}) } finally { active = prev }
+      return expand(rendered, compPath, seen)
+    }
+    if (typeof node.type === 'string') {
+      const props = node.props || {}
+      const expandedKids = props.children ? expand(props.children, path + '/' + node.type, seen) : undefined
+      const outProps = expandedKids !== undefined ? Object.assign({}, props, { children: expandedKids }) : props
+      const dom = createFakeElement(doc, node.type, outProps)
+      for (const child of flattenChildren(expandedKids)) {
+        if (child && typeof child === 'object' && child.dom) { child.dom.parentNode = dom; dom.childNodes.push(child.dom) }
+      }
+      if (typeof outProps.ref === 'function') outProps.ref(dom)
+      else if (outProps.ref && typeof outProps.ref === 'object') outProps.ref.current = dom
+      return { type: node.type, props: outProps, dom }
+    }
+    return node
+  }
+
+  async function render(Component, props) {
+    if (unmounted) throw new Error('render after unmount')
+    let tree = null
+    for (let pass = 0; pass < 30; pass += 1) {
+      dirty = false
+      pending = []
+      const seen = new Set()
+      tree = expand({ type: Component, props: props || {} }, 'root', seen)
+      for (const [path, inst] of [...instances.entries()]) {
+        if (!seen.has(path)) {
+          inst.cleanups.forEach((fn, idx) => runCleanup(inst, idx))
+          instances.delete(path)
+        }
+      }
+      const effects = pending
+      pending = []
+      for (const effect of effects) {
+        runCleanup(effect.inst, effect.index)
+        try {
+          const cleanup = effect.fn()
+          if (typeof cleanup === 'function') effect.inst.cleanups[effect.index] = cleanup
+        } catch { /* ignored for the render probe */ }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (!dirty) return tree
+    }
+    return tree
+  }
+
+  function unmount() {
+    unmounted = true
+    for (const inst of instances.values()) {
+      inst.cleanups.forEach((fn, idx) => runCleanup(inst, idx))
+    }
+    instances.clear()
+  }
+  return { React, render, unmount, document: doc }
+}
+
+function toHtml(node) {
+  if (node === null || node === undefined || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(toHtml).join('')
+  if (typeof node === 'object' && node.type) {
+    const props = node.props || {}
+    const cls = typeof props.className === 'string' ? ' class="' + props.className + '"' : ''
+    const checked = typeof props['aria-checked'] === 'string' ? ' aria-checked="' + props['aria-checked'] + '"' : ''
+    const kids = (props.children || []).map(toHtml).join('')
+    return '<' + node.type + cls + checked + '>' + kids + '</' + node.type + '>'
+  }
+  // An object that is neither a primitive nor a vdom node must never reach the
+  // tree: real React throws "Objects are not valid as a React child".
+  let shown
+  try { shown = JSON.stringify(node) } catch { shown = String(node) }
+  throw new Error('toHtml: refusing a child that is neither a primitive nor a vdom node: ' + shown)
+}
+
+function textOf(node) { return toHtml(node).replace(/<[^>]*>/g, '') }
+
+function findAll(node, pred, state) {
+  const context = state || { out: [], seen: new Set() }
+  if (node === null || node === undefined || typeof node !== 'object') return context.out
+  if (context.seen.has(node)) return context.out
+  context.seen.add(node)
+  if (Array.isArray(node)) { node.forEach((child) => findAll(child, pred, context)); return context.out }
+  if (node.type) {
+    if (pred(node)) context.out.push(node)
+    findAll(node.props && node.props.children, pred, context)
+  }
+  return context.out
+}
+
+function tOf(plugin) {
+  return (key, params) => {
+    const template = plugin.i18n.zh[key]
+    if (template === undefined) return key
+    if (params === undefined) return template
+    return template.replace(/\{(\w+)\}/g, (whole, name) => (name in params ? String(params[name]) : whole))
+  }
+}
+
+const NOW = 1_700_000_000_000
+
+/** A payload shaped like the panel route's GET answer. */
+function fullState(overrides) {
+  const muse = {
+    dataDir: '/home/user/.dsh/mind',
+    budgets: { globalMemory: 3000, workspaceMemory: 2000 },
+    soul: { exists: true, path: '/home/user/.dsh/mind/SOUL.md', content: '# 核心原则\n先给结论。\n', updatedAt: NOW - 3000 },
+    identity: { exists: true, path: '/home/user/.dsh/mind/IDENTITY.md', content: '# IDENTITY\n- **Name**: 明日香\n', updatedAt: NOW - 2000, card: { name: '明日香', callUser: '你' } },
+    globalMemory: { exists: true, path: '/home/user/.dsh/mind/MEMORY.md', content: '# 全体记忆\n喜欢极简。\n- 详见：[topics/部署规范.md](topics/部署规范.md)\n', updatedAt: NOW - 1000 },
+    globalTopics: [
+      { topic: '部署规范', path: '/home/user/.dsh/mind/topics/部署规范.md', updatedAt: NOW - 800, chars: 24 },
+    ],
+    workspaceMemory: {
+      exists: true,
+      path: '/home/user/.dsh/mind/workspaces/demo-abc/MEMORY.md',
+      scopeKey: 'demo-abc',
+      workspaceName: 'demo',
+      content: '# 本项目记忆\n用 node --test。\n',
+      template: '',
+      updatedAt: NOW - 500,
+      active: true,
+      readonly: false,
+      topics: [],
+    },
+    workspaces: [
+      {
+        scopeKey: 'demo-abc',
+        workspaceName: 'demo',
+        path: '/home/user/.dsh/mind/workspaces/demo-abc/MEMORY.md',
+        updatedAt: NOW - 500,
+        content: '# 本项目记忆\n用 node --test。\n',
+        template: '',
+        exists: true,
+        active: true,
+        topics: [
+          { topic: '踩坑记录', path: '/home/user/.dsh/mind/workspaces/demo-abc/topics/踩坑记录.md', updatedAt: NOW - 400, chars: 18 },
+        ],
+      },
+      {
+        scopeKey: 'empty-xyz',
+        workspaceName: 'empty',
+        path: '/home/user/.dsh/mind/workspaces/empty-xyz/MEMORY.md',
+        updatedAt: NOW - 900,
+        content: '',
+        template: '',
+        exists: true,
+        active: false,
+        topics: [],
+      },
+    ],
+    legacyProjectSoul: null,
+    activity: [
+      {
+        id: 3,
+        ts: Date.now() - 30_000,
+        actor: 'model',
+        kind: 'doc_write',
+        title: '记住目标统一用中文',
+        subtitle: '局部替换',
+        target: 'global-memory',
+        reverted: false,
+        detail: {
+          mode: 'replace',
+          file: 'MEMORY.md',
+          scopeKey: '',
+          section: '',
+          oldText: '喜欢简洁。',
+          newText: '喜欢极简。',
+          appendText: '',
+          charCount: 12,
+          prevCharCount: 12,
+          truncatedInPrompt: false,
+        },
+      },
+      {
+        id: 2,
+        ts: NOW - 90_000,
+        actor: 'model',
+        kind: 'search',
+        title: '检索原话「下拉菜单」',
+        subtitle: '命中 1 条 · 最近 7 天',
+        target: '',
+        reverted: false,
+        detail: {
+          query: '下拉菜单',
+          scope: 'auto',
+          days: 7,
+          hits: 1,
+          rows: [{ id: 'r1', role: 'user', text: '把下拉菜单宽度固定成 240px', date: '2026-12-08' }],
+        },
+      },
+      {
+        id: 1,
+        ts: NOW - 200_000,
+        actor: 'guard',
+        kind: 'secret_blocked',
+        title: '拦截了敏感密钥',
+        subtitle: 'OpenAI 密钥',
+        target: 'global-memory',
+        reverted: false,
+        detail: { target: 'global-memory', rule: 'OpenAI 密钥' },
+      },
+      {
+        id: 4,
+        ts: NOW - 400_000,
+        actor: 'user',
+        kind: 'quick_note',
+        title: '速记：用 pnpm test',
+        subtitle: '本项目记忆',
+        target: 'ws:demo-abc',
+        reverted: true,
+        detail: {
+          mode: 'append',
+          file: 'MEMORY.md',
+          scopeKey: 'demo-abc',
+          section: '',
+          oldText: '',
+          newText: '',
+          appendText: '- 用 pnpm test',
+          charCount: 20,
+          prevCharCount: 6,
+          truncatedInPrompt: false,
+        },
+      },
+    ],
+  }
+  return Object.assign({
+    ok: true,
+    enabled: true,
+    settings: { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30 },
+    muse,
+    vector: { state: 'ready' },
+    status: {
+      vector: 'on',
+      db: 'ok',
+      tools: { live: true, okCount: 5, total: 5, globalError: null, failures: {} },
+    },
+    stats: { total: 2, raws: 2, trash: 0 },
+    engine: { raws: 12, embeddedRaws: 12, chunks: 18, digests: 4, activeFacts: 5, supersededFacts: 2, totalFacts: 7, nodes: 9, edges: 14, topics: 2 },
+    identity: { persona: '', card: { name: '明日香' } },
+  }, overrides || {})
+}
+
+function rawRow(overrides) {
+  return Object.assign({
+    id: 'r1',
+    text: '请帮我把下拉菜单的宽度固定成 240px',
+    role: 'user',
+    ts: NOW - 60_000,
+    deletedAt: null,
+    scopeKind: 'person',
+    scopeKey: 'person',
+    refCount: 0,
+    citingTexts: [],
+    trace: null,
+  }, overrides || {})
+}
+
+/** A payload shaped like the panel route's 原话 page answer. */
+function rawPage(overrides) {
+  const rows = [rawRow(), rawRow({ id: 'r2', role: 'assistant', text: '已将下拉菜单宽度固定为 240px。', ts: NOW - 30_000 })]
+  return Object.assign({
+    ok: true,
+    rows,
+    raws: rows,
+    total: rows.length,
+    limit: 50,
+    offset: 0,
+    hasMore: false,
+    counts: { user: 1, all: 2, deleted: 0 },
+    cleanup: [],
+  }, overrides || {})
+}
+
+function trashPage() {
+  const rows = [rawRow({ id: 'r3', text: '已经删掉的一句话', deletedAt: NOW - 10_000 })]
+  return rawPage({ rows, raws: rows, total: 1, counts: { user: 1, all: 2, deleted: 1 } })
+}
+
+/** What the panel route answers for each of the seventeen operations. */
+function postAnswer(body) {
+  const op = body && body.op
+  const settings = { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30 }
+  switch (op) {
+    case 'muse-save': return { ok: true, muse: fullState().muse }
+    case 'muse-delete': return { ok: true, deleted: true, muse: fullState().muse }
+    case 'topic-save': return { ok: true, topic: { scope: body.scope || 'global', scopeKey: body.scopeKey || '', topic: body.topic, content: body.content, updatedAt: NOW, chars: String(body.content || '').length }, muse: fullState().muse }
+    case 'topic-delete': return { ok: true, deleted: true, muse: fullState().muse }
+    case 'consolidate': return {
+      ok: true,
+      report: {
+        dryRun: body.dryRun === true,
+        deduplicated: 2,
+        shardedTopics: ['部署规范'],
+        retiredPreview: [{ label: 'MEMORY.md', section: '工具', oldLine: '- 测试：jest', keptLine: '- 测试：node --test' }],
+        shardPreviews: [{ slug: '部署规范', heading: '部署规范', chars: 420 }],
+        factsSynced: 3,
+        global: { charsBefore: 3200, charsAfter: 2100 },
+        workspaces: [],
+      },
+      muse: fullState().muse,
+    }
+    case 'fact-upsert': return {
+      ok: true,
+      result: { id: 'f_new', supersededId: 'f_old', unchanged: false },
+      history: [
+        { id: 'f_old', scopeKind: body.scopeKind || 'person', scopeKey: body.scopeKey || 'person', subject: body.subject, predicate: body.predicate, object: 'PostgreSQL', validFrom: NOW - 86_400_000, validTo: NOW, active: false, pinned: false, sourceRawIds: ['r1'] },
+        { id: 'f_new', scopeKind: body.scopeKind || 'person', scopeKey: body.scopeKey || 'person', subject: body.subject, predicate: body.predicate, object: body.object, validFrom: NOW, validTo: null, active: true, pinned: Boolean(body.pinned), sourceRawIds: ['r1'] },
+      ],
+    }
+    case 'fact-pin': return { ok: true, fact: { id: body.id, pinned: Boolean(body.pinned) } }
+    case 'set-enabled': return { ok: true, enabled: body.enabled, settings: Object.assign({}, settings, { enabled: body.enabled }) }
+    case 'set-proactive-recall': return { ok: true, settings: Object.assign({}, settings, { proactiveRecall: body.proactiveRecall }) }
+    case 'set-raw-slim': return { ok: true, settings: Object.assign({}, settings, { rawSlim: body.rawSlim }) }
+    case 'set-raw-keep-days': return { ok: true, settings: Object.assign({}, settings, { rawKeepDays: body.rawKeepDays }), cleaned: { counts: { softDeleted: 2 } } }
+    case 'set-trash-days': return { ok: true, settings: Object.assign({}, settings, { trashDays: body.trashDays }), purged: 0 }
+    case 'forget-raw': return { ok: true, handle: 'undo-1', undo: { handle: 'undo-1' }, raw: rawPage() }
+    case 'restore-raw': return { ok: true, raw: rawPage() }
+    case 'undo-forget': return { ok: true, undo: { at: NOW, memoryId: null, restored: { memory: false, raws: ['r1'] }, already: { memory: false, raws: [] }, failed: [], complete: true } }
+    case 'cleanup-raws': return { ok: true, removed: 3, noiseRemoved: 1, expiredRemoved: 2, raw: rawPage() }
+    case 'purge-trash': return { ok: true, purged: 2, raw: trashPage() }
+    case 'export-markdown': return { ok: true, filename: 'dsh-mind-export.md', markdown: '# 备份\n' }
+    case 'export-json': return { ok: true, filename: 'dsh-mind-export.json', export: { raws: [] } }
+    case 'import-json': return { ok: true, imported: { identity: true, soul: true, globalMemory: true, workspaces: 1 }, muse: fullState().muse }
+    case 'quick-note': return { ok: true, muse: fullState().muse }
+    case 'revert-activity': return { ok: true, muse: fullState().muse }
+    default: return { ok: false, error: '不支持的操作：' + String(op) }
+  }
+}
+
+/** `export-backup` streams the database instead of answering JSON. */
+function backupResponse(overrides) {
+  return Object.assign({
+    ok: true,
+    status: 200,
+    headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'application/octet-stream' : null) },
+    blob: async () => new Blob([new Uint8Array([83, 81, 76, 105, 116, 101])], { type: 'application/octet-stream' }),
+    json: async () => ({ ok: false, error: 'not json' }),
+  }, overrides || {})
+}
+
+/**
+ * Mount the panel against the fake route.
+ *
+ * `options.get` replaces the GET answer; every POST is recorded in `calls`.
+ */
+async function mount(options) {
+  const opts = options || {}
+  const mini = createMiniReact()
+  const timers = []
+  const { plugin } = loadClient(mini.React, {
+    document: mini.document,
+    window: opts.window,
+    timeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length },
+  })
+  const calls = []
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    const body = init && init.body ? JSON.parse(init.body) : null
+    calls.push({ url, body })
+    if (body !== null && body.op === 'export-backup') return opts.backup ? opts.backup() : backupResponse()
+    if (body !== null) return { ok: true, json: async () => (opts.post ? opts.post(body) : postAnswer(body)) }
+    if (opts.get) return { json: async () => opts.get(url) }
+    if (url.indexOf('view=topic') >= 0) return { json: async () => ({ ok: true, scope: 'global', topic: '部署规范', exists: true, content: '# 部署规范\n\n- 先跑检查脚本\n', updatedAt: NOW - 800, chars: 20 }) }
+    if (url.indexOf('view=timeline') >= 0) return {
+      json: async () => ({
+        ok: true,
+        rows: [
+          { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, versionCount: 2, sourceRawIds: ['r1'] },
+        ],
+        total: 1,
+        counts: { active: 1, superseded: 1, all: 2 },
+        hasMore: false,
+      }),
+    }
+    if (url.indexOf('view=fact-history') >= 0) return {
+      json: async () => ({
+        ok: true,
+        history: [
+          { id: 'f_1', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'PostgreSQL', validFrom: NOW - 86_400_000, validTo: NOW - 1000, active: false, pinned: false, sourceRawIds: ['r1'] },
+          { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, sourceRawIds: ['r1'] },
+        ],
+        entities: [{ name: 'SQLite', normName: 'sqlite', kind: 'tech', degree: 3 }],
+        neighbors: [{ name: 'src/db.js', normName: 'src/db.js', kind: 'file', relation: 'fixes' }],
+        sourceRaws: [rawRow()],
+      }),
+    }
+    if (url.indexOf('view=digests') >= 0) return {
+      json: async () => ({
+        ok: true,
+        rows: [{ id: 'd_1', ts: NOW - 1200, summary: '修改了 src/db.js，解决 SQLITE_BUSY', entities: ['src/db.js', 'SQLITE_BUSY'] }],
+        total: 1,
+        hasMore: false,
+      }),
+    }
+    if (url.indexOf('raws=1') >= 0) return { json: async () => (url.indexOf('role=deleted') >= 0 ? trashPage() : rawPage()) }
+    return { json: async () => fullState() }
+  }
+  const props = { t: tOf(plugin) }
+  const tree = await mini.render(plugin.panel, props)
+  return { mini, plugin, props, calls, timers, tree }
+}
+
+async function flush() {
+  for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/**
+ * Mount only the right-sidebar inspector on its own React instance, so its hook
+ * slots never collide with the workbench panel's.
+ */
+async function mountSidebar(options) {
+  const opts = options || {}
+  const mini = createMiniReact()
+  const { plugin } = loadClient(mini.React, { document: mini.document, window: opts.window })
+  const calls = []
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    const body = init && init.body ? JSON.parse(init.body) : null
+    calls.push({ url, body })
+    if (body !== null) return { json: async () => (opts.post ? opts.post(body) : postAnswer(body)) }
+    return { json: async () => (opts.get ? opts.get(url) : fullState()) }
+  }
+  const props = { t: tOf(plugin), sessionId: 's1' }
+  const tree = await mini.render(plugin.rightTab, props)
+  return { mini, plugin, props, calls, tree }
+}
+
+async function rerenderSidebar(session) {
+  await flush()
+  session.tree = await session.mini.render(session.plugin.rightTab, session.props)
+  await flush()
+  session.tree = await session.mini.render(session.plugin.rightTab, session.props)
+  return session.tree
+}
+
+async function rerender(session) {
+  await flush()
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  await flush()
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  return session.tree
+}
+
+function click(node) {
+  assert.ok(node, 'the control exists')
+  assert.notEqual(node.props.disabled, true, 'the control is enabled')
+  node.props.onClick({ preventDefault() {}, stopPropagation() {}, target: node, currentTarget: node })
+}
+
+function byText(tree, text, filter) {
+  return findAll(tree, (node) => node.type === 'button' && textOf(node).indexOf(text) >= 0 && (!filter || filter(node)))[0]
+}
+
+function byClass(tree, className) {
+  return findAll(tree, (node) => typeof node.props.className === 'string' && node.props.className.split(/\s+/).indexOf(className) >= 0)[0]
+}
+
+function opsOf(calls) {
+  return calls.filter((call) => call.body !== null).map((call) => call.body.op)
+}
+
+// ---------- Phase 3 UI upgrade regression tests ----------
+
+test('phase3 sidebar: session modes post set-session-mode, polling is guarded, and recalled card retires old memories', async () => {
+  const t = (key, params) => {
+    const template = localeZh.messages[key] === undefined ? key : localeZh.messages[key]
+    if (params === undefined) return template
+    return template.replace(/\{(\w+)\}/g, (whole, name) => (name in params ? String(params[name]) : whole))
+  }
+  let recalled = [
+    { ref: 'raw:r1', kind: 'raw', id: 'r1', line: '第一行', summary: '旧习惯', ts: NOW, scopeKind: 'person', retired: false },
+    { ref: 'fact:f1', kind: 'fact', id: 'f1', line: '', summary: '旧结论', ts: NOW, scopeKind: 'person', retired: false },
+    { ref: 'digest:d1', kind: 'digest', id: 'd1', line: '', summary: '旧摘要', ts: NOW, scopeKind: 'person', retired: true },
+  ]
+  const poll = { fn: null, ms: 0, cleared: false }
+  const session = await mountSidebar({
+    window: {
+      setInterval(fn, ms) { poll.fn = fn; poll.ms = ms; return 99 },
+      clearInterval(id) { if (id === 99) poll.cleared = true },
+    },
+    get: () => Object.assign(fullState(), { sessionId: 's1', sessionMode: 'normal', recalled: recalled.slice() }),
+    post: (body) => {
+      if (body.op === 'set-session-mode') return { ok: true, sessionId: body.sessionId, mode: body.mode }
+      if (body.op === 'retire-raw') { recalled = recalled.filter((x) => x.id !== body.id); return { ok: true, id: body.id, retired: true } }
+      return postAnswer(body)
+    },
+  })
+  assert.equal(poll.ms, 2500, 'sidebar polls every ~2.5s when a browser timer exists')
+  assert.equal(typeof poll.fn, 'function')
+  let html = toHtml(session.tree)
+  assert.match(html, new RegExp(t('mind_insp_recalled_title')))
+  for (const txt of ['旧习惯', '旧结论', '旧摘要', t('mind_insp_recall_kind_raw'), t('mind_insp_recall_kind_fact'), t('mind_insp_recalled_retired')]) {
+    assert.ok(html.indexOf(txt) >= 0, 'recalled card shows ' + txt)
+  }
+  const modeButtons = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n) === t('mind_session_mode_no_recall'))
+  assert.equal(modeButtons.length, 1)
+  click(modeButtons[0])
+  await flush()
+  const modeCall = session.calls.find((c) => c.body && c.body.op === 'set-session-mode')
+  assert.deepEqual(modeCall.body, { op: 'set-session-mode', sessionId: 's1', mode: 'no-recall' })
+
+  const retireBtns = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-insp-recall-btn') >= 0)
+  assert.equal(retireBtns.length, 2, 'only non-retired raw/fact items get the outdated button')
+  click(retireBtns[0])
+  await flush()
+  const retireCall = session.calls.find((c) => c.body && c.body.op === 'retire-raw')
+  assert.ok(retireCall)
+  assert.equal(retireCall.body.id, 'r1')
+  const after = await rerenderSidebar(session)
+  assert.equal(toHtml(after).indexOf('旧习惯'), -1, 'retired recalled item disappears after refresh')
+  assert.ok(toHtml(after).indexOf('旧结论') >= 0)
+
+  const recallHeader = findAll(session.tree, (n) => n.type === 'button' && n.props.className === 'soul-insp-sec-head toggle')
+  click(recallHeader[1])
+  const folded = await session.mini.render(session.plugin.rightTab, session.props)
+  assert.equal(findAll(folded, (n) => n.type === 'button' && n.props.className === 'soul-insp-sec-head toggle')[1].props['aria-expanded'], 'false')
+
+  session.mini.unmount()
+  assert.equal(poll.cleared, true, 'polling interval is cleaned up on unmount')
+})
+
+test('phase3 quotes: retired group, retire/unretire ops and promote-raw modal targets', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const retiredRow = rawRow({ id: 'r9', text: '旧句子已经过时', retiredAt: NOW - 5000 })
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('raws=1') >= 0) {
+        if (url.indexOf('status=retired') >= 0) {
+          return rawPage({ rows: [retiredRow], raws: [retiredRow], total: 1, counts: { user: 2, all: 3, retired: 1, deleted: 0 } })
+        }
+        return rawPage({ counts: { user: 1, all: 3, retired: 1, deleted: 0 } })
+      }
+      return fullState()
+    },
+    post: (body) => {
+      if (body.op === 'retire-raw') return { ok: true, id: body.id, retired: true }
+      if (body.op === 'unretire-raw') return { ok: true, id: body.id, retired: false }
+      if (body.op === 'promote-raw') return { ok: true, target: body.target, muse: fullState().muse }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_retired')))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('status=retired') >= 0), 'retired filter sends status=retired')
+  assert.match(toHtml(session.tree), /旧句子已经过时/)
+  click(byText(session.tree, t('raw_unretire_btn')))
+  session.tree = await rerender(session)
+  const unretire = session.calls.find((c) => c.body && c.body.op === 'unretire-raw')
+  assert.equal(unretire.body.id, 'r9')
+
+  click(byText(session.tree, t('mind_raw_filter_user')))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('raw_retire_btn')))
+  session.tree = await rerender(session)
+  const retire = session.calls.find((c) => c.body && c.body.op === 'retire-raw')
+  assert.equal(retire.body.id, 'r1')
+
+  click(byText(session.tree, t('raw_promote_btn')))
+  session.tree = await rerender(session)
+  let modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal)
+  click(findAll(modal, (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n) === t('raw_promote_target_timeline'))[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  modal = byClass(session.tree, 'soul-modal')
+  const subj = findAll(modal, (n) => n.type === 'input' && n.props.id === 'soul-promote-subject')[0]
+  subj.props.onChange({ target: { value: '部署规范' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const pred = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-promote-predicate')[0]
+  pred.props.onChange({ target: { value: '发布流程' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(findAll(byClass(session.tree, 'soul-modal'), (n) => n.type === 'button' && textOf(n) === t('raw_promote_submit'))[0])
+  session.tree = await rerender(session)
+  const promo = session.calls.find((c) => c.body && c.body.op === 'promote-raw')
+  assert.equal(promo.body.rawId, 'r1')
+  assert.equal(promo.body.target, 'timeline')
+  assert.equal(promo.body.subject, '部署规范')
+  assert.equal(promo.body.predicate, '发布流程')
+
+  click(byText(session.tree, t('raw_promote_btn')))
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  click(findAll(modal, (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n) === t('raw_promote_target_topic'))[0])
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const topicInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-promote-topic')[0]
+  topicInput.props.onChange({ target: { value: '部署笔记' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(findAll(byClass(session.tree, 'soul-modal'), (n) => n.type === 'button' && textOf(n) === t('raw_promote_submit'))[0])
+  session.tree = await rerender(session)
+  const promo2 = session.calls.filter((c) => c.body && c.body.op === 'promote-raw')[1]
+  assert.equal(promo2.body.target, 'topic')
+  assert.equal(promo2.body.topic, '部署笔记')
+})
+
+test('phase3 digests: project cards, scope filter, turn jump, save to memory, retire and delete', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const row = {
+    id: 'd_1', ts: NOW - 1200, taskHint: '重构下拉菜单', summary: '修改了 src/db.js，解决 SQLITE_BUSY',
+    entities: ['src/db.js', 'SQLITE_BUSY'], scopeKind: 'project', scopeKey: 'demo-abc', workspaceName: 'demo', status: 'active',
+    meta: { files: ['src/a.js', 'src/b.js'], tests: [{ ok: true }], commands: [{ cmd: 'npm test', description: '单元测试', ok: true }], status: 'ok' },
+    turnRaws: [
+      { id: 'r1', role: 'user', text: '请帮我重构下拉菜单', ts: NOW - 5000 },
+      { id: 'r2', role: 'assistant', text: '已完成重构。', ts: NOW - 4000 },
+    ],
+  }
+  const globalRow = { id: 'd_2', ts: NOW - 2000, summary: '全局摘要', entities: [], scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆', status: 'active', meta: {} }
+  const get = (url) => {
+    if (url.indexOf('view=digests') >= 0) {
+      if (url.indexOf('scope=workspace') >= 0) return { ok: true, rows: [row], total: 1, hasMore: false }
+      return { ok: true, rows: [row, globalRow], total: 2, hasMore: false }
+    }
+    if (url.indexOf('raws=1') >= 0) return rawPage()
+    return fullState()
+  }
+  const session = await mount({
+    get,
+    post: (body) => {
+      if (body.op === 'quick-note') return { ok: true, muse: fullState().muse }
+      if (body.op === 'digest-retire') return { ok: true, id: body.id, retired: true }
+      if (body.op === 'digest-delete') return { ok: true, id: body.id, deleted: true }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  const html = toHtml(session.tree)
+  assert.match(html, /demo/)
+  assert.match(html, /重构下拉菜单/)
+  assert.match(html, /2 个文件/)
+  assert.match(html, new RegExp(t('mind_digest_badge_tests_ok')))
+  click(byText(session.tree, t('mind_digest_scope_current')))
+  session.tree = await rerender(session)
+  const scoped = session.calls.filter((c) => c.body === null && c.url.indexOf('view=digests') >= 0).pop()
+  assert.match(scoped.url, /scope=workspace/)
+  assert.match(scoped.url, /scopeKey=demo-abc/)
+
+  const turnBtn = byClass(session.tree, 'soul-digest-turn')
+  click(turnBtn)
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('raws=1') >= 0 && c.url.indexOf('id=r1') >= 0), 'turn click jumps to that raw quote')
+
+  // fresh mount for reader actions
+  const s2 = await mount({
+    get,
+    post: (body) => {
+      if (body.op === 'quick-note') return { ok: true, muse: fullState().muse }
+      if (body.op === 'digest-retire') return { ok: true, id: body.id, retired: true }
+      if (body.op === 'digest-delete') return { ok: true, id: body.id, deleted: true }
+      return postAnswer(body)
+    },
+  })
+  click(byText(s2.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  s2.tree = await rerender(s2)
+  click(byText(s2.tree, t('mind_raw_filter_digests')))
+  s2.tree = await rerender(s2)
+  click(byText(s2.tree, t('mind_digest_save_memory')))
+  s2.tree = await rerender(s2)
+  const note = s2.calls.find((c) => c.body && c.body.op === 'quick-note')
+  assert.equal(note.body.target, 'workspace')
+  assert.equal(note.body.text, '- [工程摘要] ' + row.summary)
+  click(byText(s2.tree, t('mind_digest_retire_btn')))
+  s2.tree = await rerender(s2)
+  assert.equal(s2.calls.find((c) => c.body && c.body.op === 'digest-retire').body.id, 'd_1')
+  click(byText(s2.tree, t('raw_delete')))
+  s2.tree = await s2.mini.render(s2.plugin.panel, s2.props)
+  const dialog = byClass(s2.tree, 'soul-modal')
+  assert.ok(dialog, 'digest delete asks for confirmation')
+  assert.equal(s2.calls.some((c) => c.body && c.body.op === 'digest-delete'), false)
+  click(findAll(dialog, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-btn right danger') >= 0)[0])
+  s2.tree = await rerender(s2)
+  assert.equal(s2.calls.find((c) => c.body && c.body.op === 'digest-delete').body.id, 'd_1')
+})
+
+test('phase3 timeline: real project names, project filter, one-row grouping, folded versions, diff, retract/open doc', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const history = [
+    { id: 'f_1', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'PostgreSQL', validFrom: NOW - 9000, validTo: NOW - 5000, active: false, pinned: false, sourceRawIds: ['r1'] },
+    { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite 普通模式', validFrom: NOW - 5000, validTo: NOW - 3000, active: false, pinned: false, sourceRawIds: ['r1'] },
+    { id: 'f_3', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 3000, validTo: NOW - 1000, active: false, pinned: false, sourceRawIds: ['r1'] },
+    { id: 'f_4', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: '使用 **SQLite WAL** 与 `mmap`', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, sourceRawIds: ['r1'] },
+  ]
+  const activeRow = { id: 'f_4', scopeKind: 'project', scopeKey: 'demo-abc', workspaceName: 'demo', subject: '存储架构', predicate: '数据库', object: '使用 **SQLite WAL** 与 `mmap`', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, versionCount: 4, sourceRawIds: ['r1'] }
+  const get = (url) => {
+    if (url.indexOf('view=timeline') >= 0) return { ok: true, rows: [activeRow], total: 1, counts: { active: 1, superseded: 3, all: 4 }, hasMore: false }
+    if (url.indexOf('view=fact-history') >= 0) {
+      return { ok: true, history: history, entities: [{ name: 'SQLite', normName: 'sqlite' }], neighbors: [{ name: 'src/db.js', normName: 'src/db.js', relation: 'fixes' }], sourceRaws: [rawRow({ id: 'r1' })] }
+    }
+    return fullState()
+  }
+  const session = await mount({
+    get,
+    post: (body) => {
+      if (body.op === 'fact-retract') return { ok: true, fact: { id: body.id } }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  let html = toHtml(session.tree)
+  const text = textOf(session.tree)
+  assert.equal(text.indexOf('本项目'), -1, 'timeline never uses the vague placeholder')
+  assert.match(text, /存储架构 · 数据库/)
+  assert.match(text, /共 4 版/)
+  assert.match(text, /使用 /)
+  assert.equal(text.indexOf('**'), -1, 'markdown bold markers are rendered, not exposed')
+  assert.equal(text.indexOf('`'), -1, 'backticks are rendered, not exposed')
+  assert.ok(html.indexOf('soul-tl-diff-add') >= 0, 'new version highlights added text')
+  assert.equal(text.indexOf('PostgreSQL'), -1, 'only current and previous versions show by default')
+  click(byText(session.tree, t('mind_tl_show_older', { 0: 2 })))
+  session.tree = await rerender(session)
+  assert.ok(textOf(session.tree).indexOf('PostgreSQL') >= 0, 'expanding reveals older versions')
+  assert.ok(textOf(session.tree).indexOf('修复') >= 0, 'graph relation is humanised')
+
+  // arbitrary workspace filter
+  const emptyBtn = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-tl-scope-btn') >= 0 && textOf(n) === 'empty')[0]
+  assert.ok(emptyBtn, 'all real projects are available as scope filters')
+  click(emptyBtn)
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=timeline') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=empty-xyz') >= 0), 'project filter sends scopeKey')
+
+  click(byText(session.tree, t('mind_tl_retract_btn')))
+  session.tree = await rerender(session)
+  const retract = session.calls.find((c) => c.body && c.body.op === 'fact-retract')
+  assert.equal(retract.body.id, 'f_4')
+
+  click(byText(session.tree, t('mind_tl_open_doc_btn')))
+  session.tree = await rerender(session)
+  assert.match(toHtml(session.tree), /用 node --test/, 'open source document lands on that workspace document')
+})
+
+test('phase3 timeline restore: superseded latest row offers fact-restore', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const superseded = { id: 'f_9', scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆', subject: '偏好', predicate: '风格', object: '极简', validFrom: NOW - 2000, validTo: NOW - 1000, active: false, pinned: false, versionCount: 2, sourceRawIds: [] }
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=timeline') >= 0) return { ok: true, rows: [superseded], total: 1, counts: { active: 0, superseded: 1, all: 1 }, hasMore: false }
+      if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [superseded], entities: [], neighbors: [], sourceRaws: [] }
+      return fullState()
+    },
+    post: (body) => {
+      if (body.op === 'fact-restore') return { ok: true, fact: { id: body.id } }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_tl_restore_btn')))
+  session.tree = await rerender(session)
+  assert.equal(session.calls.find((c) => c.body && c.body.op === 'fact-restore').body.id, 'f_9')
+})
+
+test('phase3 new conclusion modal: real projects, section chips, predicate suggestions, version hint and writeDoc', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const state = fullState()
+  state.muse.globalMemory.content = '# 全体记忆\n## 偏好\n- 喜欢极简\n'
+  state.muse.workspaceMemory.content = '# 本项目记忆\n## 测试\n- 用 node --test\n'
+  state.muse.workspaces[0].content = '# 本项目记忆\n## 测试\n- 用 node --test\n'
+  const get = (url) => {
+    if (url.indexOf('view=timeline') >= 0) {
+      if (url.indexOf('status=active') >= 0 && url.indexOf('scope=global') >= 0) {
+        return { ok: true, rows: [{ id: 'f_g', scopeKind: 'person', scopeKey: 'person', subject: '偏好', predicate: '风格', object: '极简', active: true, validFrom: NOW - 1000, versionCount: 1 }], total: 1, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
+      }
+      if (url.indexOf('status=active') >= 0 && url.indexOf('scope=workspace') >= 0) {
+        return { ok: true, rows: [{ id: 'f_w', scopeKind: 'project', scopeKey: 'demo-abc', subject: '测试', predicate: '命令', object: 'node --test', active: true, validFrom: NOW - 1000, versionCount: 2 }], total: 1, counts: { active: 1, superseded: 1, all: 2 }, hasMore: false }
+      }
+      return { ok: true, rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, hasMore: false }
+    }
+    if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [], entities: [], neighbors: [], sourceRaws: [] }
+    return state
+  }
+  const session = await mount({
+    get,
+    post: (body) => {
+      if (body.op === 'fact-upsert') return { ok: true, result: { id: 'f_new', supersededId: 'f_g', unchanged: false }, history: [] }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_tl_new_btn')))
+  session.tree = await rerender(session)
+  let modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal)
+  const modalText = textOf(modal)
+  assert.match(modalText, /记一条长期结论/)
+  assert.equal(modalText.indexOf('本项目'), -1)
+  assert.match(modalText, /demo/)
+  assert.match(modalText, /empty/)
+  assert.match(modalText, /全体记忆/)
+  // switch ownership to global memory
+  click(findAll(modal, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-form-chip') >= 0 && textOf(n) === t('muse_card_global'))[0])
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  const sectionChip = findAll(modal, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-form-chip') >= 0 && textOf(n) === '偏好')[0]
+  assert.ok(sectionChip, 'existing doc headings are offered as subject chips')
+  click(sectionChip)
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  let subjectInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-fact-subject')[0]
+  assert.equal(subjectInput.props.value, '偏好')
+  const predicateInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-fact-predicate')[0]
+  predicateInput.props.onChange({ target: { value: '风格' } })
+  session.tree = await rerender(session)
+  assert.ok(textOf(session.tree).indexOf(t('mind_tl_update_hint', { 0: 2 })) >= 0, 'existing active item hints the next version number')
+  const objectInput = findAll(session.tree, (n) => n.type === 'textarea' && n.props.id === 'soul-fact-object')[0]
+  objectInput.props.onChange({ target: { value: '极简\n第二行结论' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const checkboxes = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'checkbox')
+  const writeDocBox = checkboxes.find((c) => c.props.checked === true)
+  assert.ok(writeDocBox, 'write into memory document is checked by default')
+  click(findAll(byClass(session.tree, 'soul-modal'), (n) => n.type === 'button' && textOf(n) === t('mind_tl_save_btn'))[0])
+  session.tree = await rerender(session)
+  const upsert = session.calls.find((c) => c.body && c.body.op === 'fact-upsert')
+  assert.ok(upsert)
+  assert.equal(upsert.body.scopeKind, 'person')
+  assert.equal(upsert.body.subject, '偏好')
+  assert.equal(upsert.body.predicate, '风格')
+  assert.equal(upsert.body.object, '极简\n第二行结论')
+  assert.equal(upsert.body.writeDoc, true)
+  assert.equal(upsert.body.origin, 'manual')
+})
+
+test('phase3 consolidate: per-item selection, protected/moves/snapshots preview, selectedIds apply and undo', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const items = [
+    { id: 'i-dup', section: '工具', scope: 'global', scopeKey: '', label: 'MEMORY.md', kind: 'duplicate', oldLine: '- 测试：jest', keptLine: '- 测试：node --test', oldBlock: '- 测试：jest', keptBlock: '- 测试：node --test', similarity: 0.92, defaultSelected: true, selected: true, group: 'k', reason: '意思相同' },
+    { id: 'i-conf', section: '规范', scope: 'global', scopeKey: '', label: 'MEMORY.md', kind: 'conflict', oldLine: '- 包管理：npm', keptLine: '- 包管理：pnpm', oldBlock: '- 包管理：npm', keptBlock: '- 包管理：pnpm', similarity: 0.8, defaultSelected: false, selected: false, group: 'k2', reason: '可能冲突' },
+  ]
+  const report = {
+    dryRun: true, deduplicated: 1, shardedTopics: ['部署规范'], retiredPreview: [],
+    shardPreviews: [{ slug: '部署规范', heading: '部署规范', chars: 6 }],
+    factsSynced: 2, global: { charsBefore: 3200, charsAfter: 2100 }, workspaces: [],
+    items: items, radar: items, conflicts: [items[1]],
+    protectedSkipped: 1, protectedLabels: ['注意', '避坑'], protectedEntries: [],
+    moves: [{ scope: 'global', scopeKey: '', slug: '部署规范', heading: '部署规范', lines: ['- 先跑检查'], text: '- 先跑检查', chars: 6 }],
+    snapshotId: null, changedFiles: [],
+  }
+  const snapshots = [{ snapshotId: 'snap-old', createdAtMs: NOW - 50000, size: 2048 }]
+  const session = await mount({
+    post: (body) => {
+      if (body.op === 'consolidate') {
+        return body.dryRun === true
+          ? { ok: true, report: report, snapshots: snapshots, muse: fullState().muse }
+          : { ok: true, report: Object.assign({}, report, { dryRun: false, snapshotId: 'snap-new' }), snapshots: snapshots.concat([{ snapshotId: 'snap-new', createdAtMs: NOW, size: 1500 }]), muse: fullState().muse }
+      }
+      if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: snapshots }
+      if (body.op === 'consolidate-undo') return { ok: true, restored: ['MEMORY.md'], removed: [], snapshots: snapshots, muse: fullState().muse }
+      return postAnswer(body)
+    },
+  })
+  const memNav = findAll(session.tree, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-wb-nav-item') >= 0 && textOf(n).indexOf('MEMORY.md') >= 0)[0]
+  click(memNav)
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_consolidate_btn')))
+  session.tree = await rerender(session)
+  let html = toHtml(session.tree)
+  assert.match(html, /包管理：npm/)
+  assert.match(html, /包管理：pnpm/)
+  assert.match(html, new RegExp(t('mind_consolidate_protected', { 0: 1 }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.ok(textOf(session.tree).indexOf('避坑') >= 0)
+  assert.ok(textOf(session.tree).indexOf('topics/部署规范.md') >= 0)
+  assert.ok(textOf(session.tree).indexOf('snap-old') >= 0 || html.indexOf('snap-old') >= 0)
+  const checks = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'checkbox')
+  assert.equal(checks.length, 2)
+  assert.equal(checks[0].props.checked, true, 'duplicate is checked by default')
+  assert.equal(checks[1].props.checked, false, 'conflict is unchecked by default')
+  checks[1].props.onChange({ target: { checked: true } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  click(byText(session.tree, t('mind_consolidate_confirm')))
+  session.tree = await rerender(session)
+  const apply = session.calls.find((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === false)
+  assert.ok(apply)
+  assert.deepEqual(apply.body.selectedIds.slice().sort(), ['i-conf', 'i-dup'])
+  html = toHtml(session.tree)
+  assert.match(html, /snap-new/)
+  const undoBtn = byText(session.tree, t('mind_consolidate_undo_btn'))
+  assert.ok(undoBtn)
+  click(undoBtn)
+  session.tree = await rerender(session)
+  const undo = session.calls.find((c) => c.body && c.body.op === 'consolidate-undo')
+  assert.equal(undo.body.snapshotId, 'snap-new')
+  assert.ok(textOf(session.tree).indexOf(t('mind_consolidate_undo_done')) >= 0)
+})
+
+test('phase3 Ctrl+K searches docs content and timeline/raws/digests in parallel, isolating failures', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const state = fullState()
+  state.muse.globalMemory.content = '# 全体记忆\n喜欢极简。\n- 详见：[topics/部署规范.md](topics/部署规范.md)\n'
+  const get = (url) => {
+    if (url.indexOf('view=timeline') >= 0 && url.indexOf('q=') >= 0) {
+      return { ok: true, rows: [{ id: 'f1', subject: '部署', predicate: '命令', object: 'npm test', active: true, validFrom: NOW }], total: 1, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
+    }
+    if (url.indexOf('view=raws') >= 0 && url.indexOf('q=') >= 0) {
+      return rawPage({ rows: [rawRow({ id: 'r7', text: '部署流程要跑检查脚本' })], total: 1 })
+    }
+    if (url.indexOf('view=digests') >= 0 && url.indexOf('q=') >= 0) {
+      throw new Error('digest search down')
+    }
+    if (url.indexOf('view=topic') >= 0) {
+      return { ok: true, scope: 'global', topic: '部署规范', exists: true, content: '# 部署规范\n\n- 先跑检查脚本\n', updatedAt: NOW - 800, chars: 20 }
+    }
+    if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [], entities: [], neighbors: [], sourceRaws: [] }
+    return state
+  }
+  const session = await mount({ get })
+  click(byClass(session.tree, 'soul-cmdk-btn'))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  let input = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-cmdk-input')[0]
+  input.props.onChange({ target: { value: '部署' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const debounce = session.timers.filter((timer) => timer.ms === 250)
+  assert.ok(debounce.length >= 1, 'command search is debounced')
+  debounce[debounce.length - 1].fn()
+  await flush()
+  session.tree = await rerender(session)
+  const urls = session.calls.filter((c) => c.body === null).map((c) => c.url)
+  assert.ok(urls.some((u) => u.indexOf('view=timeline') >= 0 && u.indexOf('q=') >= 0))
+  assert.ok(urls.some((u) => u.indexOf('view=raws') >= 0 && u.indexOf('q=') >= 0))
+  assert.ok(urls.some((u) => u.indexOf('view=digests') >= 0 && u.indexOf('q=') >= 0))
+  const text = textOf(session.tree)
+  assert.ok(text.indexOf(t('mind_cmdk_group_timeline')) >= 0)
+  assert.ok(text.indexOf(t('mind_cmdk_group_raws')) >= 0)
+  assert.ok(text.indexOf(t('mind_cmdk_group_digests')) >= 0)
+  assert.ok(text.indexOf('部署 · 命令') >= 0)
+  assert.ok(text.indexOf('部署流程要跑检查脚本') >= 0)
+  assert.ok(text.indexOf('npm test') >= 0)
+  assert.ok(text.indexOf(t('mind_cmdk_empty')) < 0 || text.indexOf(t('mind_cmdk_group_timeline')) >= 0)
+
+  // click timeline result -> route timeline with factQuery
+  const opt = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'option' && textOf(n).indexOf('部署 · 命令') >= 0)[0]
+  assert.ok(opt)
+  click(opt)
+  session.tree = await rerender(session)
+  const timelineTab = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n) === t('muse_tab_timeline'))[0]
+  assert.equal(timelineTab.props['aria-selected'], 'true')
+
+  // docs content matching (MEMORY.md content only, not label)
+  click(byClass(session.tree, 'soul-cmdk-btn'))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  input = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-cmdk-input')[0]
+  input.props.onChange({ target: { value: '喜欢极简' } })
+  session.tree = await rerender(session)
+  const docOpt = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'option' && textOf(n).indexOf('MEMORY.md') >= 0)
+  assert.ok(docOpt.length >= 1, 'documents match by content, not just filenames')
+
+  // topic content matching after lazy preload
+  input = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-cmdk-input')[0]
+  input.props.onChange({ target: { value: '先跑检查脚本' } })
+  session.tree = await rerender(session)
+  const topicOpt = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'option' && textOf(n).indexOf('部署规范') >= 0)
+  assert.ok(topicOpt.length >= 1, 'topic shards match by content')
+})
+
+test('phase3 settings: four blocks, idle switch, AI slim days, health cleanup/repair, reminders bar', async () => {
+  const t = tOf({ i18n: { zh: localeZh.messages } })
+  const base = fullState({
+    settings: { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30, proactiveRecall: true, idleMaintenance: true, aiSlimDays: 30 },
+    health: { docs: [], storage: { dbBytes: 1048576, walBytes: 1048576, vecBytes: 0, totalBytes: 2097152 }, engine: null, lastMaintenanceAt: NOW - 1000 },
+    vector: { state: 'ready' },
+    reminders: [{ id: 'budget:global', kind: 'budget', severity: 'info', scope: 'person', scopeKey: 'person', label: '全体记忆', chars: 2500, budget: 3000, ratio: 0.8333, message: '全体记忆 已用 83% 预算，可预览后整理' }],
+  })
+  const reminderSession = await mount({
+    get: () => base,
+    post: (body) => {
+      if (body.op === 'consolidate') return { ok: true, report: { dryRun: true, deduplicated: 0, shardedTopics: [], retiredPreview: [], shardPreviews: [], factsSynced: 0, global: { charsBefore: 100, charsAfter: 100 }, workspaces: [], items: [], moves: [], protectedSkipped: 0, protectedLabels: [] }, snapshots: [], muse: base.muse }
+      if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: [] }
+      return postAnswer(body)
+    },
+  })
+  assert.ok(textOf(reminderSession.tree).indexOf('全体记忆 已用 83% 预算，可预览后整理') >= 0)
+  click(byClass(reminderSession.tree, 'soul-reminder-btn'))
+  reminderSession.tree = await rerender(reminderSession)
+  assert.ok(reminderSession.calls.some((c) => c.body && c.body.op === 'consolidate' && c.body.dryRun === true), 'reminder tidy button opens preview only')
+
+  const state = fullState({
+    settings: { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30, proactiveRecall: true, idleMaintenance: true, aiSlimDays: 30 },
+    health: { docs: [], storage: { dbBytes: 1048576, walBytes: 1048576, vecBytes: 0, totalBytes: 2097152 }, engine: null, lastMaintenanceAt: NOW - 1000 },
+    vector: { state: 'ready' },
+  })
+  const session = await mount({
+    get: () => state,
+    post: (body) => {
+      if (body.op === 'set-idle-maintenance') return { ok: true, settings: Object.assign({}, state.settings, { idleMaintenance: body.idleMaintenance }) }
+      if (body.op === 'set-ai-slim-days') return { ok: true, settings: Object.assign({}, state.settings, { aiSlimDays: body.aiSlimDays }), preview: { count: 0 } }
+      if (body.op === 'cleanup-legacy-tables') return { ok: true, removed: ['legacy_old'], willRemove: [], backupPath: '/tmp/mind-backup.db', bytesBefore: 2097152, bytesAfter: 1048576, reclaimedBytes: 1048576 }
+      if (body.op === 'maintenance-run') return { ok: true, report: {}, reminders: [], health: state.health, muse: state.muse }
+      return postAnswer(body)
+    },
+  })
+  click(byText(session.tree, t('muse_tab_settings'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  let html = toHtml(session.tree)
+  const text = textOf(session.tree)
+  for (const key of ['mind_set_daily_title', 'mind_set_slim_title', 'mind_set_health_title', 'mind_set_export_title']) {
+    assert.ok(text.indexOf(t(key)) >= 0, 'settings block present: ' + key)
+  }
+  assert.ok(text.indexOf('备份与迁移') >= 0 || text.indexOf(t('mind_set_export_title')) >= 0)
+  assert.equal(text.indexOf('逐字原话保留时长'), -1, 'legacy raw keep days row is gone')
+  assert.ok(text.indexOf('2 MB') >= 0, 'disk usage is formatted in MB')
+  assert.ok(text.indexOf(t('mind_set_ai_slim_policy')) >= 0, '30-day retention policy is spelled out')
+  assert.ok(text.indexOf(t('mind_set_health_search_ready')) >= 0)
+  assert.ok(text.indexOf(t('mind_set_tools_ok', { 0: 5, 1: 5 })) >= 0)
+  const switches = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'switch')
+  assert.equal(switches.length, 4)
+  assert.equal(switches[2].props['aria-checked'], 'true')
+  click(switches[2])
+  session.tree = await rerender(session)
+  assert.equal(session.calls.find((c) => c.body && c.body.op === 'set-idle-maintenance').body.idleMaintenance, false)
+  const numbers = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'number')
+  numbers[0].props.onChange({ target: { value: '45' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const saveBtn = findAll(session.tree, (n) => n.type === 'button' && textOf(n) === t('save'))[0]
+  click(saveBtn)
+  session.tree = await rerender(session)
+  assert.equal(session.calls.find((c) => c.body && c.body.op === 'set-ai-slim-days').body.aiSlimDays, 45)
+
+  click(byText(session.tree, t('mind_set_cleanup_legacy_btn')))
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const dialog = byClass(session.tree, 'soul-modal')
+  assert.ok(dialog, 'legacy cleanup asks first')
+  click(findAll(dialog, (n) => n.type === 'button' && textOf(n) === t('mind_set_cleanup_legacy_confirm_action'))[0])
+  session.tree = await rerender(session)
+  const cleanCall = session.calls.find((c) => c.body && c.body.op === 'cleanup-legacy-tables')
+  assert.deepEqual(cleanCall.body, { op: 'cleanup-legacy-tables', dryRun: false })
+  html = toHtml(session.tree)
+  assert.match(html, /\/tmp\/mind-backup\.db/)
+  assert.ok(textOf(session.tree).indexOf('1 MB') >= 0, 'cleanup shows reclaimed space')
+  click(byText(session.tree, t('mind_set_maintenance_btn')))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body && c.body.op === 'maintenance-run'))
+})
+
+test('phase3 static hygiene: no banned vague/bi-temporal copy, no innerHTML injection, new keys translated', () => {
+  const source = readFileSync(clientPath, 'utf8')
+  assert.equal(source.indexOf('dangerouslySetInnerHTML') < 0, true)
+  assert.equal(/双时态/.test(readFileSync(new URL('../locale/zh.json', import.meta.url), 'utf8')), false, 'zh user copy has no bi-temporal jargon')
+  assert.equal(/bi-temporal/i.test(readFileSync(new URL('../locale/en.json', import.meta.url), 'utf8')), false, 'en user copy has no bi-temporal jargon')
+  const zh = localeZh.messages
+  const en = localeEn.messages
+  for (const key of ['mind_session_mode_normal', 'mind_session_mode_no_recall', 'mind_session_mode_paused', 'mind_insp_recalled_title', 'raw_promote_title', 'mind_digest_turns_title', 'mind_tl_show_older', 'mind_tl_write_doc', 'mind_consolidate_undo_btn', 'mind_cmdk_group_timeline', 'mind_set_idle_label', 'mind_set_ai_slim_policy', 'mind_set_cleanup_legacy_btn']) {
+    assert.equal(typeof zh[key], 'string', 'zh has ' + key)
+    assert.equal(typeof en[key], 'string', 'en has ' + key)
+  }
+})
