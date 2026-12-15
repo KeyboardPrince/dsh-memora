@@ -187,3 +187,26 @@ test('fact-upsert writeDoc appends a long-term conclusion to the memory doc and 
 		env.cleanup()
 	}
 })
+
+test('fact-retract also removes the matching bullet from the memory document so it cannot resurrect', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		writeMuseFile(paths.globalMemory, '# MEMORY.md\n\n## 当前状态\n- **部署端口**：8787\n- **保留项**：不要动\n')
+		resetMuseFileCache()
+		const created = await env.post({ op: 'fact-upsert', subject: '当前状态', predicate: '部署端口', object: '8787' })
+		assert.equal(created.body.ok, true)
+		const id = created.body.result.id
+		const retracted = await env.post({ op: 'fact-retract', id })
+		assert.equal(retracted.body.ok, true)
+		assert.equal(retracted.body.docSynced, true)
+		const doc = readFileSync(paths.globalMemory, 'utf8')
+		assert.equal(doc.includes('部署端口'), false, 'obsolete bullet removed from doc')
+		assert.match(doc, /保留项/, 'other bullets untouched')
+		// restore only brings the fact back; no secret/resurrection side effects.
+		const restored = await env.post({ op: 'fact-restore', id })
+		assert.equal(restored.body.ok, true)
+	} finally {
+		env.cleanup()
+	}
+})

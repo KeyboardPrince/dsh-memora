@@ -1138,6 +1138,36 @@ export function createPanelHandler(options = {}) {
 			if (typeof store.deleteAuxEmbedding === 'function') {
 				try { store.deleteAuxEmbedding('fact', id) } catch {}
 			}
+			// Keep the source memory document in sync when the matching bullet exists:
+			// an obsolete conclusion must not silently reappear from a later doc sync.
+			let docSynced = false
+			try {
+				const resolvedHome = home ?? resolveSoulHome()
+				const docPaths = []
+				if (fact.scopeKind === SCOPE_PROJECT) {
+					const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey: fact.scopeKey })
+					if (loc) docPaths.push(loc.path)
+					for (const t of listTopicMemories(resolvedHome, { scopeKey: fact.scopeKey })) docPaths.push(t.path)
+				} else {
+					docPaths.push(resolveMusePaths(resolvedHome).globalMemory)
+					for (const t of listTopicMemories(resolvedHome)) docPaths.push(t.path)
+				}
+				const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+				const predSrc = escapeRe(normalizeFactPredicate(fact.predicate))
+				const valSrc = escapeRe(String(fact.object ?? '').replace(/\s+/g, ' ').trim()).replace(/\\ /g, '\\s+')
+				const lineRe = new RegExp('^\\s*[-*•]\\s+(?:(?:\\[pin\\]|📌)\\s*)?(?:\\*\\*)?' + predSrc + '(?:\\*\\*)?\\s*[:：]\\s*' + valSrc + '\\s*$')
+				for (const p of docPaths) {
+					const file = readMuseFile(p)
+					if (!file.exists) continue
+					const lines = file.content.split(/\r?\n/)
+					const idx = lines.findIndex((l) => lineRe.test(l))
+					if (idx < 0) continue
+					lines.splice(idx, 1)
+					const next = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n'
+					const saved = writeMuseFile(p, next)
+					if (saved.ok) { docSynced = true; break }
+				}
+			} catch {}
 			recordPanelActivity(store, {
 				actor: 'user',
 				kind: 'fact_retract',
@@ -1151,7 +1181,7 @@ export function createPanelHandler(options = {}) {
 				labels: [fact.summary],
 				items: [{ ref: 'fact:' + fact.id, id: fact.id, summary: fact.summary, reason: '事实已在工作台标为过时' }],
 			})
-			return json({ ok: true, fact })
+			return json({ ok: true, fact, docSynced })
 		},
 		'fact-restore': ({ body, store }) => {
 			const id = typeof body.id === 'string' ? body.id.trim() : ''
