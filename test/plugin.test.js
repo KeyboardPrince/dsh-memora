@@ -469,6 +469,35 @@ test('mind_memory_search records the query and a bounded hit preview as one acti
 	}
 })
 
+test('mind_memory_search bounds long raw text while preserving the match excerpt', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ rawKeepDays: 0 }, home)
+	const { ctx, definitions, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
+		const longText = '开头记录：' + '甲'.repeat(5000) + '关键结论：必须保留这条结果。' + '乙'.repeat(5000)
+		const seed = openStore(join(home, 'mind', 'mind.db'))
+		const id = seed.insertRaw({ text: longText, role: 'user', ts: Date.now() })
+		seed.close()
+
+		const hit = await searchTool.execute(
+			{ query: '关键结论', scope: 'all' },
+			{ agent: { session: fakeSession('s-long-row') } },
+		)
+		const row = hit.rows.find((item) => item.id === id)
+		assert.ok(row, 'the long raw is returned')
+		assert.equal(row.textTruncated, true, 'the long text is marked as truncated')
+		assert.equal(row.textChars, Array.from(longText).length, 'the original character count is reported')
+		assert.ok(Array.from(row.text).length < 1100, 'the returned text stays bounded')
+		assert.match(row.text, /开头记录/, 'the head is kept')
+		assert.match(row.text, /中间省略/, 'the omission is explicit')
+		assert.match(row.matchedExcerpt ?? row.text, /关键结论/, 'matchedExcerpt still carries the real hit')
+	} finally {
+		disposeAll()
+	}
+})
+
 test('the maintenance notice keeps only the three trigger rules and stays short', () => {
 	const cjk = [...MUSE_MAINTAIN_NOTICE].filter((ch) => /[\u4e00-\u9fff]/.test(ch)).length
 	assert.ok(cjk >= 60 && cjk <= 80, 'the notice is 60～80 字, not a second copy of the tool schemas (' + cjk + ')')

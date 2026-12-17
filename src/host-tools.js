@@ -153,13 +153,37 @@ export function createModelToolRegistrations(deps) {
 		const d = new Date(ts)
 		return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
 	}
+	const SEARCH_ROW_TEXT_MAX_CHARS = 900
+	const SEARCH_ROW_TEXT_HEAD_CHARS = 600
+	const SEARCH_ROW_TEXT_TAIL_CHARS = 300
+	const clipSearchRowText = (text) => {
+		const chars = Array.from(String(text ?? ''))
+		if (chars.length <= SEARCH_ROW_TEXT_MAX_CHARS) {
+			return { text: chars.join(''), truncated: false, chars: chars.length }
+		}
+		const omitted = chars.length - SEARCH_ROW_TEXT_HEAD_CHARS - SEARCH_ROW_TEXT_TAIL_CHARS
+		const marker = '\n…（中间省略 ' + omitted + ' 字）…\n'
+		return {
+			text:
+				chars.slice(0, SEARCH_ROW_TEXT_HEAD_CHARS).join('') +
+				marker +
+				chars.slice(chars.length - SEARCH_ROW_TEXT_TAIL_CHARS).join(''),
+			truncated: true,
+			chars: chars.length,
+		}
+	}
 	const searchRowOf = (row) => {
+		const clipped = clipSearchRowText(row.text)
 		const out = {
 			id: row.id,
 			role: row.role,
-			text: row.text,
+			text: clipped.text,
 			ts: Number.isFinite(row.ts) ? row.ts : null,
 			date: formatRowDate(row.ts),
+		}
+		if (clipped.truncated) {
+			out.textTruncated = true
+			out.textChars = clipped.chars
 		}
 		if (
 			typeof row.matchedExcerpt === 'string' &&
@@ -455,7 +479,8 @@ export function createModelToolRegistrations(deps) {
 						'在本地原话库中按关键词与语义搜索历史对话原话，用于追溯用户或助手以前具体说过什么。' +
 						'query 尽量写简短的核心名词、实体或主题词（例如「下拉菜单」「数据库备份」），比整句更容易命中；多个词用空格隔开时要求同一条原话里都出现。' +
 						'每条结果都带 ts（毫秒时间戳）与 date（YYYY-MM-DD HH:mm），用来判断新旧结论的先后；传 days 可只看最近几天的原话。' +
-						'命中会附带 context：同一会话里紧邻的前一句（prev）与后一句（next），用来读懂这句话的来龙去脉，不要断章取义；已被本次命中覆盖的邻句不会重复出现。',
+						'命中会附带 context：同一会话里紧邻的前一句（prev）与后一句（next），用来读懂这句话的来龙去脉，不要断章取义；已被本次命中覆盖的邻句不会重复出现。' +
+						'长原话的 text 只保留首尾，截断时会带 textTruncated=true 与 textChars；精确命中片段看 matchedExcerpt。',
 					parameters: {
 						query: { type: 'string', description: '要搜的核心关键词或短语，尽量简短精确。' },
 						scope: {

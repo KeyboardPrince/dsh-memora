@@ -25,6 +25,25 @@ function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
 	return chars.length > maxChars ? chars.slice(0, maxChars).join('').trimEnd() + '…' : clean
 }
 
+function queryFocusedExcerpt(text, terms, maxChars = EXCERPT_MAX_CHARS) {
+	if (typeof text !== 'string' || text === '' || !Array.isArray(terms) || terms.length === 0) return null
+	const lower = text.toLowerCase()
+	let best = -1
+	for (const term of terms) {
+		const index = lower.indexOf(String(term).toLowerCase())
+		if (index < 0) continue
+		const codePointIndex = Array.from(text.slice(0, index)).length
+		if (best < 0 || codePointIndex < best) best = codePointIndex
+	}
+	if (best < 0) return null
+	const chars = Array.from(text)
+	if (chars.length <= maxChars) return chars.join('').trim()
+	const start = Math.max(0, Math.min(chars.length - maxChars, best - Math.floor(maxChars * 0.3)))
+	const prefix = start > 0 ? '…' : ''
+	const suffix = start + maxChars < chars.length ? '…' : ''
+	return prefix + chars.slice(start, start + maxChars).join('').trim() + suffix
+}
+
 function scoreChunkByQuery(chunkTextValue, terms) {
 	if (typeof chunkTextValue !== 'string' || chunkTextValue === '' || terms.length === 0) return 0
 	const lower = chunkTextValue.toLowerCase()
@@ -391,7 +410,10 @@ export function createRawMethods({
 				return {
 					...row,
 					matchedChunkIdx: row.matchedChunkIdx ?? null,
-					matchedExcerpt: row.matchedExcerpt ?? clipExcerpt(row.text),
+					matchedExcerpt:
+						row.matchedExcerpt ??
+						(terms.length > 0 ? queryFocusedExcerpt(row.text, terms) : null) ??
+						clipExcerpt(row.text),
 				}
 			}
 			let bestChunk = chunks[0]
@@ -413,8 +435,10 @@ export function createRawMethods({
 			}
 			return {
 				...row,
-				matchedChunkIdx: Number(bestChunk.chunkIndex),
-				matchedExcerpt: clipExcerpt(bestChunk.text),
+				matchedChunkIdx: bestScore > 0 ? Number(bestChunk.chunkIndex) : null,
+				matchedExcerpt:
+					(bestScore > 0 ? null : queryFocusedExcerpt(row.text, terms)) ??
+					clipExcerpt(bestChunk.text),
 			}
 		})
 	}
