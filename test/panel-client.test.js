@@ -876,7 +876,7 @@ test('the quotes page searches, deletes with an undo handle, and undoes through 
   assert.equal(undo.body.handle, 'undo-1', 'the undo posts the handle the deletion handed back')
 })
 
-test('quote search paints the literal snippet first and appends semantic-only rows afterward', async () => {
+test('quote search defaults to exact hits and keeps semantic matches in a separate switchable group', async () => {
   const literalRow = {
     id: 'r_literal', text: '很长很长但真正的词在末尾：下拉菜单', snippet: '真正的词在末尾：下拉菜单',
     role: 'user', ts: NOW - 1000, scopeKind: 'person', scopeKey: 'person', matchKind: 'keyword',
@@ -914,9 +914,18 @@ test('quote search paints the literal snippet first and appends semantic-only ro
   const snippets = findAll(session.tree, (node) => node.props && node.props.className === 'soul-raws-snippet')
   assert.ok(snippets.some((node) => textOf(node).indexOf('真正的词在末尾') >= 0), 'the list shows the match-centered snippet')
   const html = toHtml(session.tree)
-  assert.match(html, /意思相近的相关原话/)
-  assert.match(html, new RegExp(t('mind_raw_match_semantic')))
+  assert.equal(html.indexOf('意思相近的相关原话'), -1, 'semantic matches stay out of the default exact view')
+  assert.match(html, new RegExp(t('mind_raw_scope_exact')))
+  assert.match(html, new RegExp(t('mind_raw_scope_related')))
+  const scopeTab = (label) => byText(session.tree, label, (node) =>
+    node.props.role === 'tab' && String(node.props.className || '').indexOf('soul-seg-btn') >= 0)
+  const exactTab = scopeTab(t('mind_raw_scope_exact'))
+  assert.equal(exactTab.props['aria-selected'], 'true', 'exact matches are selected by default')
 
+  click(scopeTab(t('mind_raw_scope_related')))
+  session.tree = await rerender(session)
+  assert.match(toHtml(session.tree), /意思相近的相关原话/)
+  assert.match(toHtml(session.tree), new RegExp(t('mind_raw_match_semantic')))
   click(findAll(session.tree, (node) => node.type === 'button' && textOf(node).indexOf('意思相近的相关原话') >= 0)[0])
   session.tree = await rerender(session)
   assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'the selected semantic row is open')
@@ -924,6 +933,50 @@ test('quote search paints the literal snippet first and appends semantic-only ro
   session.tree = await rerender(session)
   assert.ok(session.calls.some((call) => call.url.indexOf('limit=100') >= 0))
   assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'load-more keeps the selected semantic row anchored')
+
+  click(scopeTab(t('mind_raw_scope_all')))
+  session.tree = await rerender(session)
+  const allHtml = toHtml(session.tree)
+  assert.match(allHtml, /真正的词在末尾/)
+  assert.match(allHtml, /意思相近的相关原话/)
+  assert.match(allHtml, /soul-raws-section/, 'the combined view separates semantic matches with a section header')
+
+  click(scopeTab(t('mind_raw_scope_exact')))
+  session.tree = await rerender(session)
+  assert.equal(toHtml(session.tree).indexOf('意思相近的相关原话'), -1, 'switching back keeps exact-only results')
+})
+
+test('exact-only search offers a direct switch when semantic matches exist but no literal hit does', async () => {
+  const semanticRow = {
+    id: 'r_related_only', text: '意思相近但没有字面命中', snippet: '意思相近的相关原话',
+    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic', related: true,
+  }
+  const page = (rows) => ({
+    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: true,
+    counts: { user: 1, all: 1, retired: 0, deleted: 0 },
+  })
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('semanticOnly=1') >= 0) return page([semanticRow])
+      if (url.indexOf('raws=1') >= 0 && url.indexOf('q=') >= 0) return page([])
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const input = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-raw-search')[0]
+  input.props.onChange({ target: { value: '意思' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  session.timers.filter((timer) => timer.ms === 250).pop().fn()
+  session.tree = await rerender(session)
+
+  const html = toHtml(session.tree)
+  assert.match(html, new RegExp(t('mind_raw_scope_exact_empty')))
+  assert.equal(html.indexOf('意思相近的相关原话'), -1, 'semantic results remain behind the explicit switch')
+  click(byText(session.tree, t('mind_raw_show_related', { 0: 1 })))
+  session.tree = await rerender(session)
+  assert.ok(textOf(session.tree).includes('意思相近的相关原话'))
 })
 
 test('compact quote lists use cursor pages and fetch full text only for the selected row', async () => {
@@ -1069,6 +1122,46 @@ test('the recycle bin restores one quote and empties only after its own confirma
   click(byText(session.tree, t('trash_clear_btn')))
   session.tree = await rerender(session)
   assert.ok(opsOf(session.calls).indexOf('purge-trash') >= 0)
+})
+
+test('quote cleanup asks first, then posts cleanup-raws and explains restore availability', async () => {
+  const session = await mount()
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('raw_cleanup_action')))
+  session.tree = await rerender(session)
+  assert.equal(session.calls.some((call) => call.body && call.body.op === 'cleanup-raws'), false, 'opening the confirmation does not clean anything')
+  assert.match(toHtml(session.tree), /soul-raws-confirm/)
+  click(byText(session.tree, t('raw_cleanup_confirm_action')))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.body && call.body.op === 'cleanup-raws'), 'confirmation posts cleanup-raws')
+  assert.match(textOf(session.tree), /可在「已删除」里恢复/)
+})
+
+test('a quote detail shows its project and session, and the all-projects list tags project rows', async () => {
+  const scoped = rawRow({
+    id: 'r_scoped', text: '项目里的一条原话', role: 'user', scopeKind: 'project', scopeKey: 'demo-abc',
+    workspaceName: 'demo', sessionId: 'session-1234',
+  })
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('raws=1') >= 0) return rawPage({ rows: [scoped], raws: [scoped], total: 1, counts: { user: 1, all: 1, retired: 0, deleted: 0 } })
+      if (url.indexOf('view=raw-detail') >= 0) return { ok: true, row: scoped }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  assert.match(toHtml(session.tree), /soul-raws-project-tag/, 'project rows carry a project tag on the default role tab too')
+  click(byText(session.tree, t('mind_raw_filter_all')))
+  session.tree = await rerender(session)
+  assert.match(toHtml(session.tree), /soul-raws-project-tag/, 'project rows carry a visible project tag when viewing all projects')
+  assert.ok(textOf(session.tree).includes('demo'))
+  assert.ok(textOf(session.tree).includes(t('mind_raw_meta_project')), 'the detail names the project')
+  assert.ok(textOf(session.tree).includes(t('mind_raw_meta_session')), 'the detail names the session')
+  assert.ok(textOf(session.tree).includes('session-1234'))
 })
 
 test('the settings page writes each live control and exports Markdown, JSON and a database backup', async () => {
@@ -1751,6 +1844,8 @@ test('quotes page supports time windows, engineering digests, and Ctrl+K command
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=digests') >= 0))
   assert.match(toHtml(session.tree), /SQLITE_BUSY/)
+  const digestInput = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-raw-search')[0]
+  assert.equal(digestInput.props.placeholder, t('mind_raw_search_placeholder_digest'), 'digest search advertises what it searches')
 
   // Open Command Palette and jump to Consolidate
   click(byClass(session.tree, 'soul-cmdk-btn'))

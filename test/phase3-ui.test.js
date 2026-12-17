@@ -976,15 +976,19 @@ test('phase3 timeline: real project names, project filter, one-row grouping, fol
   const t = tOf({ i18n: { zh: localeZh.messages } })
   const history = [
     { id: 'f_1', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'PostgreSQL', validFrom: NOW - 9000, validTo: NOW - 5000, active: false, pinned: false, sourceRawIds: ['r1'] },
-    { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite 普通模式', validFrom: NOW - 5000, validTo: NOW - 3000, active: false, pinned: false, sourceRawIds: ['r1'] },
+    { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite 普通模式', validFrom: NOW - 5000, validTo: NOW - 3000, active: false, pinned: false, sourceRawIds: ['r1'], duplicateCount: 2 },
     { id: 'f_3', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 3000, validTo: NOW - 1000, active: false, pinned: false, sourceRawIds: ['r1'] },
     { id: 'f_4', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: '使用 **SQLite WAL** 与 `mmap`', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, sourceRawIds: ['r1'] },
+  ]
+  const rawHistory = [
+    ...history,
+    { id: 'f_2b', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite 普通模式（重复审计）', validFrom: NOW - 4500, validTo: NOW - 4000, active: false, pinned: false, sourceRawIds: [] },
   ]
   const activeRow = { id: 'f_4', scopeKind: 'project', scopeKey: 'demo-abc', workspaceName: 'demo', subject: '存储架构', predicate: '数据库', object: '使用 **SQLite WAL** 与 `mmap`', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, versionCount: 4, sourceRawIds: ['r1'] }
   const get = (url) => {
     if (url.indexOf('view=timeline') >= 0) return { ok: true, rows: [activeRow], total: 1, counts: { active: 1, superseded: 3, all: 4 }, hasMore: false }
     if (url.indexOf('view=fact-history') >= 0) {
-      return { ok: true, history: history, entities: [{ name: 'SQLite', normName: 'sqlite' }], neighbors: [{ name: 'src/db.js', normName: 'src/db.js', relation: 'fixes' }], sourceRaws: [rawRow({ id: 'r1' })] }
+      return { ok: true, history: history, rawHistory: rawHistory, rawHistoryCount: rawHistory.length, entities: [{ name: 'SQLite', normName: 'sqlite' }], neighbors: [{ name: 'src/db.js', normName: 'src/db.js', relation: 'fixes' }], sourceRaws: [rawRow({ id: 'r1' })] }
     }
     return fullState()
   }
@@ -1011,6 +1015,11 @@ test('phase3 timeline: real project names, project filter, one-row grouping, fol
   session.tree = await rerender(session)
   assert.ok(textOf(session.tree).indexOf('PostgreSQL') >= 0, 'expanding reveals older versions')
   assert.ok(textOf(session.tree).indexOf('修复') >= 0, 'graph relation is humanised')
+  assert.equal(textOf(session.tree).indexOf('重复审计'), -1, 'raw duplicate audit rows are not shown as extra versions')
+  assert.ok(textOf(session.tree).indexOf(t('mind_tl_merged_versions', { 0: 1 })) >= 0, 'a folded version states how many duplicate records were merged')
+  click(byText(session.tree, t('mind_tl_show_raw_history', { 0: 5 }), (node) => String(node.props.className || '').indexOf('soul-tl-hist-more') >= 0))
+  session.tree = await rerender(session)
+  assert.ok(textOf(session.tree).indexOf('重复审计') >= 0, 'the raw audit trail can be opened explicitly')
 
   // arbitrary workspace filter
   const scopeTrigger = byClass(session.tree, 'soul-tl-scope-trigger')
@@ -1584,6 +1593,8 @@ test('audit UI fix 2+3: multiple reminders collapse into one banner; zero protec
   assert.ok(byClass(clean.tree, 'soul-cons-protected'), 'protectedSkipped>0 still shows the protected box')
   assert.ok(textOf(clean.tree).indexOf(t('mind_consolidate_clean')) >= 0, 'truly clean preview keeps the clean copy')
   assert.equal(textOf(clean.tree).indexOf(t('mind_consolidate_over_budget_remaining', { 0: 'x' })), -1)
+  const noChangeConfirm = findAll(clean.tree, (n) => n.type === 'button' && textOf(n) === t('mind_consolidate_confirm_no_changes'))[0]
+  assert.ok(noChangeConfirm, 'a no-change preview names the button after what will actually happen')
   clean.mini.unmount()
 })
 

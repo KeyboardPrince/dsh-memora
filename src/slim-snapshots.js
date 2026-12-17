@@ -157,11 +157,13 @@ export function undoConsolidation(input = {}) {
 }
 
 /**
- * List consolidation undo snapshots from directory metadata only (no file reads).
+ * List consolidation undo snapshots. Directory metadata is read for every
+ * snapshot, then only the newest `limit` entries are opened for their compact
+ * summary metadata.
  *
  * @param home - harness home override.
  * @param options - `{ limit? }`, default 20, newest first.
- * @returns array of `{ snapshotId, createdAt, createdAtMs, size, mtimeMs, path }`.
+ * @returns array of `{ snapshotId, createdAt, createdAtMs, size, mtimeMs, path, summary }`.
  */
 export function listConsolidateSnapshots(home, options = {}) {
 	const rawLimit = Number(options?.limit)
@@ -198,7 +200,27 @@ export function listConsolidateSnapshots(home, options = {}) {
 		})
 	}
 	rows.sort((a, b) => b.createdAt - a.createdAt || b.mtimeMs - a.mtimeMs || a.snapshotId.localeCompare(b.snapshotId))
-	return rows.slice(0, limit)
+	const selected = rows.slice(0, limit)
+	for (const row of selected) {
+		let summary = null
+		try {
+			const payload = JSON.parse(readFileSync(row.path, 'utf8'))
+			const meta = payload && typeof payload.meta === 'object' && payload.meta !== null ? payload.meta : null
+			if (meta !== null) {
+				summary = {
+					kind: typeof meta.kind === 'string' ? meta.kind : '',
+					deduplicated: Number(meta.deduplicated) || 0,
+					shardedTopics: Array.isArray(meta.shardedTopics) ? meta.shardedTopics.slice(0, 20) : [],
+					factsSynced: Number(meta.factsSynced) || 0,
+					fileCount: Array.isArray(payload.files) ? payload.files.length : 0,
+				}
+			}
+		} catch {
+			summary = null
+		}
+		row.summary = summary
+	}
+	return selected
 }
 
 export default { createConsolidateSnapshot, undoConsolidation, listConsolidateSnapshots }

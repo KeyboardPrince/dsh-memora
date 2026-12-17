@@ -565,6 +565,9 @@ test('apply snapshots pre-images of every touched file (global, workspace, exist
 		assert.equal(listed.length, 1)
 		assert.equal(listed[0].snapshotId, report.snapshotId)
 		assert.ok(listed[0].createdAt > 0)
+		assert.equal(listed[0].summary.kind, 'consolidate')
+		assert.equal(listed[0].summary.fileCount, payload.files.length)
+		assert.equal(typeof listed[0].summary.deduplicated, 'number')
 		assert.equal(listConsolidateSnapshots(home, { limit: 1 }).length, 1)
 
 		const undone = undoConsolidation({ home, snapshotId: report.snapshotId })

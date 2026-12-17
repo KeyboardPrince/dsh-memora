@@ -1290,7 +1290,16 @@ function runConsolidation(options = {}, targetLookups = null) {
 				}
 			}
 			try {
-				const snap = createConsolidateSnapshot(home, preimages)
+				const snapshotDedup = plans.reduce((sum, p) => sum + p.deduplicated, 0)
+				const snapshotShards = plans.flatMap((p) => p.shardedTopics ?? [])
+				const snapshotFacts = plans.reduce((sum, p) => sum + (p.factsSynced ?? 0), 0)
+				const snap = createConsolidateSnapshot(home, preimages, {
+					kind: 'consolidate',
+					deduplicated: snapshotDedup,
+					shardedTopics: snapshotShards,
+					factsSynced: snapshotFacts,
+					changedFiles: preimages.map((item) => item.path),
+				})
 				snapshotId = snap.snapshotId
 			} catch (error) {
 				snapshotError = String(error?.message ?? error)

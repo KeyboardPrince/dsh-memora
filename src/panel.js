@@ -503,6 +503,8 @@ function rawRowOf(row, terms = [], options = {}) {
 		retiredAt: row.retiredAt ?? null,
 		scopeKind: row.scopeKind,
 		scopeKey: row.scopeKey,
+		sessionId: row.sessionId ?? '',
+		workspaceName: typeof row.workspaceName === 'string' ? row.workspaceName : '',
 		refCount: Number.isFinite(row.refCount) ? row.refCount : 0,
 		citingTexts: Array.isArray(row.citingTexts) ? row.citingTexts : [],
 		trace: null,
@@ -525,16 +527,30 @@ function factDetailOf(store, row) {
 	} else if (row?.scopeKind === SCOPE_PERSON) {
 		tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 	}
-	const history = store.getFactHistory({
+	const rawHistory = store.getFactHistory({
 		subject: row?.subject ?? '',
 		predicate: row?.predicate ?? '',
 		scope: tierScope,
 	})
+	const history = []
+	for (const item of rawHistory) {
+		const prev = history[history.length - 1]
+		if (prev !== undefined && prev.object === item.object) {
+			prev.active = item.active
+			prev.pinned = item.pinned
+			prev.validTo = item.validTo
+			prev.id = item.id
+			prev.sourceRawIds = [...new Set([...(prev.sourceRawIds ?? []), ...(item.sourceRawIds ?? [])])]
+			prev.duplicateCount = Number(prev.duplicateCount ?? 1) + 1
+			continue
+		}
+		history.push({ ...item, duplicateCount: 1 })
+	}
 	const relations =
 		typeof store.getFactRelations === 'function'
-			? store.getFactRelations(history.map((item) => item.id))
+			? store.getFactRelations(rawHistory.map((item) => item.id))
 			: { entities: [], neighbors: [] }
-	const sourceIds = [...new Set(history.flatMap((item) => item.sourceRawIds ?? []))].slice(0, 8)
+	const sourceIds = [...new Set(rawHistory.flatMap((item) => item.sourceRawIds ?? []))].slice(0, 8)
 	const sourceRaws =
 		sourceIds.length > 0 && typeof store.getRawsByIds === 'function'
 			? store.getRawsByIds(sourceIds).map(rawRowOf)
@@ -543,6 +559,8 @@ function factDetailOf(store, row) {
 		key: factDetailKey(row),
 		rowId: row?.id ?? '',
 		history,
+		rawHistory,
+		rawHistoryCount: rawHistory.length,
 		entities: relations.entities,
 		neighbors: relations.neighbors,
 		sourceRaws,
@@ -896,9 +914,24 @@ async function pagedRawPage(store, params, embedQuery) {
 
 function digestListRowOf(row, terms) {
 	const { sourceRawIds: _sourceRawIds, ...rest } = row
+	const meta = row.meta && typeof row.meta === 'object' ? row.meta : {}
+	const extra = []
+	for (const field of ['files', 'commands', 'errors', 'deliverables']) {
+		const value = meta[field]
+		const list = Array.isArray(value) ? value : value === undefined ? [] : [value]
+		for (const item of list) {
+			if (typeof item === 'string') extra.push(item)
+			else if (item && typeof item === 'object') {
+				for (const key of ['path', 'file', 'name', 'filename', 'cmd', 'command', 'message', 'error', 'reason', 'summary', 'title']) {
+					if (typeof item[key] === 'string') extra.push(item[key])
+				}
+			}
+		}
+	}
+	const searchable = [String(row.summary ?? ''), String(row.taskHint ?? ''), ...extra].join(' ')
 	return {
 		...rest,
-		snippet: rawSnippetOf({ text: String(row.summary ?? '') }, terms),
+		snippet: rawSnippetOf({ text: searchable }, terms),
 	}
 }
 
@@ -945,12 +978,14 @@ async function pagedDigestPage(store, params) {
 		})
 		const rows = page.rows.map((row) => digestListRowOf(row, terms))
 		let detail = null
-		if (includeDetail && rows.length > 0) {
-			const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
-			const full = page.rows.find((row) => row.id === target.id) || target
+		if (includeDetail && (rows.length > 0 || detailId !== '')) {
+			const exact = detailId !== '' && typeof store.getToolDigest === 'function' ? store.getToolDigest(detailId) : null
+			const target = exact || (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+			const full = exact || page.rows.find((row) => row.id === target.id) || target
 			const turnRaws = typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(full) : []
 			detail = {
 				id: full.id,
+				row: digestListRowOf(full, terms),
 				turnRaws: Array.isArray(turnRaws) ? turnRaws.map(rawRowOf) : [],
 			}
 		}
@@ -1122,10 +1157,16 @@ export function createPanelHandler(options = {}) {
 		const project = projectFromCwd(cwd)
 		const settings = readPanelSettings(home)
 		const muse = readMuseView(home, project, store)
+		const resolveWsName = buildWorkspaceNameResolver(home, project)
 		const vector = vectorStateOf(embeddingStatus)
 		const vectorHealthy =
 			vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
 		const raw = rawPageOf(store, params ?? new URLSearchParams())
+		const decorateRaw = (row) => {
+			if (row.scopeKind === SCOPE_PROJECT) row.workspaceName = resolveWsName(row.scopeKind, row.scopeKey)
+			return row
+		}
+		for (const row of raw.rows) decorateRaw(row)
 		const engine = engineStatsOf(store, muse)
 		const healthView = readHealthView(store)
 		return {
@@ -1159,16 +1200,25 @@ export function createPanelHandler(options = {}) {
 			const view = params.get('view') ?? ''
 			if (view === 'raw-detail') {
 				const store = getStore()
+				const project = projectFromCwd(cwd)
 				const id = (params.get('id') ?? '').trim()
 				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
 				const row = typeof store.getRaw === 'function' ? store.getRaw(id, { includeDeleted: true }) : null
 				if (row === null) return json({ ok: false, error: '找不到原话' }, 404)
 				const q = params.get('q') ?? ''
 				const terms = q.trim() === '' ? [] : extractSearchTerms(q, { dropStopWords: true })
-				return json({ ok: true, row: rawRowOf(row, terms, { compact: false }) })
+				const detail = rawRowOf(row, terms, { compact: false })
+				if (detail.scopeKind === SCOPE_PROJECT) detail.workspaceName = buildWorkspaceNameResolver(home, project)(detail.scopeKind, detail.scopeKey)
+				return json({ ok: true, row: detail })
 			}
 			if (view === 'raw' || view === 'raws' || params.get('raws') === '1') {
 				const store = getStore()
+				const project = projectFromCwd(cwd)
+				const resolveWsName = buildWorkspaceNameResolver(home, project)
+				const decorateRaw = (row) => {
+					if (row && row.scopeKind === SCOPE_PROJECT) row.workspaceName = resolveWsName(row.scopeKind, row.scopeKey)
+					return row
+				}
 				if (params.get('paged') === '1') {
 					const page = await pagedRawPage(store, params, embedQuery)
 					if (page === null) return json({ ok: false, error: '原话分页不可用' }, 500)
@@ -1189,9 +1239,12 @@ export function createPanelHandler(options = {}) {
 							409,
 						)
 					}
+					for (const row of page.rows || []) decorateRaw(row)
+					if (page.detail) decorateRaw(page.detail)
 					return json({ ok: true, ...page })
 				}
 				const page = (await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params)
+				for (const row of page.rows || []) decorateRaw(row)
 				return json({ ok: true, ...page, raw: page })
 			}
 			if (view === 'inspector') {
@@ -1376,6 +1429,8 @@ export function createPanelHandler(options = {}) {
 				return json({
 					ok: true,
 					history: detail.history,
+					rawHistory: detail.rawHistory,
+					rawHistoryCount: detail.rawHistoryCount,
 					entities: detail.entities,
 					neighbors: detail.neighbors,
 					sourceRaws: detail.sourceRaws,
@@ -1392,6 +1447,7 @@ export function createPanelHandler(options = {}) {
 				return json({
 					ok: true,
 					id,
+					row: digestListRowOf(digest, []),
 					turnRaws: Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : [],
 				})
 			}

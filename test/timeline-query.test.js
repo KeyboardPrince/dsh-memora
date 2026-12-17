@@ -138,6 +138,43 @@ test('timeline month, changed-only, status counts, months and cursor pages agree
 	})
 })
 
+test('timeline collapses adjacent identical versions without deleting audit rows and keeps real changes', async () => {
+	await withStore(async ({ store, get }) => {
+		const base = Date.UTC(2026, 0, 10, 12)
+		const duplicate = store.upsertFact({ subject: '重复主题', predicate: '结论', object: '同一结论', eventTs: base })
+		for (let i = 1; i <= 2; i += 1) {
+			store.db.prepare(
+				`INSERT INTO mem_fact (id, scope_kind, scope_key, subject, predicate, object, summary, event_ts, valid_from, valid_to, source_raw_ids, confidence, pinned, origin)
+				VALUES (?, 'person', '', '重复主题', '结论', '同一结论', ?, ?, ?, NULL, '[]', 0.9, 0, 'doc')`,
+			).run('f_duplicate_' + i, '重复主题 · 结论：同一结论', base + i * 1000, base + i * 1000)
+		}
+		assert.ok(duplicate.id)
+		addVersion(store, '真实变化', 'A', base)
+		addVersion(store, '真实变化', 'B', base + 1000)
+		addVersion(store, '真实变化', 'A', base + 2000)
+
+		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_fact').get().n, 6, 'raw audit rows stay intact')
+
+		const all = store.listFactsTimeline({ status: 'all', grouped: true, limit: 20 })
+		const repeated = all.rows.find((row) => row.subject === '重复主题')
+		assert.ok(repeated)
+		assert.equal(repeated.versionCount, 1, 'adjacent identical rows count as one effective version')
+		const detail = await get(
+			'view=fact-history&subject=' + encodeURIComponent('重复主题') + '&predicate=' + encodeURIComponent('结论'),
+		)
+		assert.equal(detail.status, 200)
+		assert.equal(detail.body.history.length, 1, 'the detail view uses the same effective-version count as the list')
+		assert.equal(detail.body.history[0].duplicateCount, 3)
+		assert.equal(detail.body.rawHistory.length, 3, 'all raw audit rows remain available separately')
+		assert.equal(detail.body.rawHistoryCount, 3)
+
+		const changed = store.listFactsTimeline({ status: 'all', grouped: true, onlyChanged: true, limit: 20 })
+		assert.deepEqual(changed.rows.map((row) => row.subject), ['真实变化'])
+		const real = changed.rows[0]
+		assert.equal(real.versionCount, 3, 'A -> B -> A keeps all three effective versions')
+	})
+})
+
 test('timeline handler returns first detail in the same response and rejects stale cursor appends', async () => {
 	await withStore(async ({ store, get }) => {
 		const ts = Date.UTC(2026, 4, 10, 12)

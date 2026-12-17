@@ -111,11 +111,16 @@ test('raw management: raws=1 listing, forget-raw, undo, restore, cleanup-raws, p
 	try {
 		const id1 = env.store.insertRaw({ text: '发布前必须跑测试', role: ROLE_USER })
 		const id2 = env.store.insertRaw({ text: '改吧', role: ROLE_USER })
+		const scoped = env.store.insertRaw({ text: '这个项目里的原话', role: ROLE_USER, scopeKind: 'project', scopeKey: 'abc123def456' })
 
 		const page = await env.get('raws=1&role=user&limit=20')
 		assert.equal(page.body.ok, true)
-		assert.equal(page.body.raws.length, 2)
-		assert.equal(page.body.counts.user, 2)
+		assert.equal(page.body.raws.length, 3)
+		assert.equal(page.body.counts.user, 3)
+		const scopedRow = page.body.raws.find((row) => row.id === scoped)
+		assert.equal(scopedRow.scopeKind, 'project')
+		assert.ok(scopedRow.workspaceName, 'the list row carries the project name')
+		assert.ok(scopedRow.sessionId !== undefined, 'the list row keeps the session id field')
 
 		const forgot = await env.post({ op: 'forget-raw', id: id1 })
 		assert.equal(forgot.body.ok, true)
@@ -670,6 +675,7 @@ test('v3 panel views and ops: topics, inspector, timeline, fact-history, digests
 		)
 		assert.equal(hist.status, 200)
 		assert.equal(hist.body.history.length, 2)
+		assert.equal(hist.body.rawHistory.length, 2)
 		assert.equal(hist.body.sourceRaws.length, 1)
 		assert.equal(hist.body.sourceRaws[0].id, rawSourceId)
 
