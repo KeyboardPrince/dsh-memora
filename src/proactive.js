@@ -577,7 +577,7 @@ function parseTopicAuxRef(refId) {
 /**
  * Build unified, relevance-gated proactive recall candidates and formatted block.
  *
- * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars?, preExtractedQuery?, now?, mode? }`.
+ * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars?, preExtractedQuery?, keywordQuery?, keywordCache?, now?, mode? }`.
  * @returns `{ block, refs, clues, items }`.
  */
 export function buildProactiveRecall(options = {}) {
@@ -589,6 +589,8 @@ export function buildProactiveRecall(options = {}) {
 	const supplied = typeof options.preExtractedQuery === 'string' ? options.preExtractedQuery.trim() : ''
 	const query = supplied !== '' ? supplied : extractRecallQuery(gateText)
 	if (query === '') return { block: '', refs: [], clues: [], items: [] }
+	const suppliedKeywordQuery = typeof options.keywordQuery === 'string' ? options.keywordQuery.trim() : ''
+	const keywordQuery = suppliedKeywordQuery !== '' ? suppliedKeywordQuery : query
 
 	const store = options.store ?? null
 	const home = options.home
@@ -605,6 +607,17 @@ export function buildProactiveRecall(options = {}) {
 	const queryTerms = extractSearchTerms(query, { dropStopWords: false })
 	const queryVector = options.queryVector
 	const hasQueryVector = ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)
+	const keywordCache = options.keywordCache instanceof Map ? options.keywordCache : null
+	const scopeKeyOf = (value) =>
+		value?.kind === 'project' ? 'project:' + value.key : value?.kind === 'person' ? 'person' : ''
+	const cachedKeyword = (key, compute) => {
+		if (keywordCache === null) return compute()
+		const fullKey = key + '\0' + keywordQuery
+		if (keywordCache.has(fullKey)) return keywordCache.get(fullKey)
+		const value = compute()
+		keywordCache.set(fullKey, value)
+		return value
+	}
 
 	const alreadyInjected = (refKey) => {
 		if (!buffer || !sessionId || typeof buffer.hasInjectedAllRefs !== 'function') return false
@@ -634,9 +647,14 @@ export function buildProactiveRecall(options = {}) {
 	// 0. Active bi-temporal structured facts (`mem_fact`) — inclusive project + person
 	if (store && typeof store.searchFacts === 'function') {
 		try {
-			const factHits = store.searchFacts({ query, scope, limit: 5 })
+			const loadFacts = (scopeValue, limit) =>
+				cachedKeyword(
+					'facts|' + scopeKeyOf(scopeValue) + '|' + limit,
+					() => store.searchFacts({ query: keywordQuery, scope: scopeValue, limit }),
+				)
+			const factHits = loadFacts(scope, 5).slice()
 			if (scope?.kind === 'project') {
-				const personFacts = store.searchFacts({ query, scope: { kind: 'person', key: '' }, limit: 4 })
+				const personFacts = loadFacts({ kind: 'person', key: '' }, 4)
 				const seenF = new Set(factHits.map((f) => f.id))
 				for (const pf of personFacts) {
 					if (!seenF.has(pf.id)) factHits.push(pf)
@@ -661,12 +679,14 @@ export function buildProactiveRecall(options = {}) {
 	// 1. L1 Topic Markdown shards (global + current project; never root MEMORY.md)
 	if (home) {
 		try {
-			const noteHits = searchMuseNotes(home, {
-				query,
-				scopeKey: scope?.kind === 'project' ? scope.key : undefined,
-				allWorkspaces: false,
-				limit: 6,
-			})
+			const noteHits = cachedKeyword('notes|' + scopeKeyOf(scope) + '|6', () =>
+				searchMuseNotes(home, {
+					query: keywordQuery,
+					scopeKey: scope?.kind === 'project' ? scope.key : undefined,
+					allWorkspaces: false,
+					limit: 6,
+				}),
+			)
 			for (const hit of noteHits) {
 				if (!hit.topic) continue
 				const ref = 'topic:' + (hit.scope ?? 'global') + ':' + hit.topic
@@ -689,7 +709,9 @@ export function buildProactiveRecall(options = {}) {
 	// 2. Zero-LLM engineering action digests (`tool_digest`) — inclusive project + person
 	if (store && typeof store.searchToolDigests === 'function') {
 		try {
-			const digests = store.searchToolDigests({ query, scope, includePerson: true, limit: 5 })
+			const digests = cachedKeyword('digests|' + scopeKeyOf(scope) + '|5', () =>
+				store.searchToolDigests({ query: keywordQuery, scope, includePerson: true, limit: 5 }),
+			)
 			for (const d of digests) {
 				const date = formatDateShort(d.ts)
 				const prefix = date ? '[工程记录 ' + date + '] ' : '[工程记录] '
@@ -835,7 +857,9 @@ export function buildProactiveRecall(options = {}) {
 
 		if (typeof store.searchRawSegmented === 'function') {
 			try {
-				const seg = store.searchRawSegmented({ query, scope, includePerson: true, limit: 6 })
+				const seg = cachedKeyword('rawseg|' + scopeKeyOf(scope) + '|6', () =>
+					store.searchRawSegmented({ query: keywordQuery, scope, includePerson: true, limit: 6 }),
+				)
 				const lexRows = [
 					...(Array.isArray(seg.andHits) ? seg.andHits : []),
 					...(Array.isArray(seg.quorumHits) ? seg.quorumHits : []),

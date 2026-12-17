@@ -917,6 +917,8 @@ export function apply(ctx, config = {}) {
 			// unrelated prose. Short prompts yield one window and keep the original
 			// single-vector behaviour exactly.
 			const windows = buildRecallQueryWindows(prompt)
+			const sharedKeywordQuery = windows.length > 1 ? extractRecallQuery(prompt) : ''
+			const keywordCache = windows.length > 1 ? new Map() : null
 			const windowVectors = new Array(windows.length).fill(null)
 			if (opened !== null && embedder.status().state === EMBED_READY && windows.length > 0) {
 				if (windows.length <= 1) {
@@ -966,7 +968,7 @@ export function apply(ctx, config = {}) {
 								scope,
 								includePerson: true,
 								topK: 12,
-								query: extractRecallQuery(prompt),
+								query: sharedKeywordQuery || extractRecallQuery(prompt),
 							})
 						} catch {
 							rawVectorHits = []
@@ -977,6 +979,13 @@ export function apply(ctx, config = {}) {
 				for (let i = 0; i < windows.length; i += 1) {
 					// Yield periodically so a very long message never freezes the host.
 					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
+					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
+					// Embedded windows already have a semantic vector; sharing one
+					// global keyword query avoids repeating FTS/note work 72 times.
+					// Windows that missed the embedding budget keep their own query
+					// for the keyword fallback.
+					const windowQuery = extractRecallQuery(windows[i])
+					const keywordQuery = hasWindowVector && sharedKeywordQuery !== '' ? sharedKeywordQuery : windowQuery
 					const recalled = buildProactiveRecall({
 						store: opened,
 						home,
@@ -984,9 +993,11 @@ export function apply(ctx, config = {}) {
 						gateText: windows[i],
 						scope,
 						queryVector: windowVectors[i] ?? null,
-						rawVectorHits: useShared && windowVectors[i] ? rawVectorHits : [],
+						rawVectorHits: useShared && hasWindowVector ? rawVectorHits : [],
 						skipRawVectorSearch: useShared,
-						preExtractedQuery: extractRecallQuery(windows[i]),
+						preExtractedQuery: windowQuery,
+						keywordQuery,
+						keywordCache,
 						buffer,
 						sessionId,
 						turnId,
