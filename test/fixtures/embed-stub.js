@@ -20,6 +20,7 @@ setImmediate(() => process.stdout.write(JSON.stringify({ type: 'ready' }) + '\n'
 
 createInterface({ input: process.stdin }).on('line', (line) => {
 	const request = JSON.parse(line)
+	if (request?.type === 'cancel') return
 	const vectors = request.texts.map((text) => mapped[text] ?? [String(text).length, 0])
 	process.stdout.write(JSON.stringify({ id: request.id, vectors }) + '\n')
 })

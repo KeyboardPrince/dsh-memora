@@ -231,6 +231,7 @@ export class JsonLineWorker {
 			this.nextId += 1
 			const timer = setTimeout(() => {
 				this.inFlight.delete(id)
+				this.cancel(id)
 				this.scheduleIdleUnload()
 				resolve(null)
 			}, timeoutMs)
@@ -244,6 +245,21 @@ export class JsonLineWorker {
 				resolve(null)
 			}
 		})
+	}
+
+	/**
+	 * Ask the child to discard one request. If the child is idle or already
+	 * closed this is a no-op; a request already inside the model cannot be
+	 * interrupted, but queued work is dropped before it starts.
+	 */
+	cancel(id) {
+		if (this.child === null || this.state !== this.protocol.ready) return false
+		try {
+			this.child.stdin.write(JSON.stringify({ type: 'cancel', id }) + '\n')
+			return true
+		} catch {
+			return false
+		}
 	}
 
 	status() {

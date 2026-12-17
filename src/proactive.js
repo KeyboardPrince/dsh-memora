@@ -46,6 +46,21 @@ const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
 const RECALL_TAG_RE = /<dsh-memora-recall>[\s\S]*?<\/dsh-memora-recall>/gi
 const REMINDER_CLOSE = '</' + 'system-reminder>'
 const REMINDER_CLOSE_ESCAPED = '<\\/system-reminder>'
+/** A long prompt is split into overlapping windows so a buried ask is not lost. */
+export const RECALL_QUERY_WINDOW_CHARS = 280
+export const RECALL_QUERY_WINDOW_STEP = 240
+/** Upper bound on how many query windows one long prompt may spawn (cost guard). */
+const MAX_RECALL_QUERY_WINDOWS = 72
+/** Default wall-clock budget for proactive recall on a long prompt. */
+export const DEFAULT_RECALL_BUDGET_MS = 1500
+const RECALL_EMBED_BATCH = 12
+const RECALL_EMBED_WAIT_MS = 600
+const RECALL_HEAD_QUOTA = 2
+const RECALL_TAIL_QUOTA = 2
+const RECALL_QUESTION_QUOTA = 6
+const RECALL_SKELETON_QUOTA = 12
+const RECALL_QUESTION_RE =
+	/[?？]|怎么|为什么|如何|是否|帮我|请[^。！？\n]{0,40}(?:确认|检查|看看)|记得|上次|之前|以前|约定|偏好|习惯|历史|专题|当初|踩坑|安排|要求|决定|结论|最终|记下|需要|必须|不要|remember|previous|earlier|last time|history/i
 
 function pad2(n) {
 	return String(n).padStart(2, '0')
@@ -96,23 +111,214 @@ function escapeReminder(text) {
 }
 
 /**
- * Clean a user prompt before sending it to the embedding model:
- * strips fenced code blocks, raw URLs, injected recall/memory blocks and tags,
- * collapses whitespace, and preserves the natural Chinese sentence (<= 320 chars).
+ * Strip plumbing from a user prompt and collapse whitespace, WITHOUT clipping.
+ * Code fences, URLs, injected recall/memory blocks and tags all become spaces.
  *
  * @param prompt - raw user prompt.
- * @returns cleaned natural-language sentence for dense embedding.
+ * @returns the cleaned prompt text (may be longer than the embed budget).
  */
-export function cleanPromptForEmbedding(prompt) {
+export function cleanPromptText(prompt) {
 	if (typeof prompt !== 'string') return ''
-	let cleaned = stripInjectedBlocks(prompt)
-	cleaned = cleaned
+	return stripInjectedBlocks(prompt)
 		.replace(SYSTEM_REMINDER_RE, ' ')
 		.replace(RECALL_TAG_RE, ' ')
 		.replace(FENCED_CODE_RE, ' ')
 		.replace(/https?:\/\/\S+/g, ' ')
 		.replace(/\s+/g, ' ')
 		.trim()
+}
+
+/**
+ * Split a long prompt into overlapping character windows, so every part of the
+ * message — including the middle — can be searched on its own.
+ *
+ * Why: a single pooled embedding holds only ~512 tokens, and padding it with
+ * unrelated prose dilutes a question buried mid-message until it falls under
+ * the relevance gate. Running recall per window (the best window wins) recovers
+ * a question anywhere in the prompt — the same way long stored raws are chunked
+ * before they are embedded. Short prompts yield a single window and behave
+ * exactly as before.
+ *
+ * @param prompt - raw user prompt.
+ * @returns array of non-empty window strings (empty when nothing is searchable).
+ */
+export function buildRecallQueryWindows(prompt) {
+	const cleaned = cleanPromptText(prompt)
+	if (cleaned === '') return []
+	const chars = Array.from(cleaned)
+	if (chars.length <= MAX_EMBED_PROMPT_CHARS) return [cleaned]
+	const len = chars.length
+	const windows = []
+	for (let i = 0; i < len; i += RECALL_QUERY_WINDOW_STEP) {
+		windows.push(chars.slice(i, i + RECALL_QUERY_WINDOW_CHARS).join('').trim())
+		if (i + RECALL_QUERY_WINDOW_CHARS >= len) break
+	}
+	if (windows.length <= MAX_RECALL_QUERY_WINDOWS) return windows.filter((w) => w !== '')
+	// Too many fine windows: produce EXACTLY MAX windows sampled evenly across the
+	// whole prompt (head .. tail, overlapping so a boundary never splits an ask).
+	// This is a HARD cap — a pathological paste can never spawn unbounded windows.
+	const K = MAX_RECALL_QUERY_WINDOWS
+	const size = Math.min(480, Math.ceil(len / (K * 0.85)))
+	const last = Math.max(0, len - size)
+	const tiled = []
+	for (let k = 0; k < K; k += 1) {
+		const start = K === 1 ? 0 : Math.round((k * last) / (K - 1))
+		tiled.push(chars.slice(start, start + size).join('').trim())
+	}
+	return tiled.filter((w) => w !== '')
+}
+
+/**
+ * Order recall windows so a bounded budget spends its first slices on the
+ * places most likely to contain the user's ask: the head and tail, a bounded
+ * set of question-like windows, and an evenly spaced skeleton of the whole
+ * prompt. Every original index is returned exactly once; the tail of the
+ * list is the ordinary windows in their original order.
+ *
+ * @param windows - window strings from {@link buildRecallQueryWindows}.
+ * @returns window indices in priority order.
+ */
+export function orderRecallWindows(windows) {
+	const list = Array.isArray(windows) ? windows : []
+	const n = list.length
+	if (n === 0) return []
+	const order = []
+	const selected = new Set()
+	const add = (index) => {
+		if (!Number.isInteger(index) || index < 0 || index >= n || selected.has(index)) return
+		selected.add(index)
+		order.push(index)
+	}
+
+	const head = []
+	for (let i = 0; i < Math.min(RECALL_HEAD_QUOTA, n); i += 1) head.push(i)
+	const tail = []
+	for (let i = Math.max(0, n - RECALL_TAIL_QUOTA); i < n; i += 1) tail.push(i)
+	for (const i of head) add(i)
+	for (const i of tail) add(i)
+
+	const questions = []
+	for (let i = 0; i < n; i += 1) {
+		if (typeof list[i] === 'string' && RECALL_QUESTION_RE.test(list[i])) questions.push(i)
+	}
+	const q = []
+	for (const i of questions) {
+		if (selected.has(i)) continue
+		q.push(i)
+		if (q.length >= RECALL_QUESTION_QUOTA) break
+	}
+
+	const skeletonCount = Math.min(RECALL_SKELETON_QUOTA, n)
+	const skeleton = []
+	if (skeletonCount === 1) skeleton.push(0)
+	else {
+		for (let k = 0; k < skeletonCount; k += 1) {
+			skeleton.push(Math.round((k * (n - 1)) / (skeletonCount - 1)))
+		}
+	}
+	const s = []
+	for (const i of skeleton) {
+		if (selected.has(i) || q.includes(i)) continue
+		s.push(i)
+		if (s.length >= RECALL_SKELETON_QUOTA) break
+	}
+
+	// Interleave questions and the whole-prompt skeleton so neither lane can
+	// consume the first batches by itself.
+	let qi = 0
+	let si = 0
+	while (qi < q.length || si < s.length) {
+		if (qi < q.length) add(q[qi])
+		qi += 1
+		if (si < s.length) add(s[si])
+		si += 1
+	}
+
+	for (let i = 0; i < n; i += 1) add(i)
+	return order
+}
+
+/**
+ * Embed query windows under a wall-clock budget. Vectors are returned in the
+ * original window order, with `null` for every window the budget did not
+ * reach. A timed-out batch is not retried: the caller stops sending work so a
+ * busy worker cannot accumulate stale jobs for the next turn.
+ *
+ * @param windows - window strings from {@link buildRecallQueryWindows}.
+ * @param embed - `(texts, options) => Promise<Array<Float32Array|null>|null>`.
+ * @param options - `{ budgetMs?, now? }`; `budgetMs: 0` disables the cap.
+ * @returns `{ vectors, embedded, attempted, budgetExhausted }`.
+ */
+export async function embedRecallQueryWindows(windows, embed, options = {}) {
+	const list = Array.isArray(windows) ? windows : []
+	const vectors = new Array(list.length).fill(null)
+	if (list.length === 0 || typeof embed !== 'function') {
+		return { vectors, embedded: 0, attempted: 0, budgetExhausted: false }
+	}
+	const budgetMs = Number.isFinite(options.budgetMs)
+		? Math.max(0, options.budgetMs)
+		: DEFAULT_RECALL_BUDGET_MS
+	const now = typeof options.now === 'function' ? options.now : Date.now
+	const order = orderRecallWindows(list)
+	const startedAt = now()
+	const reserveMs = budgetMs > 0 ? Math.min(500, Math.max(150, Math.floor(budgetMs * 0.4))) : 0
+	const embedDeadline = budgetMs > 0 ? startedAt + Math.max(0, budgetMs - reserveMs) : Infinity
+	let perWindowMs = 0
+	let cursor = 0
+
+	while (cursor < order.length) {
+		const current = now()
+		if (current >= embedDeadline) break
+		let batchSize = Math.min(RECALL_EMBED_BATCH, order.length - cursor)
+		let waitMs = RECALL_EMBED_WAIT_MS
+		if (Number.isFinite(embedDeadline)) {
+			const remaining = embedDeadline - current
+			if (remaining < 40) break
+			if (perWindowMs > 0) {
+				const fitted = Math.floor((remaining * 0.9) / perWindowMs)
+				batchSize = Math.min(batchSize, Math.max(1, fitted))
+			}
+			waitMs = Math.min(RECALL_EMBED_WAIT_MS, Math.max(40, remaining))
+		}
+		const batch = order.slice(cursor, cursor + batchSize)
+		const t0 = now()
+		let result = null
+		try {
+			result = await embed(
+				batch.map((i) => list[i]),
+				{ waitMs, mode: 'query' },
+			)
+		} catch {
+			result = null
+		}
+		const elapsed = Math.max(0, now() - t0)
+		if (!Array.isArray(result)) break
+		for (let j = 0; j < batch.length; j += 1) vectors[batch[j]] = result[j] ?? null
+		if (batch.length > 0) perWindowMs = Math.max(1, elapsed / batch.length)
+		cursor += batch.length
+	}
+
+	return {
+		vectors,
+		embedded: vectors.reduce((count, vector) => count + (vector !== null && vector !== undefined ? 1 : 0), 0),
+		attempted: cursor,
+		budgetExhausted: cursor < order.length,
+	}
+}
+
+/**
+ * Clean a user prompt before sending it to the embedding model:
+ * strips fenced code blocks, raw URLs, injected recall/memory blocks and tags,
+ * collapses whitespace, and keeps the leading 320 characters.
+ *
+ * Long prompts are handled by {@link buildRecallQueryWindows}; this single-text
+ * form is the short-prompt path and the keyword source for one window.
+ *
+ * @param prompt - raw user prompt.
+ * @returns cleaned natural-language sentence for dense embedding.
+ */
+export function cleanPromptForEmbedding(prompt) {
+	const cleaned = cleanPromptText(prompt)
 	if (cleaned === '') return ''
 	const chars = Array.from(cleaned)
 	return chars.length > MAX_EMBED_PROMPT_CHARS ? chars.slice(0, MAX_EMBED_PROMPT_CHARS).join('').trim() : cleaned
@@ -152,16 +358,54 @@ export function shouldProactiveRecall(prompt) {
  */
 export function extractRecallQuery(prompt) {
 	if (typeof prompt !== 'string') return ''
-	const prose = cleanPromptForEmbedding(prompt)
+	const prose = cleanPromptText(prompt)
 	if (prose === '') return ''
 
-	const rawTerms = extractSearchTerms(prose, { dropStopWords: true, dropLooseSingleCjk: true })
-	const nonFiller = rawTerms.filter((t) => !PROACTIVE_FILLER_WORDS.has(t.toLowerCase()))
-	const terms = nonFiller.length > 0 ? nonFiller : rawTerms
-	if (terms.length > 0) {
+	const clauses = (prose.match(/[^。！？；!?;\n，,]+[。！？；!?;\n，,]*/g) ?? [prose])
+		.map((text) => text.trim())
+		.filter((text) => text !== '')
+	const termScores = new Map()
+	for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
+		const clause = clauses[clauseIndex]
+		const segmentTerms = extractSearchTerms(clause, { dropStopWords: true, dropLooseSingleCjk: true })
+		const nonFiller = segmentTerms.filter((t) => !PROACTIVE_FILLER_WORDS.has(t.toLowerCase()))
+		const terms = nonFiller.length > 0 ? nonFiller : segmentTerms
+		let score = 0
+		if (/[?？]/.test(clause)) score += 4
+		if (/为什么|怎么|如何|是否|帮我|记得|上次|之前|以前|约定|偏好|习惯|历史|专题|当初|踩坑|remember|previous|earlier|last time|history/i.test(clause)) {
+			score += 3
+		}
+		if (/请[^。！？\n]{0,40}(?:确认|检查|看看)/.test(clause)) score += 2
+		if (/安排|要求|决定|结论|最终|需要|必须|不要/.test(clause)) score += 1
+		for (let termIndex = 0; termIndex < terms.length; termIndex += 1) {
+			const term = terms[termIndex]
+			const key = term.toLowerCase()
+			const prev = termScores.get(key)
+			if (prev === undefined) {
+				termScores.set(key, { term, score, count: 1, clauseIndex, termIndex })
+			} else {
+				prev.count += 1
+				if (score > prev.score) {
+					prev.score = score
+					prev.clauseIndex = clauseIndex
+					prev.termIndex = termIndex
+				}
+			}
+		}
+	}
+	const pickedTerms = [...termScores.values()]
+		.sort(
+			(a, b) =>
+				b.score - a.score ||
+				a.count - b.count ||
+				a.clauseIndex - b.clauseIndex ||
+				a.termIndex - b.termIndex,
+		)
+		.map((entry) => entry.term)
+	if (pickedTerms.length > 0) {
 		const picked = []
 		let totalChars = 0
-		for (const term of terms) {
+		for (const term of pickedTerms) {
 			if (picked.length >= 8) break
 			const nextLen = totalChars + (picked.length > 0 ? 1 : 0) + Array.from(term).length
 			if (picked.length > 0 && nextLen > 100) break
@@ -283,11 +527,12 @@ function parseTopicAuxRef(refId) {
  */
 export function buildProactiveRecall(options = {}) {
 	const prompt = typeof options.prompt === 'string' ? options.prompt : ''
-	if (!shouldProactiveRecall(prompt)) {
+	const gateText = typeof options.gateText === 'string' && options.gateText !== '' ? options.gateText : prompt
+	if (!shouldProactiveRecall(gateText)) {
 		return { block: '', refs: [], clues: [], items: [] }
 	}
 	const supplied = typeof options.preExtractedQuery === 'string' ? options.preExtractedQuery.trim() : ''
-	const query = supplied !== '' ? supplied : extractRecallQuery(prompt)
+	const query = supplied !== '' ? supplied : extractRecallQuery(gateText)
 	if (query === '') return { block: '', refs: [], clues: [], items: [] }
 
 	const store = options.store ?? null
@@ -300,7 +545,7 @@ export function buildProactiveRecall(options = {}) {
 	const maxClues = Number.isInteger(options.maxClues) && options.maxClues > 0 ? options.maxClues : MAX_PROACTIVE_CLUES
 	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 60 ? options.maxChars : MAX_PROACTIVE_CHARS
 	const mode = options.mode === 'message' ? 'message' : 'systemPrompt'
-	const explicitRecall = EXPLICIT_RECALL_RE.test(prompt)
+	const explicitRecall = EXPLICIT_RECALL_RE.test(gateText)
 
 	const queryTerms = extractSearchTerms(query, { dropStopWords: false })
 	const queryVector = options.queryVector
@@ -495,34 +740,41 @@ export function buildProactiveRecall(options = {}) {
 
 	// 4. Verbatim raw hits (vector + segmented FTS with chunk excerpt delivery)
 	if (store) {
-		if (hasQueryVector && typeof store.searchRawByVector === 'function') {
+		let vecHits = null
+		if (options.skipRawVectorSearch === true && Array.isArray(options.rawVectorHits)) {
+			// Shared one-pass result: the caller already searched the raw vectors
+			// for every window vector, so do not scan again per window.
+			vecHits = options.rawVectorHits
+		} else if (hasQueryVector && typeof store.searchRawByVector === 'function') {
 			try {
-				const vecHits = store.searchRawByVector({
+				vecHits = store.searchRawByVector({
 					vector: queryVector,
 					scope,
 					includePerson: true,
 					topK: 6,
 					minSimilarity: MIN_VECTOR_SIMILARITY,
 				})
-				for (const row of vecHits) {
-					if (!Number.isFinite(row.similarity) || row.similarity < MIN_VECTOR_SIMILARITY) continue
-					const excerpt = row.matchedExcerpt || row.text
-					const date = formatDateShort(row.ts)
-					const speaker = row.role === 'assistant' ? '助手' : '用户'
-					const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
-					mergeCandidate({
-						ref: 'raw:' + row.id,
-						kind: 'raw',
-						scopeKind: row.scopeKind ?? 'person',
-						ts: row.ts ?? nowMs,
-						line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
-						haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
-						matchedExcerpt: excerpt,
-						vectorSim: row.similarity,
-					})
-				}
 			} catch {
-				// Best-effort vector recall.
+				vecHits = null
+			}
+		}
+		if (Array.isArray(vecHits)) {
+			for (const row of vecHits) {
+				if (!Number.isFinite(row.similarity) || row.similarity < MIN_VECTOR_SIMILARITY) continue
+				const excerpt = row.matchedExcerpt || row.text
+				const date = formatDateShort(row.ts)
+				const speaker = row.role === 'assistant' ? '助手' : '用户'
+				const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
+				mergeCandidate({
+					ref: 'raw:' + row.id,
+					kind: 'raw',
+					scopeKind: row.scopeKind ?? 'person',
+					ts: row.ts ?? nowMs,
+					line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
+					haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
+					matchedExcerpt: excerpt,
+					vectorSim: row.similarity,
+				})
 			}
 		}
 
@@ -629,7 +881,7 @@ export function buildProactiveRecall(options = {}) {
 	if (kept.length === 0) return { block: '', refs: [], clues: [], items: [] }
 
 	const refs = kept.map((k) => k.ref)
-	if (buffer && sessionId && typeof buffer.markInjectedRefs === 'function') {
+	if (options.markRefs !== false && buffer && sessionId && typeof buffer.markInjectedRefs === 'function') {
 		buffer.markInjectedRefs(sessionId, refs, turnId)
 	}
 

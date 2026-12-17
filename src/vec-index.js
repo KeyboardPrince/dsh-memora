@@ -652,6 +652,187 @@ export function createFlatVectorIndex(db, options = {}) {
 		return aggregated.slice(0, topK)
 	}
 
+	/**
+	 * Search using several query vectors at once, returning parent raws ranked by
+	 * their best similarity to ANY query. This is the "one pass" used by windowed
+	 * recall: a long message becomes N window vectors, but the corpus is scanned
+	 * once (max over queries per slot) instead of N times.
+	 *
+	 * In the float tier the scan is a genuine single pass. In the quantized int8
+	 * tier it is also a genuine single pass: one coarse scan keeps each slot's
+	 * best query, then exact-reranks only the surviving candidates.
+	 *
+	 * @param options - `{ vectors: [], scope?, since?, role?, topK, minSimilarity? }`.
+	 * @returns array of `{ id, similarity, ts }` best-first.
+	 */
+	function searchMulti(options = {}) {
+		if (!loaded) loadFromDb()
+		if (count === 0 || dim === 0) return []
+		const raw = Array.isArray(options.vectors) ? options.vectors : []
+		const queries = []
+		for (const v of raw) {
+			const u = normalizeVector(v)
+			if (u !== null && u.length === dim) queries.push(u)
+		}
+		if (queries.length === 0) return []
+		if (queries.length === 1) {
+			return search({ ...options, vector: queries[0] }).map((hit) => ({ ...hit, queryVector: queries[0] }))
+		}
+
+		const topK = Number.isInteger(options.topK) && options.topK > 0 ? options.topK : 20
+		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
+		const hasSince = Number.isFinite(options.since)
+		const sinceTs = hasSince ? options.since : -Infinity
+		let targetScopeId = 0
+		if (options.scope && (options.scope.kind === 'project' || options.scope.kind === 'person')) {
+			const key = options.scope.kind === 'project' ? options.scope.key : ''
+			targetScopeId = scopeIntern.get(scopeKeyStr(options.scope.kind, key)) ?? -1
+			if (targetScopeId === -1) return []
+		}
+		const targetRoleId = typeof options.role === 'string' && options.role !== '' ? roleCodeOf(options.role) : 0
+
+		// Per parent, keep the BEST similarity over (slot, query). No cross-query
+		// "second chunk" bonus: combining chunk A under query1 with chunk B under
+		// query2 would inflate a memory that only each query partially matches, and
+		// break "max over queries" semantics.
+		const byParent = new Map()
+		const record = (slot, sim, queryVector) => {
+			if (sim < minSim) return
+			const pid = parentIds[slot]
+			const prev = byParent.get(pid)
+			if (prev === undefined || sim > prev.similarity) {
+				byParent.set(pid, { id: pid, similarity: sim, ts: ts[slot], queryVector })
+			}
+		}
+		const finalize = () => {
+			const out = [...byParent.values()]
+			out.sort(
+				(a, b) =>
+					b.similarity - a.similarity ||
+					(b.ts === a.ts ? 0 : b.ts > a.ts ? 1 : -1) ||
+					(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+			)
+			return out.slice(0, topK)
+		}
+
+		const useCoarse = qArena !== null && (int8Only || count >= QUANTIZE_MIN_ROWS)
+		if (useCoarse) {
+			// Quantized tier: scan the int8 mirror ONCE, tracking each slot's best
+			// dot across ALL query vectors; then exact-rerank the winners with the
+			// query that won for each slot. A true single pass.
+			const qInts = queries.map((u) => {
+				const a = new Int8Array(dim)
+				for (let d = 0; d < dim; d += 1) {
+					const q = Math.round(u[d] * 127)
+					a[d] = q > 127 ? 127 : q < -127 ? -127 : q
+				}
+				return a
+			})
+			const coarseK = Math.max(topK * COARSE_TOP_MULT, COARSE_TOP_MIN)
+			const minCoarse = Number.isFinite(options.minSimilarity) ? Math.floor((minSim - 0.06) * 16129) : -2147483647
+			const topScores = new Int32Array(coarseK)
+			const topIdx = new Int32Array(coarseK)
+			const topQi = new Int16Array(coarseK)
+			let filled = 0
+			let worstPos = 0
+			let worstScore = 2147483647
+			const limit4 = dim - 3
+			for (let i = 0; i < count; i += 1) {
+				if (alive[i] === 0) continue
+				if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
+				if (hasSince && ts[i] < sinceTs) continue
+				if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
+				const offset = i * dim
+				let bestDot = -2147483648
+				let bestQi = 0
+				for (let qi = 0; qi < qInts.length; qi += 1) {
+					const qQ = qInts[qi]
+					let s0 = 0
+					let s1 = 0
+					let s2 = 0
+					let s3 = 0
+					let d = 0
+					for (; d < limit4; d += 4) {
+						const idx = offset + d
+						s0 += qQ[d] * qArena[idx]
+						s1 += qQ[d + 1] * qArena[idx + 1]
+						s2 += qQ[d + 2] * qArena[idx + 2]
+						s3 += qQ[d + 3] * qArena[idx + 3]
+					}
+					let dot = s0 + s1 + s2 + s3
+					for (; d < dim; d += 1) dot += qQ[d] * qArena[offset + d]
+					if (dot > bestDot) {
+						bestDot = dot
+						bestQi = qi
+					}
+				}
+				if (bestDot < minCoarse) continue
+				if (filled < coarseK) {
+					topScores[filled] = bestDot
+					topIdx[filled] = i
+					topQi[filled] = bestQi
+					if (bestDot < worstScore) {
+						worstScore = bestDot
+						worstPos = filled
+					}
+					filled += 1
+				} else if (bestDot > worstScore) {
+					topScores[worstPos] = bestDot
+					topIdx[worstPos] = i
+					topQi[worstPos] = bestQi
+					worstScore = topScores[0]
+					worstPos = 0
+					for (let k = 1; k < coarseK; k += 1) {
+						if (topScores[k] < worstScore) {
+							worstScore = topScores[k]
+							worstPos = k
+						}
+					}
+				}
+			}
+			const slots = []
+			for (let k = 0; k < filled; k += 1) slots.push(topIdx[k])
+			const exact = arena === null ? exactVectorsFor(slots) : null
+			for (let k = 0; k < filled; k += 1) {
+				const slot = topIdx[k]
+				const q = queries[topQi[k]]
+				let dot = 0
+				if (arena !== null) {
+					const off = slot * dim
+					for (let d = 0; d < dim; d += 1) dot += q[d] * arena[off + d]
+				} else {
+					const unit = exact.get(slotKeys[slot])
+					if (unit === undefined) continue
+					for (let d = 0; d < dim; d += 1) dot += q[d] * unit[d]
+				}
+				record(slot, dot, q)
+			}
+			return finalize()
+		}
+
+		// Float tier: genuine one pass over the contiguous float arena.
+		for (let i = 0; i < count; i += 1) {
+			if (alive[i] === 0) continue
+			if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
+			if (hasSince && ts[i] < sinceTs) continue
+			if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
+			const offset = i * dim
+			let best = -Infinity
+			let bestQi = 0
+			for (let qi = 0; qi < queries.length; qi += 1) {
+				const q = queries[qi]
+				let dot = 0
+				for (let d = 0; d < dim; d += 1) dot += q[d] * arena[offset + d]
+				if (dot > best) {
+					best = dot
+					bestQi = qi
+				}
+			}
+			record(i, best, queries[bestQi])
+		}
+		return finalize()
+	}
+
 	return {
 		upsert,
 		markDeleted,
@@ -660,6 +841,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		restore,
 		invalidate,
 		search,
+		searchMulti,
 		flushCache,
 		stats: () => {
 			let liveCount = 0

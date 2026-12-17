@@ -359,8 +359,8 @@ export function createRawMethods({
 	 */
 	function resolveRawExcerpts(rows, options = {}) {
 		if (!Array.isArray(rows) || rows.length === 0) return rows
-		const vector = options.vector
-		const hasVec = ArrayBuffer.isView(vector) || (Array.isArray(vector) && vector.length > 0)
+		const fallbackVector = options.vector
+		const vectorsById = options.vectorsById instanceof Map ? options.vectorsById : null
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const terms = query !== '' ? extractSearchTerms(query, { dropStopWords: true }) : []
 
@@ -384,6 +384,8 @@ export function createRawMethods({
 
 		return rows.map((row) => {
 			if (!row || !row.id) return row
+			const vector = vectorsById?.get(row.id) ?? fallbackVector
+			const hasVec = ArrayBuffer.isView(vector) || (Array.isArray(vector) && vector.length > 0)
 			const chunks = chunksByRaw.get(row.id)
 			if (!chunks || chunks.length === 0) {
 				return {
@@ -1210,6 +1212,59 @@ export function createRawMethods({
 		return resolveRawExcerpts(trimmed, { vector })
 	}
 
+	/**
+	 * Vector search with several query vectors in one call (shared one-pass).
+	 * Returns parent raws ranked by best similarity to ANY of `vectors`, with the
+	 * same project/person merge + hydration as {@link searchRawByVector}.
+	 *
+	 * @param options - `{ vectors: [], scope?, includePerson?, since?, role?, topK?, minSimilarity?, query? }`.
+	 */
+	function searchRawByVectorMulti(options = {}) {
+		const vectors = Array.isArray(options.vectors) ? options.vectors : []
+		if (vectors.length === 0) return []
+		const topK = options.topK ?? DEFAULT_RAW_LIST_LIMIT
+		const includePerson = options.includePerson !== false
+		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT
+		let ranked = null
+		if (isProjectScoped && includePerson) {
+			const projHits = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
+			const personHits = vecIndex.searchMulti({ vectors, scope: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
+			if (projHits !== null && personHits !== null) {
+				const merged = new Map()
+				for (const h of projHits) merged.set(h.id, { ...h, _boosted: h.similarity * 1.08 })
+				for (const h of personHits) {
+					const prev = merged.get(h.id)
+					if (!prev || h.similarity > prev.similarity) merged.set(h.id, { ...h, _boosted: h.similarity })
+				}
+				ranked = [...merged.values()]
+					.sort((a, b) => b._boosted - a._boosted || b.ts - a.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+					.slice(0, topK)
+			}
+		} else {
+			ranked = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
+		}
+		if (ranked === null || ranked.length === 0) return []
+		const ids = ranked.map((hit) => hit.id)
+		const fetched = prepare(
+			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + LIVE_FILTER,
+		).all(JSON.stringify(ids))
+		const byId = new Map(fetched.map((row) => [row.id, row]))
+		const out = []
+		for (const hit of ranked) {
+			const row = byId.get(hit.id)
+			if (row) out.push({ ...row, similarity: hit.similarity })
+		}
+		const vectorsById = new Map()
+		for (const hit of ranked) {
+			if (hit.queryVector) vectorsById.set(hit.id, hit.queryVector)
+		}
+		return resolveRawExcerpts(out, {
+			query: typeof options.query === 'string' ? options.query : '',
+			vector: vectors.length === 1 ? vectors[0] : null,
+			vectorsById,
+		})
+	}
+
 	function listRawWithoutEmbedding(options = {}) {
 		return prepare(
 				'SELECT ' + RAW_COLUMNS + ' FROM raw' +
@@ -1742,6 +1797,7 @@ export function createRawMethods({
 		setRawEmbeddingsBatch,
 		listEmbeddedRaw,
 		searchRawByVector,
+		searchRawByVectorMulti,
 		listRawWithoutEmbedding,
 		listRawChunksWithoutEmbedding,
 		setRawChunkEmbeddingsBatch,

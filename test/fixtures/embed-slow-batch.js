@@ -85,6 +85,7 @@ if (isMain) {
 				} catch {
 					return
 				}
+				if (request?.type === 'cancel') return
 				if (request?.id === undefined) return
 				const texts = Array.isArray(request.texts) ? request.texts : []
 				await new Promise((resolve) => setTimeout(resolve, delayFor(texts)))

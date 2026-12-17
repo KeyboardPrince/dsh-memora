@@ -60,8 +60,11 @@ import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src
 import {
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
+	MAX_PROACTIVE_CLUES,
+	DEFAULT_RECALL_BUDGET_MS,
 	buildProactiveRecall,
-	cleanPromptForEmbedding,
+	buildRecallQueryWindows,
+	embedRecallQueryWindows,
 	extractRecallQuery,
 	formatObsoleteNotice,
 	formatRecallInjection,
@@ -171,6 +174,12 @@ export function apply(ctx, config = {}) {
 	const effectiveRawKeepDays = () => normalizeRawKeepDays(safePanelSettings()?.rawKeepDays)
 	const effectiveAiSlimDays = () => panelInt('aiSlimDays', 1, 30)
 	const effectiveTrashDays = () => panelInt('trashDays', 0, 30)
+	const effectiveRecallBudgetMs = () => {
+		const raw = process.env.SOUL_RECALL_BUDGET_MS
+		if (raw === undefined || raw.trim() === '') return DEFAULT_RECALL_BUDGET_MS
+		const value = Number(raw)
+		return Number.isFinite(value) && value >= 0 ? Math.floor(value) : DEFAULT_RECALL_BUDGET_MS
+	}
 
 	const sessionDirectory = (session) => {
 		try {
@@ -903,25 +912,102 @@ export function apply(ctx, config = {}) {
 			const root = projectRootForSession(session)
 			const scope = root ? scopeForRoot(root) : undefined
 			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
-			const preExtractedQuery = extractRecallQuery(prompt)
-			const embedText = cleanPromptForEmbedding(prompt)
-			let queryVector = null
-			if (opened !== null && embedder.status().state === EMBED_READY && embedText !== '') {
-				const vecs = await embedder.embed([embedText], { waitMs: 120, mode: 'query' }).catch(() => null)
-				queryVector = vecs?.[0] ?? null
+			// Long prompts are searched window by window so an ask buried in the
+			// middle is not lost to the ~512-token embedding cap or to dilution by
+			// unrelated prose. Short prompts yield one window and keep the original
+			// single-vector behaviour exactly.
+			const windows = buildRecallQueryWindows(prompt)
+			const windowVectors = new Array(windows.length).fill(null)
+			if (opened !== null && embedder.status().state === EMBED_READY && windows.length > 0) {
+				if (windows.length <= 1) {
+					const vecs = await embedder.embed(windows, { waitMs: 120, mode: 'query' }).catch(() => null)
+					if (Array.isArray(vecs)) windowVectors[0] = vecs[0] ?? null
+				} else {
+					// Spend a bounded share of the turn on embeddings. Head/tail, a
+					// limited number of question-like windows, and an evenly spaced
+					// skeleton go first; windows not reached keep `null` and still run
+					// the keyword recall legs below.
+					const embedded = await embedRecallQueryWindows(
+						windows,
+						(texts, options) => embedder.embed(texts, options),
+						{ budgetMs: effectiveRecallBudgetMs() },
+					)
+					for (let i = 0; i < windows.length; i += 1) windowVectors[i] = embedded.vectors[i] ?? null
+				}
 			}
-			const recalled = buildProactiveRecall({
-				store: opened,
-				home,
-				prompt,
-				scope,
-				queryVector,
-				preExtractedQuery,
-				buffer,
-				sessionId,
-				turnId,
-			})
-			items = recalled.items
+			if (windows.length <= 1) {
+				const recalled = buildProactiveRecall({
+					store: opened,
+					home,
+					prompt,
+					scope,
+					queryVector: windowVectors[0] ?? null,
+					preExtractedQuery: extractRecallQuery(windows[0] ?? prompt),
+					buffer,
+					sessionId,
+					turnId,
+				})
+				items = recalled.items
+			} else {
+				// One shared raw-vector pass for ALL window vectors: the corpus is
+				// scanned once (max similarity across windows), not once per window.
+				let rawVectorHits = []
+				let useShared = false
+				if (opened !== null && typeof opened.searchRawByVectorMulti === 'function') {
+					const vectors = windowVectors.filter((v) => v !== null && v !== undefined)
+					if (vectors.length > 0) {
+						// Attempted once → the corpus is scanned once for all windows.
+						// buildProactiveRecall still applies its own 0.46 floor, so even a
+						// weak/empty result must not trigger a per-window re-scan.
+						useShared = true
+						try {
+							rawVectorHits = opened.searchRawByVectorMulti({
+								vectors,
+								scope,
+								includePerson: true,
+								topK: 12,
+								query: extractRecallQuery(prompt),
+							})
+						} catch {
+							rawVectorHits = []
+						}
+					}
+				}
+				const byRef = new Map()
+				for (let i = 0; i < windows.length; i += 1) {
+					// Yield periodically so a very long message never freezes the host.
+					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
+					const recalled = buildProactiveRecall({
+						store: opened,
+						home,
+						prompt,
+						gateText: windows[i],
+						scope,
+						queryVector: windowVectors[i] ?? null,
+						rawVectorHits: useShared && windowVectors[i] ? rawVectorHits : [],
+						skipRawVectorSearch: useShared,
+						preExtractedQuery: extractRecallQuery(windows[i]),
+						buffer,
+						sessionId,
+						turnId,
+						markRefs: false,
+					})
+					for (const item of recalled.items) {
+						const key = item.ref ?? item.kind + ':' + (item.id ?? item.line)
+						const prev = byRef.get(key)
+						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) byRef.set(key, item)
+					}
+				}
+				items = [...byRef.values()]
+					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
+					.slice(0, MAX_PROACTIVE_CLUES)
+				// Mark only the FINAL injected refs once — not each window's kept set,
+				// which may include refs the global top-3 dropped (that would silence
+				// them for later turns without ever having shown them).
+				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
+					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
+				}
+			}
 		}
 
 		// Preserve prior turn items if an obsolete notice arrived mid-turn after initial recall.

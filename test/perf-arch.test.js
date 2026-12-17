@@ -73,6 +73,34 @@ test('embed() enforces waitMs as end-to-end request timeout when worker is alrea
 	assert.equal(embedder.status().state, EMBED_READY)
 })
 
+test('a timed-out query is cancelled in the worker queue and does not block the next query', async (t) => {
+	const embedder = createEmbedder({
+		workerPath: REAL_WORKER,
+		env: {
+			...process.env,
+			[EMBED_PACKAGE_ENV]: pathToFileURL(SLOW_BATCH).href,
+			EMBED_FIXTURE_BATCH_MS: '250',
+			EMBED_FIXTURE_QUERY_MS: '300',
+		},
+	})
+	t.after(() => embedder.close())
+
+	const warm = await embedder.embed(['预热'], { mode: 'query', waitMs: 5_000 })
+	assert.equal(warm?.length, 1, 'the real worker is ready')
+
+	const batch = embedder.embed(['甲', '乙', '丙'], { mode: 'passage', waitMs: 5_000 })
+	await new Promise((resolve) => setTimeout(resolve, 20))
+	const abandoned = await embedder.embed(['问题'], { mode: 'query', waitMs: 50 })
+	assert.equal(abandoned, null, 'the query times out while the batch is in flight')
+	assert.equal((await batch)?.length, 3, 'the background batch still completes')
+
+	const started = Date.now()
+	const after = await embedder.embed(['之后'], { mode: 'query', waitMs: 5_000 })
+	const elapsed = Date.now() - started
+	assert.equal(after?.length, 1, 'the next query succeeds')
+	assert.ok(elapsed < 500, 'the abandoned query was dropped from the queue, took ' + elapsed + 'ms')
+})
+
 test('embed() enforces minRequestMs floor when awaitReady consumes most of waitMs', async (t) => {
 	// The child holds `ready` back until most of the budget is gone, so a budget
 	// computed from what is left (300 ms) would time out a request that needs

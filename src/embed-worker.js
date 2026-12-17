@@ -117,6 +117,11 @@ async function handle(line) {
 	}
 	const id = request?.id
 	if (id === undefined || extractor === null) return
+	if (cancelledIds.has(id)) {
+		cancelledIds.delete(id)
+		return
+	}
+	inFlightIds.add(id)
 	const texts = Array.isArray(request.texts) ? request.texts : []
 	const isQuery = request.mode === 'query' && QUERY_PREFIX !== ''
 	const inputs = isQuery
@@ -124,6 +129,7 @@ async function handle(line) {
 		: texts
 	try {
 		const output = await extractor(inputs, { pooling: 'cls', normalize: true })
+		if (cancelledIds.has(id)) return
 		const width = output.dims[output.dims.length - 1]
 		const expected = texts.length * width
 		const floats =
@@ -133,9 +139,15 @@ async function handle(line) {
 		const vectorsB64 = Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength).toString('base64')
 		send({ id, vectorsB64, dim: width, count: texts.length })
 	} catch (error) {
-		send({ id, error: describeError(error) })
+		if (!cancelledIds.has(id)) send({ id, error: describeError(error) })
+	} finally {
+		inFlightIds.delete(id)
+		cancelledIds.delete(id)
 	}
 }
+
+const inFlightIds = new Set()
+const cancelledIds = new Set()
 
 /**
  * Requests waiting for the model: foreground queries first, everything else
@@ -149,6 +161,23 @@ async function handle(line) {
 const highQueue = []
 const lowQueue = []
 let draining = false
+
+function requestIdOf(line) {
+	try {
+		const id = JSON.parse(line)?.id
+		return typeof id === 'number' || typeof id === 'string' ? id : undefined
+	} catch {
+		return undefined
+	}
+}
+
+function dropQueued(id) {
+	for (const queue of [highQueue, lowQueue]) {
+		for (let i = queue.length - 1; i >= 0; i -= 1) {
+			if (requestIdOf(queue[i]) === id) queue.splice(i, 1)
+		}
+	}
+}
 
 /** Answer queued requests one at a time, highest priority first. */
 async function drain() {
@@ -170,6 +199,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 	try {
 		request = JSON.parse(line)
 	} catch {
+		return
+	}
+	if (request?.type === 'cancel') {
+		const id = request.id
+		if (typeof id === 'number' || typeof id === 'string') {
+			if (inFlightIds.has(id)) cancelledIds.add(id)
+			else dropQueued(id)
+		}
 		return
 	}
 	if (request?.mode === 'query') highQueue.push(line)
