@@ -49,7 +49,7 @@ DeepSeek Harness 跨会话 **记忆与人格** 插件：以四份透明可编辑
 
 ## 安装
 
-需要 DeepSeek Harness `>=0.2.2-rc.1 <0.3.0`（声明于 `package.json#engines.dsh`）、Node.js 22+。三种安装方式任选：
+需要 DeepSeek Harness `>=0.2.2-rc.1 <0.4.0`（声明于 `package.json#engines.dsh`）、Node.js 22+。三种安装方式任选：
 
 ### 方式一：npm 包名（推荐）
 
