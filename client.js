@@ -878,6 +878,7 @@ window.__ModuleLoader__.load({
       // Quotes retired badge and promote modal
       '.soul-raws-item.retired{opacity:.72}',
       '.soul-raws-retired-tag{font:var(--dsw-font-xxs-12);color:var(--soul-warn);background:var(--soul-warn-bg);border-radius:var(--soul-r-xs);padding:0 5px;white-space:nowrap}',
+      '.soul-raws-match-tag{font:var(--dsw-font-xxs-12);color:var(--soul-ink2);background:var(--soul-hover);border-radius:var(--soul-r-xs);padding:0 5px;white-space:nowrap}',
       '.soul-promo-preview{padding:var(--soul-s10) var(--soul-s12);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-panel);font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--soul-ink2);max-height:120px;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-wrap}',
       '.soul-promo-row{display:flex;align-items:center;gap:var(--soul-s8);flex-wrap:wrap}',
       // Digests construction cards
@@ -2594,7 +2595,7 @@ window.__ModuleLoader__.load({
           footer: (function () {
             var loaded = Number.isFinite(tl.loadedCount) ? tl.loadedCount : rows.length
             return loaded < tl.total
-              ? h('button', { type: 'button', className: 'soul-raws-more', onClick: p.onLoadMore }, t('raw_load_more', { 0: Math.max(0, tl.total - loaded) }))
+              ? h('button', { type: 'button', className: 'soul-raws-more', disabled: tl.loadingMore === true, onClick: p.onLoadMore }, tl.loadingMore === true ? t('loading') : t('raw_load_more', { 0: Math.max(0, tl.total - loaded) }))
               : null
           })(),
         }))
@@ -3510,16 +3511,17 @@ window.__ModuleLoader__.load({
       var intent = props.intent
       var onJumpRaw = props.onJumpRaw
       var onIntentConsumed = props.onIntentConsumed
-      var docEpoch = props.docEpoch
+      var timelineEpoch = props.timelineEpoch
 
       var tlSeq = useRef(0)
       var tlDetailSeq = useRef(0)
+      var tlDetailCache = useRef({})
+      var tlDetailOrder = useRef([])
       var factSuggestSeq = useRef(0)
-      var [timeline, setTimeline] = useState({ rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, loading: false, error: '' })
+      var [timeline, setTimeline] = useState({ rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, months: [], hasMore: false, nextCursor: null, revision: '', loading: false, loadingMore: false, error: '' })
       var [tlQuery, setTlQuery] = useState('')
       var [tlStatus, setTlStatus] = useState('active')
       var [tlScope, setTlScope] = useState('all')
-      var [tlPage, setTlPage] = useState(RAW_PAGE_SIZE)
       var [tlSelectedId, setTlSelectedId] = useState(null)
       var [tlDetail, setTlDetail] = useState({ loading: false, history: [], entities: [], neighbors: [], sourceRaws: [] })
       var [tlBusy, setTlBusy] = useState(false)
@@ -3587,12 +3589,60 @@ window.__ModuleLoader__.load({
         return undefined
       }, [newFactState.open, newFactState.scopeKind, newFactState.scopeKey])
 
-      async function loadTimeline(silent) {
+      function timelineDetailKey(row) {
+        if (!row) return ''
+        var scopeKind = row.scopeKind === 'project' || row.scopeKind === 'workspace' ? 'project' : 'person'
+        var scopeKey = scopeKind === 'project' ? String(row.scopeKey || '') : ''
+        return [scopeKind, scopeKey, String(row.subject || '').toLowerCase(), String(row.predicate || '').toLowerCase()].join('\u0000')
+      }
+
+      function cacheTimelineDetail(row, detail) {
+        var key = timelineDetailKey(row)
+        if (!key || !detail || typeof detail !== 'object') return null
+        var normalized = Object.assign({}, detail, { loading: false, key: key, rowId: row.id || detail.rowId || '' })
+        var order = tlDetailOrder.current.filter(function (entry) { return entry !== key })
+        order.push(key)
+        var evicted = []
+        while (order.length > 16) evicted.push(order.shift())
+        tlDetailOrder.current = order
+        tlDetailCache.current[key] = normalized
+        evicted.forEach(function (entry) { delete tlDetailCache.current[entry] })
+        return normalized
+      }
+
+      function clearTimelineDetailCache() {
+        tlDetailCache.current = {}
+        tlDetailOrder.current = []
+      }
+
+      function monthOfTs(ts) {
+        if (!ts) return ''
+        var d = new Date(ts)
+        if (isNaN(d.getTime())) return ''
+        return String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0')
+      }
+
+      function legacyMonthsOf(rows) {
+        var months = []
+        var seen = {}
+        ;(Array.isArray(rows) ? rows : []).forEach(function (row) {
+          var mk = monthOfTs(row && (row.validFrom || row.eventTs))
+          if (mk !== '' && !seen[mk]) { seen[mk] = true; months.push(mk) }
+        })
+        months.sort(function (a, b) { return a < b ? 1 : a > b ? -1 : 0 })
+        return months
+      }
+
+      async function loadTimeline(silent, options) {
+        var opts = options || {}
+        var append = opts.append === true
         var reqId = tlSeq.current + 1
         tlSeq.current = reqId
-        if (!silent) setTimeline(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
+        if (!append) tlDetailSeq.current += 1
+        if (append) setTimeline(function (prev) { return Object.assign({}, prev, { loadingMore: true, error: '' }) })
+        else if (!silent) setTimeline(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
         try {
-          var params = ['view=timeline', 'status=' + encodeURIComponent(tlStatus), 'limit=' + tlPage]
+          var params = ['view=timeline', 'status=' + encodeURIComponent(tlStatus), 'limit=' + RAW_PAGE_SIZE]
           if (tlScope === 'global') params.push('scope=global')
           else if (typeof tlScope === 'string' && tlScope.indexOf('ws:') === 0) {
             params.push('scope=workspace')
@@ -3601,24 +3651,74 @@ window.__ModuleLoader__.load({
             params.push('scope=all')
           }
           if (tlQuery.trim() !== '') params.push('q=' + encodeURIComponent(tlQuery.trim()))
+          if (tlMonth !== 'all') params.push('month=' + encodeURIComponent(tlMonth))
+          if (tlOnlyChanged) params.push('onlyChanged=1')
+          if (append) {
+            if (opts.cursor) params.push('cursor=' + encodeURIComponent(opts.cursor))
+            if (opts.revision) params.push('revision=' + encodeURIComponent(opts.revision))
+          } else {
+            params.push('includeDetail=1')
+            var detailId = opts.focusId || tlSelectedId
+            if (detailId) params.push('detailId=' + encodeURIComponent(detailId))
+          }
           if (cwd) params.push('cwd=' + encodeURIComponent(cwd))
           var res = await fetch(API + '?' + params.join('&'))
           var payload = await res.json()
           if (tlSeq.current !== reqId) return
-          if (!payload || payload.ok !== true) {
-            setTimeline(function (prev) { return Object.assign({}, prev, { loading: false, error: errorTextOf(payload, t) }) })
+          if (append && payload && payload.code === 'timeline_stale') {
+            setTimeline(function (prev) { return Object.assign({}, prev, { loadingMore: false }) })
+            await loadTimeline(true, { focusId: tlSelectedId })
             return
           }
-          setTimeline({
-            rows: payload.rows || [],
-            total: payload.total || 0,
-            counts: payload.counts || { active: 0, superseded: 0, all: 0 },
-            loading: false,
-            error: '',
+          if (!payload || payload.ok !== true) {
+            var message = errorTextOf(payload, t)
+            if (append) showError(message)
+            setTimeline(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: message }) })
+            return
+          }
+          var incoming = Array.isArray(payload.rows) ? payload.rows : []
+          var months = Array.isArray(payload.months) ? payload.months : legacyMonthsOf(incoming)
+          if (!append && tlMonth !== 'all' && months.indexOf(tlMonth) < 0) {
+            setTlMonth('all')
+            setTlSelectedId(null)
+            return
+          }
+          if (!append && payload.detail) {
+            var detailRow = incoming.find(function (row) { return row && row.id === payload.detail.rowId })
+            if (detailRow) setTlDetail(cacheTimelineDetail(detailRow, payload.detail) || Object.assign({ loading: false }, payload.detail))
+          }
+          setTimeline(function (prev) {
+            var rows = incoming
+            if (append) {
+              rows = Array.isArray(prev.rows) ? prev.rows.slice() : []
+              var seen = {}
+              rows.forEach(function (row) { if (row && row.id) seen[row.id] = true })
+              incoming.forEach(function (row) {
+                if (!row || !row.id || seen[row.id]) return
+                seen[row.id] = true
+                rows.push(row)
+              })
+            }
+            var total = Number(payload.total)
+            if (!Number.isFinite(total)) total = rows.length
+            return Object.assign({}, prev, {
+              rows: rows,
+              total: total,
+              counts: payload.counts || (append ? prev.counts : { active: 0, superseded: 0, all: 0 }),
+              months: months,
+              hasMore: payload.hasMore === true || Boolean(payload.nextCursor),
+              nextCursor: payload.nextCursor || null,
+              revision: payload.revision || (append ? prev.revision : ''),
+              loading: false,
+              loadingMore: false,
+              error: '',
+            })
           })
         } catch (error) {
           if (tlSeq.current !== reqId) return
-          setTimeline(function (prev) { return Object.assign({}, prev, { loading: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
+          var catchMessage = t('action_failed', { 0: String(error && error.message || error) })
+          if (append) showError(catchMessage)
+          setTimeline(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: catchMessage }) })
         }
       }
       async function loadFactDetail(row) {
@@ -3628,6 +3728,12 @@ window.__ModuleLoader__.load({
         }
         var reqId = tlDetailSeq.current + 1
         tlDetailSeq.current = reqId
+        var key = timelineDetailKey(row)
+        var cached = tlDetailCache.current[key]
+        if (cached) {
+          setTlDetail(cached)
+          return
+        }
         setTlDetail(function (prev) { return Object.assign({}, prev, { loading: true }) })
         try {
           var params = [
@@ -3644,7 +3750,13 @@ window.__ModuleLoader__.load({
             setTlDetail({ loading: false, history: [row], entities: [], neighbors: [], sourceRaws: [] })
             return
           }
-          setTlDetail({
+          setTlDetail(cacheTimelineDetail(row, {
+            loading: false,
+            history: payload.history || [row],
+            entities: payload.entities || [],
+            neighbors: payload.neighbors || [],
+            sourceRaws: payload.sourceRaws || [],
+          }) || {
             loading: false,
             history: payload.history || [row],
             entities: payload.entities || [],
@@ -3656,76 +3768,19 @@ window.__ModuleLoader__.load({
           setTlDetail({ loading: false, history: [row], entities: [], neighbors: [], sourceRaws: [] })
         }
       }
+      var tlEpochSeen = useRef(timelineEpoch)
       useEffect(function () {
         if (!active) return
-        void loadTimeline(false)
-      }, [active, tlStatus, tlScope, tlPage, docEpoch])
-      useDebouncedSearch(active, tlQuery, function () { void loadTimeline(true) })
+        if (tlEpochSeen.current !== timelineEpoch) {
+          tlEpochSeen.current = timelineEpoch
+          clearTimelineDetailCache()
+        }
+        void loadTimeline(false, { focusId: tlSelectedId })
+      }, [active, tlStatus, tlScope, tlMonth, tlOnlyChanged, timelineEpoch])
+      useDebouncedSearch(active, tlQuery, function () { void loadTimeline(true, { focusId: tlSelectedId }) })
 
-      function groupTimelineRows(rows) {
-        var out = []
-        var indexByKey = {}
-        ;(Array.isArray(rows) ? rows : []).forEach(function (row) {
-          if (!row || typeof row !== 'object') return
-          if (Array.isArray(row.versions) && row.versions.length > 0 && !row.subject && row.versions[0]) {
-            // grouped structure with nested versions: expand each version as a keyed row
-            row.versions.forEach(function (ver) {
-              if (!ver || typeof ver !== 'object') return
-              var merged = Object.assign({}, ver, { versionCount: Number(row.versionCount) || row.versions.length, scopeKind: ver.scopeKind || row.scopeKind, scopeKey: ver.scopeKey || row.scopeKey, workspaceName: ver.workspaceName || row.workspaceName })
-              var k0 = [merged.scopeKind || '', merged.scopeKey || '', String(merged.subject || '').toLowerCase(), String(merged.predicate || '').toLowerCase()].join('|')
-              if (indexByKey[k0] === undefined) { indexByKey[k0] = out.length; out.push(merged) }
-              else { out[indexByKey[k0]].versionCount = Math.max(out[indexByKey[k0]].versionCount || 1, merged.versionCount || 1) }
-            })
-            return
-          }
-          var key = [row.scopeKind || '', row.scopeKey || '', String(row.subject || '').toLowerCase(), String(row.predicate || '').toLowerCase()].join('|')
-          var extraCount = Array.isArray(row.versions) ? row.versions.length : (Array.isArray(row.history) ? row.history.length : 1)
-          var versionCount = Math.max(Number(row.versionCount) || 0, extraCount, 1)
-          var idx = indexByKey[key]
-          if (idx === undefined) {
-            indexByKey[key] = out.length
-            out.push(Object.assign({}, row, { versionCount: versionCount }))
-            return
-          }
-          var cur = out[idx]
-          var curActive = cur.active === true || (cur.active === undefined && cur.validTo == null)
-          var rowActive = row.active === true || (row.active === undefined && row.validTo == null)
-          var rowTs = Number(row.validFrom || row.eventTs || 0)
-          var curTs = Number(cur.validFrom || cur.eventTs || 0)
-          var nextCount = Math.max(Number(cur.versionCount) || 0, versionCount)
-          if ((rowActive && !curActive) || (rowActive === curActive && rowTs > curTs)) {
-            out[idx] = Object.assign({}, row, { versionCount: nextCount })
-          } else {
-            out[idx] = Object.assign({}, cur, { versionCount: nextCount })
-          }
-        })
-        out.sort(function (a, b) {
-          var ap = a.pinned ? 1 : 0
-          var bp = b.pinned ? 1 : 0
-          if (ap !== bp) return bp - ap
-          return Number(b.validFrom || b.eventTs || 0) - Number(a.validFrom || a.eventTs || 0)
-        })
-        return out
-      }
-      function monthOfTs(ts) {
-        if (!ts) return ''
-        var d = new Date(ts)
-        if (isNaN(d.getTime())) return ''
-        return String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0')
-      }
-      var tlGroupedRows = groupTimelineRows(timeline.rows)
-      var tlMonths = []
-      var tlMonthSeen = {}
-      tlGroupedRows.forEach(function (row) {
-        var mk = monthOfTs(row.validFrom || row.eventTs)
-        if (mk !== '' && !tlMonthSeen[mk]) { tlMonthSeen[mk] = true; tlMonths.push(mk) }
-      })
-      tlMonths.sort(function (a, b) { return a < b ? 1 : a > b ? -1 : 0 })
-      var tlVisibleRows = tlGroupedRows.filter(function (row) {
-        if (tlMonth !== 'all' && monthOfTs(row.validFrom || row.eventTs) !== tlMonth) return false
-        if (tlOnlyChanged && (Number(row.versionCount) || 1) <= 1) return false
-        return true
-      })
+      var tlVisibleRows = Array.isArray(timeline.rows) ? timeline.rows : []
+      var tlMonths = Array.isArray(timeline.months) ? timeline.months : legacyMonthsOf(tlVisibleRows)
       var tlSelectedRow = tlVisibleRows.length === 0 ? null : (tlSelectedId !== null ? tlVisibleRows.find(function (r) { return r && r.id === tlSelectedId }) || tlVisibleRows[0] : tlVisibleRows[0])
       var tlSelectedKey = tlSelectedRow ? (tlSelectedRow.id + ':' + tlSelectedRow.object + ':' + (tlSelectedRow.pinned ? '1' : '0') + ':' + (tlSelectedRow.active ? '1' : '0') + ':' + (tlSelectedRow.validTo || '') + ':' + (tlSelectedRow.versionCount || 1)) : ''
       useEffect(function () {
@@ -3762,11 +3817,12 @@ window.__ModuleLoader__.load({
             return
           }
           setNewFactState({ open: false, scopeKind: 'person', scopeKey: '', subject: '', predicate: '', object: '', pinned: false, writeDoc: true, busy: false, error: '' })
-          if (payload.result && payload.result.id) setTlSelectedId(payload.result.id)
+          var createdId = payload.result && payload.result.id ? payload.result.id : ''
+          if (createdId) setTlSelectedId(createdId)
           showToast(payload.result && payload.result.supersededId ? t('mind_tl_updated') : t('mind_tl_saved'))
-          if (typeof props.bumpDocs === 'function') props.bumpDocs()
-          await loadTimeline(true)
-          if (typeof props.load === 'function') void props.load(true)
+          clearTimelineDetailCache()
+          if (typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
+          await loadTimeline(true, { focusId: createdId })
         } catch (error) {
           setNewFactState(function (prev) { return Object.assign({}, prev, { busy: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
         }
@@ -3777,11 +3833,12 @@ window.__ModuleLoader__.load({
           busy: tlBusy, setBusy: setTlBusy, post: post, clearToast: clearToast, showError: showError, t: t,
           body: { op: 'fact-upsert', scopeKind: row.scopeKind, scopeKey: row.scopeKey, subject: row.subject, predicate: row.predicate, object: nextObj, pinned: row.pinned === true, origin: 'manual', writeDoc: true },
           onOk: async function (payload) {
-            if (payload.result && payload.result.id) setTlSelectedId(payload.result.id)
+            var revisedId = payload.result && payload.result.id ? payload.result.id : ''
+            if (revisedId) setTlSelectedId(revisedId)
             showToast(t('mind_tl_updated'))
-            if (typeof props.bumpDocs === 'function') props.bumpDocs()
-            await loadTimeline(true)
-            if (typeof props.load === 'function') void props.load(true)
+            clearTimelineDetailCache()
+            if (typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
+            await loadTimeline(true, { focusId: revisedId })
           },
         })
       }
@@ -3792,8 +3849,9 @@ window.__ModuleLoader__.load({
           body: { op: 'fact-pin', id: row.id, pinned: !row.pinned },
           onOk: async function () {
             showToast(t('settings_saved'))
-            await loadTimeline(true)
-            await loadFactDetail(Object.assign({}, row, { pinned: !row.pinned }))
+            clearTimelineDetailCache()
+            setTlSelectedId(row.id)
+            await loadTimeline(true, { focusId: row.id })
           },
         })
       }
@@ -3804,9 +3862,10 @@ window.__ModuleLoader__.load({
           body: opBody(restore ? 'fact-restore' : 'fact-retract', { id: row.id }),
           onOk: async function () {
             showToast(restore ? t('mind_tl_restored_done') : t('mind_tl_retracted_done'))
-            if (typeof props.bumpDocs === 'function') props.bumpDocs()
-            await loadTimeline(true)
-            if (typeof props.load === 'function') void props.load(true)
+            clearTimelineDetailCache()
+            setTlSelectedId(row.id)
+            if (typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
+            await loadTimeline(true, { focusId: row.id })
           },
         })
       }
@@ -3834,20 +3893,27 @@ window.__ModuleLoader__.load({
           detail: tlDetail,
           busy: tlBusy,
           scopeNameOf: function (row) { return workspaceDisplayName(m, row.scopeKind, row.scopeKey, row, t) },
-          onQueryChange: function (v) { setTlQuery(v); setTlPage(RAW_PAGE_SIZE) },
-          onStatusChange: function (v) { setTlStatus(v); setTlSelectedId(null); setTlPage(RAW_PAGE_SIZE) },
-          onScopeChange: function (v) { setTlScope(v); setTlSelectedId(null); setTlPage(RAW_PAGE_SIZE) },
+          onQueryChange: function (v) { setTlQuery(v); setTlSelectedId(null) },
+          onStatusChange: function (v) { setTlStatus(v); setTlSelectedId(null) },
+          onScopeChange: function (v) { setTlScope(v); setTlSelectedId(null) },
           onMonthChange: function (v) { setTlMonth(v); setTlSelectedId(null) },
           onOnlyChangedChange: function (v) { setTlOnlyChanged(v); setTlSelectedId(null) },
           onSelect: function (row) { setTlSelectedId(row.id) },
-          onLoadMore: function () { setTlPage(tlPage + RAW_PAGE_SIZE) },
+          onLoadMore: function () {
+            if (timeline.loadingMore || !timeline.nextCursor) return
+            void loadTimeline(true, {
+              append: true,
+              cursor: timeline.nextCursor,
+              revision: timeline.revision,
+            })
+          },
           onOpenNewFact: function () { setNewFactState(makeNewFactState()) },
           onTogglePin: function (row) { void togglePinFact(row) },
           onRevise: function (row, nextObj) { void reviseFact(row, nextObj) },
           onRetract: function (row) { void toggleFactRetired(row, false) },
           onRestore: function (row) { void toggleFactRetired(row, true) },
           onOpenDoc: function (row) { openSourceDoc(row) },
-          onSearchEntity: function (name) { setTlQuery(name); setTlStatus('all'); setTlPage(RAW_PAGE_SIZE) },
+          onSearchEntity: function (name) { setTlQuery(name); setTlStatus('all'); setTlSelectedId(null) },
           onJumpRaw: function (raw) { onJumpRaw(raw) },
         })
       }
@@ -3863,7 +3929,7 @@ window.__ModuleLoader__.load({
         } else {
           modalSections = extractSectionTitles((museForModal.globalMemory && museForModal.globalMemory.content) || '')
         }
-        var suggestionPool = factSuggest.rows.length > 0 ? factSuggest.rows : tlGroupedRows
+        var suggestionPool = factSuggest.rows.length > 0 ? factSuggest.rows : tlVisibleRows
         var predicateSuggestions = suggestionPool.map(function (row) {
           return { subject: row.subject || '', predicate: row.predicate || '', versionCount: Math.max(1, Number(row.versionCount) || 1) }
         }).filter(function (item) { return item.predicate !== '' })
@@ -3872,7 +3938,7 @@ window.__ModuleLoader__.load({
         var wantPredicate = String(newFactState.predicate || '').trim().toLowerCase()
         if (wantSubject !== '' && wantPredicate !== '') {
           var wantKind = newFactState.scopeKind === 'project' ? 'project' : 'person'
-          var poolForMatch = (factSuggest.rows || []).concat(tlGroupedRows)
+          var poolForMatch = (factSuggest.rows || []).concat(tlVisibleRows)
           for (var mi = 0; mi < poolForMatch.length; mi += 1) {
             var mr = poolForMatch[mi]
             if (!mr) continue
@@ -3919,9 +3985,7 @@ window.__ModuleLoader__.load({
       var nowMs = props.nowMs
       var query = props.query
       var head = props.head
-      var rawPage = props.rawPage
       var rawDays = props.rawDays
-      var onLoadMore = props.onLoadMore
       var onPickEntity = props.onPickEntity
       var onOpenRaw = props.onOpenRaw
       var focusId = props.focusId || null
@@ -3929,10 +3993,16 @@ window.__ModuleLoader__.load({
       var workspaceMemory = muse.workspaceMemory || null
       var currentKey = workspaceMemory && typeof workspaceMemory.scopeKey === 'string' ? workspaceMemory.scopeKey : ''
       var digestsSeq = useRef(0)
-      var [digests, setDigests] = useState({ rows: [], total: 0, loading: false, error: '' })
+      var digestDetailSeq = useRef(0)
+      var digestDetailsRef = useRef({})
+      var digestDetailOrderRef = useRef([])
+      var [digests, setDigests] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, revision: '', loading: false, loadingMore: false, error: '' })
       var [digestSelectedId, setDigestSelectedId] = useState(null)
       var [digestScope, setDigestScope] = useState('all')
       var [digestBusy, setDigestBusy] = useState(false)
+      var [digestDetails, setDigestDetails] = useState({})
+      var [digestDetailLoading, setDigestDetailLoading] = useState(false)
+      var [digestDetailError, setDigestDetailError] = useState('')
 
       useEffect(function () {
         if (focusId) setDigestSelectedId(focusId)
@@ -3945,18 +4015,22 @@ window.__ModuleLoader__.load({
       async function loadDigests(silent) {
         var reqId = digestsSeq.current + 1
         digestsSeq.current = reqId
-        if (!silent) setDigests(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
+        digestDetailSeq.current += 1
+        if (!silent) setDigests(function (prev) { return Object.assign({}, prev, { loading: true, error: '', rows: [], total: 0, hasMore: false, nextCursor: null, revision: '' }) })
         try {
-          var params = ['view=digests', 'limit=' + rawPage, 'status=all']
+          var params = ['view=digests', 'paged=1', 'limit=' + RAW_PAGE_SIZE, 'status=all', 'includeDetail=1']
           if (query.trim() !== '') params.push('q=' + encodeURIComponent(query.trim()))
           if (rawDays > 0) params.push('days=' + rawDays)
           if (digestScope === 'workspace' && currentKey) {
             params.push('scope=workspace')
             params.push('scopeKey=' + encodeURIComponent(currentKey))
+            params.push('cwd=' + encodeURIComponent(cwd || ''))
           } else {
             params.push('scope=all')
           }
           if (cwd) params.push('cwd=' + encodeURIComponent(cwd))
+          var detailId = focusId || digestSelectedId
+          if (detailId) params.push('detailId=' + encodeURIComponent(detailId))
           var res = await fetch(API + '?' + params.join('&'))
           var payload = await res.json()
           if (digestsSeq.current !== reqId) return
@@ -3965,17 +4039,157 @@ window.__ModuleLoader__.load({
             return
           }
           var rows = Array.isArray(payload.rows) ? payload.rows.filter(function (r) { return r && r.status !== 'deleted' }) : []
-          setDigests({ rows: rows, total: Number(payload.total) || rows.length, loading: false, error: '' })
+          var inlineDetail = payload.detail || (payload.rows && payload.rows[0] && Array.isArray(payload.rows[0].turnRaws)
+            ? { id: payload.rows[0].id, turnRaws: payload.rows[0].turnRaws }
+            : null)
+          digestDetailsRef.current = {}
+          digestDetailOrderRef.current = []
+          setDigestDetails({})
+          if (inlineDetail && rows.length > 0) {
+            var target = rows.find(function (row) { return row.id === inlineDetail.id }) || rows[0]
+            if (target) cacheDigestTurns(target.id, Array.isArray(inlineDetail.turnRaws) ? inlineDetail.turnRaws : [])
+          }
+          setDigestDetailLoading(false)
+          setDigestDetailError('')
+          var total = Number(payload.total)
+          setDigests({
+            rows: rows,
+            total: Number.isFinite(total) ? total : rows.length,
+            hasMore: payload.hasMore === true || Boolean(payload.nextCursor),
+            nextCursor: payload.nextCursor || null,
+            revision: payload.revision || '',
+            loading: false,
+            loadingMore: false,
+            error: '',
+          })
         } catch (error) {
           if (digestsSeq.current !== reqId) return
           setDigests(function (prev) { return Object.assign({}, prev, { loading: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
         }
       }
 
+      async function loadMoreDigests() {
+        if (digests.loadingMore || !digests.nextCursor) return
+        var reqId = digestsSeq.current + 1
+        digestsSeq.current = reqId
+        setDigests(function (prev) { return Object.assign({}, prev, { loadingMore: true, error: '' }) })
+        try {
+          var params = ['view=digests', 'paged=1', 'limit=' + RAW_PAGE_SIZE, 'status=all']
+          if (query.trim() !== '') params.push('q=' + encodeURIComponent(query.trim()))
+          if (rawDays > 0) params.push('days=' + rawDays)
+          if (digestScope === 'workspace' && currentKey) {
+            params.push('scope=workspace')
+            params.push('scopeKey=' + encodeURIComponent(currentKey))
+          } else {
+            params.push('scope=all')
+          }
+          params.push('cursor=' + encodeURIComponent(digests.nextCursor))
+          params.push('revision=' + encodeURIComponent(digests.revision))
+          if (cwd) params.push('cwd=' + encodeURIComponent(cwd))
+          var res = await fetch(API + '?' + params.join('&'))
+          var payload = await res.json()
+          if (digestsSeq.current !== reqId) return
+          if (payload && payload.code === 'digest_stale') {
+            setDigests(function (prev) { return Object.assign({}, prev, { loadingMore: false }) })
+            await loadDigests(true)
+            return
+          }
+          if (!payload || payload.ok !== true) {
+            showError(errorTextOf(payload, t))
+            setDigests(function (prev) { return Object.assign({}, prev, { loadingMore: false }) })
+            return
+          }
+          var incoming = Array.isArray(payload.rows) ? payload.rows.filter(function (r) { return r && r.status !== 'deleted' }) : []
+          setDigests(function (prev) {
+            var rows = Array.isArray(prev.rows) ? prev.rows.slice() : []
+            var seen = {}
+            rows.forEach(function (row) { if (row && row.id) seen[row.id] = true })
+            incoming.forEach(function (row) {
+              if (!row || !row.id || seen[row.id]) return
+              seen[row.id] = true
+              rows.push(row)
+            })
+            var total = Number(payload.total)
+            return Object.assign({}, prev, {
+              rows: rows,
+              total: Number.isFinite(total) ? total : prev.total,
+              hasMore: payload.hasMore === true || Boolean(payload.nextCursor),
+              nextCursor: payload.nextCursor || null,
+              revision: payload.revision || prev.revision,
+              loadingMore: false,
+            })
+          })
+        } catch (error) {
+          if (digestsSeq.current !== reqId) return
+          showError(t('action_failed', { 0: String(error && error.message || error) }))
+          setDigests(function (prev) { return Object.assign({}, prev, { loadingMore: false }) })
+        }
+      }
+
+      function cacheDigestTurns(id, turns) {
+        if (!id || !Array.isArray(turns)) return
+        var order = digestDetailOrderRef.current.filter(function (entry) { return entry !== id })
+        order.push(id)
+        var evicted = []
+        while (order.length > 12) evicted.push(order.shift())
+        digestDetailOrderRef.current = order
+        digestDetailsRef.current[id] = turns
+        evicted.forEach(function (entry) { delete digestDetailsRef.current[entry] })
+        setDigestDetails(function (prev) {
+          var next = Object.assign({}, prev, { [id]: turns })
+          evicted.forEach(function (entry) { delete next[entry] })
+          return next
+        })
+      }
+
+      var digestRows = Array.isArray(digests.rows) ? digests.rows : []
+      var selectedDigest = digestSelectedId !== null
+        ? digestRows.find(function (row) { return row && row.id === digestSelectedId }) || digestRows[0] || null
+        : digestRows[0] || null
+      useEffect(function () {
+        if (!active || !selectedDigest) {
+          setDigestDetailLoading(false)
+          setDigestDetailError('')
+          return
+        }
+        if (Array.isArray(selectedDigest.turnRaws)) {
+          cacheDigestTurns(selectedDigest.id, selectedDigest.turnRaws)
+          setDigestDetailLoading(false)
+          setDigestDetailError('')
+          return
+        }
+        if (Object.prototype.hasOwnProperty.call(digestDetailsRef.current, selectedDigest.id)) {
+          setDigestDetailLoading(false)
+          setDigestDetailError('')
+          return
+        }
+        var seqId = digestDetailSeq.current + 1
+        digestDetailSeq.current = seqId
+        setDigestDetailLoading(true)
+        setDigestDetailError('')
+        fetch(API + '?view=digest-detail&id=' + encodeURIComponent(selectedDigest.id))
+          .then(function (response) { return response.json() })
+          .then(function (payload) {
+            if (digestDetailSeq.current !== seqId) return
+            if (!payload || payload.ok !== true) {
+              setDigestDetailLoading(false)
+              setDigestDetailError(errorTextOf(payload, t))
+              return
+            }
+            cacheDigestTurns(selectedDigest.id, Array.isArray(payload.turnRaws) ? payload.turnRaws : [])
+            setDigestDetailLoading(false)
+          })
+          .catch(function () {
+            if (digestDetailSeq.current !== seqId) return
+            setDigestDetailLoading(false)
+            setDigestDetailError(t('error_body'))
+          })
+      }, [active, digestSelectedId, digests.rows])
+
       useEffect(function () {
         if (!active) return
         void loadDigests(false)
-      }, [active, rawPage, rawDays, digestScope, currentKey])
+      }, [active, rawDays, digestScope, currentKey])
       useDebouncedSearch(active, query, function () { void loadDigests(true) })
 
       function updateMuseFrom(payload) {
@@ -4011,7 +4225,29 @@ window.__ModuleLoader__.load({
         return runPostAction({
           busy: digestBusy, setBusy: setDigestBusy, post: post, clearToast: clearToast, showError: showError, t: t,
           body: opBody(digestIsRetired(row) ? 'digest-unretire' : 'digest-retire', { id: row.id }),
-          onOk: async function () { showToast(digestIsRetired(row) ? t('mind_digest_unretired_done') : t('mind_digest_retired_done')); await loadDigests(true) },
+          onOk: async function (payload) {
+            showToast(digestIsRetired(row) ? t('mind_digest_unretired_done') : t('mind_digest_retired_done'))
+            var updated = payload && payload.row ? payload.row : null
+            if (!updated) {
+              await loadDigests(true)
+              return
+            }
+            var retiredNow = !digestIsRetired(row)
+            setDigests(function (prev) {
+              var rows = Array.isArray(prev.rows) ? prev.rows.slice() : []
+              var index = rows.findIndex(function (entry) { return entry && entry.id === row.id })
+              if (index < 0) return prev
+              var nextRow = Object.assign({}, rows[index], updated, {
+                retiredAt: retiredNow ? (updated.retiredAt || Date.now()) : null,
+                status: retiredNow ? 'retired' : (updated.status === 'retired' ? null : updated.status),
+              })
+              rows[index] = nextRow
+              return Object.assign({}, prev, {
+                rows: rows,
+                revision: payload.revision || prev.revision,
+              })
+            })
+          },
         })
       }
 
@@ -4020,7 +4256,20 @@ window.__ModuleLoader__.load({
         return runPostAction({
           busy: digestBusy, setBusy: setDigestBusy, post: post, clearToast: clearToast, showError: showError, t: t,
           body: opBody('digest-delete', { id: row.id }),
-          onOk: async function () { showToast(t('mind_digest_deleted_done')); setDigestSelectedId(null); await loadDigests(true) },
+          onOk: async function () {
+            showToast(t('mind_digest_deleted_done'))
+            setDigestSelectedId(null)
+            setDigests(function (prev) {
+              var rows = (Array.isArray(prev.rows) ? prev.rows : []).filter(function (entry) { return entry && entry.id !== row.id })
+              return Object.assign({}, prev, { rows: rows, total: Math.max(0, Number(prev.total) - 1) })
+            })
+            delete digestDetailsRef.current[row.id]
+            setDigestDetails(function (prev) {
+              var next = Object.assign({}, prev)
+              delete next[row.id]
+              return next
+            })
+          },
         })
       }
 
@@ -4040,7 +4289,7 @@ window.__ModuleLoader__.load({
         var rows = Array.isArray(digests.rows) ? digests.rows : []
         var total = digests.total || 0
         var isLoading = digests.loading
-        var canLoadMore = rows.length < total
+        var canLoadMore = digests.hasMore === true || rows.length < total
         var moreLabel = t('raw_load_more', { 0: Math.max(0, total - rows.length) })
         var sel = digestSelectedId !== null ? rows.find(function (r) { return r && r.id === digestSelectedId }) || rows[0] || null : rows[0] || null
 
@@ -4093,7 +4342,7 @@ window.__ModuleLoader__.load({
                     : null))
             },
             footer: canLoadMore
-              ? h('button', { type: 'button', className: 'soul-raws-more', onClick: function () { onLoadMore() } }, moreLabel)
+              ? h('button', { type: 'button', className: 'soul-raws-more', disabled: digests.loadingMore === true, onClick: function () { void loadMoreDigests() } }, digests.loadingMore === true ? t('loading') : moreLabel)
               : null,
           }))
 
@@ -4146,7 +4395,10 @@ window.__ModuleLoader__.load({
           var commands = digestCommandsOf(meta)
           var errors = digestErrorsOf(meta)
           var deliverables = digestDeliverablesOf(meta)
-          var turns = Array.isArray(sel.turnRaws) ? sel.turnRaws.filter(function (x) { return x && typeof x === 'object' }) : []
+          var selectedTurns = Array.isArray(digestDetails[sel.id])
+            ? digestDetails[sel.id]
+            : (Array.isArray(sel.turnRaws) ? sel.turnRaws : [])
+          var turns = selectedTurns.filter(function (x) { return x && typeof x === 'object' })
           var entityTags = []
           var seenEntityTags = {}
           function addEntityTag(rawName) {
@@ -4199,6 +4451,12 @@ window.__ModuleLoader__.load({
                       entityTags.map(function (name, idx) {
                         return h('button', { key: 'entity-' + idx, type: 'button', className: 'soul-ent-btn', title: t('mind_digest_search_entity'), onClick: function () { onPickEntity(name) } }, name)
                       })))
+                : null,
+              digestDetailLoading
+                ? h('div', { className: 'soul-form-note' }, t('loading'))
+                : null,
+              digestDetailError
+                ? h('div', { className: 'soul-form-update-note' }, digestDetailError)
                 : null,
               turns.length > 0
                 ? h('section', { className: 'soul-digest-section soul-digest-turns-sec' },
@@ -4280,55 +4538,237 @@ window.__ModuleLoader__.load({
       }, [intent && intent.seq])
       var [query, setQuery] = useState('')
       var rawsSeq = useRef(0)
-      var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, approximateTotal: false, counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, error: '' })
+      var rawDetailSeq = useRef(0)
+      var rawDetailCache = useRef({})
+      var rawDetailOrder = useRef([])
+      var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, revision: '', approximateTotal: false, counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, loadingMore: false, error: '', semanticLoading: false, semanticHasMore: false, semanticLimit: RAW_PAGE_SIZE, semanticKey: '' })
       var [rawRole, setRawRole] = useState('user')
       var [rawDays, setRawDays] = useState(0)
       var [rawPage, setRawPage] = useState(RAW_PAGE_SIZE)
       var [rawConfirm, setRawConfirm] = useState(null)
       var [rawBusy, setRawBusy] = useState(false)
       var [rawSelectedId, setRawSelectedId] = useState(null)
+      var [rawDetail, setRawDetail] = useState(null)
       var [rawFocusId, setRawFocusId] = useState(null)
       var [digestFocusId, setDigestFocusId] = useState(null)
       var [promoteState, setPromoteState] = useState(null)
       var promoteDialogRef = useRef(null)
-      async function loadRaws(silent) {
-        var request = rawsSeq.current + 1
-        rawsSeq.current = request
-        if (!silent) setRaws(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
+
+      function cacheRawDetail(row, detail) {
+        if (!row || !row.id || !detail || typeof detail !== 'object') return null
+        var normalized = Object.assign({}, detail, { id: row.id, loading: false })
+        var order = rawDetailOrder.current.filter(function (entry) { return entry !== row.id })
+        order.push(row.id)
+        var evicted = []
+        while (order.length > 16) evicted.push(order.shift())
+        rawDetailOrder.current = order
+        rawDetailCache.current[row.id] = normalized
+        evicted.forEach(function (entry) { delete rawDetailCache.current[entry] })
+        return normalized
+      }
+
+      async function loadRawDetail(row) {
+        if (!row || !row.id) {
+          setRawDetail(null)
+          return
+        }
+        var seqId = rawDetailSeq.current + 1
+        rawDetailSeq.current = seqId
+        var cached = rawDetailCache.current[row.id]
+        if (cached) {
+          setRawDetail(cached)
+          return
+        }
+        if (typeof row.text === 'string') {
+          var inlineDetail = cacheRawDetail(row, row)
+          setRawDetail(inlineDetail)
+          return
+        }
+        setRawDetail({ id: row.id, loading: true })
         try {
-          var params = ['raws=1', 'limit=' + rawPage]
-          if (rawRole === 'retired') params.push('status=retired')
-          else params.push('role=' + encodeURIComponent(rawRole))
+          var params = ['view=raw-detail', 'id=' + encodeURIComponent(row.id)]
           if (query.trim() !== '') params.push('q=' + encodeURIComponent(query.trim()))
-          if (rawDays > 0 && rawRole !== 'deleted' && rawRole !== 'retired') params.push('days=' + rawDays)
-          if (rawFocusId) params.push('id=' + encodeURIComponent(rawFocusId))
+          var response = await fetch(API + '?' + params.join('&'))
+          var payload = await response.json()
+          if (rawDetailSeq.current !== seqId) return
+          if (!payload || payload.ok !== true || !payload.row) {
+            setRawDetail({ id: row.id, loading: false, error: errorTextOf(payload, t) })
+            return
+          }
+          setRawDetail(cacheRawDetail(row, payload.row))
+        } catch (error) {
+          if (rawDetailSeq.current !== seqId) return
+          setRawDetail({ id: row.id, loading: false, error: t('action_failed', { 0: String(error && error.message || error) }) })
+        }
+      }
+
+      async function loadSemanticRaws(baseParams, request, semanticLimit) {
+        var nextSemanticLimit = Math.max(1, Math.min(200, Number(semanticLimit) || RAW_PAGE_SIZE))
+        var params = baseParams.filter(function (part) {
+          return part.indexOf('semantic=') !== 0 &&
+            part.indexOf('cursor=') !== 0 &&
+            part.indexOf('revision=') !== 0 &&
+            part.indexOf('includeDetail=') !== 0 &&
+            part.indexOf('detailId=') !== 0 &&
+            part.indexOf('limit=') !== 0
+        })
+        params.push('limit=' + nextSemanticLimit)
+        params.push('semanticOnly=1')
+        try {
           var response = await fetch(API + '?' + params.join('&'))
           var payload = await response.json()
           if (rawsSeq.current !== request) return
           if (!payload || payload.ok !== true) {
-            setRaws(function (prev) { return Object.assign({}, prev, { loading: false, error: errorTextOf(payload, t) }) })
+            setRaws(function (prev) { return Object.assign({}, prev, { semanticLoading: false, loadingMore: false }) })
             return
           }
-          setRaws({
-            rows: payload.raws || [],
-            total: payload.total || 0,
-            hasMore: payload.hasMore === true,
-            approximateTotal: payload.approximateTotal === true,
-            counts: payload.counts || { user: 0, all: 0, retired: 0, deleted: 0 },
-            loading: false,
-            error: '',
+          var related = Array.isArray(payload.raws) ? payload.raws : []
+          setRaws(function (prev) {
+            var rows = (Array.isArray(prev.rows) ? prev.rows : []).filter(function (row) {
+              return !row || row.related !== true
+            })
+            var seen = {}
+            rows.forEach(function (row) { if (row && row.id) seen[row.id] = true })
+            related.forEach(function (row) {
+              if (!row || !row.id || seen[row.id]) return
+              seen[row.id] = true
+              rows.push(row)
+            })
+            return Object.assign({}, prev, {
+              rows: rows,
+              hasMore: prev.hasMore === true,
+              semanticLoading: false,
+              semanticHasMore: payload.hasMore === true,
+              semanticLimit: nextSemanticLimit,
+              loadingMore: false,
+            })
           })
+        } catch {
+          if (rawsSeq.current !== request) return
+          setRaws(function (prev) { return Object.assign({}, prev, { semanticLoading: false, loadingMore: false }) })
+        }
+      }
+      async function loadRaws(silent, options) {
+        var opts = options || {}
+        var append = opts.append === true
+        var request = rawsSeq.current + 1
+        rawsSeq.current = request
+        if (append) setRaws(function (prev) { return Object.assign({}, prev, { loadingMore: true, error: '' }) })
+        else {
+          rawDetailSeq.current += 1
+          if (!silent) setRaws(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
+        }
+        try {
+          var queryText = query.trim()
+          var wantsSemantic = queryText !== '' && rawRole !== 'deleted' && rawRole !== 'retired' && !rawFocusId
+          var limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 200) : RAW_PAGE_SIZE
+          var filterParams = ['raws=1', 'paged=1', 'compact=1', 'limit=' + limit]
+          if (rawRole === 'retired') filterParams.push('status=retired')
+          else filterParams.push('role=' + encodeURIComponent(rawRole))
+          if (queryText !== '') filterParams.push('q=' + encodeURIComponent(queryText))
+          if (rawDays > 0 && rawRole !== 'deleted' && rawRole !== 'retired') filterParams.push('days=' + rawDays)
+          if (rawFocusId) filterParams.push('id=' + encodeURIComponent(rawFocusId))
+          var params = filterParams.slice()
+          if (wantsSemantic && !append) params.push('semantic=0')
+          if (append) {
+            if (opts.cursor) params.push('cursor=' + encodeURIComponent(opts.cursor))
+            if (opts.revision) params.push('revision=' + encodeURIComponent(opts.revision))
+          } else {
+            params.push('includeDetail=1')
+            var detailId = opts.focusId || rawSelectedId
+            if (detailId) params.push('detailId=' + encodeURIComponent(detailId))
+          }
+          var semanticKey = [queryText, rawRole, String(rawDays)].join('\u0000')
+          var response = await fetch(API + '?' + params.join('&'))
+          var payload = await response.json()
+          if (rawsSeq.current !== request) return
+          if (append && payload && payload.code === 'raw_stale') {
+            setRaws(function (prev) { return Object.assign({}, prev, { loadingMore: false }) })
+            await loadRaws(true, { focusId: rawSelectedId })
+            return
+          }
+          if (!payload || payload.ok !== true) {
+            var message = errorTextOf(payload, t)
+            if (append) showError(message)
+            setRaws(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: message }) })
+            return
+          }
+          var incoming = Array.isArray(payload.raws) ? payload.raws : []
+          if (!append && payload.detail) {
+            var detailRow = incoming.find(function (row) { return row && row.id === payload.detail.id })
+            if (detailRow) setRawDetail(cacheRawDetail(detailRow, payload.detail))
+          }
+          setRaws(function (prev) {
+            var rows = incoming.slice()
+            if (append) {
+              rows = Array.isArray(prev.rows) ? prev.rows.slice() : []
+              var priorSeen = {}
+              rows.forEach(function (row) { if (row && row.id) priorSeen[row.id] = true })
+              incoming.forEach(function (row) {
+                if (!row || !row.id || priorSeen[row.id]) return
+                priorSeen[row.id] = true
+                rows.push(row)
+              })
+            }
+            var total = Number(payload.total)
+            if (!Number.isFinite(total)) total = append ? Number(prev.total) || 0 : rows.length
+            return {
+              rows: rows,
+              total: total,
+              hasMore: payload.hasMore === true || Boolean(payload.nextCursor),
+              nextCursor: payload.nextCursor || null,
+              revision: payload.revision || (append ? prev.revision : ''),
+              approximateTotal: payload.approximateTotal === true,
+              counts: payload.counts || { user: 0, all: 0, retired: 0, deleted: 0 },
+              loading: false,
+              loadingMore: false,
+              error: '',
+              semanticLoading: wantsSemantic,
+              semanticHasMore: append ? prev.semanticHasMore === true : false,
+              semanticLimit: append ? Number(prev.semanticLimit) || RAW_PAGE_SIZE : RAW_PAGE_SIZE,
+              semanticKey: semanticKey,
+            }
+          })
+          if (wantsSemantic) {
+            var semanticLimit = append
+              ? Math.min(200, Math.max(100, (Array.isArray(raws.rows) ? raws.rows.length : 0) + RAW_PAGE_SIZE))
+              : RAW_PAGE_SIZE
+            void loadSemanticRaws(filterParams, request, semanticLimit)
+          }
         } catch (error) {
           if (rawsSeq.current !== request) return
-          setRaws(function (prev) { return Object.assign({}, prev, { loading: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
+          var catchMessage = t('action_failed', { 0: String(error && error.message || error) })
+          if (append) showError(catchMessage)
+          setRaws(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: catchMessage }) })
         }
       }
       useEffect(function () {
         if (!active || rawRole === 'digests') return
-        void loadRaws(false)
-      }, [active, rawRole, rawDays, rawPage, rawsEpoch, rawFocusId])
+        void loadRaws(false, { focusId: rawSelectedId })
+      }, [active, rawRole, rawDays, rawsEpoch, rawFocusId])
 
-      useDebouncedSearch(active && rawRole !== 'digests', query, function () { void loadRaws(true) })
+      useDebouncedSearch(active && rawRole !== 'digests', query, function () { void loadRaws(true, {}) })
+      function loadMoreSemanticRaws() {
+        var queryText = query.trim()
+        if (queryText === '' || raws.semanticLoading || raws.loadingMore) return
+        var nextLimit = Math.min(200, (Number(raws.semanticLimit) || RAW_PAGE_SIZE) + RAW_PAGE_SIZE)
+        var params = ['raws=1', 'paged=1', 'compact=1']
+        if (rawRole === 'retired') params.push('status=retired')
+        else params.push('role=' + encodeURIComponent(rawRole))
+        params.push('q=' + encodeURIComponent(queryText))
+        if (rawDays > 0 && rawRole !== 'deleted' && rawRole !== 'retired') params.push('days=' + rawDays)
+        setRaws(function (prev) { return Object.assign({}, prev, { loadingMore: true }) })
+        void loadSemanticRaws(params, rawsSeq.current, nextLimit)
+      }
+      var rawRows = Array.isArray(raws.rows) ? raws.rows : []
+      var selectedRaw = rawSelectedId !== null
+        ? rawRows.find(function (row) { return row && row.id === rawSelectedId }) || rawRows[0] || null
+        : rawRows[0] || null
+      var selectedRawKey = selectedRaw ? selectedRaw.id : ''
+      useEffect(function () {
+        if (!active || !selectedRaw) return
+        void loadRawDetail(selectedRaw)
+      }, [active, selectedRawKey])
       function askDeleteRaw(entry) { clearToast(); setRawConfirm({ entry: entry, busy: false }) }
       async function confirmDeleteRaw() {
         if (rawConfirm === null) return
@@ -4482,14 +4922,14 @@ window.__ModuleLoader__.load({
                 value: query,
                 placeholder: t('raw_search_placeholder'),
                 'aria-label': t('raw_search_placeholder'),
-                onChange: function (e) { setQuery(e.target.value); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                onChange: function (e) { setQuery(e.target.value); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
               }),
               query ? h('button', {
                 type: 'button',
                 className: 'soul-raws-clear',
                 title: t('mind_raw_search_clear'),
                 'aria-label': t('mind_raw_search_clear'),
-                onClick: function () { setQuery(''); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                onClick: function () { setQuery(''); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
               }, '×') : null),
             h('div', { className: 'soul-raws-tabs', role: 'tablist', 'aria-label': t('muse_tab_raws') },
               roleTabs.map(function (it) {
@@ -4500,7 +4940,7 @@ window.__ModuleLoader__.load({
                   role: 'tab',
                   'aria-selected': active ? 'true' : 'false',
                   className: 'soul-raws-tab' + (active ? ' active' : ''),
-                  onClick: function () { setRawConfirm(null); setTrashConfirm(false); setRawSelectedId(null); setRawFocusId(null); setDigestFocusId(null); setRawRole(it.value) },
+                  onClick: function () { setRawConfirm(null); setTrashConfirm(false); setRawSelectedId(null); setRawDetail(null); setRawFocusId(null); setDigestFocusId(null); setRawRole(it.value) },
                 },
                   h('span', null, it.label),
                   it.count !== undefined && it.count !== null ? h('span', { className: 'soul-seg-count' }, String(it.count)) : null)
@@ -4519,7 +4959,7 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         'aria-pressed': active ? 'true' : 'false',
                         className: 'soul-raws-day-btn' + (active ? ' active' : ''),
-                        onClick: function () { setRawDays(dw.value); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                        onClick: function () { setRawDays(dw.value); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
                       }, dw.label)
                     }))
                 : null,
@@ -4550,16 +4990,19 @@ window.__ModuleLoader__.load({
             focusId: digestFocusId,
           })
         }
-        var rows = Array.isArray(raws.rows) ? raws.rows : []
+        var rows = rawRows
         var total = raws.total || 0
+        var exactRowCount = rows.filter(function (row) { return row && row.related !== true }).length
         var isLoading = raws.loading
-        // An approximate total (hybrid semantic page) only tells whether more rows
-        // exist, so the footer must not show a bogus remaining count.
-        var canLoadMore = Boolean(raws.hasMore || rows.length < total)
-        var moreLabel = raws.approximateTotal
+        var semanticOnlyMore = !raws.hasMore && raws.semanticHasMore === true && !raws.semanticLoading
+        var canLoadMore = Boolean(raws.hasMore || semanticOnlyMore)
+        var moreLabel = raws.approximateTotal || semanticOnlyMore
           ? t('raw_load_more_approx')
-          : t('raw_load_more', { 0: Math.max(0, total - rows.length) })
-        var sel = rawSelectedId !== null ? rows.find(function (r) { return r && r.id === rawSelectedId }) || rows[0] || null : rows[0] || null
+          : t('raw_load_more', { 0: Math.max(0, total - exactRowCount) })
+        var sel = selectedRaw
+        var fullRaw = sel && rawDetail && rawDetail.id === sel.id
+          ? rawDetail
+          : (sel && typeof sel.text === 'string' ? sel : null)
         var trashValid = /^\d+$/.test(String(trashDraft || '').trim()) && Number(trashDraft) >= 0 && Number(trashDraft) <= 3650
 
         function onQuotesKeyDown(e) { handleListArrows(e, rows, sel, function (row) { setRawConfirm(null); setRawSelectedId(row.id) }) }
@@ -4573,7 +5016,7 @@ window.__ModuleLoader__.load({
             loading: isLoading,
             loadingLabel: t('loading'),
             onKeyDown: onQuotesKeyDown,
-            empty: h('div', { className: 'soul-raws-empty' }, query ? t('no_match') : (isTrash ? t('raw_deleted_empty') : (isRetired ? t('raw_retired_empty') : t('mind_raw_empty')))),
+            empty: h('div', { className: 'soul-raws-empty' }, query ? (raws.semanticLoading ? t('mind_cmdk_searching') : t('no_match')) : (isTrash ? t('raw_deleted_empty') : (isRetired ? t('raw_retired_empty') : t('mind_raw_empty')))),
             renderItem: function (r) {
               var active = sel !== null && sel.id === r.id
               var rowRetired = Boolean(r.retiredAt) || isRetired
@@ -4587,12 +5030,28 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'soul-raws-item-top' },
                   h('span', { className: 'soul-raws-item-top' },
                     h('span', { className: 'soul-raws-role' + (r.role === 'user' ? ' user' : '') }, r.role === 'user' ? t('mind_role_user') : t('mind_role_assistant')),
+                    r.related === true && r.matchKind ? h('span', { className: 'soul-raws-match-tag' }, matchKindLabel(r.matchKind)) : null,
                     rowRetired && !isTrash ? h('span', { className: 'soul-raws-retired-tag' }, t('mind_raw_filter_retired')) : null),
                   h('span', { className: 'soul-raws-time' }, formatRelative(r.ts, nowMs(), t))),
-                h('div', { className: 'soul-raws-snippet' }, highlightText(r.text, query)))
+                h('div', { className: 'soul-raws-snippet' }, highlightText(r.snippet || r.text, query)))
             },
             footer: canLoadMore
-              ? h('button', { type: 'button', className: 'soul-raws-more', onClick: function () { setRawPage(rawPage + RAW_PAGE_SIZE) } }, moreLabel)
+              ? h('button', {
+                  type: 'button',
+                  className: 'soul-raws-more',
+                  disabled: raws.loadingMore === true,
+                  onClick: function () {
+                    if (raws.loadingMore) return
+                    if (raws.nextCursor) {
+                      void loadRaws(true, { append: true, cursor: raws.nextCursor, revision: raws.revision })
+                    } else if (raws.semanticHasMore) {
+                      loadMoreSemanticRaws()
+                    } else {
+                      var exactLoaded = rows.filter(function (row) { return row && row.matchKind !== 'semantic' }).length
+                      void loadRaws(true, { limit: Math.min(200, exactLoaded + RAW_PAGE_SIZE) })
+                    }
+                  },
+                }, raws.loadingMore === true ? t('loading') : moreLabel)
               : null,
           }))
 
@@ -4633,7 +5092,7 @@ window.__ModuleLoader__.load({
             headerActs.push(h('button', { key: 'delete-retired', type: 'button', className: 'soul-raws-del-btn', onClick: function () { askDeleteRaw(sel) } }, iconTrash(), t('raw_delete')))
           } else {
             headerActs.push(h('button', { key: 'retire', type: 'button', className: 'soul-btn small', disabled: rawBusy, onClick: function () { void retireRaw(sel.id) } }, t('raw_retire_btn')))
-            headerActs.push(h('button', { key: 'promote', type: 'button', className: 'soul-btn small primary', onClick: function () { openPromoteModal(sel) } }, t('raw_promote_btn')))
+            headerActs.push(h('button', { key: 'promote', type: 'button', className: 'soul-btn small primary', disabled: !fullRaw || fullRaw.loading === true, onClick: function () { openPromoteModal(Object.assign({}, sel, fullRaw || {})) } }, t('raw_promote_btn')))
             headerActs.push(h('button', { key: 'delete', type: 'button', className: 'soul-raws-del-btn', onClick: function () { askDeleteRaw(sel) } }, iconTrash(), t('raw_delete')))
           }
           readerHeader = h('div', { className: 'soul-raws-reader-head' },
@@ -4646,7 +5105,11 @@ window.__ModuleLoader__.load({
 
           readerContent = h('div', { className: 'soul-raws-reader-body' },
             h('article', { className: 'soul-raws-article' },
-              h('div', { className: 'soul-raws-fulltext' }, highlightText(sel.text, query)),
+              fullRaw && typeof fullRaw.text === 'string'
+                ? h('div', { className: 'soul-raws-fulltext' }, highlightText(fullRaw.text, query))
+                : (rawDetail && rawDetail.loading === true
+                    ? h('div', { className: 'soul-form-note' }, t('loading'))
+                    : h('div', { className: 'soul-form-update-note' }, (rawDetail && rawDetail.id === sel.id && rawDetail.error) || t('loading'))),
               h('dl', { className: 'soul-raws-dl' },
                 h('div', { className: 'soul-raws-dl-row' }, h('dt', null, t('mind_raw_meta_time')), h('dd', null, formatFullDate(sel.ts))),
                 h('div', { className: 'soul-raws-dl-row' }, h('dt', null, t('mind_raw_meta_status')), h('dd', null, isDeletedRow ? t('mind_raw_status_deleted') : (isRetiredRow ? t('mind_raw_status_retired') : t('mind_raw_status_archived')))),
@@ -5270,12 +5733,19 @@ window.__ModuleLoader__.load({
           setTrashDraft(String(days))
           setStatus(payload.status || null)
           setPhase('ready')
+          syncedDocEpoch.current = docEpoch
         } catch (error) {
           if (loadSeq.current !== request) return
           setErrorText(t('error_body'))
           setPhase('error')
         }
       }
+
+      useEffect(function () {
+        if (route === 'memory' && docEpoch !== syncedDocEpoch.current) {
+          void load(true)
+        }
+      }, [route, docEpoch])
 
       useEffect(function () { void load(false) }, [cwd])
 
@@ -5608,8 +6078,13 @@ window.__ModuleLoader__.load({
       }
       var [rawsEpoch, setRawsEpoch] = useState(0)
       var [docEpoch, setDocEpoch] = useState(0)
+      var [timelineEpoch, setTimelineEpoch] = useState(0)
+      var syncedDocEpoch = useRef(0)
       function bumpRaws() { setRawsEpoch(function (n) { return n + 1 }) }
-      function bumpDocs() { setDocEpoch(function (n) { return n + 1 }) }
+      function bumpDocs(options) {
+        setDocEpoch(function (n) { return n + 1 })
+        if (!(options && options.timeline === false)) setTimelineEpoch(function (n) { return n + 1 })
+      }
 
       function consumeIntent(seq) {
         setIntent(function (prev) { return prev !== null && prev.seq === seq ? null : prev })
@@ -5642,6 +6117,7 @@ window.__ModuleLoader__.load({
           intent: intent,
           rawsEpoch: rawsEpoch,
           docEpoch: docEpoch,
+          timelineEpoch: timelineEpoch,
           bumpRaws: bumpRaws,
           bumpDocs: bumpDocs,
           trashDays: trashDays,

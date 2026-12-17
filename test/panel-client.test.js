@@ -876,6 +876,178 @@ test('the quotes page searches, deletes with an undo handle, and undoes through 
   assert.equal(undo.body.handle, 'undo-1', 'the undo posts the handle the deletion handed back')
 })
 
+test('quote search paints the literal snippet first and appends semantic-only rows afterward', async () => {
+  const literalRow = {
+    id: 'r_literal', text: '很长很长但真正的词在末尾：下拉菜单', snippet: '真正的词在末尾：下拉菜单',
+    role: 'user', ts: NOW - 1000, scopeKind: 'person', scopeKey: 'person', matchKind: 'keyword',
+  }
+  const semanticRow = {
+    id: 'r_related', text: '字面上没有那个词，但意思相近', snippet: '意思相近的相关原话',
+    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic', related: true,
+  }
+  const page = (rows) => ({
+    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: true,
+    counts: { user: 2, all: 2, retired: 0, deleted: 0 },
+  })
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('semanticOnly=1') >= 0) return Object.assign(page([semanticRow]), { hasMore: true })
+      if (url.indexOf('raws=1') >= 0 && url.indexOf('q=') >= 0) {
+        if (url.indexOf('semantic=0') < 0) return { ok: false, error: 'literal request must opt out of embedding' }
+        return page([literalRow])
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const input = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-raw-search')[0]
+  input.props.onChange({ target: { value: '下拉菜单' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  session.timers.filter((timer) => timer.ms === 250).pop().fn()
+  session.tree = await rerender(session)
+
+  const literalIndex = session.calls.findIndex((call) => call.url.indexOf('semantic=0') >= 0)
+  const relatedIndex = session.calls.findIndex((call) => call.url.indexOf('semanticOnly=1') >= 0)
+  assert.ok(literalIndex >= 0 && relatedIndex > literalIndex, 'literal results are requested before semantic supplementation')
+  const snippets = findAll(session.tree, (node) => node.props && node.props.className === 'soul-raws-snippet')
+  assert.ok(snippets.some((node) => textOf(node).indexOf('真正的词在末尾') >= 0), 'the list shows the match-centered snippet')
+  const html = toHtml(session.tree)
+  assert.match(html, /意思相近的相关原话/)
+  assert.match(html, new RegExp(t('mind_raw_match_semantic')))
+
+  click(findAll(session.tree, (node) => node.type === 'button' && textOf(node).indexOf('意思相近的相关原话') >= 0)[0])
+  session.tree = await rerender(session)
+  assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'the selected semantic row is open')
+  click(byClass(session.tree, 'soul-raws-more'))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.url.indexOf('limit=100') >= 0))
+  assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'load-more keeps the selected semantic row anchored')
+})
+
+test('compact quote lists use cursor pages and fetch full text only for the selected row', async () => {
+  const row = (id, snippet, ts) => ({
+    id, snippet, textChars: 80, role: 'user', ts, scopeKind: 'person', scopeKey: '',
+    deletedAt: null, retiredAt: null, refCount: 0, citingTexts: [], trace: null,
+  })
+  const first = row('r_c1', '第一条命中片段', NOW - 1000)
+  const second = row('r_c2', '第二条命中片段', NOW - 2000)
+  const third = row('r_c3', '第三条命中片段', NOW - 3000)
+  const page = (rows, extra) => Object.assign({
+    ok: true, rows, raws: rows, total: 3, hasMore: false, nextCursor: null, revision: 'raw-rev-1',
+    compact: true, approximateTotal: false, counts: { user: 3, all: 3, retired: 0, deleted: 0 },
+  }, extra || {})
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('raws=1') >= 0) {
+        if (url.indexOf('cursor=raw-cur-1') >= 0) return page([third])
+        return page([first, second], {
+          hasMore: true,
+          nextCursor: 'raw-cur-1',
+          detail: { id: first.id, text: '第一条完整原文', snippet: first.snippet, role: 'user', ts: first.ts, scopeKind: 'person', scopeKey: '' },
+        })
+      }
+      if (url.indexOf('view=raw-detail') >= 0) {
+        const id = /[?&]id=([^&]+)/.exec(url)?.[1] || ''
+        const fullText = id === 'r_c2' ? '第二条完整原文' : '第三条完整原文'
+        return { ok: true, row: { id: decodeURIComponent(id), text: fullText, snippet: '', role: 'user', ts: NOW, scopeKind: 'person', scopeKey: '' } }
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const initial = session.calls.find((call) => call.url.indexOf('raws=1') >= 0)
+  assert.match(initial.url, /paged=1/)
+  assert.match(initial.url, /compact=1/)
+  assert.match(initial.url, /includeDetail=1/)
+  assert.equal(session.calls.some((call) => call.url.indexOf('view=raw-detail') >= 0), false)
+  assert.match(textOf(session.tree), /第一条完整原文/)
+
+  const secondButton = findAll(session.tree, (node) => node.type === 'button' && textOf(node).indexOf('第二条命中片段') >= 0 && String(node.props.className || '').includes('soul-raws-item'))[0]
+  click(secondButton)
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.url.indexOf('view=raw-detail') >= 0 && call.url.indexOf('id=r_c2') >= 0))
+  assert.match(textOf(session.tree), /第二条完整原文/)
+
+  click(byClass(session.tree, 'soul-raws-more'))
+  session.tree = await rerender(session)
+  const append = session.calls.filter((call) => call.url.indexOf('raws=1') >= 0).pop()
+  assert.match(append.url, /cursor=raw-cur-1/)
+  assert.match(append.url, /revision=raw-rev-1/)
+  assert.match(append.url, /limit=50/)
+  assert.equal(append.url.indexOf('limit=100'), -1)
+  assert.match(textOf(session.tree), /第三条命中片段/)
+})
+
+test('digest search uses exact cursor pages and keeps its selected row while appending', async () => {
+  const first = { id: 'd_g1', ts: NOW - 1000, summary: '第一页工程摘要', entities: [], scopeKind: 'person', scopeKey: '' }
+  const second = { id: 'd_g2', ts: NOW - 2000, summary: '第二页工程摘要', entities: [], scopeKind: 'person', scopeKey: '' }
+  const page = (rows, extra) => Object.assign({
+    ok: true, rows, total: 2, hasMore: false, nextCursor: null, revision: 'digest-r1',
+    detail: { id: first.id, turnRaws: [] },
+  }, extra || {})
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=digests') >= 0) {
+        if (url.indexOf('cursor=digest-cur-1') >= 0) return page([second])
+        return page([first], { hasMore: true, nextCursor: 'digest-cur-1' })
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  const firstRead = session.calls.find((call) => call.url.indexOf('view=digests') >= 0)
+  assert.match(firstRead.url, /paged=1/)
+  assert.match(firstRead.url, /includeDetail=1/)
+  click(byClass(session.tree, 'soul-raws-more'))
+  session.tree = await rerender(session)
+  const append = session.calls.filter((call) => call.url.indexOf('view=digests') >= 0).pop()
+  assert.match(append.url, /cursor=digest-cur-1/)
+  assert.match(append.url, /revision=digest-r1/)
+  assert.equal(append.url.indexOf('limit=100'), -1)
+  const html = toHtml(session.tree)
+  assert.match(html, /第一页工程摘要/)
+  assert.match(html, /第二页工程摘要/)
+})
+
+test('digest rows beyond the first fetch their linked turns only when selected', async () => {
+  const rows = [
+    {
+      id: 'd_first', ts: NOW - 1000, summary: '首条已经附带对话', entities: [],
+      turnRaws: [{ id: 'r_first', text: '首条触发对话', role: 'user', ts: NOW - 1100 }],
+    },
+    {
+      id: 'd_second', ts: NOW - 2000, summary: '第二条点开才取对话', entities: [],
+    },
+  ]
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=digest-detail') >= 0) {
+        return { ok: true, id: 'd_second', turnRaws: [{ id: 'r_second', text: '第二条触发对话', role: 'user', ts: NOW - 2100 }] }
+      }
+      if (url.indexOf('view=digests') >= 0) return { ok: true, rows, total: 2, hasMore: false }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  assert.equal(session.calls.some((call) => call.url.indexOf('view=digest-detail') >= 0), false)
+  click(byText(session.tree, '第二条点开才取对话'))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.url.indexOf('view=digest-detail&id=d_second') >= 0))
+  assert.match(toHtml(session.tree), /第二条触发对话/)
+})
+
 test('the recycle bin restores one quote and empties only after its own confirmation', async () => {
   const session = await mount()
   const t = session.props.t
@@ -1434,6 +1606,8 @@ test('timeline view shows bi-temporal evolution rail, entity links, source quote
   const t = session.props.t
   click(byText(session.tree, t('muse_tab_timeline'), (node) => node.props.role === 'tab'))
   session.tree = await rerender(session)
+  const fullReads = () => session.calls.filter((call) => call.body === null && call.url === '/api/dsh-mind/memory').length
+  const fullReadsBefore = fullReads()
   const html = toHtml(session.tree)
   assert.match(html, /存储架构 · 数据库/)
   assert.match(html, /PostgreSQL/, 'superseded historical value renders on the evolution rail')
@@ -1444,6 +1618,7 @@ test('timeline view shows bi-temporal evolution rail, entity links, source quote
   click(byText(session.tree, t('mind_tl_unpin_btn')))
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body && c.body.op === 'fact-pin' && c.body.id === 'f_2' && c.body.pinned === false))
+  assert.equal(fullReads(), fullReadsBefore, 'pinning a fact does not reload the whole panel')
 
   // Inline revise
   click(byText(session.tree, t('mind_tl_revise_btn')))
@@ -1457,11 +1632,109 @@ test('timeline view shows bi-temporal evolution rail, entity links, source quote
   const upsert = session.calls.find((c) => c.body && c.body.op === 'fact-upsert')
   assert.ok(upsert)
   assert.equal(upsert.body.object, 'SQLite WAL + mmap 128MB')
+  assert.equal(fullReads(), fullReadsBefore, 'revising a fact does not reload the whole panel')
 
   // Jump from source raw into Quotes tab
   click(byText(session.tree, t('mind_tl_jump_raw')))
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('raws=1') >= 0))
+})
+
+test('timeline opens with inline detail and appends cursor pages without refetching the first page', async () => {
+  const first = {
+    id: 'f_page_1', scopeKind: 'person', scopeKey: '', workspaceName: '全体记忆',
+    subject: '第一主题', predicate: '结论', object: '第一页结论', validFrom: NOW - 2000, validTo: null,
+    active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }
+  const second = {
+    id: 'f_page_2', scopeKind: 'person', scopeKey: '', workspaceName: '全体记忆',
+    subject: '第二主题', predicate: '结论', object: '第二页结论', validFrom: NOW - 1000, validTo: null,
+    active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }
+  const timelinePage = (rows, extra) => Object.assign({
+    ok: true, rows, total: 2, counts: { active: 2, superseded: 0, all: 2 },
+    months: ['2026-12'], hasMore: false, nextCursor: null, revision: 'rev-1',
+  }, extra || {})
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=timeline') >= 0) {
+        if (url.indexOf('cursor=cur-1') >= 0) return timelinePage([second])
+        return timelinePage([first], {
+          hasMore: true,
+          nextCursor: 'cur-1',
+          detail: { rowId: first.id, history: [first], entities: [], neighbors: [], sourceRaws: [] },
+        })
+      }
+      if (url.indexOf('view=fact-history') >= 0) {
+        if (url.indexOf(encodeURIComponent('第二主题')) >= 0) {
+          return { ok: true, history: [second], entities: [], neighbors: [], sourceRaws: [] }
+        }
+        return { ok: true, history: [first], entities: [], neighbors: [], sourceRaws: [] }
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_timeline'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  const firstLoad = session.calls.find((call) => call.url.indexOf('view=timeline') >= 0)
+  assert.match(firstLoad.url, /includeDetail=1/)
+  assert.equal(session.calls.some((call) => call.url.indexOf('view=fact-history') >= 0), false, 'the first detail arrives with the list')
+  assert.match(toHtml(session.tree), /第一页结论/)
+
+  click(byClass(session.tree, 'soul-raws-more'))
+  session.tree = await rerender(session)
+  const appendCall = session.calls.filter((call) => call.url.indexOf('view=timeline') >= 0).pop()
+  assert.match(appendCall.url, /cursor=cur-1/)
+  assert.match(appendCall.url, /revision=rev-1/)
+  assert.match(appendCall.url, /limit=50/)
+  assert.equal(appendCall.url.indexOf('limit=100'), -1, 'load-more keeps the page size fixed')
+  const html = toHtml(session.tree)
+  assert.match(html, /第一页结论/)
+  assert.match(html, /第二页结论/)
+
+  const secondButton = findAll(session.tree, (node) => node.type === 'button' && textOf(node).indexOf('第二页结论') >= 0)[0]
+  click(secondButton)
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((call) => call.url.indexOf('view=fact-history') >= 0 && call.url.indexOf(encodeURIComponent('第二主题')) >= 0))
+})
+
+test('a stale timeline cursor restarts from page one instead of concatenating snapshots', async () => {
+  const oldRow = {
+    id: 'f_old', scopeKind: 'person', scopeKey: '', subject: '旧主题', predicate: '结论', object: '旧快照',
+    validFrom: NOW - 2000, validTo: null, active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }
+  const newRow = {
+    id: 'f_new', scopeKind: 'person', scopeKey: '', subject: '新主题', predicate: '结论', object: '新快照',
+    validFrom: NOW - 1000, validTo: null, active: true, pinned: false, versionCount: 1, sourceRawIds: [],
+  }
+  let staleServed = false
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=timeline') >= 0) {
+        if (url.indexOf('cursor=cursor-old') >= 0 && !staleServed) {
+          staleServed = true
+          return { ok: false, code: 'timeline_stale', error: 'changed' }
+        }
+        if (staleServed) {
+          return { ok: true, rows: [newRow], total: 1, counts: { active: 1, superseded: 0, all: 1 }, months: ['2026-12'], hasMore: false, nextCursor: null, revision: 'rev-2' }
+        }
+        return { ok: true, rows: [oldRow], total: 2, counts: { active: 2, superseded: 0, all: 2 }, months: ['2026-12'], hasMore: true, nextCursor: 'cursor-old', revision: 'rev-1' }
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_timeline'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byClass(session.tree, 'soul-raws-more'))
+  session.tree = await rerender(session)
+  const timelineCalls = session.calls.filter((call) => call.url.indexOf('view=timeline') >= 0)
+  assert.equal(timelineCalls.some((call) => call.url.indexOf('cursor=cursor-old') >= 0), true)
+  assert.equal(timelineCalls.some((call) => call.url.indexOf('cursor=') < 0 && call.url.indexOf('includeDetail=1') >= 0), true)
+  const html = toHtml(session.tree)
+  assert.match(html, /新快照/)
+  assert.equal(html.indexOf('旧快照'), -1, 'rows from the old snapshot are not mixed with the restarted page')
 })
 
 test('quotes page supports time windows, engineering digests, and Ctrl+K command palette', async () => {

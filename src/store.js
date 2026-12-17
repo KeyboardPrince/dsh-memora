@@ -217,6 +217,26 @@ export function openStore(dbPath, options = {}) {
 		}
 	}
 
+	const readSnapshot = (body) => {
+		if (txDepth > 0) return body()
+		txDepth += 1
+		db.exec('BEGIN DEFERRED')
+		try {
+			const value = body()
+			db.exec('COMMIT')
+			return value
+		} catch (error) {
+			try {
+				db.exec('ROLLBACK')
+			} catch {
+				// Best-effort rollback.
+			}
+			throw error
+		} finally {
+			txDepth -= 1
+		}
+	}
+
 	let lastForgetAt = 0
 	const nextForgetStamp = () => {
 		const stamp = Math.max(now(), lastForgetAt + 1)
@@ -356,6 +376,7 @@ export function openStore(dbPath, options = {}) {
 		getActivity,
 		markActivityReverted,
 		withTransaction: inTransaction,
+		readSnapshot,
 		stmtCacheSize: () => stmtCache.size,
 		close: () => {
 			// The index snapshot is a cache: failing to write it costs the next cold

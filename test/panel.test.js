@@ -186,6 +186,95 @@ test('the quotes search fuses the local vector leg when it is ready, and degrade
 	}
 })
 
+test('the quotes page can paint literal results without the model and fetch semantic-only rows separately', async () => {
+	let embedCalls = 0
+	const env = makeEnv({
+		embedQuery: async () => {
+			embedCalls += 1
+			return Float32Array.from([1, 0, 0])
+		},
+	})
+	try {
+		const keywordId = env.store.insertRaw({
+			text: '把下拉菜单宽度固定成 240px',
+			role: ROLE_USER,
+		})
+		const semanticId = env.store.insertRaw({
+			text: '这句没有字面关键词但意思相关',
+			role: ROLE_USER,
+		})
+		env.store.setRawEmbedding(semanticId, [1, 0, 0])
+		let lexicalCalls = 0
+		const searchSegmented = env.store.searchRawSegmented
+		env.store.searchRawSegmented = (...args) => {
+			lexicalCalls += 1
+			return searchSegmented(...args)
+		}
+
+		const literal = await env.get('raws=1&q=下拉菜单&role=user&limit=20&semantic=0')
+		assert.equal(literal.status, 200)
+		assert.equal(embedCalls, 0, 'the first paint never waits for the query embedding')
+		assert.equal(literal.body.rows.some((row) => row.id === keywordId), true)
+		assert.equal(literal.body.rows.some((row) => row.id === semanticId), false)
+
+		const related = await env.get('raws=1&q=下拉菜单&role=user&limit=20&semanticOnly=1')
+		assert.equal(related.status, 200)
+		assert.equal(embedCalls, 1, 'only the supplemental request uses the model')
+		assert.equal(lexicalCalls, 1, 'the semantic supplement does not repeat the literal FTS query')
+		assert.deepEqual(related.body.rows.map((row) => row.id), [semanticId])
+		assert.equal(related.body.rows[0].matchKind, 'semantic')
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('long quote results carry a match-centered snippet while keeping the complete reader text', async () => {
+	const env = makeEnv({ embedQuery: async () => null })
+	try {
+		const text = '背景说明'.repeat(80) + '这里命中 SQLITE_BUSY 并开始解释处理步骤' + '后续内容'.repeat(40)
+		const id = env.store.insertRaw({ text, role: ROLE_USER })
+		const page = await env.get('raws=1&q=SQLITE_BUSY&role=user&limit=20&semantic=0')
+		const row = page.body.rows.find((item) => item.id === id)
+		assert.ok(row)
+		assert.equal(row.text, text)
+		assert.match(row.snippet, /SQLITE_BUSY/)
+		assert.ok(row.snippet.indexOf('SQLITE_BUSY') <= 60, 'the match sits inside the visible start of the snippet: ' + row.snippet)
+		assert.ok(row.snippet.length < text.length)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('a digest page inlines linked quotes only for its first row and hydrates other selections on demand', async () => {
+	const env = makeEnv()
+	try {
+		const firstRaw = env.store.insertRaw({ text: '第一轮的原始提问', role: ROLE_USER })
+		const secondRaw = env.store.insertRaw({ text: '第二轮的原始提问', role: ROLE_USER })
+		env.store.insertToolDigest({
+			summary: '先完成的工程摘要',
+			ts: 2000,
+			sourceRawIds: [firstRaw],
+		})
+		const secondDigest = env.store.insertToolDigest({
+			summary: '后点开的工程摘要',
+			ts: 1000,
+			sourceRawIds: [secondRaw],
+		})
+
+		const page = await env.get('view=digests&limit=20&status=all')
+		assert.equal(page.status, 200)
+		assert.equal(page.body.rows.length, 2)
+		assert.equal(page.body.rows[0].turnRaws.length, 1, 'the selected first row arrives complete')
+		assert.equal(Object.prototype.hasOwnProperty.call(page.body.rows[1], 'turnRaws'), false, 'the unselected row carries no expanded turns')
+
+		const detail = await env.get('view=digest-detail&id=' + encodeURIComponent(secondDigest))
+		assert.equal(detail.status, 200)
+		assert.deepEqual(detail.body.turnRaws.map((row) => row.id), [secondRaw])
+	} finally {
+		env.cleanup()
+	}
+})
+
 test('import-json restores an exported document set and refreshes identity', async () => {
 	const env = makeEnv()
 	try {

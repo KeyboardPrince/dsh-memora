@@ -74,6 +74,7 @@ import { searchRaws } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeKeyForPath } from './scope.js'
 import { secretRefusal } from './secrets.js'
 import { SecretRefusedError } from './store.js'
+import { extractSearchTerms } from './tokenize.js'
 
 // The settings surface stays importable from `panel.js`.
 export {
@@ -445,10 +446,57 @@ function engineStatsOf(store, muse) {
 	}
 }
 
-function rawRowOf(row) {
+function rawSnippetOf(row, terms) {
+	const excerpt = typeof row.matchedExcerpt === 'string' && row.matchedExcerpt.trim() !== ''
+		? row.matchedExcerpt.trim()
+		: String(row.text ?? '')
+	const fullText = String(row.text ?? '')
+	const maxChars = 180
+	if (!Array.isArray(terms) || terms.length === 0) {
+		const source = excerpt || fullText
+		const head = Array.from(source.slice(0, maxChars * 2 + 1))
+		return head.length > maxChars ? head.slice(0, maxChars).join('').trimEnd() + '…' : source
+	}
+	const findHit = (text) => {
+		const lower = text.toLowerCase()
+		let best = -1
+		for (const term of terms) {
+			const index = lower.indexOf(term.toLowerCase())
+			if (index < 0) continue
+			if (best < 0 || index < best) best = index
+		}
+		return best
+	}
+	let source = excerpt || fullText
+	let hit = findHit(source)
+	if (hit < 0 && excerpt !== '' && excerpt !== fullText) {
+		const fullHit = findHit(fullText)
+		if (fullHit >= 0) {
+			source = fullText
+			hit = fullHit
+		}
+	}
+	if (hit < 0) {
+		const head = Array.from(source.slice(0, maxChars * 2 + 1))
+		return head.length > maxChars ? head.slice(0, maxChars).join('').trimEnd() + '…' : source
+	}
+	const startUnit = Math.max(0, hit - 48)
+	const before = Array.from(source.slice(startUnit, hit))
+	const lead = before.slice(-24)
+	const omittedBefore = startUnit > 0 || before.length > lead.length
+	const remaining = Math.max(1, maxChars - lead.length)
+	const tailWindow = Array.from(source.slice(hit, hit + remaining * 2 + 2))
+	const tail = tailWindow.slice(0, remaining)
+	return (omittedBefore ? '…' : '') + lead.join('') + tail.join('').trimEnd() + (tailWindow.length > remaining ? '…' : '')
+}
+
+function rawRowOf(row, terms = [], options = {}) {
+	const excerpt = typeof row.matchedExcerpt === 'string' ? row.matchedExcerpt.trim() : ''
+	const compact = options.compact === true
 	const out = {
 		id: row.id,
-		text: row.text,
+		...(compact ? {} : { text: row.text }),
+		snippet: rawSnippetOf(row, terms),
 		role: row.role ?? 'user',
 		ts: row.ts ?? null,
 		deletedAt: row.deletedAt ?? null,
@@ -460,7 +508,122 @@ function rawRowOf(row) {
 		trace: null,
 	}
 	if (typeof row.matchKind === 'string' && row.matchKind !== '') out.matchKind = row.matchKind
+	if (excerpt !== '') out.matchedExcerpt = excerpt
 	return out
+}
+
+function factDetailKey(row) {
+	const scopeKind = row?.scopeKind === SCOPE_PROJECT || row?.scopeKind === 'workspace' ? SCOPE_PROJECT : SCOPE_PERSON
+	const scopeKey = scopeKind === SCOPE_PROJECT ? String(row?.scopeKey ?? '') : PERSON_SCOPE_KEY
+	return [scopeKind, scopeKey, String(row?.subject ?? '').toLowerCase(), String(row?.predicate ?? '').toLowerCase()].join('\u0000')
+}
+
+function factDetailOf(store, row) {
+	let tierScope
+	if (row?.scopeKind === SCOPE_PROJECT && typeof row.scopeKey === 'string' && row.scopeKey !== '') {
+		tierScope = { kind: SCOPE_PROJECT, key: row.scopeKey }
+	} else if (row?.scopeKind === SCOPE_PERSON) {
+		tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	}
+	const history = store.getFactHistory({
+		subject: row?.subject ?? '',
+		predicate: row?.predicate ?? '',
+		scope: tierScope,
+	})
+	const relations =
+		typeof store.getFactRelations === 'function'
+			? store.getFactRelations(history.map((item) => item.id))
+			: { entities: [], neighbors: [] }
+	const sourceIds = [...new Set(history.flatMap((item) => item.sourceRawIds ?? []))].slice(0, 8)
+	const sourceRaws =
+		sourceIds.length > 0 && typeof store.getRawsByIds === 'function'
+			? store.getRawsByIds(sourceIds).map(rawRowOf)
+			: []
+	return {
+		key: factDetailKey(row),
+		rowId: row?.id ?? '',
+		history,
+		entities: relations.entities,
+		neighbors: relations.neighbors,
+		sourceRaws,
+	}
+}
+
+function encodeTimelineCursor(cursor) {
+	if (!cursor || typeof cursor !== 'object') return null
+	return Buffer.from(
+		JSON.stringify({
+			p: cursor.pinned === true ? 1 : 0,
+			t: Number.isFinite(cursor.tier) ? cursor.tier : 0,
+			s: Number.isFinite(cursor.score) ? cursor.score : 0,
+			v: Number(cursor.validFrom),
+			i: String(cursor.id ?? ''),
+		}),
+		'utf8',
+	).toString('base64url')
+}
+
+function decodeTimelineCursor(raw) {
+	if (typeof raw !== 'string' || raw === '' || raw.length > 1024) return null
+	try {
+		const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+		if (parsed === null || typeof parsed !== 'object') return null
+		const validFrom = Number(parsed.v)
+		const score = Number(parsed.s)
+		const tier = Number(parsed.t)
+		if (!Number.isFinite(validFrom) || !Number.isFinite(score) || !Number.isInteger(tier)) return null
+		if (typeof parsed.i !== 'string' || parsed.i === '') return null
+		return {
+			pinned: parsed.p === 1,
+			tier,
+			score,
+			validFrom,
+			id: parsed.i,
+		}
+	} catch {
+		return null
+	}
+}
+
+function encodeRawCursor(cursor) {
+	if (!cursor || typeof cursor !== 'object') return null
+	return Buffer.from(
+		JSON.stringify({
+			t: Number.isInteger(cursor.tier) ? cursor.tier : 0,
+			s: Number.isFinite(cursor.score) ? cursor.score : 0,
+			ts: Number(cursor.ts),
+			r: Number(cursor.rowid),
+		}),
+		'utf8',
+	).toString('base64url')
+}
+
+function decodeRawCursor(raw) {
+	if (typeof raw !== 'string' || raw === '' || raw.length > 1024) return null
+	try {
+		const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+		if (parsed === null || typeof parsed !== 'object') return null
+		const tier = Number(parsed.t)
+		const score = Number(parsed.s)
+		const ts = Number(parsed.ts)
+		const rowid = Number(parsed.r)
+		if (!Number.isInteger(tier) || !Number.isFinite(score) || !Number.isFinite(ts) || !Number.isInteger(rowid)) {
+			return null
+		}
+		return { tier, score, ts, rowid }
+	} catch {
+		return null
+	}
+}
+
+function databaseRevision(store) {
+	if (typeof store.getFactRevision === 'function') return store.getFactRevision()
+	const db = store.db
+	// Force SQLite to pin the read snapshot before reading fallback counters.
+	db.prepare('SELECT 1 FROM mem_fact LIMIT 1').get()
+	const dataVersion = Number(db.prepare('PRAGMA data_version').get()?.data_version ?? 0)
+	const changes = Number(db.prepare('SELECT total_changes() AS n').get()?.n ?? 0)
+	return dataVersion + ':' + changes
 }
 
 function rawCountsOf(store) {
@@ -549,7 +712,9 @@ async function hybridRawPage(store, params, embedQuery) {
 	if (query.trim() === '' || deleted || retired || id !== '') return null
 
 	let queryVector = null
-	if (typeof embedQuery === 'function') {
+	const semanticDisabled = params.get('semantic') === '0'
+	const semanticOnly = params.get('semanticOnly') === '1'
+	if (!semanticDisabled && typeof embedQuery === 'function') {
 		try {
 			queryVector = await embedQuery(query)
 		} catch {
@@ -581,13 +746,15 @@ async function hybridRawPage(store, params, embedQuery) {
 			since,
 			limit: pool,
 			includeMatchKind: true,
+			semanticOnly,
 		}).rows
 	} catch {
 		return null
 	}
 	const filtered = role === '' ? hits : hits.filter((row) => (row.role ?? 'user') === role)
 	const total = filtered.length
-	const rows = filtered.slice(offset, offset + limit).map(rawRowOf)
+	const snippetTerms = extractSearchTerms(query, { dropStopWords: true })
+	const rows = filtered.slice(offset, offset + limit).map((row) => rawRowOf(row, snippetTerms))
 	const hasMore = filtered.length > offset + limit
 
 	return {
@@ -602,6 +769,204 @@ async function hybridRawPage(store, params, embedQuery) {
 		approximateTotal: true,
 		counts: rawCountsOf(store),
 		cleanup: [],
+	}
+}
+
+async function pagedRawPage(store, params, embedQuery) {
+	const { query, role, deleted, retired, status, id, limit, offset, since } = rawQueryOf(params)
+	const semanticOnly = params.get('semanticOnly') === '1'
+	const queryText = query.trim()
+	const terms = queryText === '' ? [] : extractSearchTerms(query, { dropStopWords: true })
+	if (queryText !== '' && terms.length === 0) terms.push(queryText)
+	if (semanticOnly) {
+		const related = await hybridRawPage(store, params, embedQuery)
+		if (related === null) return null
+		const rows = (related.rows || []).map((row) => ({
+			...rawRowOf(row, terms, { compact: true }),
+			related: true,
+		}))
+		return {
+			...related,
+			rows,
+			raws: rows,
+			compact: true,
+			approximateTotal: true,
+			nextCursor: null,
+			hasMore: related.hasMore === true,
+		}
+	}
+
+	if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
+		store.syncSegmentedFts?.()
+	}
+	const cursorRaw = (params.get('cursor') ?? '').trim()
+	const cursor = cursorRaw === '' ? null : decodeRawCursor(cursorRaw)
+	if (cursorRaw !== '' && cursor === null) return { invalidCursor: true }
+	const expectedRevision = (params.get('revision') ?? '').trim()
+	if (cursor !== null && expectedRevision === '') return { invalidRevision: true }
+	const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
+	const detailId = (params.get('detailId') ?? '').trim()
+
+	const work = () => {
+		const revision =
+			typeof store.getRawListRevision === 'function' ? store.getRawListRevision() : String(store.db.totalChanges?.() ?? 0)
+		if (cursor !== null && expectedRevision !== '' && expectedRevision !== revision) {
+			return { stale: true, revision }
+		}
+		let page
+		if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
+			const scopeParam = params.get('scope') ?? ''
+			const scopeKeyParam = params.get('scopeKey') ?? ''
+			let tierScope
+			if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+			else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+				tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
+			}
+			page = store.searchRawLiteralPage({
+				query,
+				scope: tierScope,
+				includePerson: true,
+				role: role || undefined,
+				since,
+				limit,
+				offset,
+				cursor,
+			})
+		} else if (query.trim() === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
+			page = store.listRawBrowsePage({
+				role: deleted ? '' : role,
+				status,
+				includeDeleted: deleted,
+				since: deleted ? undefined : since,
+				limit,
+				offset,
+				cursor,
+			})
+		} else {
+			page = rawPageOf(store, params)
+		}
+		const compactRows = page.rows.map((row) => {
+			const compactRow = rawRowOf(row, terms, { compact: true })
+			if (query.trim() !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
+			return compactRow
+		})
+		let detail = null
+		if (includeDetail && compactRows.length > 0) {
+			const target =
+				(detailId !== '' && compactRows.find((row) => row.id === detailId)) || compactRows[0]
+			if (target && typeof store.getRaw === 'function') {
+				const full = store.getRaw(target.id, { includeDeleted: true })
+				if (full) {
+					detail = rawRowOf(full, terms, { compact: false })
+					detail.refCount =
+						typeof store.countRawCitations === 'function'
+							? Number(store.countRawCitations(target.id, { activeOnly: true }) ?? 0)
+							: 0
+				}
+			}
+		}
+		return {
+			stale: false,
+			revision,
+			page,
+			rows: compactRows,
+			detail,
+			counts: rawCountsOf(store),
+		}
+	}
+	const snapshot = typeof store.readSnapshot === 'function' ? store.readSnapshot(work) : work()
+	if (snapshot.stale) return snapshot
+	const page = snapshot.page
+	return {
+		rows: snapshot.rows,
+		raws: snapshot.rows,
+		total: page.total,
+		limit,
+		offset,
+		hasMore: page.hasMore === true,
+		nextCursor: encodeRawCursor(page.nextCursor),
+		revision: snapshot.revision,
+		detail: snapshot.detail,
+		compact: true,
+		approximateTotal: false,
+		counts: snapshot.counts,
+		cleanup: [],
+	}
+}
+
+function digestListRowOf(row, terms) {
+	const { sourceRawIds: _sourceRawIds, ...rest } = row
+	return {
+		...rest,
+		snippet: rawSnippetOf({ text: String(row.summary ?? '') }, terms),
+	}
+}
+
+async function pagedDigestPage(store, params) {
+	const query = (params.get('q') ?? '').trim()
+	const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
+	const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
+	const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
+	const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
+	const status = params.get('status') ?? 'all'
+	const scopeParam = params.get('scope') ?? 'all'
+	const scopeKey = (params.get('scopeKey') ?? '').trim()
+	if (scopeKey !== '' && !isValidWorkspaceScopeKey(scopeKey)) return { invalidScope: true }
+	let tierScope
+	if (scopeParam === 'workspace' && scopeKey !== '') tierScope = { kind: SCOPE_PROJECT, key: scopeKey }
+	else if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
+	const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
+	const since = days > 0 ? Date.now() - days * DAY_MS : undefined
+	const cursorRaw = (params.get('cursor') ?? '').trim()
+	const cursor = cursorRaw === '' ? null : decodeRawCursor(cursorRaw)
+	if (cursorRaw !== '' && cursor === null) return { invalidCursor: true }
+	const expectedRevision = (params.get('revision') ?? '').trim()
+	if (cursor !== null && expectedRevision === '') return { invalidRevision: true }
+	const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
+	const detailId = (params.get('detailId') ?? '').trim()
+	const terms = query === '' ? [] : extractSearchTerms(query, { dropStopWords: true })
+	if (query !== '' && terms.length === 0) terms.push(query)
+
+	const work = () => {
+		const revision =
+			typeof store.getDigestRevision === 'function' ? store.getDigestRevision() : String(store.db.totalChanges?.() ?? 0)
+		if (cursor !== null && expectedRevision !== '' && expectedRevision !== revision) {
+			return { stale: true, revision }
+		}
+		const page = store.listToolDigestPage({
+			query,
+			scope: tierScope,
+			status,
+			since,
+			limit,
+			offset,
+			cursor,
+		})
+		const rows = page.rows.map((row) => digestListRowOf(row, terms))
+		let detail = null
+		if (includeDetail && rows.length > 0) {
+			const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+			const full = page.rows.find((row) => row.id === target.id) || target
+			const turnRaws = typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(full) : []
+			detail = {
+				id: full.id,
+				turnRaws: Array.isArray(turnRaws) ? turnRaws.map(rawRowOf) : [],
+			}
+		}
+		return { stale: false, revision, page, rows, detail }
+	}
+	const snapshot = typeof store.readSnapshot === 'function' ? store.readSnapshot(work) : work()
+	if (snapshot.stale) return snapshot
+	return {
+		rows: snapshot.rows,
+		total: snapshot.page.total,
+		limit,
+		offset,
+		hasMore: snapshot.page.hasMore === true,
+		nextCursor: encodeRawCursor(snapshot.page.nextCursor),
+		revision: snapshot.revision,
+		detail: snapshot.detail,
 	}
 }
 
@@ -792,8 +1157,40 @@ export function createPanelHandler(options = {}) {
 			const params = url.searchParams
 			const cwd = resolveCwd(params.get('cwd'))
 			const view = params.get('view') ?? ''
+			if (view === 'raw-detail') {
+				const store = getStore()
+				const id = (params.get('id') ?? '').trim()
+				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
+				const row = typeof store.getRaw === 'function' ? store.getRaw(id, { includeDeleted: true }) : null
+				if (row === null) return json({ ok: false, error: '找不到原话' }, 404)
+				const q = params.get('q') ?? ''
+				const terms = q.trim() === '' ? [] : extractSearchTerms(q, { dropStopWords: true })
+				return json({ ok: true, row: rawRowOf(row, terms, { compact: false }) })
+			}
 			if (view === 'raw' || view === 'raws' || params.get('raws') === '1') {
 				const store = getStore()
+				if (params.get('paged') === '1') {
+					const page = await pagedRawPage(store, params, embedQuery)
+					if (page === null) return json({ ok: false, error: '原话分页不可用' }, 500)
+					if (page.invalidCursor) {
+						return json({ ok: false, code: 'invalid_cursor', error: '无效的原话分页位置' }, 400)
+					}
+					if (page.invalidRevision) {
+						return json({ ok: false, code: 'invalid_revision', error: '缺少原话快照版本' }, 400)
+					}
+					if (page.stale) {
+						return json(
+							{
+								ok: false,
+								code: 'raw_stale',
+								error: '原话列表已发生变化，请重新读取',
+								revision: page.revision,
+							},
+							409,
+						)
+					}
+					return json({ ok: true, ...page })
+				}
 				const page = (await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params)
 				return json({ ok: true, ...page, raw: page })
 			}
@@ -860,6 +1257,10 @@ export function createPanelHandler(options = {}) {
 				if (explicitScopeKey !== '' && !isValidWorkspaceScopeKey(explicitScopeKey)) {
 					return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
 				}
+				const monthRaw = (params.get('month') ?? '').trim()
+				if (monthRaw !== '' && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(monthRaw)) {
+					return json({ ok: false, code: 'invalid_month', error: '无效的时间线月份' }, 400)
+				}
 				let tierScope
 				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 				else if ((scopeParam === 'workspace' || explicitScopeKey !== '') && scopeKeyParam !== '') {
@@ -872,27 +1273,91 @@ export function createPanelHandler(options = {}) {
 				const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
 				const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 				const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
-				const page = store.listFacts({
-					query: q,
-					status,
-					grouped: status === 'all',
-					scope: tierScope,
-					limit,
-					offset,
-				})
-				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
-				const rows = page.rows.map((row) => ({
-					...row,
-					workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
-				}))
+				const cursorRaw = (params.get('cursor') ?? '').trim()
+				const cursor = cursorRaw === '' ? null : decodeTimelineCursor(cursorRaw)
+				if (cursorRaw !== '' && cursor === null) {
+					return json({ ok: false, code: 'invalid_cursor', error: '无效的时间线分页位置' }, 400)
+				}
+				const expectedRevision = (params.get('revision') ?? '').trim()
+				if (cursor !== null && expectedRevision === '') {
+					return json({ ok: false, code: 'invalid_revision', error: '缺少时间线快照版本' }, 400)
+				}
+				const onlyChanged = params.get('onlyChanged') === '1' || params.get('onlyChanged') === 'true'
+				const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
+				const detailId = (params.get('detailId') ?? '').trim()
+				const work = () => {
+					const revision = databaseRevision(store)
+					if (cursor !== null && expectedRevision !== '' && expectedRevision !== revision) {
+						return { stale: true, revision }
+					}
+					const page =
+						typeof store.listFactsTimeline === 'function'
+							? store.listFactsTimeline({
+									query: q,
+									status,
+									grouped: status === 'all',
+									scope: tierScope,
+									month: monthRaw === '' ? undefined : monthRaw,
+									onlyChanged,
+									cursor,
+									limit,
+									offset,
+								})
+							: store.listFacts({
+									query: q,
+									status,
+									grouped: status === 'all',
+									scope: tierScope,
+									limit,
+									offset,
+								})
+					const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+					const rows = page.rows.map((row) => ({
+						...row,
+						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
+					}))
+					let detail = null
+					if (includeDetail && rows.length > 0) {
+						const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+						detail = factDetailOf(store, target)
+					}
+					return {
+						stale: false,
+						revision,
+						page,
+						rows,
+						detail,
+					}
+				}
+				const snapshot = typeof store.readSnapshot === 'function' ? store.readSnapshot(work) : work()
+				if (snapshot.stale) {
+					return json(
+						{
+							ok: false,
+							code: 'timeline_stale',
+							error: '时间线已发生变化，请重新读取',
+							revision: snapshot.revision,
+						},
+						409,
+					)
+				}
 				return json({
 					ok: true,
-					rows,
-					total: page.total,
-					counts: page.counts,
+					rows: snapshot.rows,
+					total: snapshot.page.total,
+					counts: snapshot.page.counts,
+					months: Array.isArray(snapshot.page.months) ? snapshot.page.months : [],
 					limit,
 					offset,
-					hasMore: offset + rows.length < page.total,
+					hasMore:
+						snapshot.page.hasMore === true ||
+						(offset + snapshot.rows.length < snapshot.page.total && snapshot.page.nextCursor === undefined),
+					nextCursor:
+						typeof encodeTimelineCursor === 'function' && snapshot.page.nextCursor
+							? encodeTimelineCursor(snapshot.page.nextCursor)
+							: null,
+					revision: snapshot.revision,
+					detail: snapshot.detail,
 				})
 			}
 			if (view === 'fact-history') {
@@ -901,31 +1366,63 @@ export function createPanelHandler(options = {}) {
 				const predicate = params.get('predicate') ?? ''
 				const scopeKind = params.get('scopeKind') ?? ''
 				const scopeKey = params.get('scopeKey') ?? ''
-				let tierScope
-				if (scopeKind === SCOPE_PROJECT && scopeKey !== '') tierScope = { kind: SCOPE_PROJECT, key: scopeKey }
-				else if (scopeKind === SCOPE_PERSON) tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-				const history = store.getFactHistory({ subject, predicate, scope: tierScope })
-				const relations =
-					typeof store.getFactRelations === 'function'
-						? store.getFactRelations(history.map((h) => h.id))
-						: { entities: [], neighbors: [] }
-				const sourceIds = [...new Set(history.flatMap((h) => h.sourceRawIds ?? []))].slice(0, 8)
-				const sourceRaws =
-					sourceIds.length > 0 && typeof store.getRawsByIds === 'function'
-						? store.getRawsByIds(sourceIds).map(rawRowOf)
-						: []
+				const detail = factDetailOf(store, {
+					id: '',
+					scopeKind,
+					scopeKey,
+					subject,
+					predicate,
+				})
 				return json({
 					ok: true,
-					history,
-					entities: relations.entities,
-					neighbors: relations.neighbors,
-					sourceRaws,
+					history: detail.history,
+					entities: detail.entities,
+					neighbors: detail.neighbors,
+					sourceRaws: detail.sourceRaws,
+				})
+			}
+			if (view === 'digest-detail') {
+				const store = getStore()
+				const id = (params.get('id') ?? '').trim()
+				if (id === '') return json({ ok: false, error: '缺少工程摘要 id' }, 400)
+				const digest = typeof store.getToolDigest === 'function' ? store.getToolDigest(id) : null
+				if (digest === null) return json({ ok: false, error: '找不到工程摘要' }, 404)
+				const turnRawsList =
+					typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(digest) : []
+				return json({
+					ok: true,
+					id,
+					turnRaws: Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : [],
 				})
 			}
 			if (view === 'digests') {
 				const store = getStore()
 				const resolvedHome = home ?? resolveSoulHome()
 				const project = projectFromCwd(cwd)
+				if (params.get('paged') === '1') {
+					const page = await pagedDigestPage(store, params)
+					if (page.invalidScope) {
+						return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+					}
+					if (page.invalidCursor) {
+						return json({ ok: false, code: 'invalid_cursor', error: '无效的工程摘要分页位置' }, 400)
+					}
+					if (page.invalidRevision) {
+						return json({ ok: false, code: 'invalid_revision', error: '缺少工程摘要快照版本' }, 400)
+					}
+					if (page.stale) {
+						return json(
+							{ ok: false, code: 'digest_stale', error: '工程摘要列表已发生变化，请重新读取', revision: page.revision },
+							409,
+						)
+					}
+					const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+					const rows = page.rows.map((row) => ({
+						...row,
+						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
+					}))
+					return json({ ok: true, ...page, rows })
+				}
 				const q = params.get('q') ?? ''
 				const scopeParam = params.get('scope') ?? 'all'
 				const explicitScopeKey = (params.get('scopeKey') ?? '').trim()
@@ -958,14 +1455,16 @@ export function createPanelHandler(options = {}) {
 					offset,
 				})
 				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
-				const rows = page.rows.map((row) => {
-					const turnRawsList =
-						typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(row) : []
-					return {
+				const rows = page.rows.map((row, index) => {
+					const out = {
 						...row,
 						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
-						turnRaws: Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : [],
 					}
+					if (index === 0 && typeof store.getDigestTurnRaws === 'function') {
+						const turnRawsList = store.getDigestTurnRaws(row)
+						out.turnRaws = Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : []
+					}
+					return out
 				})
 				return json({
 					ok: true,
@@ -996,7 +1495,14 @@ export function createPanelHandler(options = {}) {
 		if (!id) return fail('缺少工程摘要 id')
 		if (!store[method](id)) return fail(notFoundMsg, 404)
 		if (retiredReason) notifyRetired({ digestIds: [id], labels: [id], items: [{ ref: 'digest:' + id, id, summary: id, reason: retiredReason }] })
-		return json({ ok: true, id, ...extra })
+		const updated = typeof store.getToolDigest === 'function' ? store.getToolDigest(id) : null
+		return json({
+			ok: true,
+			id,
+			...extra,
+			...(updated ? { row: updated } : {}),
+			revision: typeof store.getDigestRevision === 'function' ? store.getDigestRevision() : null,
+		})
 	}
 
 	/** One handler per `op`; an unknown `op` never reaches a handler. */

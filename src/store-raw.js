@@ -964,6 +964,18 @@ export function createRawMethods({
 		}
 	}
 
+	function withRawCitations(rows) {
+		const citations = citationsForRawIds(rows.map((row) => row.id), { activeOnly: true })
+		return rows.map((row) => {
+			const cite = citations.get(row.id)
+			return {
+				...row,
+				refCount: cite?.count ?? 0,
+				citingTexts: cite?.citingTexts ?? [],
+			}
+		})
+	}
+
 	function listRaw(options = {}) {
 		const scoped = typeof options.scopeKind === 'string' && options.scopeKind !== ''
 		const filter = options.includeRetired === true ? NOT_DELETED : LIVE_FILTER
@@ -1085,6 +1097,222 @@ export function createRawMethods({
 
 		const orHits = [...quorumHits, ...orOnlyHits]
 		return { andHits, quorumHits, orHits, orOnlyHits, hasSingleCjk: parsed.hasSingleCjk }
+	}
+
+	function rawCursorInvalidFilter(cursor) {
+		if (!cursor || typeof cursor !== 'object') return true
+		return (
+			!Number.isFinite(Number(cursor.score)) ||
+			!Number.isFinite(Number(cursor.ts)) ||
+			!Number.isFinite(Number(cursor.rowid)) ||
+			!Number.isInteger(Number(cursor.tier ?? 0))
+		)
+	}
+
+	/**
+	 * Exact cursor page for literal quote search. It uses segmented FTS5 when
+	 * tokenization yields terms and a substring/LIKE fallback otherwise, but it
+	 * never invokes semantic vectors, entity graph expansion or fact downranking.
+	 */
+	function searchRawLiteralPage(options = {}) {
+		const query = typeof options.query === 'string' ? options.query.trim() : ''
+		if (query === '') return listRawBrowsePage(options)
+		const parsed = options.forceLike === true ? null : buildSegmentedQuery(query)
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
+		const extra = extraRawFilters(options, true)
+		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
+		let ctes = []
+		let queryArgs = []
+		if (parsed !== null) {
+			syncSegmentedFts()
+			ctes.push(
+				`and_hits AS (
+					SELECT rowid AS raw_rowid, -bm25(raw_fts_seg) AS score
+					FROM raw_fts_seg WHERE raw_fts_seg MATCH ?
+				)`,
+			)
+			queryArgs.push(parsed.andMatch)
+			if (parsed.quorumMatch !== null) {
+				ctes.push(
+					`quorum_hits AS (
+						SELECT rowid AS raw_rowid, -bm25(raw_fts_seg) AS score
+						FROM raw_fts_seg WHERE raw_fts_seg MATCH ?
+							AND rowid NOT IN (SELECT raw_rowid FROM and_hits)
+					)`,
+				)
+				queryArgs.push(parsed.quorumMatch)
+			}
+			if (parsed.orMatch !== null) {
+				const noQuorum = parsed.quorumMatch !== null
+					? ' AND rowid NOT IN (SELECT raw_rowid FROM quorum_hits)'
+					: ''
+				ctes.push(
+					`or_hits AS (
+						SELECT rowid AS raw_rowid, -bm25(raw_fts_seg) AS score
+						FROM raw_fts_seg WHERE raw_fts_seg MATCH ?
+							AND rowid NOT IN (SELECT raw_rowid FROM and_hits)${noQuorum}
+					)`,
+				)
+				queryArgs.push(parsed.orMatch)
+			}
+			const branches = ['SELECT raw_rowid, score, 0 AS tier FROM and_hits']
+			if (parsed.quorumMatch !== null) branches.push('SELECT raw_rowid, score, 1 AS tier FROM quorum_hits')
+			if (parsed.orMatch !== null) branches.push('SELECT raw_rowid, score, 2 AS tier FROM or_hits')
+			ctes.push(`matched AS (${branches.join(' UNION ALL ')})`)
+			ctes.push(
+				`candidates AS (
+					SELECT raw.rowid AS _rowid, ${RAW_COLUMNS_QUALIFIED},
+						matched.score AS _score, matched.tier AS _tier
+					FROM matched
+					JOIN raw ON raw.rowid = matched.raw_rowid
+					WHERE raw.${LIVE_FILTER}${tier.sql}${extra.sql}
+				)`,
+			)
+		} else {
+			const words = [...new Set(query.split(/\s+/).filter((word) => word !== ''))]
+			if (words.length === 0) return listRawBrowsePage(options)
+			const patterns = words.map(likePattern)
+			const allSql = words.map(() => `raw.text LIKE ? ESCAPE '\\'`).join(' AND ')
+			const anySql = words.map(() => `raw.text LIKE ? ESCAPE '\\'`).join(' OR ')
+			ctes.push(
+				`candidates AS (
+					SELECT raw.rowid AS _rowid, ${RAW_COLUMNS_QUALIFIED},
+						0.0 AS _score,
+						CASE WHEN ${allSql} THEN 0 ELSE 1 END AS _tier
+					FROM raw
+					WHERE raw.${LIVE_FILTER} AND (${anySql})${tier.sql}${extra.sql}
+				)`,
+			)
+			queryArgs.push(...patterns, ...patterns)
+		}
+		const baseSql = 'WITH ' + ctes.join(',\n')
+		const baseArgs = [...queryArgs, ...tier.args, ...extra.args]
+		const total = Number(prepare(baseSql + ' SELECT COUNT(*) AS n FROM candidates').get(...baseArgs)?.n ?? 0)
+		if (total === 0 && parsed !== null) {
+			return searchRawLiteralPage({ ...options, forceLike: true })
+		}
+		let cursorSql = ''
+		const cursorArgs = []
+		if (cursor !== null) {
+			if (rawCursorInvalidFilter(cursor)) {
+				return searchRawLiteralPage({ ...options, cursor: null, offset: 0 })
+			}
+			const tierValue = Number(cursor.tier ?? 0)
+			const score = Number(cursor.score ?? 0)
+			const ts = Number(cursor.ts)
+			const rowid = Number(cursor.rowid)
+			cursorSql =
+				' AND (_tier > ? OR (_tier = ? AND (_score < ? OR (_score = ? AND (ts < ? OR (ts = ? AND _rowid < ?))))))'
+			cursorArgs.push(tierValue, tierValue, score, score, ts, ts, rowid)
+		}
+		const orderSql = '_tier ASC, _score DESC, ts DESC, _rowid DESC'
+		const pageArgs = [...baseArgs, ...cursorArgs, limit + 1]
+		const offsetSql = cursor === null && offset > 0 ? ' OFFSET ?' : ''
+		if (offsetSql !== '') pageArgs.push(offset)
+		const raw = prepare(
+			baseSql +
+				' SELECT * FROM candidates WHERE 1 = 1' +
+				cursorSql +
+				' ORDER BY ' +
+				orderSql +
+				' LIMIT ?' +
+				offsetSql,
+		).all(...pageArgs)
+		const hasMore = raw.length > limit
+		const pageRaw = raw.slice(0, limit)
+		const last = pageRaw[pageRaw.length - 1]
+		const rows = withRawCitations(pageRaw.map((row) => {
+			const { _rowid: _r, _score: _s, _tier: _t, ...out } = row
+			return out
+		}))
+		return {
+			rows,
+			total,
+			hasMore,
+			nextCursor: hasMore && last
+				? {
+						tier: Number(last._tier) || 0,
+						score: Number(last._score) || 0,
+						ts: Number(last.ts),
+						rowid: Number(last._rowid),
+					}
+				: null,
+		}
+	}
+
+	/**
+	 * Cursor page for browsing quotes without a search term.
+	 */
+	function listRawBrowsePage(options = {}) {
+		const role = typeof options.role === 'string' && options.role !== '' ? options.role : null
+		const deleted = options.includeDeleted === true || options.status === 'deleted'
+		const retired = !deleted && options.status === 'retired'
+		const allLive = !deleted && !retired && options.status === 'all'
+		const statusClause = deleted
+			? 'raw.deleted_at IS NOT NULL'
+			: retired
+				? 'raw.deleted_at IS NULL AND raw.retired_at IS NOT NULL'
+				: allLive
+					? 'raw.deleted_at IS NULL'
+					: 'raw.' + LIVE_FILTER
+		const where = [statusClause]
+		const args = []
+		if (role !== null) {
+			where.push('raw.role = ?')
+			args.push(role)
+		}
+		if (Number.isFinite(options.since)) {
+			where.push('raw.ts >= ?')
+			args.push(options.since)
+		}
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
+		const baseSql = 'WITH candidates AS (SELECT raw.rowid AS _rowid, ' + RAW_COLUMNS_QUALIFIED + ' FROM raw WHERE ' + where.join(' AND ') + ')'
+		const total = Number(prepare(baseSql + ' SELECT COUNT(*) AS n FROM candidates').get(...args)?.n ?? 0)
+		const cursorSql =
+			cursor !== null && Number.isFinite(Number(cursor.ts)) && Number.isFinite(Number(cursor.rowid))
+				? ' AND (ts < ? OR (ts = ? AND _rowid < ?))'
+				: ''
+		const cursorArgs = cursorSql === '' ? [] : [Number(cursor.ts), Number(cursor.ts), Number(cursor.rowid)]
+		const pageArgs = [...args, ...cursorArgs, limit + 1]
+		const offsetSql = cursor === null && offset > 0 ? ' OFFSET ?' : ''
+		if (offsetSql !== '') pageArgs.push(offset)
+		const raw = prepare(
+			baseSql + ' SELECT * FROM candidates WHERE 1 = 1' + cursorSql + ' ORDER BY ts DESC, _rowid DESC LIMIT ?' + offsetSql,
+		).all(...pageArgs)
+		const hasMore = raw.length > limit
+		const pageRaw = raw.slice(0, limit)
+		const rows = withRawCitations(pageRaw.map((row) => {
+			const { _rowid: _r, ...out } = row
+			return out
+		}))
+		const last = pageRaw[pageRaw.length - 1]
+		return {
+			rows,
+			total,
+			hasMore,
+			nextCursor: hasMore && last
+				? { tier: 0, score: 0, ts: Number(last.ts), rowid: Number(last._rowid) }
+				: null,
+		}
+	}
+
+	function getRawListRevision() {
+		const row = prepare(
+			`SELECT COUNT(*) AS n, COALESCE(MAX(rowid), 0) AS maxRow,
+				COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS deletedCount,
+				COALESCE(SUM(CASE WHEN retired_at IS NOT NULL AND deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS retiredCount,
+				COALESCE(SUM(COALESCE(deleted_at, 0)), 0) AS deletedStamp,
+				COALESCE(SUM(CASE WHEN retired_at IS NOT NULL AND deleted_at IS NULL THEN retired_at ELSE 0 END), 0) AS retiredStamp,
+				COALESCE(SUM(length(text)), 0) AS textChars
+			FROM raw`,
+		).get()
+		return [row?.n, row?.maxRow, row?.deletedCount, row?.retiredCount, row?.deletedStamp, row?.retiredStamp, row?.textChars]
+			.map((value) => String(value ?? 0))
+			.join(':')
 	}
 
 	function setRawEmbedding(id, vector) {
@@ -1463,6 +1691,23 @@ export function createRawMethods({
 		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => item)
 	}
 
+	const DIGEST_REVISION_KEY = 'tool_digest_revision'
+	function bumpDigestRevision() {
+		const prev = getMetaValue(DIGEST_REVISION_KEY)
+		let next = 1n
+		try {
+			next = BigInt(String(prev ?? '0')) + 1n
+		} catch {
+			next = 1n
+		}
+		setMetaValue(DIGEST_REVISION_KEY, String(next))
+	}
+
+	function getDigestRevision() {
+		prepare('SELECT 1 FROM tool_digest LIMIT 1').get()
+		return String(getMetaValue(DIGEST_REVISION_KEY) ?? '0')
+	}
+
 	function insertToolDigest(input) {
 		const summary = typeof input?.summary === 'string' ? input.summary.trim() : ''
 		if (summary === '') return null
@@ -1512,6 +1757,7 @@ export function createRawMethods({
 			ts,
 			extraEntities: entities,
 		})
+		bumpDigestRevision()
 		return id
 	}
 
@@ -1527,6 +1773,7 @@ export function createRawMethods({
 		})
 		if (changed) {
 			deleteAuxEmbedding('digest', id)
+			bumpDigestRevision()
 			return true
 		}
 		return false
@@ -1547,6 +1794,7 @@ export function createRawMethods({
 			if (tokens !== '') {
 				prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(row.rowid, tokens)
 			}
+			bumpDigestRevision()
 			return true
 		})
 	}
@@ -1563,6 +1811,7 @@ export function createRawMethods({
 		})
 		if (changed) {
 			deleteAuxEmbedding('digest', id)
+			bumpDigestRevision()
 			return true
 		}
 		return false
@@ -1733,6 +1982,139 @@ export function createRawMethods({
 		return { rows, total: Number(counted?.total ?? 0) }
 	}
 
+	function listToolDigestPage(options = {}) {
+		const query = typeof options.query === 'string' ? options.query.trim() : ''
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
+		const tier = selectScopeFilter(options.scope, options.includePerson === true)
+		const tierSql = tier.sql.replaceAll('scope_', 'td.scope_')
+		const liveSql = ' AND ' + digestStatusClause(options, 'td.')
+		const sinceSql = Number.isFinite(options.since) ? ' AND td.ts >= ?' : ''
+		const sinceArgs = Number.isFinite(options.since) ? [options.since] : []
+		const parsed = query === '' ? null : buildSegmentedQuery(query)
+		const ctes = []
+		const queryArgs = []
+		let cursorMode = 'time'
+		if (query === '' || parsed === null) {
+			let extraSql = ''
+			if (query !== '') {
+				const pattern = likePattern(query)
+				extraSql = ' AND (td.summary LIKE ? ESCAPE \'\\\' OR COALESCE(td.task_hint, \'\') LIKE ? ESCAPE \'\\\' OR COALESCE(td.entities, \'\') LIKE ? ESCAPE \'\\\')'
+				queryArgs.push(pattern, pattern, pattern)
+			}
+			ctes.push(
+				`candidates AS (
+					SELECT td.rowid AS _rowid, ${DIGEST_COLS_TD},
+						0.0 AS _score, 0 AS _tier
+					FROM tool_digest td
+					WHERE 1 = 1${liveSql}${tierSql}${sinceSql}${extraSql}
+				)`,
+			)
+		} else {
+			ctes.push(
+				`and_hits AS (
+					SELECT rowid AS digest_rowid, -bm25(tool_digest_fts) AS score
+					FROM tool_digest_fts WHERE tool_digest_fts MATCH ?
+				)`,
+			)
+			queryArgs.push(parsed.andMatch)
+			if (parsed.quorumMatch !== null) {
+				ctes.push(
+					`quorum_hits AS (
+						SELECT rowid AS digest_rowid, -bm25(tool_digest_fts) AS score
+						FROM tool_digest_fts WHERE tool_digest_fts MATCH ?
+							AND rowid NOT IN (SELECT digest_rowid FROM and_hits)
+					)`,
+				)
+				queryArgs.push(parsed.quorumMatch)
+			}
+			if (parsed.orMatch !== null) {
+				const noQuorum = parsed.quorumMatch !== null
+					? ' AND rowid NOT IN (SELECT digest_rowid FROM quorum_hits)'
+					: ''
+				ctes.push(
+					`or_hits AS (
+						SELECT rowid AS digest_rowid, -bm25(tool_digest_fts) AS score
+						FROM tool_digest_fts WHERE tool_digest_fts MATCH ?
+							AND rowid NOT IN (SELECT digest_rowid FROM and_hits)${noQuorum}
+					)`,
+				)
+				queryArgs.push(parsed.orMatch)
+			}
+			const branches = ['SELECT digest_rowid, score, 0 AS tier FROM and_hits']
+			if (parsed.quorumMatch !== null) branches.push('SELECT digest_rowid, score, 1 AS tier FROM quorum_hits')
+			if (parsed.orMatch !== null) branches.push('SELECT digest_rowid, score, 2 AS tier FROM or_hits')
+			ctes.push(
+				`matched AS (${branches.join(' UNION ALL ')})`,
+				`candidates AS (
+					SELECT td.rowid AS _rowid, ${DIGEST_COLS_TD},
+						matched.score AS _score, matched.tier AS _tier
+					FROM matched JOIN tool_digest td ON td.rowid = matched.digest_rowid
+					WHERE 1 = 1${liveSql}${tierSql}${sinceSql}
+				)`,
+			)
+			cursorMode = 'rank'
+		}
+		const baseSql = 'WITH ' + ctes.join(',\n')
+		const baseArgs =
+			cursorMode === 'rank'
+				? [...queryArgs, ...tier.args, ...sinceArgs]
+				: [...tier.args, ...sinceArgs, ...queryArgs]
+		const total = Number(prepare(baseSql + ' SELECT COUNT(*) AS n FROM candidates').get(...baseArgs)?.n ?? 0)
+		let cursorSql = ''
+		const cursorArgs = []
+		if (cursor !== null && Number.isFinite(Number(cursor.ts)) && Number.isFinite(Number(cursor.rowid))) {
+			const ts = Number(cursor.ts)
+			const rowid = Number(cursor.rowid)
+			if (cursorMode === 'rank' && Number.isFinite(Number(cursor.score)) && Number.isInteger(Number(cursor.tier))) {
+				const tierValue = Number(cursor.tier)
+				const score = Number(cursor.score)
+				cursorSql =
+					' AND (_tier > ? OR (_tier = ? AND (_score < ? OR (_score = ? AND (ts < ? OR (ts = ? AND _rowid < ?))))))'
+				cursorArgs.push(tierValue, tierValue, score, score, ts, ts, rowid)
+			} else {
+				cursorSql = ' AND (ts < ? OR (ts = ? AND _rowid < ?))'
+				cursorArgs.push(ts, ts, rowid)
+			}
+		}
+		const orderSql =
+			cursorMode === 'rank'
+				? '_tier ASC, _score DESC, ts DESC, _rowid DESC'
+				: 'ts DESC, _rowid DESC'
+		const pageArgs = [...baseArgs, ...cursorArgs, limit + 1]
+		const offsetSql = cursor === null && offset > 0 ? ' OFFSET ?' : ''
+		if (offsetSql !== '') pageArgs.push(offset)
+		const raw = prepare(
+			baseSql + ' SELECT * FROM candidates WHERE 1 = 1' + cursorSql + ' ORDER BY ' + orderSql + ' LIMIT ?' + offsetSql,
+		).all(...pageArgs)
+		const hasMore = raw.length > limit
+		const pageRaw = raw.slice(0, limit)
+		const rows = pageRaw.map(({ _rowid: _r, _score: _s, _tier: _t, ...row }) => decodeDigestRow(row))
+		const last = pageRaw[pageRaw.length - 1]
+		return {
+			rows,
+			total,
+			hasMore,
+			nextCursor: hasMore && last
+				? {
+						tier: cursorMode === 'rank' ? Number(last._tier) || 0 : 0,
+						score: cursorMode === 'rank' ? Number(last._score) || 0 : 0,
+						ts: Number(last.ts),
+						rowid: Number(last._rowid),
+					}
+				: null,
+		}
+	}
+
+	function getToolDigest(id) {
+		if (typeof id !== 'string' || id === '') return null
+		const row = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE id = ? AND deleted_at IS NULL',
+		).get(id)
+		return row ? decodeDigestRow(row) : null
+	}
+
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
@@ -1809,12 +2191,15 @@ export function createRawMethods({
 		tidyNoiseRaws,
 		tidyLegacyDigests,
 		listRawPage,
+		listRawBrowsePage,
 		listRaw,
 		findRaw,
 		countRaw,
 		searchRawText,
 		hasTrigramFts: () => hasTrigramFts,
 		searchRawSegmented,
+		searchRawLiteralPage,
+		getRawListRevision,
 		syncSegmentedFts,
 		rechunkLegacyRawChunks,
 		setRawEmbedding,
@@ -1837,8 +2222,11 @@ export function createRawMethods({
 		unretireToolDigest,
 		deleteToolDigest,
 		getDigestTurnRaws,
+		getToolDigest,
 		searchToolDigests,
 		listToolDigests,
+		listToolDigestPage,
+		getDigestRevision,
 		getEngineStats,
 		flushVecCache: () => vecIndex.flushCache(),
 		vecIndexStats: () => vecIndex.stats(),

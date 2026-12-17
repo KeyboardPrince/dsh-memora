@@ -105,7 +105,7 @@ function rowMultiplier(row, nowMs, scope, activeFacts, supersededRawIds) {
  * and `includePerson` (default true for project retrieval).
  *
  * @param store - opened mind store.
- * @param options - `{ query, scope?, includePerson?, since?, role?, queryVector?, limit?, now?, activeFacts? }`.
+ * @param options - `{ query, scope?, includePerson?, since?, role?, queryVector?, limit?, now?, activeFacts?, semanticOnly? }`.
  * @returns `{ rows: Array<{ id, text, role, ts, sessionId, seq, scopeKind, scopeKey, matchedExcerpt?, matchedChunkIdx? }> }`.
  */
 export function searchRaws(store, options = {}) {
@@ -118,6 +118,7 @@ export function searchRaws(store, options = {}) {
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
 	const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : DEFAULT_LIMIT
 	const candidateLimit = Math.max(limit * 3, 20)
+	const semanticOnly = options.semanticOnly === true
 
 	const scores = new Map()
 	const byId = new Map()
@@ -148,7 +149,7 @@ export function searchRaws(store, options = {}) {
 	// 1. Primary lexical leg: segmented CJK + code FTS5 with graded quorum matching
 	let segHitsCount = 0
 	let hasSingleCjk = false
-	if (typeof store.searchRawSegmented === 'function') {
+	if (!semanticOnly && typeof store.searchRawSegmented === 'function') {
 		try {
 			const seg = store.searchRawSegmented({ query, scope, includePerson, since, role, limit: candidateLimit })
 			hasSingleCjk = seg.hasSingleCjk === true
@@ -166,7 +167,7 @@ export function searchRaws(store, options = {}) {
 
 	// 2. Companion trigram FTS5 leg (covers arbitrary 3+ char substrings & symbols).
 	let trigramCount = 0
-	if (segHitsCount < candidateLimit) {
+	if (!semanticOnly && segHitsCount < candidateLimit) {
 		const match = buildFtsMatch(query)
 		if (match) {
 			try {
@@ -181,7 +182,7 @@ export function searchRaws(store, options = {}) {
 	}
 
 	// 3. Last-resort LIKE fallback
-	if ((segHitsCount === 0 && trigramCount === 0) || (hasSingleCjk && segHitsCount === 0)) {
+	if (!semanticOnly && ((segHitsCount === 0 && trigramCount === 0) || (hasSingleCjk && segHitsCount === 0))) {
 		try {
 			const likeHits = store.findRaw({ query, scope, includePerson, since, role, limit: candidateLimit })
 			likeHits.forEach((row, index) => addRank(row, index, 0.9, 'keyword'))
@@ -245,7 +246,7 @@ export function searchRaws(store, options = {}) {
 
 	// 6. Active fact conflict downranking
 	let activeFacts = Array.isArray(options.activeFacts) ? options.activeFacts : []
-	if (activeFacts.length === 0 && typeof store.searchFacts === 'function') {
+	if (!semanticOnly && activeFacts.length === 0 && typeof store.searchFacts === 'function') {
 		try {
 			activeFacts = store.searchFacts({ query, scope, limit: 4 })
 			if (scope?.kind === 'project' && includePerson) {
@@ -290,7 +291,7 @@ export function searchRaws(store, options = {}) {
 		if (row.matchedChunkIdx !== undefined) out.matchedChunkIdx = row.matchedChunkIdx
 		if (legsById !== null) {
 			const legs = legsById.get(row.id)
-			if (legs && legs.size > 1) out.matchKind = 'hybrid'
+			if (legs && legs.size > 1 && legs.has('keyword')) out.matchKind = 'hybrid'
 			else if (legs && legs.has('semantic')) out.matchKind = 'semantic'
 			else if (legs && legs.has('graph')) out.matchKind = 'graph'
 			else out.matchKind = 'keyword'

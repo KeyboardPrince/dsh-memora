@@ -422,6 +422,37 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	const DEFAULT_COALESCE_WINDOW_MS = 10 * 60 * 1000
+	const FACT_REVISION_KEY = 'mem_fact_revision'
+
+	function bumpFactRevision() {
+		const row = prepare('SELECT value FROM meta WHERE key = ?').get(FACT_REVISION_KEY)
+		let next = 1n
+		try {
+			next = BigInt(String(row?.value ?? '0')) + 1n
+		} catch {
+			next = 1n
+		}
+		if (row === undefined) {
+			prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?)').run(
+				FACT_REVISION_KEY,
+				String(next),
+				now(),
+			)
+		} else {
+			prepare('UPDATE meta SET value = ?, updated_at = ? WHERE key = ?').run(
+				String(next),
+				now(),
+				FACT_REVISION_KEY,
+			)
+		}
+	}
+
+	function getFactRevision() {
+		prepare('SELECT 1 FROM mem_fact LIMIT 1').get()
+		return String(
+			prepare('SELECT value FROM meta WHERE key = ?').get(FACT_REVISION_KEY)?.value ?? '0',
+		)
+	}
 
 	/**
 	 * Insert or evolve a bi-temporal structured fact (`mem_fact`).
@@ -492,6 +523,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					pinned,
 					existing.id,
 				)
+				bumpFactRevision()
 				return { id: existing.id, supersededId: null, unchanged: true, coalesced: false }
 			}
 
@@ -524,6 +556,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					scopeKey,
 					ts: eventTs,
 				})
+				bumpFactRevision()
 				return { id: existing.id, supersededId: null, unchanged: false, coalesced: true }
 			}
 
@@ -592,6 +625,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				ts: eventTs,
 			})
 
+			bumpFactRevision()
 			return { id, supersededId, unchanged: false, coalesced: false }
 		})
 	}
@@ -636,6 +670,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const stamp = Number.isFinite(ts) ? ts : now()
 		const info = prepare('UPDATE mem_fact SET valid_to = ? WHERE id = ? AND valid_to IS NULL').run(stamp, id)
 		if (Number(info.changes ?? 0) === 0) return null
+		bumpFactRevision()
 		const row = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
 		return row ? decodeFact(row) : null
 	}
@@ -655,6 +690,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			).get(row.scopeKind, row.scopeKey, row.subject, row.predicate, id)
 			if (conflict) return null
 			prepare('UPDATE mem_fact SET valid_to = NULL WHERE id = ? AND valid_to IS NOT NULL').run(id)
+			bumpFactRevision()
 			const restored = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
 			return restored ? decodeFact(restored) : null
 		})
@@ -747,6 +783,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				}
 			}
 
+			if (retired > 0) bumpFactRevision()
 			return { upserted, unchanged, coalesced, retired, ids }
 		})
 	}
@@ -959,6 +996,224 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	/**
+	 * Exact, snapshot-friendly Timeline page. Unlike `listFacts`, every filter
+	 * (query, status, changed-only and month) runs over the complete fact table
+	 * before grouping and before the cursor page is cut.
+	 */
+	function listFactsTimeline(options = {}) {
+		const query = typeof options.query === 'string' ? options.query.trim() : ''
+		const status = options.status === 'superseded' || options.status === 'all' ? options.status : 'active'
+		const grouped = options.grouped === true && status === 'all'
+		const tier = tierFilter(options.scope)
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const month =
+			typeof options.month === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(options.month)
+				? options.month
+				: null
+		const onlyChanged = options.onlyChanged === true
+		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
+		const parsed = query !== '' ? buildSegmentedQuery(query) : null
+		if (query !== '' && parsed === null) {
+			return {
+				rows: [],
+				total: 0,
+				counts: { active: 0, superseded: 0, all: 0 },
+				months: [],
+				hasMore: false,
+				nextCursor: null,
+			}
+		}
+
+		const ctes = [
+			`group_counts AS (
+				SELECT scope_kind AS scopeKind, scope_key AS scopeKey,
+					lower(subject) AS subj, lower(predicate) AS pred, COUNT(*) AS versionCount
+				FROM mem_fact
+				GROUP BY scope_kind, scope_key, lower(subject), lower(predicate)
+			)`,
+		]
+		const queryArgs = []
+		if (query !== '') {
+			ctes.push(
+				`and_hits AS (
+					SELECT mf.id AS id, -bm25(mem_fact_fts) AS score
+					FROM mem_fact_fts JOIN mem_fact mf ON mf.rowid = mem_fact_fts.rowid
+					WHERE mem_fact_fts MATCH ?
+				)`,
+			)
+			queryArgs.push(parsed.andMatch)
+			if (parsed.quorumMatch !== null) {
+				ctes.push(
+					`quorum_hits AS (
+						SELECT mf.id AS id, -bm25(mem_fact_fts) AS score
+						FROM mem_fact_fts JOIN mem_fact mf ON mf.rowid = mem_fact_fts.rowid
+						WHERE mem_fact_fts MATCH ?
+							AND NOT EXISTS (SELECT 1 FROM and_hits a WHERE a.id = mf.id)
+					)`,
+				)
+				queryArgs.push(parsed.quorumMatch)
+			}
+			if (parsed.orMatch !== null) {
+				const noQuorum = parsed.quorumMatch !== null
+					? ' AND NOT EXISTS (SELECT 1 FROM quorum_hits q WHERE q.id = mf.id)'
+					: ''
+				ctes.push(
+					`or_hits AS (
+						SELECT mf.id AS id, -bm25(mem_fact_fts) AS score
+						FROM mem_fact_fts JOIN mem_fact mf ON mf.rowid = mem_fact_fts.rowid
+						WHERE mem_fact_fts MATCH ?
+							AND NOT EXISTS (SELECT 1 FROM and_hits a WHERE a.id = mf.id)
+							${noQuorum}
+					)`,
+				)
+				queryArgs.push(parsed.orMatch)
+			}
+			const branches = [`SELECT id, score, 0 AS tier FROM and_hits`]
+			if (parsed.quorumMatch !== null) branches.push(`SELECT id, score, 1 AS tier FROM quorum_hits`)
+			if (parsed.orMatch !== null) branches.push(`SELECT id, score, 2 AS tier FROM or_hits`)
+			ctes.push(`matched AS (${branches.join(' UNION ALL ')})`)
+		} else {
+			ctes.push('matched AS (SELECT id, 0.0 AS score, 0 AS tier FROM mem_fact)')
+		}
+
+		const scopeSql = tier.sql.replaceAll('scope_', 'mf.scope_')
+		const changedSql = onlyChanged ? ' AND gc.versionCount > 1' : ''
+		ctes.push(
+			`candidates AS (
+				SELECT ${FACT_COLS}, mf.rowid AS _rowid,
+					gc.versionCount AS versionCount,
+					matched.score AS _score, matched.tier AS _tier,
+					CASE WHEN mf.valid_to IS NULL THEN 1 ELSE 0 END AS _activeFlag
+				FROM matched
+				JOIN mem_fact mf ON mf.id = matched.id
+				JOIN group_counts gc
+					ON gc.scopeKind = mf.scope_kind AND gc.scopeKey = mf.scope_key
+					AND gc.subj = lower(mf.subject) AND gc.pred = lower(mf.predicate)
+				WHERE 1 = 1${scopeSql}${changedSql}
+			)`,
+		)
+		const statusSql =
+			status === 'active'
+				? ' AND _activeFlag = 1'
+				: status === 'superseded'
+					? ' AND _activeFlag = 0'
+					: ''
+		ctes.push(
+			`status_filtered AS (SELECT * FROM candidates WHERE 1 = 1${statusSql})`,
+			`ranked AS (
+				SELECT *,
+					ROW_NUMBER() OVER (
+						PARTITION BY scopeKind, scopeKey, lower(subject), lower(predicate)
+						ORDER BY _activeFlag DESC, validFrom DESC, _rowid DESC
+					) AS _rn
+				FROM status_filtered
+			)`,
+			`filtered_no_month AS (SELECT * FROM ranked WHERE 1 = 1${grouped ? ' AND _rn = 1' : ''})`,
+		)
+
+		const baseSql = 'WITH ' + ctes.join(',\n')
+		const baseArgs = [...queryArgs, ...tier.args]
+		const monthSql = (alias) =>
+			`strftime('%Y-%m', ${alias}.validFrom / 1000.0, 'unixepoch', 'localtime')`
+		const monthClause = month === null ? '' : ` AND ${monthSql('c')} = ?`
+		const monthArgs = month === null ? [] : [month]
+
+		let cursorSql = ''
+		const cursorArgs = []
+		if (cursor !== null) {
+			const p = cursor.pinned === true || cursor.pinned === 1 ? 1 : 0
+			const validFrom = Number(cursor.validFrom)
+			const id = typeof cursor.id === 'string' ? cursor.id : ''
+			if (!Number.isFinite(validFrom) || id === '') return listFactsTimeline({ ...options, cursor: null, offset: 0 })
+			if (query === '') {
+				cursorSql =
+					' AND (c.pinned < ? OR (c.pinned = ? AND (c.validFrom < ? OR (c.validFrom = ? AND c.id < ?))))'
+				cursorArgs.push(p, p, validFrom, validFrom, id)
+			} else {
+				const score = Number(cursor.score)
+				const tierValue = Number.isInteger(cursor.tier) ? cursor.tier : 0
+				if (!Number.isFinite(score)) return listFactsTimeline({ ...options, cursor: null, offset: 0 })
+				cursorSql =
+					' AND (c.pinned < ? OR (c.pinned = ? AND (c._tier > ? OR (c._tier = ? AND (c._score < ? OR (c._score = ? AND (c.validFrom < ? OR (c.validFrom = ? AND c.id < ?))))))))'
+				cursorArgs.push(p, p, tierValue, tierValue, score, score, validFrom, validFrom, id)
+			}
+		}
+
+		const orderSql =
+			'c.pinned DESC,' +
+			(query !== '' ? ' c._tier ASC, c._score DESC,' : '') +
+			' c.validFrom DESC, c.id DESC'
+		const pageArgs = [...baseArgs, ...monthArgs, ...cursorArgs, limit + 1]
+		const offsetSql = cursor === null && offset > 0 ? ' OFFSET ?' : ''
+		if (offsetSql !== '') pageArgs.push(offset)
+		const raw = prepare(
+			baseSql +
+				' SELECT c.* FROM filtered_no_month c' +
+				' WHERE 1 = 1' +
+				monthClause +
+				cursorSql +
+				' ORDER BY ' +
+				orderSql +
+				' LIMIT ?' +
+				offsetSql,
+		).all(...pageArgs)
+		const hasMore = raw.length > limit
+		const pageRaw = raw.slice(0, limit)
+		const total = Number(
+			prepare(
+				baseSql +
+					' SELECT COUNT(*) AS total FROM filtered_no_month c WHERE 1 = 1' +
+					monthClause,
+			).get(...baseArgs, ...monthArgs)?.total ?? 0,
+		)
+		const rows = pageRaw.map((row) => ({
+			...decodeFact(row),
+			versionCount: Math.max(1, Number(row.versionCount) || 1),
+		}))
+
+		const countRow = prepare(
+			baseSql +
+				` SELECT COALESCE(SUM(c._activeFlag), 0) AS activeCount,
+					COALESCE(SUM(CASE WHEN c._activeFlag = 0 THEN 1 ELSE 0 END), 0) AS supersededCount,
+					COUNT(*) AS allCount FROM candidates c WHERE 1 = 1` +
+				monthClause,
+		).get(...baseArgs, ...monthArgs)
+		const months = prepare(
+			baseSql +
+				` SELECT DISTINCT ${monthSql('c')} AS month
+					FROM filtered_no_month c
+					WHERE c.validFrom IS NOT NULL AND ${monthSql('c')} IS NOT NULL
+					ORDER BY month DESC`,
+		)
+			.all(...baseArgs)
+			.map((row) => row.month)
+			.filter((value) => typeof value === 'string' && value !== '')
+
+		const cursorRow = hasMore ? pageRaw[pageRaw.length - 1] : null
+		return {
+			rows,
+			total,
+			counts: {
+				active: Number(countRow?.activeCount ?? 0),
+				superseded: Number(countRow?.supersededCount ?? 0),
+				all: Number(countRow?.allCount ?? 0),
+			},
+			months,
+			hasMore,
+			nextCursor: cursorRow
+				? {
+						pinned: Number(cursorRow.pinned) === 1,
+						tier: Number(cursorRow._tier) || 0,
+						score: Number(cursorRow._score) || 0,
+						validFrom: Number(cursorRow.validFrom),
+						id: cursorRow.id,
+					}
+				: null,
+		}
+	}
+
+	/**
 	 * Toggle `pinned` on a bi-temporal fact row.
 	 */
 	function pinFact(id, pinned) {
@@ -966,6 +1221,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const flag = pinned === true || pinned === 1 ? 1 : 0
 		const info = prepare('UPDATE mem_fact SET pinned = ? WHERE id = ?').run(flag, id)
 		if (Number(info.changes ?? 0) === 0) return null
+		bumpFactRevision()
 		const row = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id)
 		return row ? decodeFact(row) : null
 	}
@@ -1135,7 +1391,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		searchFacts,
 		getFactHistory,
 		listFacts,
+		listFactsTimeline,
 		pinFact,
+		getFactRevision,
 		getFactRelations,
 		getGraphSummary,
 		pruneOrphanGraphEdges,

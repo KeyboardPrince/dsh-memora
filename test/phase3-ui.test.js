@@ -676,6 +676,8 @@ async function mount(options) {
         rows: [{ id: 'd_1', ts: NOW - 1200, summary: '修改了 src/db.js，解决 SQLITE_BUSY', entities: ['src/db.js', 'SQLITE_BUSY'] }],
         total: 1,
         hasMore: false,
+        revision: 'r1',
+        detail: { id: 'd_1', turnRaws: [] },
       }),
     }
     if (url.indexOf('raws=1') >= 0) return { json: async () => (url.indexOf('role=deleted') >= 0 ? trashPage() : rawPage()) }
@@ -893,8 +895,17 @@ test('phase3 digests: project cards, scope filter, turn jump, save to memory, re
   const globalRow = { id: 'd_2', ts: NOW - 2000, summary: '全局摘要', entities: [], scopeKind: 'person', scopeKey: 'person', workspaceName: '全体记忆', status: 'active', meta: {} }
   const get = (url) => {
     if (url.indexOf('view=digests') >= 0) {
-      if (url.indexOf('scope=workspace') >= 0) return { ok: true, rows: [row], total: 1, hasMore: false }
-      return { ok: true, rows: [row, globalRow], total: 2, hasMore: false }
+      if (url.indexOf('scope=workspace') >= 0) {
+        return { ok: true, rows: [row], total: 1, hasMore: false, revision: 'r1', detail: { id: row.id, turnRaws: row.turnRaws } }
+      }
+      return {
+        ok: true,
+        rows: [row, globalRow],
+        total: 2,
+        hasMore: false,
+        revision: 'r1',
+        detail: { id: row.id, turnRaws: row.turnRaws },
+      }
     }
     if (url.indexOf('raws=1') >= 0) return rawPage()
     return fullState()
@@ -913,6 +924,7 @@ test('phase3 digests: project cards, scope filter, turn jump, save to memory, re
   click(byText(session.tree, t('mind_raw_filter_digests')))
   session.tree = await rerender(session)
   const html = toHtml(session.tree)
+  assert.equal(session.calls.some((call) => call.url.indexOf('view=digests') >= 0), true, 'digest request was made')
   assert.match(html, /demo/)
   assert.match(html, /重构下拉菜单/)
   assert.match(html, /2 个文件/)
@@ -1623,8 +1635,9 @@ test('audit UI layout: timeline add button stays beside search in the top row; h
   }
   const get = (url) => {
     if (url.indexOf('view=timeline') >= 0) {
+      if (url.indexOf('onlyChanged=1') >= 0) return { ok: true, rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, months: ['2026-12'], hasMore: false }
       if (url.indexOf('status=superseded') >= 0) return { ok: true, rows: [], total: 0, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
-      return { ok: true, rows: [activeRow], total: 1, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
+      return { ok: true, rows: [activeRow], total: 1, counts: { active: 1, superseded: 0, all: 1 }, months: ['2026-12'], hasMore: false }
     }
     if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [], entities: [], neighbors: [], sourceRaws: [] }
     return fullState()
@@ -1688,7 +1701,21 @@ test('audit UI layout: timeline dropdowns handle 8+ projects and multiple months
     validFrom: Date.UTC(2026, Number(m.slice(5)) - 1, 10, 12), validTo: null, active: true, pinned: false, versionCount: 1, sourceRawIds: [],
   }))
   const get = (url) => {
-    if (url.indexOf('view=timeline') >= 0) return { ok: true, rows: rows, total: rows.length, counts: { active: rows.length, superseded: 0, all: rows.length }, hasMore: false }
+    if (url.indexOf('view=timeline') >= 0) {
+      const monthMatch = /[?&]month=([^&]+)/.exec(url)
+      const month = monthMatch ? decodeURIComponent(monthMatch[1]) : ''
+      const selected = month === '' ? rows : rows.filter((row) => row.subject === '主题' + month)
+      return {
+        ok: true,
+        rows: selected,
+        total: selected.length,
+        counts: { active: selected.length, superseded: 0, all: selected.length },
+        months: monthKeys,
+        hasMore: false,
+        nextCursor: null,
+        revision: 'r1',
+      }
+    }
     if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [rows[2]], entities: [], neighbors: [], sourceRaws: [] }
     return state
   }
@@ -1741,6 +1768,7 @@ test('audit UI layout: timeline dropdowns handle 8+ projects and multiple months
   assert.equal(byClass(session.tree, 'soul-tl-month-trigger').props['aria-expanded'], 'false')
   assert.equal(byClass(session.tree, 'soul-tl-month-trigger').props.title, '2026-10')
   assert.ok(textOf(byClass(session.tree, 'soul-tl-month-trigger')).indexOf('2026-10') >= 0)
+  assert.ok(session.calls.some((call) => call.body === null && call.url.indexOf('view=timeline') >= 0 && call.url.indexOf('month=2026-10') >= 0), 'month filtering is requested from the server')
   let text = textOf(session.tree)
   assert.ok(text.indexOf('主题2026-10') >= 0, 'selected month row stays visible')
   assert.equal(text.indexOf('主题2026-12'), -1, 'other month rows are filtered out')
