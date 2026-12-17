@@ -285,7 +285,7 @@ export async function embedRecallQueryWindows(windows, embed, options = {}) {
 		let result = null
 		try {
 			result = await embed(
-				batch.map((i) => list[i]),
+				batch.map((i) => buildRecallEmbeddingText(list[i])),
 				{ waitMs, mode: 'query' },
 			)
 		} catch {
@@ -361,22 +361,14 @@ export function extractRecallQuery(prompt) {
 	const prose = cleanPromptText(prompt)
 	if (prose === '') return ''
 
-	const clauses = (prose.match(/[^。！？；!?;\n，,]+[。！？；!?;\n，,]*/g) ?? [prose])
-		.map((text) => text.trim())
-		.filter((text) => text !== '')
+	const clauses = splitRecallClauses(prose)
 	const termScores = new Map()
 	for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex += 1) {
 		const clause = clauses[clauseIndex]
 		const segmentTerms = extractSearchTerms(clause, { dropStopWords: true, dropLooseSingleCjk: true })
 		const nonFiller = segmentTerms.filter((t) => !PROACTIVE_FILLER_WORDS.has(t.toLowerCase()))
 		const terms = nonFiller.length > 0 ? nonFiller : segmentTerms
-		let score = 0
-		if (/[?？]/.test(clause)) score += 4
-		if (/为什么|怎么|如何|是否|帮我|记得|上次|之前|以前|约定|偏好|习惯|历史|专题|当初|踩坑|remember|previous|earlier|last time|history/i.test(clause)) {
-			score += 3
-		}
-		if (/请[^。！？\n]{0,40}(?:确认|检查|看看)/.test(clause)) score += 2
-		if (/安排|要求|决定|结论|最终|需要|必须|不要/.test(clause)) score += 1
+		const score = recallClauseScore(clause)
 		for (let termIndex = 0; termIndex < terms.length; termIndex += 1) {
 			const term = terms[termIndex]
 			const key = term.toLowerCase()
@@ -417,6 +409,69 @@ export function extractRecallQuery(prompt) {
 
 	const chars = Array.from(prose)
 	return chars.length > 100 ? chars.slice(0, 100).join('').trim() : prose
+}
+
+function splitRecallClauses(prose) {
+	return (prose.match(/[^。！？；!?;\n，,]+[。！？；!?;\n，,]*/g) ?? [prose])
+		.map((text) => text.trim())
+		.filter((text) => text !== '')
+}
+
+function recallClauseScore(clause) {
+	let score = 0
+	if (/[?？]/.test(clause)) score += 4
+	if (/为什么|怎么|如何|是否|帮我|记得|上次|之前|以前|约定|偏好|习惯|历史|专题|当初|踩坑|remember|previous|earlier|last time|history/i.test(clause)) {
+		score += 3
+	}
+	if (/请[^。！？\n]{0,40}(?:确认|检查|看看)/.test(clause)) score += 2
+	if (/安排|要求|决定|结论|最终/.test(clause)) score += 2
+	if (/需要|必须|不要/.test(clause)) score += 1
+	return score
+}
+
+/**
+ * Turn a long recall window into a smaller semantic query when the window
+ * contains a recognizable question, requirement, or conclusion. Windows with
+ * no such signal keep their full text so ordinary context is not discarded.
+ *
+ * @param window - one cleaned recall window.
+ * @param options - `{ maxChars? }`; defaults to 220 characters.
+ * @returns focused query text, or the original window when no cue exists.
+ */
+export function buildRecallEmbeddingText(window, options = {}) {
+	if (typeof window !== 'string') return ''
+	const prose = cleanPromptText(window)
+	if (prose === '') return ''
+	const clauses = splitRecallClauses(prose)
+	const scored = clauses.map((text, index) => ({ text, index, score: recallClauseScore(text) }))
+	const useful = scored
+		.filter((item) => item.score >= 2)
+		.sort((a, b) => b.score - a.score || a.index - b.index)
+	if (useful.length === 0) return prose
+
+	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 40 ? options.maxChars : 220
+	const chosen = []
+	let used = 0
+	const add = (item) => {
+		const len = Array.from(item.text).length + (chosen.length > 0 ? 1 : 0)
+		if (chosen.length > 0 && used + len > maxChars) return false
+		chosen.push(item)
+		used += len
+		return true
+	}
+	for (const item of useful) {
+		if (!add(item)) break
+		if (chosen.length >= 3) break
+	}
+	if (chosen.length === 1 && used < 24) {
+		const neighborIndex = chosen[0].index > 0 ? chosen[0].index - 1 : chosen[0].index + 1
+		const neighbor = scored[neighborIndex]
+		if (neighbor && neighbor.index !== chosen[0].index) add(neighbor)
+	}
+	chosen.sort((a, b) => a.index - b.index)
+	const chars = Array.from(chosen.map((item) => item.text).join(' ').trim())
+	if (chars.length > maxChars) return chars.slice(0, maxChars).join('').trim()
+	return chars.join('') || prose
 }
 
 function computeKeywordCoverage(haystack, queryTerms) {

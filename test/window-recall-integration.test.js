@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { apply } from '../index.js'
 import { resetIdentityCache } from '../src/identity.js'
 import { PANEL_ROUTE, writePanelSettings } from '../src/panel.js'
-import { buildRecallQueryWindows, RECALL_SECTION } from '../src/proactive.js'
+import { buildRecallEmbeddingText, buildRecallQueryWindows, RECALL_SECTION } from '../src/proactive.js'
 import { openStore } from '../src/store.js'
 
 const origHome = process.env.DSH_HOME
@@ -121,7 +121,7 @@ test('R4: windowed proactive recall injects a memory whose ask is buried mid-pro
 		assert.ok(askWindow >= 0, 'the ask is contained in one window')
 		const stubMap = { 'dsh-memora': [1, 0], [rawText]: [0, 1] }
 		windows.forEach((w, i) => {
-			stubMap[w] = i === askWindow ? [0, 1] : [1, 0]
+			stubMap[buildRecallEmbeddingText(w)] = i === askWindow ? [0, 1] : [1, 0]
 		})
 		process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-stub.js')
 		process.env.SOUL_EMBED_STUB_MAP = JSON.stringify(stubMap)
