@@ -21,10 +21,11 @@ import {
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveWorkspaceMemoryLocation,
+	resetMuseFileCache,
 	writeMuseFile,
 } from './muse-files.js'
 import { detectSecret, secretRefusal } from './secrets.js'
-import { createConsolidateSnapshot } from './slim-snapshots.js'
+import { createConsolidateSnapshot, undoConsolidation } from './slim-snapshots.js'
 import { syncDocumentLedger } from './maintenance.js'
 
 /** How many verbatim rows one JSON export carries. */
@@ -295,13 +296,36 @@ export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, r
 		}
 	}
 
+	const applied = []
 	try {
 		for (const item of plan) {
 			const saved = writeMuseFile(item.filePath, item.content, { checkSecret: false })
-			if (!saved.ok) return refuse(saved.message || '导入失败', saved.code, item.label)
+			if (!saved.ok) throw new Error(saved.message || '导入失败')
+			applied.push(item)
 			if (item.kind === 'workspace') imported.workspaces += 1
 			else if (item.kind === 'topic') imported.topics = (imported.topics ?? 0) + 1
 			else imported[item.kind] = true
+		}
+	} catch (error) {
+		let rollback = { ok: true }
+		if (snapshotId) rollback = undoConsolidation({ home: resolvedHome, snapshotId })
+		resetMuseFileCache()
+		if (imported.identity || imported.soul) {
+			resetIdentityCache()
+			if (typeof onIdentitySaved === 'function') onIdentitySaved()
+		}
+		return {
+			status: 500,
+			body: {
+				ok: false,
+				code: rollback.ok ? 'import_rolled_back' : 'import_rollback_failed',
+				error: rollback.ok
+					? '导入失败，已回滚到导入前状态：' + String(error?.message ?? error)
+					: '导入失败，自动回滚也失败；请用快照 ' + snapshotId + ' 手动恢复：' + String(error?.message ?? error),
+				snapshotId,
+				rollbackOk: rollback.ok === true,
+				applied: applied.length,
+			},
 		}
 	} finally {
 		if (imported.identity || imported.soul) {

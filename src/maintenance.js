@@ -125,6 +125,12 @@ export function runIdleMaintenance(options = {}) {
 		if (typeof store.syncSegmentedFts === 'function') {
 			report.segmentedFts = Number(safeCall(() => store.syncSegmentedFts(), 0) ?? 0)
 		}
+		if (typeof store.ensureDigestSearchIndex === 'function') {
+			report.digestSearchRebuilt = Number(safeCall(() => store.ensureDigestSearchIndex(), 0) ?? 0)
+		}
+		if (typeof store.pruneStaleAuxEmbeddings === 'function') {
+			report.staleAuxVectors = Number(safeCall(() => store.pruneStaleAuxEmbeddings(), 0) ?? 0)
+		}
 		report.ledger = syncDocumentLedger({ home, store, now: nowMs })
 		if (typeof store.pruneOrphanGraphEdges === 'function') {
 			report.graphPruned = safeCall(() => store.pruneOrphanGraphEdges(), null)

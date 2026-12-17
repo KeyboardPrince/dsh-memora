@@ -496,7 +496,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 
 		return inTransaction(() => {
 			const existing = prepare(
-				'SELECT rowid, id, object, summary, event_ts AS eventTs, valid_from AS validFrom, source_raw_ids AS sourceRawIds' +
+				'SELECT rowid, id, object, summary, event_ts AS eventTs, valid_from AS validFrom, source_raw_ids AS sourceRawIds, confidence, pinned' +
 					(hasOriginCol ? ', origin' : '') +
 					' FROM mem_fact' +
 					' WHERE scope_kind = ? AND scope_key = ? AND lower(subject) = lower(?) AND lower(predicate) = lower(?) AND valid_to IS NULL' +
@@ -516,14 +516,22 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 
 			if (existing && existing.object.trim().toLowerCase() === object.toLowerCase()) {
 				const mergedSources = mergeSources(existing.sourceRawIds)
-				prepare('UPDATE mem_fact SET event_ts = MAX(event_ts, ?), source_raw_ids = ?, confidence = MAX(confidence, ?), pinned = MAX(pinned, ?) WHERE id = ?').run(
-					eventTs,
-					JSON.stringify(mergedSources),
-					confidence,
-					pinned,
-					existing.id,
-				)
-				bumpFactRevision()
+				const nextConfidence = Math.max(Number(existing.confidence ?? 0), confidence)
+				const nextPinned = Math.max(Number(existing.pinned ?? 0), pinned)
+				const sourcesChanged = JSON.stringify(mergedSources) !== String(existing.sourceRawIds ?? '[]')
+				const changed =
+					sourcesChanged ||
+					nextConfidence !== Number(existing.confidence ?? 0) ||
+					nextPinned !== Number(existing.pinned ?? 0)
+				if (changed) {
+					prepare('UPDATE mem_fact SET source_raw_ids = ?, confidence = ?, pinned = ? WHERE id = ?').run(
+						JSON.stringify(mergedSources),
+						nextConfidence,
+						nextPinned,
+						existing.id,
+					)
+					bumpFactRevision()
+				}
 				return { id: existing.id, supersededId: null, unchanged: true, coalesced: false }
 			}
 
@@ -1026,11 +1034,23 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 
 		const ctes = [
-			`group_counts AS (
-				SELECT scope_kind AS scopeKind, scope_key AS scopeKey,
-					lower(subject) AS subj, lower(predicate) AS pred, COUNT(*) AS versionCount
-				FROM mem_fact
-				GROUP BY scope_kind, scope_key, lower(subject), lower(predicate)
+			`fact_versions AS (
+				SELECT mf.id, mf.scope_kind, mf.scope_key, mf.subject, mf.predicate,
+					mf.object, mf.valid_from, mf.rowid AS _versionRowid,
+					CASE WHEN mf.object = LAG(mf.object) OVER (
+						PARTITION BY mf.scope_kind, mf.scope_key, lower(mf.subject), lower(mf.predicate)
+						ORDER BY mf.valid_from ASC, mf.rowid ASC
+					) THEN 0 ELSE 1 END AS _change
+				FROM mem_fact mf
+			)`,
+			`effective_versions AS (
+				SELECT fv.id, fv.scope_kind, fv.scope_key, fv.subject, fv.predicate,
+					fv.object, fv.valid_from, fv._versionRowid,
+					SUM(fv._change) OVER (
+						PARTITION BY fv.scope_kind, fv.scope_key, lower(fv.subject), lower(fv.predicate)
+						ORDER BY fv.valid_from ASC, fv._versionRowid ASC
+					) AS effectiveVersion
+				FROM fact_versions fv
 			)`,
 		]
 		const queryArgs = []
@@ -1078,18 +1098,16 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 
 		const scopeSql = tier.sql.replaceAll('scope_', 'mf.scope_')
-		const changedSql = onlyChanged ? ' AND gc.versionCount > 1' : ''
+		const changedSql = onlyChanged ? ' AND ev.effectiveVersion > 1' : ''
 		ctes.push(
 			`candidates AS (
 				SELECT ${FACT_COLS}, mf.rowid AS _rowid,
-					gc.versionCount AS versionCount,
+					ev.effectiveVersion AS versionCount,
 					matched.score AS _score, matched.tier AS _tier,
 					CASE WHEN mf.valid_to IS NULL THEN 1 ELSE 0 END AS _activeFlag
 				FROM matched
 				JOIN mem_fact mf ON mf.id = matched.id
-				JOIN group_counts gc
-					ON gc.scopeKind = mf.scope_kind AND gc.scopeKey = mf.scope_key
-					AND gc.subj = lower(mf.subject) AND gc.pred = lower(mf.predicate)
+				JOIN effective_versions ev ON ev.id = mf.id
 				WHERE 1 = 1${scopeSql}${changedSql}
 			)`,
 		)

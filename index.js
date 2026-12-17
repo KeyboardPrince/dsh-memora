@@ -310,6 +310,16 @@ export function apply(ctx, config = {}) {
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: purge trash failed: ' + errorForWarning(error))
 		}
+		try {
+			opened.pruneStaleAuxEmbeddings?.()
+		} catch (error) {
+			logSafely(ctx.logger, 'warn', 'dsh-memora: prune stale aux vectors failed: ' + errorForWarning(error))
+		}
+		try {
+			opened.ensureDigestSearchIndex?.()
+		} catch (error) {
+			logSafely(ctx.logger, 'warn', 'dsh-memora: rebuild digest search index failed: ' + errorForWarning(error))
+		}
 	}
 
 	const getStore = () => {
@@ -345,11 +355,11 @@ export function apply(ctx, config = {}) {
 		}
 		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
 		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
-		modelFingerprintChecked = true
 		const currentFp = currentEmbedModelId() + ':' + probe[0].length
 		const storedFp = opened.getModelFingerprint()
 		if (!storedFp) {
 			opened.setModelFingerprint(currentFp)
+			modelFingerprintChecked = true
 			return
 		}
 		if (storedFp !== currentFp) {
@@ -363,10 +373,13 @@ export function apply(ctx, config = {}) {
 					opened.db.exec('UPDATE raw SET embedding = NULL; UPDATE raw_chunk SET embedding = NULL; DELETE FROM aux_vec')
 				})
 				opened.setModelFingerprint(currentFp)
+				modelFingerprintChecked = true
 			} catch (error) {
 				logSafely(ctx.logger, 'warn', 'dsh-memora: 重置旧向量失败：' + errorForWarning(error))
 			}
+			return
 		}
+		modelFingerprintChecked = true
 	}
 
 	const syncAuxEmbeddings = async (opened) => {
@@ -378,35 +391,96 @@ export function apply(ctx, config = {}) {
 		) {
 			return 0
 		}
-		const pending = []
-		const enqueueAux = (refType, refId, scopeKind, scopeKey, text, ts) => {
+		const enqueueAux = (pending, refType, refId, scopeKind, scopeKey, text, ts) => {
 			const textHash = sha1Hash(text)
 			const meta = opened.getAuxEmbeddingMeta(refType, refId)
 			if (meta && meta.textHash === textHash) return
 			pending.push({ refType, refId, scopeKind, scopeKey, text, textHash, ts })
 		}
-		try {
-			const factRows = opened.db
-				.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact WHERE valid_to IS NULL ORDER BY valid_from DESC LIMIT 100')
-				.all()
-			for (const f of factRows) {
-				if (f?.id && f?.summary) enqueueAux('fact', f.id, f.scopeKind ?? SCOPE_PERSON, f.scopeKey ?? PERSON_SCOPE_KEY, f.summary, f.ts)
+		const flushPending = async (pending) => {
+			let indexed = 0
+			for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
+				if (!accepting || store === null) break
+				const slice = pending.slice(i, i + EMBED_BACKFILL_SLICE)
+				const vectors = await embedder.embed(slice.map((item) => item.text), { mode: 'passage' }).catch(() => null)
+				if (!Array.isArray(vectors)) break
+				for (let j = 0; j < slice.length; j += 1) {
+					if (!vectors[j] || store === null) continue
+					try {
+						store.upsertAuxEmbedding({
+							refType: slice[j].refType,
+							refId: slice[j].refId,
+							scopeKind: slice[j].scopeKind,
+							scopeKey: slice[j].scopeKey,
+							textHash: slice[j].textHash,
+							embedding: vectors[j],
+							ts: slice[j].ts,
+						})
+						indexed += 1
+					} catch {
+						// Ignore individual aux upsert failure.
+					}
+				}
 			}
-		} catch {}
-		try {
-			const digestRows = opened.db
-				.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC LIMIT 100')
-				.all()
-			for (const d of digestRows) {
-				if (!d?.id || !d?.summary) continue
-				enqueueAux('digest', d.id, d.scopeKind ?? SCOPE_PERSON, d.scopeKey ?? PERSON_SCOPE_KEY, [d.taskHint, d.summary].filter(Boolean).join(' · '), d.ts)
+			return indexed
+		}
+		const pageSize = Math.max(200, EMBED_BACKFILL_LIMIT * 4)
+		let indexed = 0
+		let cursor = 0
+		for (;;) {
+			let rows = []
+			try {
+				rows = opened.db
+					.prepare(
+						`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
+						FROM mem_fact f
+						WHERE f.valid_to IS NULL AND f.rowid > ?
+						ORDER BY f.rowid ASC LIMIT ?`,
+					)
+					.all(cursor, pageSize)
+			} catch {
+				break
 			}
-		} catch {}
+			if (rows.length === 0) break
+			cursor = Number(rows[rows.length - 1]._rowid)
+			const pending = []
+			for (const f of rows) {
+				if (f?.id && f?.summary) enqueueAux(pending, 'fact', f.id, f.scopeKind ?? SCOPE_PERSON, f.scopeKey ?? PERSON_SCOPE_KEY, f.summary, f.ts)
+			}
+			indexed += await flushPending(pending)
+			if (rows.length < pageSize) break
+		}
+		cursor = 0
+		for (;;) {
+			let rows = []
+			try {
+				rows = opened.db
+					.prepare(
+						`SELECT d.rowid AS _rowid, d.id, d.scope_kind AS scopeKind, d.scope_key AS scopeKey, d.summary,
+							d.task_hint AS taskHint, d.ts
+						FROM tool_digest d
+						WHERE d.deleted_at IS NULL AND d.retired_at IS NULL AND d.rowid > ?
+						ORDER BY d.rowid ASC LIMIT ?`,
+					)
+					.all(cursor, pageSize)
+			} catch {
+				break
+			}
+			if (rows.length === 0) break
+			cursor = Number(rows[rows.length - 1]._rowid)
+			const pending = []
+			for (const d of rows) {
+				if (d?.id && d?.summary) enqueueAux(pending, 'digest', d.id, d.scopeKind ?? SCOPE_PERSON, d.scopeKey ?? PERSON_SCOPE_KEY, [d.taskHint, d.summary].filter(Boolean).join(' · '), d.ts)
+			}
+			indexed += await flushPending(pending)
+			if (rows.length < pageSize) break
+		}
+		const topicPending = []
 		try {
 			const home = resolveSoulHome()
 			const scanTopics = (topics, scopeKind, scopeKey, prefix) => {
 				for (const t of topics) {
-					enqueueAux('topic', prefix + t.topic, scopeKind, scopeKey, t.topic + '\n' + String(t.content ?? '').slice(0, 600), t.updatedAt ?? Date.now())
+					enqueueAux(topicPending, 'topic', prefix + t.topic, scopeKind, scopeKey, t.topic + '\n' + String(t.content ?? '').slice(0, 600), t.updatedAt ?? Date.now())
 				}
 			}
 			scanTopics(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
@@ -414,31 +488,7 @@ export function apply(ctx, config = {}) {
 				scanTopics(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
 			}
 		} catch {}
-
-		let indexed = 0
-		for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
-			if (!accepting || store === null) break
-			const slice = pending.slice(i, i + EMBED_BACKFILL_SLICE)
-			const vectors = await embedder.embed(slice.map((item) => item.text), { mode: 'passage' }).catch(() => null)
-			if (!Array.isArray(vectors)) break
-			for (let j = 0; j < slice.length; j += 1) {
-				if (!vectors[j] || store === null) continue
-				try {
-					store.upsertAuxEmbedding({
-						refType: slice[j].refType,
-						refId: slice[j].refId,
-						scopeKind: slice[j].scopeKind,
-						scopeKey: slice[j].scopeKey,
-						textHash: slice[j].textHash,
-						embedding: vectors[j],
-						ts: slice[j].ts,
-					})
-					indexed += 1
-				} catch {
-					// Ignore individual aux upsert failure.
-				}
-			}
-		}
+		indexed += await flushPending(topicPending)
 		return indexed
 	}
 

@@ -70,6 +70,45 @@ test('engineering digest search has exact totals and lossless cursor pages beyon
 	})
 })
 
+test('digest detailId resolves the exact digest even when it is outside the requested page', async () => {
+	await withDigestStore(async ({ store, get }) => {
+		const ids = []
+		for (let i = 0; i < 60; i += 1) {
+			ids.push(store.insertToolDigest({ summary: '目标摘要 ' + i, ts: 30_000 + i }))
+		}
+		const oldest = ids[0]
+		const page = await get(
+			'view=digests&paged=1&status=all&limit=10&includeDetail=1&detailId=' + encodeURIComponent(oldest),
+		)
+		assert.equal(page.status, 200)
+		assert.equal(page.body.rows.length, 10)
+		assert.equal(page.body.detail.id, oldest)
+		assert.equal(page.body.rows.some((row) => row.id === oldest), false)
+	})
+})
+
+test('digest search covers files and commands stored in metadata', async () => {
+	await withDigestStore(async ({ store, get }) => {
+		const id = store.insertToolDigest({
+			summary: '完成了一次界面修复，没有在正文里写工具名',
+			taskHint: '处理按钮状态',
+			meta: {
+				files: ['src/very-specific-widget.js'],
+				commands: [{ cmd: 'npm run unique-build-check', ok: true }],
+				errors: ['unique-runtime-error'],
+			},
+			ts: 50_000,
+		})
+		for (const query of ['very-specific-widget', 'unique-build-check', 'unique-runtime-error']) {
+			const page = await get('view=digests&paged=1&status=all&limit=10&q=' + encodeURIComponent(query))
+			assert.equal(page.status, 200)
+			assert.equal(page.body.total, 1, query + ' must find the digest')
+			assert.equal(page.body.rows[0].id, id)
+			assert.match(page.body.rows[0].snippet, new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+		}
+	})
+})
+
 test('digest cursor pages stay stable until a digest mutation invalidates the revision', async () => {
 	await withDigestStore(async ({ store, get }) => {
 		const ids = []

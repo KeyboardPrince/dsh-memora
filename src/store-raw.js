@@ -124,6 +124,38 @@ function decodeDigestRow(row) {
 	}
 }
 
+function digestSearchText(row) {
+	const meta = parseJsonObject(row.metaJson) ?? row.meta ?? {}
+	const parts = []
+	const add = (value) => {
+		if (typeof value === 'string' && value.trim() !== '') parts.push(value.trim())
+		else if (value && typeof value === 'object') {
+			for (const key of ['path', 'file', 'name', 'filename', 'cmd', 'command', 'message', 'error', 'reason', 'summary', 'title']) {
+				if (typeof value[key] === 'string' && value[key].trim() !== '') parts.push(value[key].trim())
+			}
+		}
+	}
+	for (const field of ['files', 'commands', 'errors', 'deliverables']) {
+		const value = meta[field]
+		if (Array.isArray(value)) value.forEach(add)
+		else add(value)
+	}
+	if (meta.error !== undefined) add(meta.error)
+	return parts.join(' ')
+}
+
+function digestTokenInput(row) {
+	const entities = parseJsonArray(row.entities).filter((e) => typeof e === 'string' && e !== '')
+	const metaText = digestSearchText(row)
+	return (
+		String(row.summary ?? '') +
+		' ' +
+		entities.join(' ') +
+		(row.taskHint ? ' ' + row.taskHint : '') +
+		(metaText ? ' ' + metaText : '')
+	)
+}
+
 const DIGEST_COLS =
 	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, deleted_at AS deletedAt, retired_at AS retiredAt'
 const DIGEST_COLS_TD =
@@ -344,7 +376,17 @@ export function createRawMethods({
 				(activeOnly ? ' AND mf.valid_to IS NULL' : '') +
 				' AND j.value IN (SELECT value FROM json_each(?))',
 		).all(JSON.stringify(clean))
-		for (const row of rows) {
+		const digestRows = activeOnly
+			? prepare(
+					'SELECT j.value AS rawId, td.summary AS summary' +
+						' FROM tool_digest td,' +
+						" json_each(CASE WHEN json_valid(td.source_raw_ids) AND json_type(td.source_raw_ids) = 'array' THEN td.source_raw_ids ELSE '[]' END) j" +
+						' WHERE td.deleted_at IS NULL AND td.retired_at IS NULL' +
+						" AND td.source_raw_ids IS NOT NULL AND td.source_raw_ids != '' AND td.source_raw_ids != '[]'" +
+						' AND j.value IN (SELECT value FROM json_each(?))',
+				).all(JSON.stringify(clean))
+			: []
+		for (const row of rows.concat(digestRows)) {
 			let entry = map.get(row.rawId)
 			if (entry === undefined) {
 				entry = { count: 0, citingTexts: [] }
@@ -600,6 +642,10 @@ export function createRawMethods({
 		'SELECT DISTINCT j.value FROM mem_fact mf,' +
 		" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
 		" WHERE mf.valid_to IS NULL AND mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL"
+	const DIGEST_CITED_RAW_SUBQUERY =
+		'SELECT DISTINCT j.value FROM tool_digest td,' +
+		" json_each(CASE WHEN json_valid(td.source_raw_ids) AND json_type(td.source_raw_ids) = 'array' THEN td.source_raw_ids ELSE '[]' END) j" +
+		" WHERE td.deleted_at IS NULL AND td.retired_at IS NULL AND td.source_raw_ids IS NOT NULL AND td.source_raw_ids != '' AND td.source_raw_ids != '[]' AND j.value IS NOT NULL"
 
 	function softDeleteExpiredRaws(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
@@ -613,6 +659,8 @@ export function createRawMethods({
 						LIVE_FILTER +
 						' AND id NOT IN (' +
 						FACT_CITED_RAW_SUBQUERY +
+						') AND id NOT IN (' +
+						DIGEST_CITED_RAW_SUBQUERY +
 						') RETURNING id',
 				).all(at)
 			}
@@ -621,6 +669,8 @@ export function createRawMethods({
 					LIVE_FILTER +
 					' AND ts IS NOT NULL AND ts <= ? AND id NOT IN (' +
 					FACT_CITED_RAW_SUBQUERY +
+					') AND id NOT IN (' +
+					DIGEST_CITED_RAW_SUBQUERY +
 					') RETURNING id',
 			).all(at, cutoff)
 		})
@@ -1639,6 +1689,29 @@ export function createRawMethods({
 	}
 
 	/**
+	 * Drop derived vectors whose source row is no longer active. This is a
+	 * housekeeping operation, not a read-path mutation: search still filters
+	 * live status before ranking so stale rows can never occupy top-K slots.
+	 */
+	function pruneStaleAuxEmbeddings() {
+		const changes = prepare(
+			`DELETE FROM aux_vec
+			WHERE (ref_type = 'fact' AND EXISTS (
+					SELECT 1 FROM mem_fact f WHERE f.id = aux_vec.ref_id AND f.valid_to IS NOT NULL
+				))
+				OR (ref_type = 'digest' AND EXISTS (
+					SELECT 1 FROM tool_digest d
+					WHERE d.id = aux_vec.ref_id AND (d.deleted_at IS NOT NULL OR d.retired_at IS NOT NULL)
+				))`,
+		).run().changes
+		if (changes > 0) {
+			auxLoaded = false
+			auxMap.clear()
+		}
+		return Number(changes ?? 0)
+	}
+
+	/**
 	 * Sub-millisecond cosine search over `aux_vec` (facts, digests, topics).
 	 */
 	function searchAuxByVector(options = {}) {
@@ -1659,8 +1732,22 @@ export function createRawMethods({
 
 		const hits = []
 		const dim = qUnit.length
+		const inactiveFacts =
+			refTypeSet === null || refTypeSet.has('fact')
+				? new Set(prepare('SELECT id FROM mem_fact WHERE valid_to IS NOT NULL').all().map((row) => row.id))
+				: null
+		const inactiveDigests =
+			refTypeSet === null || refTypeSet.has('digest')
+				? new Set(
+						prepare('SELECT id FROM tool_digest WHERE deleted_at IS NOT NULL OR retired_at IS NOT NULL')
+							.all()
+							.map((row) => row.id),
+					)
+				: null
 		for (const entry of auxMap.values()) {
 			if (refTypeSet !== null && !refTypeSet.has(entry.refType)) continue
+			if (entry.refType === 'fact' && inactiveFacts !== null && inactiveFacts.has(entry.refId)) continue
+			if (entry.refType === 'digest' && inactiveDigests !== null && inactiveDigests.has(entry.refId)) continue
 			if (entry.unitVec.length !== dim) continue
 			if (scope?.kind === SCOPE_PROJECT) {
 				const matchProj = entry.scopeKind === SCOPE_PROJECT && entry.scopeKey === scope.key
@@ -1692,6 +1779,8 @@ export function createRawMethods({
 	}
 
 	const DIGEST_REVISION_KEY = 'tool_digest_revision'
+	const DIGEST_FTS_SCHEMA_KEY = 'tool_digest_fts_schema'
+	const DIGEST_FTS_SCHEMA_VERSION = 2
 	function bumpDigestRevision() {
 		const prev = getMetaValue(DIGEST_REVISION_KEY)
 		let next = 1n
@@ -1706,6 +1795,25 @@ export function createRawMethods({
 	function getDigestRevision() {
 		prepare('SELECT 1 FROM tool_digest LIMIT 1').get()
 		return String(getMetaValue(DIGEST_REVISION_KEY) ?? '0')
+	}
+
+	function ensureDigestSearchIndex() {
+		if (getMetaInt(DIGEST_FTS_SCHEMA_KEY) >= DIGEST_FTS_SCHEMA_VERSION) return 0
+		if (typeof db.isTransaction === 'boolean' && db.isTransaction) return 0
+		const rows = prepare(
+			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL',
+		).all()
+		inTransaction(() => {
+			prepare('DELETE FROM tool_digest_fts').run()
+			const insert = prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)')
+			for (const row of rows) {
+				const tokens = tokenizeForIndex(digestTokenInput(row))
+				if (tokens !== '') insert.run(row.rowid, tokens)
+			}
+			setMetaInt(DIGEST_FTS_SCHEMA_KEY, DIGEST_FTS_SCHEMA_VERSION)
+			bumpDigestRevision()
+		})
+		return rows.length
 	}
 
 	function insertToolDigest(input) {
@@ -1744,7 +1852,7 @@ export function createRawMethods({
 			status,
 			metaJson,
 		)
-		const tokenInput = summary + ' ' + entities.join(' ') + (taskHint ? ' ' + taskHint : '')
+		const tokenInput = digestTokenInput({ summary, entities, taskHint, metaJson })
 		const tokens = tokenizeForIndex(tokenInput)
 		if (tokens !== '') {
 			prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(Number(info.lastInsertRowid), tokens)
@@ -1788,8 +1896,7 @@ export function createRawMethods({
 		return inTransaction(() => {
 			const res = prepare('UPDATE tool_digest SET retired_at = NULL WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL').run(id)
 			if (res.changes <= 0) return false
-			const entities = parseJsonArray(row.entities).filter((e) => typeof e === 'string' && e !== '')
-			const tokens = tokenizeForIndex(row.summary + ' ' + entities.join(' ') + (row.taskHint ? ' ' + row.taskHint : ''))
+			const tokens = tokenizeForIndex(digestTokenInput(row))
 			prepare('DELETE FROM tool_digest_fts WHERE rowid = ?').run(row.rowid)
 			if (tokens !== '') {
 				prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(row.rowid, tokens)
@@ -1892,6 +1999,7 @@ export function createRawMethods({
 	}
 
 	function searchToolDigests(options = {}) {
+		ensureDigestSearchIndex()
 		const parsed = buildSegmentedQuery(options.query)
 		if (parsed === null) return []
 		const includePerson = options.includePerson !== false
@@ -1983,6 +2091,7 @@ export function createRawMethods({
 	}
 
 	function listToolDigestPage(options = {}) {
+		ensureDigestSearchIndex()
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
 		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
@@ -2214,6 +2323,7 @@ export function createRawMethods({
 		upsertAuxEmbedding,
 		deleteAuxEmbedding,
 		getAuxEmbeddingMeta,
+		pruneStaleAuxEmbeddings,
 		searchAuxByVector,
 		getModelFingerprint,
 		setModelFingerprint,
@@ -2227,6 +2337,7 @@ export function createRawMethods({
 		listToolDigests,
 		listToolDigestPage,
 		getDigestRevision,
+		ensureDigestSearchIndex,
 		getEngineStats,
 		flushVecCache: () => vecIndex.flushCache(),
 		vecIndexStats: () => vecIndex.stats(),
