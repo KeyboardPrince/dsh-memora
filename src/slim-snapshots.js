@@ -13,7 +13,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import { atomicWriteFileStrict } from './atomic-write.js'
 import { resetMuseFileCache, resolveMusePaths, writeMuseFile } from './muse-files.js'
@@ -40,11 +40,12 @@ function isWithin(parent, candidate) {
  * @param meta - optional extra metadata persisted alongside the pre-images.
  * @returns `{ snapshotId, path, createdAt, createdAtMs, count }`.
  */
-export function createConsolidateSnapshot(home, files, meta = null) {
+export function createConsolidateSnapshot(home, files, meta = null, options = {}) {
 	if (!Array.isArray(files)) throw new TypeError('snapshot files must be an array')
 	const snapshotsDir = snapshotsDirFor(home)
 	mkdirSync(snapshotsDir, { recursive: true })
-	const createdAtMs = Date.now()
+	const requestedAt = Number(options?.createdAtMs ?? meta?.createdAtMs)
+	const createdAtMs = Number.isFinite(requestedAt) && requestedAt > 0 ? Math.floor(requestedAt) : Date.now()
 	const snapshotId = 'consolidate-' + createdAtMs + '-' + randomBytes(4).toString('hex')
 	const seen = new Set()
 	const entries = []
@@ -72,19 +73,8 @@ export function createConsolidateSnapshot(home, files, meta = null) {
 	return { snapshotId, path: snapshotPath, createdAt: payload.createdAt, createdAtMs, count: entries.length }
 }
 
-/**
- * Restore every pre-image in a consolidation snapshot verbatim.
- *
- * Existing files are written back with secret screening disabled (the content
- * was already on disk before consolidation), while files that did not exist
- * before the consolidation (newly created topic shards) are removed.
- *
- * @param input - `{ home, snapshotId }`.
- * @returns `{ ok: true, restored, removed, snapshotId }` or `{ ok: false, error }`.
- */
-export function undoConsolidation(input = {}) {
-	const home = input?.home
-	const snapshotId = input?.snapshotId
+/** Validate and load one snapshot before any current-state backup is attempted. */
+function loadValidatedSnapshot(home, snapshotId) {
 	if (typeof snapshotId !== 'string' || !SNAPSHOT_ID_RE.test(snapshotId)) {
 		return { ok: false, error: '无效的快照标识。', code: 'invalid_snapshot_id' }
 	}
@@ -124,6 +114,75 @@ export function undoConsolidation(input = {}) {
 			content: typeof raw.content === 'string' ? raw.content : '',
 		})
 	}
+	const parsedTs = Number(/^consolidate-(\d{1,20})-/i.exec(snapshotId)?.[1] ?? NaN)
+	let createdAtMs = Number(payload.createdAtMs)
+	if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) createdAtMs = Date.parse(String(payload.createdAt ?? ''))
+	if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) createdAtMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : 0
+	const createdAt = typeof payload.createdAt === 'string' && payload.createdAt !== '' ? payload.createdAt : new Date(createdAtMs).toISOString()
+	const meta = payload.meta && typeof payload.meta === 'object' && !Array.isArray(payload.meta) ? payload.meta : null
+	const kind = meta && typeof meta.kind === 'string' && meta.kind !== '' ? meta.kind : 'consolidate'
+	return { ok: true, snapshotId, payload, entries, mindRoot, createdAt, createdAtMs, kind, meta }
+}
+
+/** Inspect the files an undo would overwrite or delete, without touching disk. */
+export function inspectConsolidateSnapshot(home, snapshotId) {
+	const loaded = loadValidatedSnapshot(home, snapshotId)
+	if (!loaded.ok) return loaded
+	const files = loaded.entries.map((entry) => ({
+		path: entry.path,
+		relPath: relative(loaded.mindRoot, entry.path).replace(/\\/g, '/'),
+		action: entry.existed ? 'overwrite' : 'delete',
+		existed: entry.existed,
+	}))
+	return {
+		ok: true,
+		snapshotId: loaded.snapshotId,
+		createdAt: loaded.createdAt,
+		createdAtMs: loaded.createdAtMs,
+		kind: loaded.kind,
+		files,
+	}
+}
+
+/**
+ * Restore every pre-image in a consolidation snapshot verbatim.
+ *
+ * Existing files are written back with secret screening disabled (the content
+ * was already on disk before consolidation), while files that did not exist
+ * before the consolidation (newly created topic shards) are removed.
+ *
+ * @param input - `{ home, snapshotId, backupCurrent? }`.
+ * @returns `{ ok: true, restored, removed, snapshotId, backupSnapshotId? }` or `{ ok: false, error }`.
+ */
+export function undoConsolidation(input = {}, snapshotIdArg = undefined) {
+	const positional = typeof input === 'string'
+	const home = positional ? input : input?.home
+	const snapshotId = positional ? snapshotIdArg : input?.snapshotId
+	const backupCurrent = positional ? true : input?.backupCurrent !== false
+	const loaded = loadValidatedSnapshot(home, snapshotId)
+	if (!loaded.ok) return loaded
+	const { entries, meta } = loaded
+	let backupSnapshotId = null
+	if (backupCurrent) {
+		try {
+			const currentPreImages = entries.map((entry) => {
+				const existed = existsSync(entry.path)
+				return { path: entry.path, existed, content: existed ? readFileSync(entry.path, 'utf8') : '' }
+			})
+			const backup = createConsolidateSnapshot(home, currentPreImages, {
+				kind: 'pre-undo',
+				targetSnapshotId: snapshotId,
+			})
+			backupSnapshotId = backup.snapshotId
+		} catch (error) {
+			return {
+				ok: false,
+				error: '恢复前自动备份失败：' + String(error?.message ?? error),
+				code: 'backup_failed',
+				snapshotId,
+			}
+		}
+	}
 	const restored = []
 	const removed = []
 	try {
@@ -150,10 +209,11 @@ export function undoConsolidation(input = {}) {
 			snapshotId,
 			restored,
 			removed,
+			...(backupSnapshotId ? { backupSnapshotId } : {}),
 		}
 	}
 	resetMuseFileCache()
-	return { ok: true, restored, removed, snapshotId }
+	return { ok: true, restored, removed, snapshotId, ...(backupSnapshotId ? { backupSnapshotId } : {}) }
 }
 
 /**
@@ -223,4 +283,70 @@ export function listConsolidateSnapshots(home, options = {}) {
 	return selected
 }
 
-export default { createConsolidateSnapshot, undoConsolidation, listConsolidateSnapshots }
+/**
+ * Prune old consolidation snapshots by age and count, newest first.
+ * Only files directly inside the snapshots directory matching the snapshot
+ * naming convention are eligible; at least one newest in-window snapshot is kept.
+ *
+ * @param home - harness home override.
+ * @param options - `{ maxKeep?, maxAgeMs?, now? }`.
+ * @returns `{ removed, kept }` counts.
+ */
+export function pruneConsolidateSnapshots(home, options = {}) {
+	const rawMaxKeep = Number(options?.maxKeep)
+	const maxKeep = Number.isFinite(rawMaxKeep) ? Math.max(1, Math.floor(rawMaxKeep)) : 10
+	const rawMaxAgeMs = Number(options?.maxAgeMs)
+	const maxAgeMs = Number.isFinite(rawMaxAgeMs) && rawMaxAgeMs >= 0 ? rawMaxAgeMs : 14 * 86_400_000
+	const nowMs = Number.isFinite(options?.now) ? options.now : Date.now()
+	const snapshotsDir = resolve(snapshotsDirFor(home))
+	let entries
+	try {
+		entries = readdirSync(snapshotsDir, { withFileTypes: true })
+	} catch {
+		return { removed: 0, kept: 0 }
+	}
+	const rows = []
+	for (const entry of entries) {
+		if (!entry.isFile()) continue
+		const match = SNAPSHOT_FILE_RE.exec(entry.name)
+		if (!match) continue
+		const filePath = resolve(snapshotsDir, entry.name)
+		if (dirname(filePath) !== snapshotsDir) continue
+		let info
+		try {
+			info = statSync(filePath)
+		} catch {
+			continue
+		}
+		const parsedTs = Number(match[1])
+		const createdAt = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : Math.floor(info.mtimeMs)
+		rows.push({ filePath, createdAt, mtimeMs: info.mtimeMs, snapshotId: entry.name.slice(0, -'.json'.length) })
+	}
+	rows.sort((a, b) => b.createdAt - a.createdAt || b.mtimeMs - a.mtimeMs || a.snapshotId.localeCompare(b.snapshotId))
+	let removed = 0
+	let kept = 0
+	for (let index = 0; index < rows.length; index += 1) {
+		const row = rows[index]
+		const tooMany = index >= maxKeep
+		const tooOld = nowMs - row.createdAt > maxAgeMs
+		if (tooMany || tooOld) {
+			try {
+				rmSync(row.filePath, { force: true })
+				removed += 1
+			} catch {
+				// Leave undeletable snapshots in place and keep counting.
+			}
+		} else {
+			kept += 1
+		}
+	}
+	return { removed, kept }
+}
+
+export default {
+	createConsolidateSnapshot,
+	inspectConsolidateSnapshot,
+	undoConsolidation,
+	listConsolidateSnapshots,
+	pruneConsolidateSnapshots,
+}

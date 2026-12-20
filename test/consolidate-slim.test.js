@@ -5,7 +5,7 @@
  * dryRun zero-write, snapshot undo, and fact sync.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -28,7 +28,7 @@ import {
 	resolveWorkspaceMemoryLocation,
 	writeMuseFile,
 } from '../src/muse-files.js'
-import { listConsolidateSnapshots, undoConsolidation } from '../src/slim-snapshots.js'
+import { createConsolidateSnapshot, inspectConsolidateSnapshot, listConsolidateSnapshots, undoConsolidation } from '../src/slim-snapshots.js'
 import { openStore } from '../src/store.js'
 
 const DAY_MS = 86_400_000
@@ -640,3 +640,113 @@ test('facts still sync on apply: selected conflict versions history, moved topic
 	})
 })
 
+test('inspectConsolidateSnapshot classifies overwrite vs delete files and rejects invalid IDs', async () => {
+	await withHome(async ({ home }) => {
+		const paths = resolveMusePaths(home)
+		writeMuseFile(paths.globalMemory, '# 原版\n')
+		const missingTopic = join(paths.root, 'topics', '新建.md')
+		const snap = createConsolidateSnapshot(home, [
+			{ path: paths.globalMemory, existed: true, content: '# 原版\n' },
+			{ path: missingTopic, existed: false, content: '' },
+		], { kind: 'consolidate' })
+		const info = inspectConsolidateSnapshot(home, snap.snapshotId)
+		assert.equal(info.ok, true)
+		assert.equal(info.snapshotId, snap.snapshotId)
+		assert.equal(info.kind, 'consolidate')
+		assert.ok(info.createdAtMs > 0)
+		assert.equal(info.files.length, 2)
+		const overwrite = info.files.find((file) => file.path === paths.globalMemory)
+		assert.equal(overwrite.action, 'overwrite')
+		assert.equal(overwrite.existed, true)
+		assert.equal(overwrite.relPath, 'MEMORY.md')
+		const remove = info.files.find((file) => file.path === missingTopic)
+		assert.equal(remove.action, 'delete')
+		assert.equal(remove.existed, false)
+		assert.equal(remove.relPath, 'topics/新建.md')
+
+		for (const bad of ['../evil', 'consolidate-1-zz--', 'consolidate-123-abcdef12']) {
+			const rejected = inspectConsolidateSnapshot(home, bad)
+			assert.equal(rejected.ok, false)
+			assert.ok(rejected.error)
+		}
+		assert.equal(existsSync(missingTopic), false, 'inspection never touches disk')
+	})
+})
+
+test('undoConsolidation creates a pre-undo backup snapshot before overwriting/deleting files', async () => {
+	await withHome(async ({ home }) => {
+		const paths = resolveMusePaths(home)
+		const originalGlobal = '# 原版\n'
+		const originalTopic = '# 已有\n\n- 原条目\n'
+		writeMuseFile(paths.globalMemory, originalGlobal)
+		const existingTopic = join(paths.root, 'topics', '已有.md')
+		writeMuseFile(existingTopic, originalTopic)
+		const newTopic = join(paths.root, 'topics', '新建.md')
+		const original = createConsolidateSnapshot(home, [
+			{ path: paths.globalMemory, existed: true, content: originalGlobal },
+			{ path: existingTopic, existed: true, content: originalTopic },
+			{ path: newTopic, existed: false, content: '' },
+		], { kind: 'consolidate' })
+		assert.match(original.snapshotId, /^consolidate-/)
+
+		const editedGlobal = '# 改过\n'
+		const editedTopic = '# 已有\n\n- 改过的条目\n'
+		const createdTopic = '# 新建\n'
+		writeMuseFile(paths.globalMemory, editedGlobal)
+		writeMuseFile(existingTopic, editedTopic)
+		writeMuseFile(newTopic, createdTopic)
+
+		const undone = undoConsolidation({ home, snapshotId: original.snapshotId })
+		assert.equal(undone.ok, true)
+		assert.equal(typeof undone.backupSnapshotId, 'string')
+		assert.notEqual(undone.backupSnapshotId, original.snapshotId)
+		assert.equal(readMuseFile(paths.globalMemory).content, originalGlobal)
+		assert.equal(readMuseFile(existingTopic).content, originalTopic)
+		assert.equal(existsSync(newTopic), false)
+
+		const backupInfo = inspectConsolidateSnapshot(home, undone.backupSnapshotId)
+		assert.equal(backupInfo.ok, true)
+		assert.equal(backupInfo.kind, 'pre-undo')
+		const backupPayload = JSON.parse(readFileSync(join(paths.root, 'snapshots', undone.backupSnapshotId + '.json'), 'utf8'))
+		const byPath = new Map(backupPayload.files.map((file) => [file.path, file]))
+		assert.equal(byPath.get(paths.globalMemory).content, editedGlobal)
+		assert.equal(byPath.get(existingTopic).content, editedTopic)
+		assert.equal(byPath.get(newTopic).existed, true)
+		assert.equal(byPath.get(newTopic).content, createdTopic)
+		const listed = listConsolidateSnapshots(home)
+		assert.equal(listed.find((snap) => snap.snapshotId === undone.backupSnapshotId).summary.kind, 'pre-undo')
+
+		const undoneBackup = undoConsolidation({ home, snapshotId: undone.backupSnapshotId })
+		assert.equal(undoneBackup.ok, true)
+		assert.equal(readMuseFile(paths.globalMemory).content, editedGlobal, 'undoing the auto-backup returns to the post-edit state')
+		assert.equal(readMuseFile(existingTopic).content, editedTopic)
+		assert.equal(readMuseFile(newTopic).content, createdTopic)
+	})
+})
+
+test('undoConsolidation rejects invalid snapshotId without creating an orphan backup', async () => {
+	await withHome(async ({ home }) => {
+		const paths = resolveMusePaths(home)
+		const snapshotsDir = join(paths.root, 'snapshots')
+		for (const bad of ['../evil', 'consolidate-1-zz--']) {
+			const result = undoConsolidation({ home, snapshotId: bad })
+			assert.equal(result.ok, false)
+		}
+		const missing = undoConsolidation({ home, snapshotId: 'consolidate-123-abcdef12' })
+		assert.equal(missing.ok, false)
+		assert.equal(missing.code, 'snapshot_not_found')
+		assert.equal(existsSync(snapshotsDir), false, 'rejected undo writes no backup directory')
+
+		mkdirSync(snapshotsDir, { recursive: true })
+		const maliciousId = 'consolidate-123-abcdef12'
+		writeFileSync(join(snapshotsDir, maliciousId + '.json'), JSON.stringify({
+			version: 1,
+			snapshotId: maliciousId,
+			files: [{ path: join(home, 'outside.txt'), existed: true, content: '不该写入' }],
+		}), 'utf8')
+		const outside = undoConsolidation({ home, snapshotId: maliciousId })
+		assert.equal(outside.ok, false)
+		assert.equal(outside.code, 'invalid_snapshot_path')
+		assert.deepEqual(readdirSync(snapshotsDir), [maliciousId + '.json'], 'no orphan pre-undo backup is written for a rejected snapshot')
+	})
+})

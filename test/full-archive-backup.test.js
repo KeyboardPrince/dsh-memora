@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { gzipSync } from 'node:zlib'
+
+import { resolveMusePaths } from '../src/muse-files.js'
+import { buildFullArchiveBuffer, restoreFullArchiveBuffer } from '../src/panel-export.js'
+import { openStore } from '../src/store.js'
+
+test('buildFullArchiveBuffer and restoreFullArchiveBuffer round-trip docs, topics, and mind.db with pre-restore backup', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-dst-'))
+	let srcStore = openStore(join(srcHome, 'mind.db'))
+	let dstStore = openStore(join(dstHome, 'mind.db'))
+	try {
+		const srcPaths = resolveMusePaths(srcHome)
+		mkdirSync(join(srcPaths.root, 'topics'), { recursive: true })
+		writeFileSync(srcPaths.globalMemory, '# 全体记忆\n- 来源机器测试条目\n', 'utf8')
+		writeFileSync(join(srcPaths.root, 'topics', '迁移专题.md'), '# 迁移专题\n- 专题内容\n', 'utf8')
+		const rawId = srcStore.insertRaw({ text: '迁移的原话记录 12345', role: 'user' })
+
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+		assert.ok(Buffer.isBuffer(archive) && archive.length > 100)
+
+		// Put existing data in destination to verify pre-restore backup
+		const dstPaths = resolveMusePaths(dstHome)
+		mkdirSync(dstPaths.root, { recursive: true })
+		writeFileSync(dstPaths.globalMemory, '# 旧机器记忆\n', 'utf8')
+
+		const res = restoreFullArchiveBuffer(dstHome, archive, {
+			closeStore: () => { dstStore.close(); dstStore = null },
+			reopenStore: () => { dstStore = openStore(join(dstHome, 'mind.db')) },
+		})
+		assert.equal(res.ok, true)
+		assert.ok(res.backupDir && existsSync(res.backupDir), 'pre-restore backup dir must exist')
+		assert.match(readFileSync(dstPaths.globalMemory, 'utf8'), /来源机器测试条目/)
+		assert.match(readFileSync(join(dstPaths.root, 'topics', '迁移专题.md'), 'utf8'), /专题内容/)
+		assert.ok(dstStore.getRaw(rawId), 'restored mind.db must contain original raw row')
+	} finally {
+		srcStore?.close()
+		dstStore?.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('buildFullArchiveBuffer throws archive_too_large when uncompressed JSON exceeds limit', () => {
+	const home = mkdtempSync(join(tmpdir(), 'memora-arch-limit-'))
+	const store = openStore(join(home, 'mind.db'))
+	try {
+		assert.throws(
+			() => buildFullArchiveBuffer(home, store, { maxUncompressedBytes: 64 }),
+			(error) => error?.code === 'archive_too_large',
+		)
+		const archive = buildFullArchiveBuffer(home, store)
+		assert.ok(Buffer.isBuffer(archive))
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer distinguishes archive_too_large from invalid_gzip', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-limit-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-limit-dst-'))
+	const srcStore = openStore(join(srcHome, 'mind.db'))
+	try {
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+		const tooLarge = restoreFullArchiveBuffer(dstHome, archive, { maxOutputLength: 64 })
+		assert.equal(tooLarge.ok, false)
+		assert.equal(tooLarge.code, 'archive_too_large')
+		const corrupt = restoreFullArchiveBuffer(dstHome, Buffer.from('not-gzip'))
+		assert.equal(corrupt.ok, false)
+		assert.equal(corrupt.code, 'invalid_gzip')
+	} finally {
+		srcStore.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer rejects corrupt gzip, bad SQLite header, and path traversal without touching disk', () => {
+	const home = mkdtempSync(join(tmpdir(), 'memora-arch-bad-'))
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		writeFileSync(paths.globalMemory, '# 原样保留\n', 'utf8')
+
+		const r1 = restoreFullArchiveBuffer(home, Buffer.from('not-gzip'))
+		assert.equal(r1.ok, false)
+
+		const badPayload = gzipSync(
+			Buffer.from(JSON.stringify({
+				format: 'dsh-memora-archive',
+				version: 1,
+				documents: { globalTopics: [{ topic: '../escape', content: 'x' }] },
+				dbBase64: Buffer.from('not-sqlite').toString('base64'),
+			})),
+		)
+		const r2 = restoreFullArchiveBuffer(home, badPayload)
+		assert.equal(r2.ok, false)
+		assert.equal(readFileSync(paths.globalMemory, 'utf8'), '# 原样保留\n')
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer prunes post-backup orphan topics, orphan workspaces, and stale mind.vec.bin', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-prune-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-prune-dst-'))
+	let srcStore = openStore(join(srcHome, 'mind.db'))
+	let dstStore = openStore(join(dstHome, 'mind.db'))
+	try {
+		// Archive contains only MEMORY.md and topics/keep.md.
+		const srcPaths = resolveMusePaths(srcHome)
+		mkdirSync(join(srcPaths.root, 'topics'), { recursive: true })
+		writeFileSync(srcPaths.globalMemory, '# 全体记忆\n- 来源条目\n', 'utf8')
+		writeFileSync(join(srcPaths.root, 'topics', 'keep.md'), '# 保留专题\n- 保留内容\n', 'utf8')
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+
+		// Destination holds topics and a workspace created after the backup.
+		const dstPaths = resolveMusePaths(dstHome)
+		mkdirSync(join(dstPaths.root, 'topics'), { recursive: true })
+		writeFileSync(join(dstPaths.root, 'topics', 'keep.md'), '# 改动过的专题\n', 'utf8')
+		writeFileSync(join(dstPaths.root, 'topics', 'orphan-later.md'), '# 残留专题\n- 备份后新建\n', 'utf8')
+		const orphanWs = join(dstPaths.workspacesDir, 'ws_orphan_1234')
+		mkdirSync(join(orphanWs, 'topics'), { recursive: true })
+		writeFileSync(join(orphanWs, 'MEMORY.md'), '# 残留工作区\n', 'utf8')
+		writeFileSync(join(orphanWs, 'topics', 'extra.md'), '# 残留工作区专题\n', 'utf8')
+		writeFileSync(join(dstPaths.root, 'mind.vec.bin'), 'stale-vec', 'utf8')
+		writeFileSync(join(dstHome, 'mind.vec.bin'), 'stale-legacy-vec', 'utf8')
+
+		const res = restoreFullArchiveBuffer(dstHome, archive, {
+			closeStore: () => { dstStore.close(); dstStore = null },
+			reopenStore: () => { dstStore = openStore(join(dstHome, 'mind.db')) },
+		})
+		assert.equal(res.ok, true)
+		assert.ok(res.prunedFiles >= 3, 'three orphan documents must be pruned, got ' + res.prunedFiles)
+		assert.equal(existsSync(join(dstPaths.root, 'topics', 'keep.md')), true)
+		assert.equal(existsSync(join(dstPaths.root, 'topics', 'orphan-later.md')), false)
+		assert.equal(existsSync(orphanWs), false)
+		assert.equal(existsSync(join(dstPaths.root, 'mind.vec.bin')), false)
+		assert.equal(existsSync(join(dstHome, 'mind.vec.bin')), false)
+		// Everything pruned stays recoverable inside the pre-restore backup.
+		assert.equal(existsSync(join(res.backupDir, 'topics', 'orphan-later.md')), true)
+		assert.equal(existsSync(join(res.backupDir, 'workspaces', 'ws_orphan_1234', 'MEMORY.md')), true)
+		assert.equal(existsSync(join(res.backupDir, 'workspaces', 'ws_orphan_1234', 'topics', 'extra.md')), true)
+		assert.equal(existsSync(join(res.backupDir, 'topics', 'keep.md')), true)
+	} finally {
+		srcStore?.close()
+		dstStore?.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})

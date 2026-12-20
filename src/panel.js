@@ -12,7 +12,7 @@
 
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, isAbsolute, relative } from 'node:path'
 
 import {
 	consolidateMemory,
@@ -48,9 +48,12 @@ import { isLearnableNoise } from './noise.js'
 import {
 	backupDatabase,
 	backupFileName,
+	buildFullArchiveBuffer,
 	buildJsonExport,
 	handleImportJson,
+ 	MAX_ARCHIVE_COMPRESSED_BYTES,
 	renderReadableBackupMarkdown,
+	restoreFullArchiveBuffer,
 } from './panel-export.js'
 import {
 	PanelSettingsCorruptError,
@@ -69,7 +72,7 @@ import {
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
 import { computeHealthReminders, runIdleMaintenance, syncDocumentLedger } from './maintenance.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from './skeleton-slim.js'
-import { listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
+import { inspectConsolidateSnapshot, listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
 import { searchRaws } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeKeyForPath } from './scope.js'
 import { secretRefusal } from './secrets.js'
@@ -211,10 +214,11 @@ function parseFactBlocks(markdown) {
 	}))
 }
 
-function removeFactBlocksFromMarkdown(markdown, fact) {
+function planFactDocRemoval(markdown, fact) {
 	const targetPredicate = normalizeFactKey(fact.predicate)
 	if (targetPredicate === '') return null
 	let removed = 0
+	const removedBlocks = []
 	const parsed = parseFactBlocks(markdown)
 	for (const entry of parsed) {
 		const removeIndexes = new Set()
@@ -226,6 +230,7 @@ function removeFactBlocksFromMarkdown(markdown, fact) {
 			if (!sameFactValue(kv.value, fact.object)) continue
 			removeIndexes.add(block.index)
 			removed += 1
+			removedBlocks.push(block.text)
 		}
 		if (removeIndexes.size === 0) continue
 		const kept = []
@@ -236,7 +241,51 @@ function removeFactBlocksFromMarkdown(markdown, fact) {
 		entry.section.lines = kept
 	}
 	if (removed === 0) return null
-	return joinSections(parsed.map((entry) => entry.section))
+	return { nextContent: joinSections(parsed.map((entry) => entry.section)), removedBlocks }
+}
+
+function removeFactBlocksFromMarkdown(markdown, fact) {
+	const plan = planFactDocRemoval(markdown, fact)
+	return plan === null ? null : plan.nextContent
+}
+
+function collectFactDocRemovals(resolvedHome, fact) {
+	const docPaths = new Set()
+	if (fact.scopeKind === SCOPE_PROJECT) {
+		const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey: fact.scopeKey })
+		if (loc) docPaths.add(loc.path)
+		for (const t of listTopicMemories(resolvedHome, { scopeKey: fact.scopeKey })) docPaths.add(t.path)
+	} else {
+		docPaths.add(resolveMusePaths(resolvedHome).globalMemory)
+		for (const t of listTopicMemories(resolvedHome)) docPaths.add(t.path)
+	}
+	const root = resolveMusePaths(resolvedHome).root
+	const affected = []
+	for (const docPath of docPaths) {
+		const file = readMuseFile(docPath)
+		if (!file.exists) continue
+		const plan = planFactDocRemoval(file.content, fact)
+		if (plan === null) continue
+		const label = relative(root, docPath).replace(/\\/g, '/') || basename(docPath)
+		affected.push({ path: docPath, label, removedBlocks: plan.removedBlocks, nextContent: plan.nextContent })
+	}
+	return affected
+}
+
+function publicDocRemovals(entries) {
+	return entries.map((entry) => ({ path: entry.path, label: entry.label, removedBlocks: entry.removedBlocks }))
+}
+
+function findActiveFactById(store, id) {
+	if (!store || typeof store.listFacts !== 'function') return null
+	for (let offset = 0; ; offset += 200) {
+		const page = store.listFacts({ status: 'active', limit: 200, offset })
+		const rows = Array.isArray(page?.rows) ? page.rows : []
+		const hit = rows.find((row) => row && row.id === id)
+		if (hit) return hit
+		const total = Number(page?.total)
+		if (rows.length < 200 || !Number.isFinite(total) || offset + rows.length >= total) return null
+	}
 }
 
 function upsertFactBlockInMarkdown(markdown, { predicate, object, subject }) {
@@ -1031,6 +1080,8 @@ export function createPanelHandler(options = {}) {
 		getSessionMode,
 		setSessionMode,
 		openExternalDir,
+		closeStore,
+		reopenStore,
 	} = options
 
 	const buildWorkspaceNameResolver = (resolvedHome, project) => {
@@ -1750,6 +1801,7 @@ export function createPanelHandler(options = {}) {
 		},
 		'set-enabled': boolSettingOp('enabled', (s) => ({ enabled: s.enabled })),
 		'set-proactive-recall': boolSettingOp('proactiveRecall'),
+		'set-auto-consolidate': boolSettingOp('autoConsolidate'),
 		'fact-upsert': ({ body, project, store }) => {
 			const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
 			const predicate = typeof body.predicate === 'string' ? body.predicate.trim() : ''
@@ -1853,6 +1905,14 @@ export function createPanelHandler(options = {}) {
 		'fact-retract': ({ body, store }) => {
 			const id = typeof body.id === 'string' ? body.id.trim() : ''
 			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
+			const resolvedHome = home ?? resolveSoulHome()
+			if (body.dryRun === true) {
+				const fact = findActiveFactById(store, id)
+				if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
+				let affected = []
+				try { affected = collectFactDocRemovals(resolvedHome, fact) } catch { affected = [] }
+				return json({ ok: true, preview: true, fact, affectedDocs: publicDocRemovals(affected) })
+			}
 			const fact = store.retractFact(id)
 			if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
 			if (typeof store.deleteAuxEmbedding === 'function') {
@@ -1861,46 +1921,74 @@ export function createPanelHandler(options = {}) {
 			// Keep the source memory document in sync when the matching bullet exists:
 			// an obsolete conclusion must not silently reappear from a later doc sync.
 			let docSynced = false
-			try {
-				const resolvedHome = home ?? resolveSoulHome()
-				const docPaths = []
-				if (fact.scopeKind === SCOPE_PROJECT) {
-					const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey: fact.scopeKey })
-					if (loc) docPaths.push(loc.path)
-					for (const t of listTopicMemories(resolvedHome, { scopeKey: fact.scopeKey })) docPaths.push(t.path)
-				} else {
-					docPaths.push(resolveMusePaths(resolvedHome).globalMemory)
-					for (const t of listTopicMemories(resolvedHome)) docPaths.push(t.path)
-				}
-				for (const p of docPaths) {
-					const file = readMuseFile(p)
-					if (!file.exists) continue
-					const next = removeFactBlocksFromMarkdown(file.content, fact)
-					if (next === null) continue
-					const saved = writeMuseFile(p, next)
-					if (saved.ok) docSynced = true
-				}
-			} catch {}
+			let docRemovals = []
+			if (body.syncDocs !== false) {
+				try {
+					for (const plan of collectFactDocRemovals(resolvedHome, fact)) {
+						const saved = writeMuseFile(plan.path, plan.nextContent)
+						if (saved.ok) {
+							docSynced = true
+							docRemovals.push({ path: plan.path, label: plan.label, removedBlocks: plan.removedBlocks })
+						}
+					}
+				} catch {}
+			}
 			recordPanelActivity(store, {
 				actor: 'user',
 				kind: 'fact_retract',
 				title: '撤回了事实：' + fact.subject + ' · ' + fact.predicate,
 				subtitle: fact.object.slice(0, 48),
 				target: fact.scopeKind === SCOPE_PROJECT ? 'ws:' + fact.scopeKey : 'global-memory',
-				detail: { id: fact.id, subject: fact.subject, predicate: fact.predicate },
+				detail: { id: fact.id, subject: fact.subject, predicate: fact.predicate, docRemovals },
 			})
 			notifyRetired({
 				factIds: [fact.id],
 				labels: [fact.summary],
 				items: [{ ref: 'fact:' + fact.id, id: fact.id, summary: fact.summary, reason: '事实已在工作台标为过时' }],
 			})
-			return json({ ok: true, fact, docSynced })
+			return json({ ok: true, fact, docSynced, affectedDocs: docRemovals })
 		},
 		'fact-restore': ({ body, store }) => {
 			const id = trimmed(body.id)
 			if (!id) return fail('缺少事实 id')
 			const fact = store.restoreFact(id)
-			return fact ? json({ ok: true, fact }) : fail('无法恢复该条事实（可能已有同主题活跃结论）', 409)
+			if (!fact) return fail('无法恢复该条事实（可能已有同主题活跃结论）', 409)
+			let docRestored = false
+			const restoredDocs = []
+			if (body.restoreDocs !== false && typeof store.listActivity === 'function') {
+				try {
+					const entries = store.listActivity({ limit: 100000 })
+					const latest = entries.find((entry) =>
+						entry && entry.kind === 'fact_retract' && entry.detail && entry.detail.id === fact.id && Array.isArray(entry.detail.docRemovals),
+					)
+					if (latest) {
+						const resolvedHome = home ?? resolveSoulHome()
+						const root = resolveMusePaths(resolvedHome).root
+						for (const doc of latest.detail.docRemovals) {
+							if (!doc || typeof doc.path !== 'string') continue
+							const rel = relative(root, doc.path)
+							if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue
+							const file = readMuseFile(doc.path)
+							if (!file.exists) continue
+							let updated = file.content
+							const restoredBlocks = []
+							for (const block of Array.isArray(doc.removedBlocks) ? doc.removedBlocks : []) {
+								const trimmedBlock = typeof block === 'string' ? block.trim() : ''
+								if (trimmedBlock === '' || updated.includes(trimmedBlock)) continue
+								const separator = updated === '' || updated.endsWith('\n') ? '' : '\n'
+								updated = updated + separator + trimmedBlock + '\n'
+								restoredBlocks.push(trimmedBlock)
+							}
+							if (restoredBlocks.length === 0) continue
+							const saved = writeMuseFile(doc.path, updated, { checkSecret: false })
+							if (!saved.ok) continue
+							docRestored = true
+							restoredDocs.push({ path: doc.path, label: doc.label || '', restoredBlocks })
+						}
+					}
+				} catch {}
+			}
+			return json({ ok: true, fact, docRestored, restoredDocs })
 		},
 		'set-raw-slim': boolSettingOp('rawSlim'),
 		'set-raw-keep-days': ({ body, store }) => {
@@ -1982,15 +2070,56 @@ export function createPanelHandler(options = {}) {
 		'digest-retire': digestStateOp('retireToolDigest', '找不到该条工程摘要或已标为过时', { retired: true }, '工程摘要已标为过时'),
 		'digest-unretire': digestStateOp('unretireToolDigest', '无法恢复该条工程摘要', { retired: false }),
 		'cleanup-raws': ({ body, store }) => {
+			const dryRun = body.dryRun === true
 			const learned = store.learnedNoiseTokens()
-			const noiseRemoved = store.tidyNoiseRaws({ extraTokens: learned, includeDigests: true })
+			const noiseRemoved = store.tidyNoiseRaws({ extraTokens: learned, includeDigests: true, dryRun })
 			const rawsCleaned = Number(noiseRemoved.rawsCleaned ?? noiseRemoved.length ?? 0)
 			const digestsCleaned = Number(noiseRemoved.digestsCleaned ?? 0)
 			const settings = readPanelSettings(home)
 			const aiSlimDays = Number.isInteger(settings.aiSlimDays) && settings.aiSlimDays >= 1 ? settings.aiSlimDays : 30
-			const slimmer = slimExpiredAiRaws(store, { days: aiSlimDays })
-			const expiredRemoved = Number(slimmer?.counts?.unloaded ?? 0)
+			const slimmer = slimExpiredAiRaws(store, { days: aiSlimDays, dryRun })
+			const expiredRemoved = dryRun
+				? Number(slimmer?.counts?.expiredAssistantLong ?? 0)
+				: Number(slimmer?.counts?.unloaded ?? 0)
 			const cleaned = rawsCleaned + digestsCleaned + expiredRemoved
+			if (dryRun) {
+				const clipSample = (value) => {
+					const single = String(value ?? '').replace(/\s+/g, ' ').trim()
+					if (!single) return ''
+					const chars = Array.from(single)
+					return chars.length > 72 ? chars.slice(0, 72).join('') + '…' : single
+				}
+				const samples = []
+				const pushRawSamples = (ids, kind) => {
+					if (!Array.isArray(ids) || typeof store.getRaw !== 'function') return
+					for (const id of ids) {
+						if (samples.length >= 5) break
+						const row = store.getRaw(id)
+						const text = clipSample(row?.text)
+						if (text) samples.push({ kind, role: row?.role ?? null, text })
+					}
+				}
+				pushRawSamples(noiseRemoved.rawIds, 'noise')
+				pushRawSamples(slimmer?.candidateIds, 'expired')
+				if (samples.length < 5 && Array.isArray(noiseRemoved.digestIds) && typeof store.getToolDigest === 'function') {
+					for (const id of noiseRemoved.digestIds) {
+						if (samples.length >= 5) break
+						const digest = store.getToolDigest(id)
+						const text = clipSample(digest?.summary)
+						if (text) samples.push({ kind: 'digest', role: null, text })
+					}
+				}
+				return json({
+					ok: true,
+					dryRun: true,
+					days: aiSlimDays,
+					rawsCleaned,
+					digestsCleaned,
+					expiredRemoved,
+					total: cleaned,
+					samples,
+				})
+			}
 			return json({
 				ok: true,
 				cleaned,
@@ -2003,8 +2132,14 @@ export function createPanelHandler(options = {}) {
 			})
 		},
 		'purge-trash': ({ body, store }) => {
-			const purged = store.purgeDeletedRaws({ all: true })
-			return json({ ok: true, purged, raw: rawPageOf(store, new URLSearchParams()) })
+			const res = store.purgeDeletedRawsDetailed({ all: true, detachDigestRefs: body?.detachDigestRefs !== false })
+			return json({
+				ok: true,
+				purged: res.removed,
+				skippedCited: res.skippedCited,
+				detachedDigests: res.detachedDigests,
+				raw: rawPageOf(store, new URLSearchParams()),
+			})
 		},
 		'consolidate': async ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
@@ -2058,7 +2193,7 @@ export function createPanelHandler(options = {}) {
 			const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
 			if (snapshotId === '') return json({ ok: false, error: '缺少要撤回的整理快照' }, 400)
 			const resolvedHome = home ?? resolveSoulHome()
-			const result = undoConsolidation({ home: resolvedHome, snapshotId })
+			const result = undoConsolidation({ home: resolvedHome, snapshotId, backupCurrent: true })
 			if (!result.ok) return json({ ok: false, error: result.error || '无法撤回该次整理' }, 404)
 			try {
 				syncDocumentLedger({ home: resolvedHome, store })
@@ -2090,9 +2225,31 @@ export function createPanelHandler(options = {}) {
 			const resolvedHome = home ?? resolveSoulHome()
 			return json({ ok: true, snapshots: listConsolidateSnapshots(resolvedHome, { limit: 20 }) })
 		},
+		'consolidate-snapshot-inspect': ({ body }) => {
+			const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
+			if (snapshotId === '') return json({ ok: false, error: '缺少要检查的快照标识' }, 400)
+			const resolvedHome = home ?? resolveSoulHome()
+			const result = inspectConsolidateSnapshot(resolvedHome, snapshotId)
+			if (result.ok) return json(result)
+			return json(result, result.code === 'snapshot_not_found' ? 404 : 400)
+		},
 		'maintenance-run': ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
-			const report = runIdleMaintenance({ home: resolvedHome, store, onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined })
+			let settings = null
+			try {
+				settings = readPanelSettings(resolvedHome)
+			} catch {
+				// Corrupt or unreadable settings fail safe: keep documents untouched.
+				settings = null
+			}
+			const report = runIdleMaintenance({
+				home: resolvedHome,
+				store,
+				aiSlimDays: settings && Number.isFinite(settings.aiSlimDays) ? settings.aiSlimDays : 30,
+				trashDays: settings && Number.isInteger(settings.trashDays) ? settings.trashDays : 30,
+				autoConsolidate: settings ? settings.autoConsolidate !== false : false,
+				onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined,
+			})
 			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store }), muse: readMuseView(home, project, store) })
 		},
 		'cleanup-legacy-tables': ({ body, store }) => {
@@ -2107,12 +2264,6 @@ export function createPanelHandler(options = {}) {
 			const settings = writePanelSettings({ aiSlimDays: daysNum }, home)
 			const preview = previewExpiredAiRaws(store, { days: daysNum })
 			return json({ ok: true, settings, preview })
-		},
-		'run-ai-slim': ({ body, store }) => {
-			const settings = readPanelSettings(home)
-			const days = Number.isInteger(settings.aiSlimDays) && settings.aiSlimDays >= 1 ? settings.aiSlimDays : 30
-			const result = slimExpiredAiRaws(store, { days, dryRun: body.dryRun === true })
-			return json({ ok: true, result, days, raw: body.dryRun === true ? undefined : rawPageOf(store, new URLSearchParams()) })
 		},
 		'promote-raw': ({ body, project, store }) => {
 			const rawId = typeof body.rawId === 'string' ? body.rawId.trim() : ''
@@ -2272,7 +2423,7 @@ export function createPanelHandler(options = {}) {
 					}
 				} catch {}
 			}
-			recordDocWrite(store, {
+			const activityId = recordDocWrite(store, {
 				actor: 'user',
 				kind: topicName !== '' ? 'topic_write' : 'quick_note',
 				target: actTarget,
@@ -2286,7 +2437,14 @@ export function createPanelHandler(options = {}) {
 				prevCharCount: result.prevCharCount,
 				truncatedInPrompt: result.truncatedInPrompt,
 			})
-			return json({ ok: true, topic: topicName || null, muse: readMuseView(home, project, store) })
+			return json({
+				ok: true,
+				topic: topicName || null,
+				target,
+				targetKey: actTarget,
+				activityId: activityId ?? null,
+				muse: readMuseView(home, project, store),
+			})
 		},
 		'revert-activity': ({ body, project, store }) => {
 			const id = Number(body.id)
@@ -2350,6 +2508,69 @@ export function createPanelHandler(options = {}) {
 					'content-disposition': 'attachment; filename="' + filename + '"',
 					'x-dsh-mind-filename': filename,
 				},
+			})
+		},
+		'export-archive': ({ store }) => {
+			let bytes
+			try {
+				bytes = buildFullArchiveBuffer(home, store)
+			} catch (error) {
+				if (error?.code === 'archive_too_large') {
+					return json({ ok: false, error: error.message, code: 'archive_too_large' }, 413)
+				}
+				throw error
+			}
+			const filename = 'dsh-memora-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.memora.gz'
+			return new Response(bytes, {
+				status: 200,
+				headers: {
+					'content-type': 'application/gzip',
+					'content-disposition': 'attachment; filename="' + filename + '"',
+					'x-dsh-memora-filename': filename,
+				},
+			})
+		},
+		'import-archive': ({ body, project, store }) => {
+			const raw = typeof body?.archiveBase64 === 'string' ? body.archiveBase64.trim() : ''
+			if (raw === '') return json({ ok: false, error: '缺少归档内容', code: 'missing_archive' }, 400)
+			const compact = raw.replace(/\s+/g, '')
+			if (compact === '' || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
+				return json({ ok: false, error: '归档内容不是有效的 Base64', code: 'invalid_archive' }, 400)
+			}
+			const bytes = Buffer.from(compact, 'base64')
+			if (bytes.length > MAX_ARCHIVE_COMPRESSED_BYTES) {
+				return json({ ok: false, error: '归档超过 64 MB 上限', code: 'archive_too_large' }, 413)
+			}
+			const resolvedHome = home ?? resolveSoulHome()
+			const result = restoreFullArchiveBuffer(resolvedHome, bytes, {
+				closeStore,
+				reopenStore,
+				now: Date.now(),
+			})
+			if (!result.ok) {
+				return json({ ok: false, error: result.error, code: result.code }, result.code === 'archive_too_large' ? 413 : 400)
+			}
+			if (typeof onIdentitySaved === 'function') {
+				try {
+					onIdentitySaved()
+				} catch {
+					// Best-effort identity refresh.
+				}
+			}
+			let currentStore = store
+			if (typeof getStore === 'function') {
+				try {
+					currentStore = getStore()
+				} catch {
+					currentStore = store
+				}
+			}
+			return json({
+				ok: true,
+				restoredDocs: result.restoredDocs,
+				backupDir: result.backupDir,
+				exportedAt: result.exportedAt,
+				muse: readMuseView(home, project, currentStore),
 			})
 		},
 	}

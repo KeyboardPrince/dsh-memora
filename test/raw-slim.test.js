@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { apply } from '../index.js'
 import { resetIdentityCache } from '../src/identity.js'
-import { isJunkRaw } from '../src/noise.js'
+import { hasAssistantSubstance, isAssistantNoise, isJunkRaw } from '../src/noise.js'
 import { createPanelHandler, PANEL_ROUTE, readPanelSettings, writePanelSettings } from '../src/panel.js'
 import { openStore } from '../src/store.js'
 
@@ -161,5 +161,123 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 		assert.equal(digests.includes(dKeep), true)
 	} finally {
 		store.close()
+	}
+})
+
+test('cleanup-raws dryRun returns exact counts for noise raws, legacy digests, and expired AI replies without mutating SQLite', async () => {
+	const home = makeHome()
+	writePanelSettings({ enabled: true, aiSlimDays: 14 }, home)
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const now = Date.now()
+		store.insertRaw({ text: '好的', role: 'user', ts: now - 1000 })
+		store.insertRaw({ text: '稍等，让我看看相关文件。', role: 'assistant', ts: now - 1000 })
+		store.insertRaw({ text: '关键说明。'.repeat(120), role: 'assistant', ts: now - 20 * 86_400_000 })
+		store.insertRaw({ text: '这条是正常保留的长期用户消息', role: 'user', ts: now - 300 * 86_400_000 })
+		store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, ToolCallError, EXIT', ts: now - 1000 })
+		const rawState = () => store.db.prepare('SELECT id, deleted_at, retired_at FROM raw ORDER BY id').all()
+		const digestState = () => store.db.prepare('SELECT id, deleted_at, retired_at FROM tool_digest ORDER BY id').all()
+		const rawsBefore = rawState()
+		const digestsBefore = digestState()
+		const handler = createPanelHandler({ getStore: () => store, home })
+		const post = async (body) => {
+			const res = await handler(new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body),
+			}))
+			return { status: res.status, body: await res.json() }
+		}
+
+		const dry = await post({ op: 'cleanup-raws', dryRun: true })
+		assert.equal(dry.status, 200)
+		assert.equal(dry.body.ok, true)
+		assert.equal(dry.body.dryRun, true)
+		assert.equal(dry.body.days, 14)
+		assert.ok(dry.body.rawsCleaned > 0, 'counts noise raws')
+		assert.ok(dry.body.digestsCleaned > 0, 'counts legacy digests')
+		assert.ok(dry.body.expiredRemoved > 0, 'counts expired uncited AI replies')
+		assert.equal(dry.body.total, dry.body.rawsCleaned + dry.body.digestsCleaned + dry.body.expiredRemoved)
+		assert.ok(Array.isArray(dry.body.samples), 'dryRun includes preview samples')
+		assert.ok(dry.body.samples.length >= 1 && dry.body.samples.length <= 5, 'caps preview samples to 5 items')
+		for (const sample of dry.body.samples) {
+			assert.ok(['noise', 'expired', 'digest'].includes(sample.kind))
+			assert.equal(typeof sample.text, 'string')
+			assert.ok(sample.text.length > 0)
+		}
+		assert.deepEqual(rawState(), rawsBefore, 'dry-run leaves every raw row and deleted_at untouched')
+		assert.deepEqual(digestState(), digestsBefore, 'dry-run leaves every digest row and deleted_at untouched')
+		assert.equal(store.listRaw({ limit: 50 }).length, rawsBefore.filter((row) => row.deleted_at === null).length)
+
+		const actual = await post({ op: 'cleanup-raws' })
+		assert.equal(actual.status, 200)
+		assert.equal(actual.body.ok, true)
+		assert.equal(actual.body.rawsCleaned, dry.body.rawsCleaned)
+		assert.equal(actual.body.digestsCleaned, dry.body.digestsCleaned)
+		assert.equal(actual.body.expiredRemoved, dry.body.expiredRemoved)
+		assert.equal(actual.body.cleaned, dry.body.total)
+	} finally {
+		store.close()
+	}
+})
+
+test('isAssistantNoise handles Chinese error-investigation progress and English chatter without false positives', () => {
+	const noiseCases = [
+		'我先排查一下这个报错。',
+		'我看看报错情况。',
+		'好的，我这就去查。',
+		'我先把测试跑一遍。',
+		'正在编译中。',
+		'Let me check the config file.',
+		'Checking the logs now.',
+		'Sure, let me know if you need anything else.',
+		'Hope this helps!',
+	]
+	for (const text of noiseCases) {
+		assert.equal(isAssistantNoise(text), true, text + ' should be assistant noise')
+	}
+
+	const keepCases = [
+		'报错原因：端口 3000 被占用了。',
+		'报错信息是 SQLITE_BUSY: database is locked。',
+		'已将 src/db.js 中的超时改成了 5000ms。',
+		'Let me check the config file; port 3000 is blocked.',
+		'另外重启一下就生效了。',
+	]
+	for (const text of keepCases) {
+		assert.equal(isAssistantNoise(text), false, text + ' should be kept')
+	}
+	assert.equal(hasAssistantSubstance('报错原因：端口 3000 被占用了。'), true)
+	assert.equal(hasAssistantSubstance('另外重启一下就生效了。'), false)
+})
+
+test('rawSlim preserves an earlier substantive assistant reply when followed by a short non-substantive follow-up', () => {
+	const home = makeHome()
+	const host = makeFakeHost()
+	try {
+		apply(host.ctx)
+		const session = { id: 's-keep-substantive', header: {} }
+		const mainAnswer = '原因是 src/panel.js 的游标参数在翻页时没有清空，修复方式是在切换筛选条件时重置 cursor 为 null。'
+		const followUp = '另外重启一下就生效了。'
+		host.emit(session, [
+			{ type: 'user/message', seq: 1, time: 2000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '翻页串数据怎么修' }] } },
+			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: '我先排查一下这个报错。' }] } } },
+			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: mainAnswer }] } } },
+			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: followUp }] } } },
+			{ type: 'turn/end', seq: 5, time: 2004 },
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		store.close()
+		assert.deepEqual(
+			rows.sort((a, b) => a.text.localeCompare(b.text)),
+			[
+				{ role: 'assistant', text: mainAnswer },
+				{ role: 'assistant', text: followUp },
+				{ role: 'user', text: '翻页串数据怎么修' },
+			].sort((a, b) => a.text.localeCompare(b.text)),
+		)
+	} finally {
+		host.dispose()
 	}
 })

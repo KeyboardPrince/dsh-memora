@@ -62,10 +62,11 @@ let settingsGeneration = 0
 function normalizePanelSettings(parsed) {
 	const enabled = parsed === null ? true : parsed.enabled !== false
 	const rawSlim = parsed === null ? true : parsed.rawSlim !== false
+	const autoConsolidate = parsed === null ? true : parsed.autoConsolidate !== false
 	const rawKeepDays = parsed === null ? DEFAULT_RAW_KEEP_DAYS : normalizeRawKeepDays(parsed.rawKeepDays)
 	const trashDays =
 		parsed !== null && Number.isInteger(parsed.trashDays) && parsed.trashDays >= 0 ? parsed.trashDays : 30
-	const out = { enabled, rawSlim, rawKeepDays, trashDays }
+	const out = { enabled, rawSlim, rawKeepDays, trashDays, autoConsolidate }
 	if (parsed !== null && typeof parsed.proactiveRecall === 'boolean') {
 		out.proactiveRecall = parsed.proactiveRecall
 	}
@@ -154,6 +155,7 @@ export function writePanelSettings(patch, homeOrOptions) {
 	const next = { ...current }
 	if (typeof patch?.enabled === 'boolean') next.enabled = patch.enabled
 	if (typeof patch?.rawSlim === 'boolean') next.rawSlim = patch.rawSlim
+	if (typeof patch?.autoConsolidate === 'boolean') next.autoConsolidate = patch.autoConsolidate
 	if (typeof patch?.proactiveRecall === 'boolean') next.proactiveRecall = patch.proactiveRecall
 	if (typeof patch?.idleMaintenance === 'boolean') next.idleMaintenance = patch.idleMaintenance
 	if (patch?.aiSlimDays !== undefined) {

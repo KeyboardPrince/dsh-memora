@@ -742,3 +742,32 @@ test('muse-tools syncs global, workspace, and topic writes directly into mem_fac
 		rmSync(home, { recursive: true, force: true })
 	}
 })
+
+test('extractFactsFromMarkdown skips archival/history topic shards and sections by default', () => {
+	const mixed = [
+		'# 本项目记忆',
+		'',
+		'## 当前状态',
+		'- **版本**：1.0.5',
+		'',
+		'## 历史状态',
+		'- **兼容性**：1.0.2 旧版说明',
+		'',
+		'## Archive',
+		'- **Legacy**：old value',
+	].join('\n')
+	const activeFacts = extractFactsFromMarkdown(mixed, 'dsh-memora')
+	assert.equal(activeFacts.length, 1)
+	assert.equal(activeFacts[0].subject, '当前状态')
+	assert.equal(activeFacts[0].predicate, '版本')
+
+	const archivedTopicFacts = extractFactsFromMarkdown(
+		'# 历史状态\n\n- **兼容性**：1.0.2 旧版说明\n',
+		'历史状态',
+	)
+	assert.equal(archivedTopicFacts.length, 0)
+
+	const optedIn = extractFactsFromMarkdown(mixed, 'dsh-memora', { includeArchived: true })
+	assert.equal(optedIn.length, 3)
+})
+

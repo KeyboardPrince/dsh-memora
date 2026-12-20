@@ -145,6 +145,7 @@ test('registers only connection and tools services, with zero slash commands and
 			[
 				'mind_global_note_write',
 				'mind_identity_write',
+				'mind_memory_manage',
 				'mind_memory_search',
 				'mind_project_note_write',
 				'mind_soul_write',
@@ -498,15 +499,17 @@ test('mind_memory_search bounds long raw text while preserving the match excerpt
 	}
 })
 
-test('the maintenance notice keeps only the three trigger rules and stays short', () => {
+test('the maintenance notice keeps its trigger rules concise and stays short', () => {
 	const cjk = [...MUSE_MAINTAIN_NOTICE].filter((ch) => /[\u4e00-\u9fff]/.test(ch)).length
-	assert.ok(cjk >= 60 && cjk <= 80, 'the notice is 60～80 字, not a second copy of the tool schemas (' + cjk + ')')
+	assert.ok(cjk >= 60 && cjk <= 100, 'the notice stays under 100 字, not a second copy of the tool schemas (' + cjk + ')')
 	assert.equal(MUSE_MAINTAIN_NOTICE.includes('\n'), false, 'it is one paragraph')
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_search/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /MEMORY\.md/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /仅在用户明确要求时修改/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_manage/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /user_requested: true/)
 	// The operation details already live in each tool's own description / schema.
-	assert.doesNotMatch(MUSE_MAINTAIN_NOTICE, /old_text|new_text|append|section|user_requested|mind_identity_write|mind_soul_write/)
+	assert.doesNotMatch(MUSE_MAINTAIN_NOTICE, /old_text|new_text|append|section|mind_identity_write|mind_soul_write/)
 })
 
 test('mind_memory_search attaches the adjacent turn of the same session and never repeats a hit', async () => {
@@ -795,7 +798,7 @@ test('the host positional (session, event) shape ingests quotes and unfreezes st
 	}
 })
 
-test('the 5 mind_* tools mount on the top-level ctx.tools, so every agent sees the maintenance notice', () => {
+test('the 6 mind_* tools mount on the top-level ctx.tools, so every agent sees the maintenance notice', () => {
 	temporaryHome()
 	const { ctx, definitions, sections, disposeAll } = fakeContext()
 	try {
@@ -805,6 +808,7 @@ test('the 5 mind_* tools mount on the top-level ctx.tools, so every agent sees t
 			[
 				'mind_global_note_write',
 				'mind_identity_write',
+				'mind_memory_manage',
 				'mind_memory_search',
 				'mind_project_note_write',
 				'mind_soul_write',
@@ -880,7 +884,7 @@ test('every registered mind_* tool carries an output schema the host registry ac
 	const { ctx, definitions, disposeAll } = fakeContext()
 	try {
 		apply(ctx)
-		assert.equal(definitions.length, 5)
+		assert.equal(definitions.length, 6)
 		for (const def of definitions) {
 			assert.equal(typeof def.output?.render, 'function', def.name + ' renders its result')
 			assert.equal('type' in (def.output?.schema ?? {}), false, def.name + ' never ships the author-only json type')
@@ -1195,7 +1199,6 @@ test('full prompt embedding, startup backfill + fingerprint + aux_vec, turn/end 
 		resetPanelSettingsCache()
 	}
 })
-
 
 
 

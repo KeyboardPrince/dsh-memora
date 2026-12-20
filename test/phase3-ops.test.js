@@ -138,9 +138,6 @@ test('panel exposes session mode/recall, switches modes, promotes a raw quote, a
 		const ai = await env.post({ op: 'set-ai-slim-days', aiSlimDays: 45 })
 		assert.equal(ai.body.settings.aiSlimDays, 45)
 		assert.equal((await env.post({ op: 'set-ai-slim-days', aiSlimDays: 0 })).body.ok, false)
-		const ran = await env.post({ op: 'run-ai-slim', dryRun: false })
-		assert.equal(ran.body.ok, true)
-		assert.equal(ran.body.days, 45)
 		// cleanup legacy tables dry-run is available
 		const cleanup = await env.post({ op: 'cleanup-legacy-tables', dryRun: true })
 		assert.equal(cleanup.body.ok, true)

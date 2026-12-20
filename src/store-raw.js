@@ -14,6 +14,11 @@ export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-dige
 
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
+const TOPIC_HEAT_META_KEY = 'topic_heat_v1'
+const TOPIC_HEAT_RETENTION_MS = 30 * 86_400_000
+const TOPIC_HEAT_WINDOW_MS = 7 * 86_400_000
+const TOPIC_HEAT_MAX_KEYS = 200
+const TOPIC_HEAT_MAX_PER_KEY = 200
 const EXCERPT_MAX_CHARS = 380
 const CHUNK_READ_TEXT_SQL =
 	'COALESCE(rc.text, substr(r.text, rc.char_start + 1, rc.char_end - rc.char_start))'
@@ -248,6 +253,65 @@ export function createRawMethods({
 
 	function setMetaInt(key, value) {
 		setMetaValue(key, String(value))
+	}
+
+	function readTopicHeatMap() {
+		let parsed
+		try {
+			const raw = getMetaValue(TOPIC_HEAT_META_KEY)
+			parsed = raw === null ? {} : JSON.parse(raw)
+		} catch {
+			return {}
+		}
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+		return parsed
+	}
+
+	/** Record one topic-note recall hit in the bounded `meta` heat map. */
+	function recordTopicHit(input = {}) {
+		const topic = String(input?.topic ?? '').trim().replace(/\.md$/i, '')
+		if (topic === '') return false
+		const rawScope = input?.scopeKey
+		const scopeKey = typeof rawScope === 'string' ? rawScope.trim() : ''
+		const at = Number.isFinite(input?.now) ? input.now : now()
+		const cutoff = at - TOPIC_HEAT_RETENTION_MS
+		const map = readTopicHeatMap()
+		const cleaned = {}
+		for (const [key, value] of Object.entries(map)) {
+			if (!Array.isArray(value)) continue
+			const kept = value
+				.map((ts) => Number(ts))
+				.filter((ts) => Number.isFinite(ts) && ts >= cutoff)
+				.slice(-TOPIC_HEAT_MAX_PER_KEY)
+			if (kept.length > 0) cleaned[key] = kept
+		}
+		const key = scopeKey + ':' + topic
+		const hits = Array.isArray(cleaned[key]) ? cleaned[key] : []
+		hits.push(at)
+		cleaned[key] = hits.slice(-TOPIC_HEAT_MAX_PER_KEY)
+		const keys = Object.keys(cleaned)
+		if (keys.length > TOPIC_HEAT_MAX_KEYS) {
+			keys.sort((a, b) => Math.max(...cleaned[a]) - Math.max(...cleaned[b]))
+			for (const stale of keys.slice(0, keys.length - TOPIC_HEAT_MAX_KEYS)) delete cleaned[stale]
+		}
+		setMetaValue(TOPIC_HEAT_META_KEY, JSON.stringify(cleaned))
+		return true
+	}
+
+	/** Return `{ "<scopeKey>:<slug>": [ts, ...] }` hits inside the recent window. */
+	function getTopicHeat(options = {}) {
+		const nowMs = Number.isFinite(options?.now) ? options.now : now()
+		const rawWindow = Number(options?.windowMs)
+		const windowMs = Number.isFinite(rawWindow) && rawWindow >= 0 ? rawWindow : TOPIC_HEAT_WINDOW_MS
+		const cutoff = nowMs - windowMs
+		const map = readTopicHeatMap()
+		const out = {}
+		for (const [key, value] of Object.entries(map)) {
+			if (!Array.isArray(value)) continue
+			const kept = value.map((ts) => Number(ts)).filter((ts) => Number.isFinite(ts) && ts >= cutoff)
+			if (kept.length > 0) out[key] = kept
+		}
+		return out
 	}
 
 	function getModelFingerprint() {
@@ -776,50 +840,90 @@ export function createRawMethods({
 		return { unloadedIds, chunksRemoved, mentionsRemoved }
 	}
 
-	function purgeDeletedRaws(options = {}) {
+	function purgeDeletedRawsDetailed(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const purgeAll = options.all === true
 		const includeCited = options.includeCited === true
+		const detachDigestRefs = options.detachDigestRefs === true
 		const cutoff = Number.isFinite(options.olderThanMs) ? at - options.olderThanMs : null
 		const maxKeep = Number.isFinite(options.maxKeep) && options.maxKeep >= 0 ? options.maxKeep : null
 		const deleted = prepare('SELECT rowid, id, deleted_at FROM raw WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC')
 			.all()
-		if (deleted.length === 0) return 0
+		if (deleted.length === 0) return { removed: 0, skippedCited: 0, detachedDigests: 0 }
 
-		const citedSet = new Set()
-		if (!includeCited) {
-			const citations = citationsForRawIds(deleted.map((r) => r.id), { activeOnly: true })
-			for (const [rawId, info] of citations) {
-				if (info.count > 0) citedSet.add(rawId)
-			}
-		}
-
-		const doomed = []
-		deleted.forEach((row, index) => {
-			if (citedSet.has(row.id)) return
-			const expired = purgeAll || (cutoff !== null && Number.isFinite(row.deleted_at) && row.deleted_at <= cutoff)
-			const overCap = maxKeep !== null && index >= maxKeep
-			if (expired || overCap) doomed.push(row)
-		})
-		if (doomed.length === 0) return 0
-		let removed = 0
-		const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
-		const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
-		const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
-		const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
-		inTransaction(() => {
-			for (const entry of doomed) {
-				const changes = stmt.run(entry.id).changes
-				if (changes > 0) {
-					removed += changes
-					segDel.run(entry.rowid)
-					chunkDel.run(entry.id)
-					mentionDel.run(entry.id)
+		const candidateIds = deleted.map((row) => row.id)
+		let doomedIds = []
+		const result = inTransaction(() => {
+			let detachedDigests = 0
+			if (detachDigestRefs) {
+				const detachSet = new Set(candidateIds)
+				const activeDigests = prepare(
+					"SELECT id, source_raw_ids AS sourceRawIds FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL AND source_raw_ids IS NOT NULL AND source_raw_ids != '' AND source_raw_ids != '[]'",
+				).all()
+				const updateDigest = prepare('UPDATE tool_digest SET source_raw_ids = ? WHERE id = ?')
+				for (const row of activeDigests) {
+					let ids
+					try {
+						ids = JSON.parse(row.sourceRawIds)
+					} catch {
+						continue
+					}
+					if (!Array.isArray(ids)) continue
+					const next = ids.filter((id) => !detachSet.has(id))
+					if (next.length === ids.length) continue
+					updateDigest.run(JSON.stringify(next), row.id)
+					detachedDigests += 1
 				}
 			}
+
+			const citedSet = new Set()
+			if (!includeCited) {
+				const citations = citationsForRawIds(candidateIds, { activeOnly: true })
+				for (const [rawId, info] of citations) {
+					if (info.count > 0) citedSet.add(rawId)
+				}
+			}
+
+			const doomed = []
+			let skippedCited = 0
+			deleted.forEach((row, index) => {
+				const expired = purgeAll || (cutoff !== null && Number.isFinite(row.deleted_at) && row.deleted_at <= cutoff)
+				const overCap = maxKeep !== null && index >= maxKeep
+				const eligible = expired || overCap
+				if (citedSet.has(row.id)) {
+					if (eligible) skippedCited += 1
+					return
+				}
+				if (eligible) doomed.push(row)
+			})
+			let removed = 0
+			if (doomed.length > 0) {
+				const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
+				const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid IN (SELECT value FROM json_each(?))')
+				const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
+				const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
+				const removedRowids = []
+				for (const entry of doomed) {
+					const changes = stmt.run(entry.id).changes
+					if (changes > 0) {
+						removed += changes
+						removedRowids.push(entry.rowid)
+						chunkDel.run(entry.id)
+						mentionDel.run(entry.id)
+					}
+				}
+				if (removedRowids.length > 0) segDel.run(JSON.stringify(removedRowids))
+				doomedIds = doomed.map((entry) => entry.id)
+			}
+			if (detachedDigests > 0) bumpDigestRevision()
+			return { removed, skippedCited, detachedDigests }
 		})
-		vecIndex.markDeletedMany(doomed.map((entry) => entry.id))
-		return removed
+		if (doomedIds.length > 0) vecIndex.markDeletedMany(doomedIds)
+		return result
+	}
+
+	function purgeDeletedRaws(options = {}) {
+		return purgeDeletedRawsDetailed(options).removed
 	}
 
 	function stripEchoRaws() {
@@ -881,6 +985,7 @@ export function createRawMethods({
 	 */
 	function tidyLegacyDigests(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
+		const dryRun = options.dryRun === true
 		const rows = prepare(
 			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE deleted_at IS NULL',
 		).all()
@@ -891,6 +996,10 @@ export function createRawMethods({
 			for (const row of rows) {
 				const entities = parseJsonArray(row.entities)
 				if (!isLegacyShellOnlyDigest(row.summary, entities, row.taskHint, { metaJson: row.metaJson })) continue
+				if (dryRun) {
+					cleanedIds.push(row.id)
+					continue
+				}
 				if (upd.run(at, row.id).changes > 0) {
 					delFts.run(row.rowid)
 					deleteAuxEmbedding('digest', row.id)
@@ -909,6 +1018,7 @@ export function createRawMethods({
 	 * while exposing `{ cleaned, rawsCleaned, digestsCleaned }` as properties.
 	 */
 	function tidyNoiseRaws(options = {}) {
+		const dryRun = options.dryRun === true
 		const explicitRole = typeof options.role === 'string' && options.role !== '' ? options.role : null
 		const extra = options.extraTokens instanceof Set
 			? options.extraTokens
@@ -940,7 +1050,8 @@ export function createRawMethods({
 		const rawsCleanedIds = []
 		for (const id of candidateIds) {
 			if ((citations.get(id)?.count ?? 0) > 0) continue
-			if (softDeleteRaw(id)) rawsCleanedIds.push(id)
+			if (dryRun) rawsCleanedIds.push(id)
+			else if (softDeleteRaw(id)) rawsCleanedIds.push(id)
 		}
 
 		const includeDigests = options.includeDigests === true || options.cleanDigests === true
@@ -2293,6 +2404,7 @@ export function createRawMethods({
 		unretireRaw,
 		countRawCitations,
 		resolveRawExcerpts,
+		purgeDeletedRawsDetailed,
 		purgeDeletedRaws,
 		stripEchoRaws,
 		recordNoiseDeletion,
@@ -2327,6 +2439,8 @@ export function createRawMethods({
 		searchAuxByVector,
 		getModelFingerprint,
 		setModelFingerprint,
+		recordTopicHit,
+		getTopicHeat,
 		insertToolDigest,
 		retireToolDigest,
 		unretireToolDigest,

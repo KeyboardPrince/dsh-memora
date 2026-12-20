@@ -55,7 +55,7 @@ import {
 	resolveWorkspaceMemoryLocation,
 } from './src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
-import { isAssistantNoise, isJunkRaw, normalizeAck } from './src/noise.js'
+import { hasAssistantSubstance, isAssistantNoise, isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
 	RECALL_SECTION,
@@ -94,6 +94,16 @@ export const inject = ['systemPrompt', 'workingDirectory', 'tools']
 /** Prompt section carrying standing MEMORY.md content. */
 export const STANDING_SECTION = 'soul:standing'
 export const STANDING_SECTION_ORDER = 128
+
+/** DSH compaction lifecycle events that invalidate frozen standing snapshots. */
+export const COMPACTION_EVENT_TYPES = new Set([
+	'compaction/start',
+	'compaction/end',
+	'compaction/summary',
+	'session/compacted',
+	'compact/done',
+	'context/compacted',
+])
 
 /** Max unembedded raw fragments backfilled per pass. */
 export const EMBED_BACKFILL_LIMIT = 200
@@ -560,7 +570,7 @@ export function apply(ctx, config = {}) {
 	}
 
 	// Idle silent maintenance: after a few quiet minutes, sync derived ledgers and
-	// indexes once per idle window. It never rewrites any Markdown document.
+	// indexes once per idle window. Runs derived upkeep and, when autoConsolidate is enabled, snapshot-backed low-risk consolidation.
 	ctx.effect(() => {
 		const envIdleMs = Number(process.env.DSH_MEMORA_IDLE_MS)
 		const idleMs = Number.isFinite(envIdleMs) && envIdleMs >= 60_000 ? envIdleMs : DEFAULT_IDLE_MINUTES * 60_000
@@ -576,6 +586,9 @@ export function apply(ctx, config = {}) {
 					home: resolveSoulHome(),
 					store: opened,
 					now,
+					aiSlimDays: effectiveAiSlimDays(),
+					trashDays: effectiveTrashDays(),
+					autoConsolidate: panelFlag('autoConsolidate'),
 					onResumeIndex: () => {
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					},
@@ -869,6 +882,12 @@ export function apply(ctx, config = {}) {
 			for (let i = 0; i < filtered.length; i += 1) {
 				const cur = filtered[i]
 				if (cur.role === 'assistant' && i + 1 < filtered.length && filtered[i + 1].role === 'assistant') {
+					const next = filtered[i + 1]
+					// Never let a short follow-up or second part overwrite an earlier substantive reply.
+					if (hasAssistantSubstance(cur.text) && (!hasAssistantSubstance(next.text) || Array.from(cur.text.trim()).length >= 80)) {
+						collapsed.push(cur)
+						continue
+					}
 					continue
 				}
 				collapsed.push(cur)
@@ -1227,13 +1246,10 @@ export function apply(ctx, config = {}) {
 				toolDigests.clear(session?.id)
 				return
 			}
-			if (
-				event?.type === 'session/compacted' ||
-				event?.type === 'compact/done' ||
-				event?.type === 'context/compacted'
-			) {
+			if (COMPACTION_EVENT_TYPES.has(event?.type)) {
 				standingSnapshots.invalidate(session?.id)
 				standingStampCache.delete(session?.id)
+				assembledBySession.delete(session?.id)
 				buffer.clearInjectedRefs(session?.id)
 				obsoleteQueueBySession.delete(session?.id)
 				turnRecallBySession.delete(session?.id)
@@ -1369,7 +1385,6 @@ export function apply(ctx, config = {}) {
 					let body
 					if (assembled !== undefined && assembled.standing !== null) {
 						body = assembled.standing
-						assembled.standing = null
 					} else {
 						body = agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
 					}
@@ -1394,7 +1409,6 @@ export function apply(ctx, config = {}) {
 					const assembled = assembledFor(agent)
 					if (assembled === undefined || assembled.delta === null) return ''
 					const body = assembled.delta
-					assembled.delta = null
 					return body
 				},
 			}),
@@ -1433,6 +1447,28 @@ export function apply(ctx, config = {}) {
 						registerPanel(scope, {
 							getStore,
 							home: resolveSoulHome(),
+							closeStore: () => {
+								const current = store
+								store = null
+								modelFingerprintChecked = false
+								if (current !== null) {
+									try {
+										current.close()
+									} catch {
+										// Best-effort close before archive replacement.
+									}
+								}
+							},
+							reopenStore: () => {
+								if (!accepting) return
+								store = null
+								modelFingerprintChecked = false
+								try {
+									getStore()
+								} catch (error) {
+									logSafely(ctx.logger, 'warn', 'dsh-memora: reopen store after archive restore failed: ' + errorForWarning(error))
+								}
+							},
 							resolveSessionCwd,
 							embedQuery,
 							embedPassages,

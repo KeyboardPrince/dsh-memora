@@ -692,6 +692,21 @@ export function createModelToolRegistrations(deps) {
 								// Best-effort aux vector enrichment.
 							}
 						}
+						if (typeof store.recordTopicHit === 'function') {
+							const countedTopics = new Set()
+							for (const note of notes) {
+								if (!note?.topic) continue
+								const scopeKey = note.scope === 'workspace' ? (note.scopeKey ?? projectScope?.key ?? '') : 'person'
+								const key = scopeKey + '\0' + note.topic
+								if (countedTopics.has(key)) continue
+								countedTopics.add(key)
+								try {
+									store.recordTopicHit({ scopeKey, topic: note.topic })
+								} catch {
+									// Best-effort topic heat tracking.
+								}
+							}
+						}
 
 						const totalHits = kept.length + notes.length + digests.length + facts.length
 
@@ -746,6 +761,340 @@ export function createModelToolRegistrations(deps) {
 				}),
 			),
 		'dsh-memora: 原话检索工具',
+	)
+
+	add(
+		'mind_memory_manage',
+		(tools) =>
+			tools.register(
+				defineMemoryTool(
+					{
+						name: 'mind_memory_manage',
+						description:
+							'清理、删除、撤回或恢复本地记忆（原话、工程摘要、时间线结论）。' +
+							'删除/清理原话或工程摘要、清空回收站时仅限用户明确要求，必须传 user_requested: true，否则拒绝。' +
+							'用户说某条旧回忆过时或别再翻出时，调 retire_raw 或 retract_fact（传 user_requested: true）。' +
+							'执行任务时若核实某条已召回的时间线结论与当前代码/文件现状明确冲突，可直接调 retract_fact 并传 conflict_verified: true、明确的 ids 和 reason 将其标为过时。' +
+							'用 ids 指定目标，或用 query 按 scope/days/role 匹配（最多 50 条）；query 命中超过 10 条且未传 confirm_batch: true 时只返回预览不执行。' +
+							'purge_trash 默认移除活跃工程摘要对回收站原话的引用，但被现行时间线结论引用的原话仍会保留并报告 skippedCited。',
+						parameters: {
+							action: {
+								type: 'string',
+								required: true,
+								enum: ['trash_raw', 'retire_raw', 'restore_raw', 'purge_trash', 'trash_digest', 'retire_digest', 'retract_fact'],
+								description: '要执行的管理动作。',
+							},
+							user_requested: { type: 'boolean', description: '用户明确要求删除、清理或恢复这些记忆时置 true。' },
+							conflict_verified: {
+								type: 'boolean',
+								description: '仅用于 retract_fact：当已核实召回的旧结论与当前代码/文件现状明确冲突时置 true（必须同时传 ids 和 reason）。',
+							},
+							ids: { type: 'array', items: { type: 'string' }, description: '可选：明确的记录 ID 列表。' },
+							query: { type: 'string', description: '可选：未提供 ids 时按关键词匹配记录，多个词需同时命中。' },
+							scope: { type: 'string', enum: ['project', 'global', 'all'], description: '匹配范围：project、global 或 all（默认 all）。' },
+							days: { type: 'number', description: '可选：仅匹配最近 N 天内的记录。' },
+							role: { type: 'string', enum: ['user', 'assistant'], description: '可选：仅匹配该角色的原话。' },
+							dry_run: { type: 'boolean', description: '可选：只预览不执行；query 命中超过 10 条且未传 confirm_batch: true 时自动预览。' },
+							confirm_batch: { type: 'boolean', description: '可选：确认执行超过 10 条的 query 批量清理。' },
+							force_cited: { type: 'boolean', description: '可选（purge_trash）：默认 true，移除活跃工程摘要对回收站原话的引用；现行结论引用的原话仍受保护。' },
+							reason: { type: 'string', description: '可选：简短审计说明，会显示在近期动态里。' },
+						},
+						output,
+						async execute(args) {
+							const a = args !== null && typeof args === 'object' ? args : {}
+							const isVerifiedConflictRetract =
+								a.action === 'retract_fact' &&
+								a.conflict_verified === true &&
+								Array.isArray(a.ids) &&
+								a.ids.some((id) => typeof id === 'string' && id.trim() !== '') &&
+								typeof a.reason === 'string' &&
+								a.reason.trim() !== ''
+							if (a.user_requested !== true && !isVerifiedConflictRetract) {
+								return {
+									ok: false,
+									code: 'user_requested_required',
+									message:
+										a.action === 'retract_fact' && a.conflict_verified === true
+											? '冲突淘汰 retract_fact 必须同时提供明确的 ids 和 reason。'
+											: '只有用户明确要求时才能清理或删除记忆：请传 user_requested: true。',
+								}
+							}
+							const action = typeof a.action === 'string' ? a.action.trim() : ''
+							const allowed = new Set(['trash_raw', 'retire_raw', 'restore_raw', 'purge_trash', 'trash_digest', 'retire_digest', 'retract_fact'])
+							if (!allowed.has(action)) {
+								return { ok: false, code: 'invalid_action', message: '未知的清理动作：' + (action || '（空）') + '。' }
+							}
+							const store = getStore()
+							if (!store) return { ok: false, code: 'store_unavailable', message: '本地记忆库不可用。' }
+
+							const scope = a.scope === 'project' || a.scope === 'global' ? a.scope : 'all'
+							const explicitIds = Array.isArray(a.ids)
+								? [...new Set(a.ids.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim()))]
+								: []
+							const query = typeof a.query === 'string' ? a.query.trim() : ''
+							let since = null
+							if (a.days !== undefined && a.days !== null) {
+								const days = Number(a.days)
+								if (!Number.isFinite(days) || days <= 0) {
+									return { ok: false, code: 'invalid_days', message: 'days 必须是正数。' }
+								}
+								since = Date.now() - days * DAY_MS
+							}
+							const isRawAction = action === 'trash_raw' || action === 'retire_raw' || action === 'restore_raw'
+							let role = null
+							if (isRawAction && a.role !== undefined && a.role !== null && a.role !== '') {
+								if (a.role !== 'user' && a.role !== 'assistant') {
+									return { ok: false, code: 'invalid_role', message: 'role 只能是 user 或 assistant。' }
+								}
+								role = a.role
+							}
+							if (action !== 'purge_trash' && explicitIds.length === 0 && query === '') {
+								return { ok: false, code: 'missing_targets', message: '请提供 ids 或 query 指定要处理的记录。' }
+							}
+
+							const scopeFilter = scope === 'all' ? null : { sql: 'scope_kind = ?', arg: scope === 'global' ? SCOPE_PERSON : SCOPE_PROJECT }
+							const likeWord = (word) => '%' + word.replace(/[\\%_]/g, '\\$&') + '%'
+							const resolveByQuery = () => {
+								const db = store.db
+								if (!db) return []
+								const words = query.split(/\s+/).filter(Boolean)
+								const where = []
+								const params = []
+								if (isRawAction) {
+									where.push(action === 'trash_raw' ? 'deleted_at IS NULL' : action === 'retire_raw' ? 'deleted_at IS NULL AND retired_at IS NULL' : '(deleted_at IS NOT NULL OR retired_at IS NOT NULL)')
+									for (const word of words) {
+										where.push("text LIKE ? ESCAPE '\\'")
+										params.push(likeWord(word))
+									}
+									if (scopeFilter) {
+										where.push(scopeFilter.sql)
+										params.push(scopeFilter.arg)
+									}
+									if (since !== null) {
+										where.push('ts >= ?')
+										params.push(since)
+									}
+									if (role !== null) {
+										where.push('role = ?')
+										params.push(role)
+									}
+									return db
+										.prepare('SELECT id, text AS preview, ts FROM raw WHERE ' + where.join(' AND ') + ' ORDER BY ts DESC, rowid DESC LIMIT ?')
+										.all(...params, 50)
+										.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
+								}
+								if (action === 'trash_digest' || action === 'retire_digest') {
+									where.push(action === 'trash_digest' ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND retired_at IS NULL')
+									for (const word of words) {
+										where.push("(COALESCE(summary, '') || ' ' || COALESCE(task_hint, '') || ' ' || COALESCE(entities, '')) LIKE ? ESCAPE '\\'")
+										params.push(likeWord(word))
+									}
+									if (scopeFilter) {
+										where.push(scopeFilter.sql)
+										params.push(scopeFilter.arg)
+									}
+									if (since !== null) {
+										where.push('ts >= ?')
+										params.push(since)
+									}
+									return db
+										.prepare('SELECT id, summary AS preview, ts FROM tool_digest WHERE ' + where.join(' AND ') + ' ORDER BY ts DESC, rowid DESC LIMIT ?')
+										.all(...params, 50)
+										.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
+								}
+								where.push('valid_to IS NULL')
+								for (const word of words) {
+									where.push("(COALESCE(summary, '') || ' ' || COALESCE(subject, '') || ' ' || COALESCE(predicate, '') || ' ' || COALESCE(object, '')) LIKE ? ESCAPE '\\'")
+									params.push(likeWord(word))
+								}
+								if (scopeFilter) {
+									where.push(scopeFilter.sql)
+									params.push(scopeFilter.arg)
+								}
+								if (since !== null) {
+									where.push('valid_from >= ?')
+									params.push(since)
+								}
+								return db
+									.prepare('SELECT id, summary AS preview, valid_from AS ts FROM mem_fact WHERE ' + where.join(' AND ') + ' ORDER BY valid_from DESC, rowid DESC LIMIT ?')
+									.all(...params, 50)
+									.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
+							}
+
+							let matched = []
+							let autoDryRun = false
+							if (action !== 'purge_trash') {
+								if (explicitIds.length > 0) {
+									matched = explicitIds.map((id) => ({ id }))
+								} else {
+									matched = resolveByQuery()
+									autoDryRun = matched.length > 10 && a.confirm_batch !== true
+								}
+							}
+							const dryRun = a.dry_run === true || autoDryRun
+							if (dryRun) {
+								return {
+									ok: true,
+									action,
+									dry_run: true,
+									preview: true,
+									matched: matched.length,
+									ids: matched.map((item) => item.id),
+									items: matched.slice(0, 10),
+									...(autoDryRun ? { confirm_batch_required: true } : {}),
+									message:
+										'预览（dry_run）：匹配 ' + matched.length + ' 条记录，尚未执行任何更改。' +
+										(autoDryRun ? '超过 10 条，如确认执行请传 confirm_batch: true。' : ''),
+								}
+							}
+
+							const at = Date.now()
+							const reason = typeof a.reason === 'string' ? a.reason.trim() : ''
+							const auditReason = reason || '用户明确要求清理记忆'
+							const affectedIds = []
+							const affectedItems = []
+							let counts = null
+							if (action === 'trash_raw' || action === 'retire_raw') {
+								for (const item of matched) {
+									const before = typeof store.getRaw === 'function' ? store.getRaw(item.id, { includeDeleted: true }) : null
+									const ok = action === 'trash_raw' ? store.softDeleteRaw(item.id, at) : store.retireRaw(item.id, at)
+									if (ok) {
+										affectedIds.push(item.id)
+										affectedItems.push({ id: item.id, summary: String(before?.text ?? item.id).slice(0, 120) })
+									}
+								}
+							} else if (action === 'restore_raw') {
+								for (const item of matched) {
+									let ok = false
+									if (typeof store.restoreRaw === 'function' && store.restoreRaw(item.id)) ok = true
+									if (typeof store.unretireRaw === 'function' && store.unretireRaw(item.id)) ok = true
+									if (ok) affectedIds.push(item.id)
+								}
+							} else if (action === 'trash_digest' || action === 'retire_digest') {
+								const method =
+									action === 'trash_digest'
+										? typeof store.softDeleteToolDigest === 'function'
+											? store.softDeleteToolDigest
+											: store.deleteToolDigest
+										: store.retireToolDigest
+								for (const item of matched) {
+									const before = typeof store.getToolDigest === 'function' ? store.getToolDigest(item.id) : null
+									const ok = typeof method === 'function' ? method.call(store, item.id, at) : false
+									if (ok) {
+										affectedIds.push(item.id)
+										affectedItems.push({ id: item.id, summary: String(before?.summary ?? item.id).slice(0, 120) })
+									}
+								}
+							} else if (action === 'retract_fact') {
+								for (const item of matched) {
+									const fact = store.retractFact(item.id, at)
+									if (!fact) continue
+									affectedIds.push(item.id)
+									affectedItems.push({ id: item.id, summary: String(fact.summary ?? item.id).slice(0, 120) })
+									if (typeof store.deleteAuxEmbedding === 'function') {
+										try {
+											store.deleteAuxEmbedding('fact', item.id)
+										} catch {}
+									}
+								}
+							} else if (action === 'purge_trash') {
+								let beforeTrashed = []
+								try {
+									if (store.db) beforeTrashed = store.db.prepare('SELECT id, text FROM raw WHERE deleted_at IS NOT NULL').all()
+								} catch {}
+								const res =
+									typeof store.purgeDeletedRawsDetailed === 'function'
+										? store.purgeDeletedRawsDetailed({ all: true, detachDigestRefs: a.force_cited !== false })
+										: { removed: Number(store.purgeDeletedRaws({ all: true }) ?? 0), skippedCited: 0, detachedDigests: 0 }
+								counts = {
+									removed: Number(res?.removed ?? 0),
+									skippedCited: Number(res?.skippedCited ?? 0),
+									detachedDigests: Number(res?.detachedDigests ?? 0),
+								}
+								let remainingIds = null
+								try {
+									if (store.db) remainingIds = new Set(store.db.prepare('SELECT id FROM raw WHERE deleted_at IS NOT NULL').all().map((row) => row.id))
+								} catch {}
+								if (remainingIds !== null) {
+									for (const row of beforeTrashed) {
+										if (remainingIds.has(row.id)) continue
+										affectedIds.push(row.id)
+										affectedItems.push({ id: row.id, summary: String(row.text ?? row.id).slice(0, 120) })
+									}
+								}
+							}
+
+							const affected =
+								action === 'purge_trash'
+									? counts.removed
+									: affectedIds.length
+							const labels = { trash_raw: '移入回收站原话', retire_raw: '标为过时原话', restore_raw: '恢复原话', purge_trash: '彻底清理回收站原话', trash_digest: '移入回收站工程摘要', retire_digest: '标为过时工程摘要', retract_fact: '撤回现行结论' }
+							const actionLabel = labels[action]
+							let message = ''
+							if (action === 'purge_trash') {
+								message = '已' + actionLabel + ' ' + counts.removed + ' 条'
+								if (counts.skippedCited > 0) message += '；另有 ' + counts.skippedCited + ' 条仍被现行时间线结论引用，已保留'
+								if (counts.detachedDigests > 0) message += '；同时解除了 ' + counts.detachedDigests + ' 条工程摘要的引用'
+								message += '。'
+							} else if (affected > 0) {
+								const shown = affectedIds.slice(0, 12).join(', ')
+								message = '已' + actionLabel + ' ' + affected + ' 条：' + shown + (affectedIds.length > 12 ? ' 等' : '') + '。'
+							} else {
+								message = '没有匹配到可' + actionLabel + '的记录。'
+							}
+
+							if (action !== 'purge_trash' && affectedIds.length > 0 && typeof onMemoryRetired === 'function') {
+								const items = affectedItems.map((item) => ({ ...item, reason: auditReason }))
+								try {
+									if (action === 'trash_raw' || action === 'retire_raw') {
+										onMemoryRetired({ rawIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'raw:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
+									} else if (action === 'trash_digest' || action === 'retire_digest') {
+										onMemoryRetired({ digestIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'digest:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
+									} else if (action === 'retract_fact') {
+										onMemoryRetired({ factIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'fact:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
+									}
+								} catch {}
+							} else if (action === 'purge_trash' && affectedIds.length > 0 && typeof onMemoryRetired === 'function') {
+								try {
+									onMemoryRetired({
+										rawIds: affectedIds,
+										labels: affectedItems.map((i) => i.summary),
+										items: affectedItems.map((i) => ({ ref: 'raw:' + i.id, id: i.id, summary: i.summary, reason: auditReason })),
+									})
+								} catch {}
+							}
+
+							const mutated = action === 'purge_trash' ? counts.removed > 0 || counts.detachedDigests > 0 : affectedIds.length > 0
+							let activityId = null
+							if (mutated && typeof store.recordActivity === 'function') {
+								try {
+									activityId = store.recordActivity({
+										actor: 'model',
+										kind: 'manage',
+										title: '清理记忆：' + actionLabel,
+										subtitle: reason !== '' ? reason : message.slice(0, 80),
+										target: action === 'purge_trash' ? 'trash' : affectedIds[0] ? (action.endsWith('_digest') ? 'digest:' : action === 'retract_fact' ? 'fact:' : 'raw:') + affectedIds[0] : '',
+										detail: { action, ids: affectedIds, affected, ...(counts ?? {}), reason: auditReason },
+									})
+								} catch {}
+							}
+							return {
+								ok: true,
+								action,
+								dry_run: false,
+								matched: action === 'purge_trash' ? undefined : matched.length,
+								affected,
+								ids: affectedIds,
+								...(counts ?? {}),
+								...(activityId !== null ? { activityId } : {}),
+								message,
+							}
+						},
+					},
+					() => true,
+				),
+			),
+		'dsh-memora: 记忆清理工具',
 	)
 
 	return registrations

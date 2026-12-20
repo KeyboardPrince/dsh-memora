@@ -44,6 +44,8 @@ const PTC_CONTAINER_RE = /^run_code$/i
 
 const WRAPPER_ERROR_NAMES = new Set([
 	'CodeRunFailedError',
+	'ToolArgsError',
+	'FsError',
 	'ToolCallError',
 	'NativeCommandError',
 	'JsonSchemaError',
@@ -56,13 +58,15 @@ const WRAPPER_ERROR_NAMES = new Set([
 
 const WRAPPER_ERROR_LOWER = new Set([...WRAPPER_ERROR_NAMES].map((name) => name.toLowerCase()))
 
-const WRAPPER_PREFIX_RE = /^(?:CodeRunFailedError|ToolCallError|NativeCommandError|JsonSchemaError|HarnessError|Error)\s*[:：]\s*/i
+const WRAPPER_PREFIX_RE = /^(?:CodeRunFailedError|ToolArgsError|FsError|ToolCallError|NativeCommandError|JsonSchemaError|HarnessError|Error)\s*[:：]\s*/i
 
 const ERROR_CODE_RE =
 	/\b(?:SQLITE_[A-Z_]+|ERR_[A-Z0-9_]+|E(?:NOENT|ACCES|PERM|EXIST|CONNREFUSED|CONNRESET|TIMEDOUT|BUSY|AGAIN|PIPE|NOTDIR|ISDIR|NOSPC|ADDRINUSE)|HTTP\s+[45]\d\d|[A-Z][a-zA-Z]+Error)\b/g
 
 const TRANSIENT_ARG_ERR_RE =
-	/\b(?:JsonSchemaError|invalid_args|ParameterBinding|ParserError|MissingRequired|Unexpected token)\b|参数错误|语法错误|缺少必需参数/i
+	/\b(?:JsonSchemaError|invalid_args|ParameterBinding|ParserError|MissingRequired|Unexpected token)\b|cannot patch|patch line \d+|invalid arguments|"arguments"\s+must\s+be\s+an\s+object|参数错误|语法错误|缺少必需参数/i
+
+const COMMAND_SHIM_RE = /\b(npm|npx|pnpm|yarn|node|git)\.(?:cmd|exe|bat)\b/gi
 
 const APPLY_PATCH_FILE_RE = /^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$|^\*\*\*\s+Move\s+to:\s*(.+)$/gm
 
@@ -161,6 +165,62 @@ function clipStr(text, maxLen) {
 	return chars.slice(0, maxLen - 1).join('') + '…'
 }
 
+function charCount(value) {
+	return Array.from(String(value ?? '')).length
+}
+
+function normalizeCommandKey(cmd) {
+	return String(cmd ?? '').replace(COMMAND_SHIM_RE, '$1').replace(/\s+/g, ' ').trim()
+}
+
+function commandPriority(entry) {
+	if (GIT_COMMIT_RE.test(entry?.cmd ?? '') || entry?.category === 'Git 提交') return 3
+	if (entry?.category === '测试' || entry?.category === '构建') return 2
+	if (entry?.category && entry.category !== '脚本运行') return 1
+	return 0
+}
+
+function selectTopFiles(state) {
+	const entries = []
+	let index = 0
+	for (const [name, stats] of state.fileStats) {
+		entries.push({ name, count: stats.count, lastStep: stats.lastStep, index: index++ })
+	}
+	entries.sort((a, b) => b.count - a.count || b.lastStep - a.lastStep || a.index - b.index)
+	const files = entries.slice(0, MAX_FILES).sort((a, b) => a.index - b.index).map((entry) => entry.name)
+	return { files, total: entries.length }
+}
+
+function clipSectionText(prefix, body, budget) {
+	const full = prefix + body
+	if (charCount(full) <= budget) return full
+	const avail = budget - charCount(prefix)
+	if (avail <= 0) return ''
+	const clipped = clipStr(body, avail)
+	return clipped === '' ? '' : prefix + clipped
+}
+
+function fitCommandLabels(labels, maxChars) {
+	const full = labels.join('; ')
+	if (charCount(full) <= maxChars) return full
+	let avail = maxChars
+	const kept = []
+	for (let i = labels.length - 1; i >= 0; i--) {
+		const label = labels[i]
+		const need = charCount(label) + (kept.length > 0 ? 2 : 0)
+		if (need <= avail) {
+			kept.unshift(label)
+			avail -= need
+		} else if (kept.length === 0 && avail > 0) {
+			const clipped = clipStr(label, avail)
+			if (clipped !== '') kept.unshift(clipped)
+			avail = 0
+			break
+		}
+	}
+	return kept.join('; ')
+}
+
 function pushText(out, value) {
 	if (typeof value === 'string' && value.trim() !== '') out.push(value)
 }
@@ -246,7 +306,7 @@ function extractRootCause(rawText) {
 		} while (line !== prev && line !== '')
 
 		if (line === '') continue
-		if (WRAPPER_ERROR_NAMES.has(line)) continue
+		if (WRAPPER_ERROR_LOWER.has(line.toLowerCase())) continue
 		if (/^at\s+\S+/.test(line)) continue // JS/Node stack frame
 		if (/^File\s+"[^"]+",\s+line\s+\d+/.test(line)) continue // Python stack frame
 		if (/^[\[{].*[\]}]$/.test(line) && line.length > 180) continue // Huge JSON blob
@@ -267,7 +327,7 @@ function collectErrorCodes(rawText) {
 	let m
 	while ((m = ERROR_CODE_RE.exec(safe)) !== null) {
 		const code = m[0].replace(/\s+/g, ' ').trim()
-		if (WRAPPER_ERROR_NAMES.has(code)) continue
+		if (WRAPPER_ERROR_LOWER.has(code.toLowerCase())) continue
 		if (!codes.includes(code)) codes.push(code)
 		if (codes.length >= MAX_ERRORS) break
 	}
@@ -434,7 +494,59 @@ function extractUserPromptText(event) {
 	if (typeof msg.text === 'string') pushText(out, msg.text)
 	const stripped = stripInjectedBlocks(out.join(' '))
 	const safe = redactSecrets(stripped).text
-	return clipStr(safe, MAX_TASK_HINT_CHARS)
+	// Keep enough raw text for drain-time title resolution (e.g. a long @path mention);
+	// the final title is clipped to MAX_TASK_HINT_CHARS by resolveDigestTaskHint.
+	return clipStr(safe, 240)
+}
+
+const LOW_INFO_TASK_HINT_RE = /^(?:继续|好|好的|行|可以|嗯|执行|执行吧|开始|开始吧|动手|动手吧|按计划执行|照做|做吧|改吧|修吧|ok|okay|yes|go|continue|proceed|do it|run it|apply)[!！。.~～\s]*$/i
+const AT_PATH_RE = /@(?:"([^"]+)"|'([^']+)'|([A-Za-z]:[\\/][^\s]+|\/[^\s]+))/g
+
+/**
+ * Turn a raw user prompt into a readable digest title.
+ * Trivial continuations ("继续", "好的") borrow the edited files, first key command,
+ * or first deliverable; bare @absolute-path execution prompts compact to the file name.
+ * Descriptive prompts are preserved; when nothing else is known the trimmed prompt stays.
+ */
+export function resolveDigestTaskHint(rawHint, context = {}) {
+	const trimmed = String(rawHint ?? '').replace(/\s+/g, ' ').trim()
+	const ctx = context && typeof context === 'object' ? context : {}
+	const files = Array.isArray(ctx.files) ? ctx.files.filter((f) => typeof f === 'string' && f.trim() !== '') : []
+	const totalRaw = Number(ctx.totalFiles)
+	const total = Number.isFinite(totalRaw) && totalRaw > files.length ? totalRaw : files.length
+	const commands = Array.isArray(ctx.commands) ? ctx.commands : []
+	const deliverables = Array.isArray(ctx.deliverables) ? ctx.deliverables : []
+	if (trimmed === '') return ''
+
+	let refBasename = ''
+	const cleaned = trimmed.replace(AT_PATH_RE, (_whole, dq, sq, bare) => {
+		const p = dq || sq || bare || ''
+		const normalized = String(p).replace(/\\/g, '/')
+		const base = basename(normalized)
+		if (refBasename === '' && base !== '') refBasename = base
+		return base
+	})
+	if (refBasename !== '') {
+		const remainder = trimmed.replace(AT_PATH_RE, '').trim()
+		if (remainder === '' || LOW_INFO_TASK_HINT_RE.test(remainder)) return clipStr('执行 ' + refBasename, MAX_TASK_HINT_CHARS)
+		return clipStr(cleaned.trim(), MAX_TASK_HINT_CHARS)
+	}
+	if (LOW_INFO_TASK_HINT_RE.test(trimmed)) {
+		if (files.length > 0) {
+			const more = total > 2 ? ' 等 ' + total + ' 个文件' : ''
+			return clipStr('修改 ' + files.slice(0, 2).join('、') + more, MAX_TASK_HINT_CHARS)
+		}
+		const first = commands.find((c) => c && typeof c === 'object')
+		if (first) {
+			const desc = typeof first.description === 'string' ? first.description.trim() : ''
+			const cmd = typeof first.cmd === 'string' ? first.cmd.trim() : ''
+			if (desc !== '' || cmd !== '') return clipStr(desc || cmd, MAX_TASK_HINT_CHARS)
+		}
+		if (deliverables.length > 0 && typeof deliverables[0] === 'string' && deliverables[0].trim() !== '') {
+			return clipStr('交付 ' + deliverables[0].trim(), MAX_TASK_HINT_CHARS)
+		}
+	}
+	return clipStr(trimmed, MAX_TASK_HINT_CHARS)
 }
 
 /**
@@ -558,8 +670,10 @@ export function createToolDigestBuffer() {
 		state = {
 			taskHint: '',
 			files: new Set(),
+			fileStats: new Map(),
 			deliverables: new Set(),
 			commands: [],
+			commandKeys: new Map(),
 			entities: new Set(),
 			callRecords: new Map(),
 			hasPtcDispatch: false,
@@ -575,6 +689,31 @@ export function createToolDigestBuffer() {
 			sessions.delete(oldest)
 		}
 		return state
+	}
+
+	function noteFileEdit(state, file, step) {
+		if (!file) return
+		state.files.add(file)
+		const prev = state.fileStats.get(file)
+		state.fileStats.set(file, {
+			count: (prev?.count ?? 0) + 1,
+			lastStep: step,
+		})
+	}
+
+	function evictExtraCommands(state) {
+		while (state.commands.length > MAX_COMMANDS) {
+			let worst = 0
+			for (let i = 1; i < state.commands.length; i++) {
+				const priority = commandPriority(state.commands[i])
+				const worstPriority = commandPriority(state.commands[worst])
+				if (priority < worstPriority || (priority === worstPriority && state.commands[i].step < state.commands[worst].step)) {
+					worst = i
+				}
+			}
+			const [removed] = state.commands.splice(worst, 1)
+			if (removed?.dedupeKey) state.commandKeys.delete(removed.dedupeKey)
+		}
 	}
 
 	function recordCall(state, { name, args, callId, meta }) {
@@ -605,12 +744,7 @@ export function createToolDigestBuffer() {
 		} else if (isFileEditTool(name)) {
 			const edited = extractEditedFiles(name, args, meta)
 			if (edited.length > 0) {
-				for (const disp of edited) {
-					if (state.files.size < MAX_FILES) {
-						state.files.add(disp)
-						state.entities.add(disp)
-					}
-				}
+				for (const disp of edited) noteFileEdit(state, disp, step)
 				state.timeline.push({ kind: 'edit', step, files: edited })
 			}
 		} else if (COMMAND_TOOL_RE.test(name)) {
@@ -626,8 +760,16 @@ export function createToolDigestBuffer() {
 			}
 			record.commandEntry = cmdEntry
 			if (category !== 'readonly' && (cmd !== '' || description !== '')) {
-				if (state.commands.length < MAX_COMMANDS) {
+				const dedupeKey = normalizeCommandKey(cmd) || 'desc:' + description.trim()
+				const existing = state.commandKeys.get(dedupeKey)
+				if (existing !== undefined) {
+					if (description !== '') existing.description = description
+					record.commandEntry = existing
+				} else {
+					cmdEntry.dedupeKey = dedupeKey
+					state.commandKeys.set(dedupeKey, cmdEntry)
 					state.commands.push(cmdEntry)
+					evictExtraCommands(state)
 				}
 				if (GIT_COMMIT_RE.test(cmd)) state.entities.add('git-commit')
 			}
@@ -681,9 +823,8 @@ export function createToolDigestBuffer() {
 			if (edited.length > 0) {
 				let addedNewEdit = false
 				for (const disp of edited) {
-					if (!state.files.has(disp) && state.files.size < MAX_FILES) {
-						state.files.add(disp)
-						state.entities.add(disp)
+					if (!state.files.has(disp)) {
+						noteFileEdit(state, disp, step)
 						addedNewEdit = true
 					}
 				}
@@ -727,7 +868,10 @@ export function createToolDigestBuffer() {
 			return
 		}
 
-		for (const code of codes) state.entities.add(code)
+		for (const code of codes) {
+			if (WRAPPER_ERROR_LOWER.has(code.toLowerCase())) continue
+			state.entities.add(code)
+		}
 		const isTransientArgTypo = TRANSIENT_ARG_ERR_RE.test(errText) || TRANSIENT_ARG_ERR_RE.test(cause)
 		state.timeline.push({
 			kind: 'error',
@@ -875,6 +1019,7 @@ export function createToolDigestBuffer() {
 			)
 
 			if (laterMatches.length > 0) {
+				if (err.isTransientArgTypo) continue
 				const passStep = laterMatches[0]
 				const editedInBetween = state.timeline.some(
 					(item) => item.kind === 'edit' && item.step > err.step && item.step < passStep.step,
@@ -909,34 +1054,79 @@ export function createToolDigestBuffer() {
 		if (state === undefined) return null
 		sessions.delete(sessionId)
 
+		const { files: topFiles, total: totalFiles } = selectTopFiles(state)
 		const { unresolvedErrors, fixedCauses, fixedCommands } = resolveTimelineErrors(state)
+		const taskHint = resolveDigestTaskHint(state.taskHint, {
+			files: topFiles,
+			totalFiles,
+			commands: state.commands.map((c) => ({ description: c.description, cmd: c.cmd })),
+			deliverables: [...state.deliverables],
+		})
 
-		const parts = []
-		if (state.files.size > 0) parts.push('修改文件: ' + [...state.files].join(', '))
-		if (state.deliverables.size > 0) parts.push('交付文件: ' + [...state.deliverables].join(', '))
+		const sections = []
+		if (topFiles.length > 0) {
+			const more = totalFiles > MAX_FILES ? ` 等 ${totalFiles} 个文件` : ''
+			sections.push({ key: 'files', prefix: '修改文件: ', body: topFiles.join(', ') + more, softCap: 130 })
+		}
+		if (state.deliverables.size > 0) {
+			sections.push({ key: 'deliverables', prefix: '交付文件: ', body: [...state.deliverables].join(', '), softCap: 80 })
+		}
+		let cmdLabels = []
 		if (state.commands.length > 0) {
-			const cmdLabels = state.commands.map((entry) => {
+			cmdLabels = state.commands.map((entry) => {
 				let label = formatCommandDisplay(entry)
 				if (fixedCommands.has(entry) && fixedCauses.length > 0) {
 					label += `（修复了 ${clipStr(fixedCauses[0], 48)}）`
 				}
 				return label
 			})
-			parts.push('执行命令: ' + cmdLabels.join('; '))
+			sections.push({ key: 'commands', prefix: '执行命令: ', body: cmdLabels.join('; '), softCap: 240 })
 		} else if (fixedCauses.length > 0) {
-			parts.push(`测试通过 ✓（修复了 ${clipStr(fixedCauses[0], 48)}）`)
+			sections.push({ key: 'commands', prefix: '', body: `测试通过 ✓（修复了 ${clipStr(fixedCauses[0], 48)}）`, softCap: 240 })
 		}
 		if (unresolvedErrors.length > 0) {
-			parts.push('遇到错误: ' + unresolvedErrors.map((e) => e.cause).join('; '))
+			sections.push({ key: 'errors', prefix: '遇到错误: ', body: unresolvedErrors.map((e) => e.cause).join('; '), softCap: 100 })
 		}
-
 		// Choice A: read-only inspection commands alone (no edits, deliverables, key commands, fixes, or real errors)
 		// must NOT emit a digest.
-		if (parts.length === 0) return null
-
-		if (state.taskHint) {
-			parts.push('任务: ' + state.taskHint)
+		if (sections.length === 0) return null
+		if (taskHint) {
+			sections.push({ key: 'task', prefix: '任务: ', body: taskHint, softCap: 56 })
 		}
+
+		// Reserve each section's share before joining so a long file list cannot starve commands.
+		const separatorCost = Math.max(0, sections.length - 1)
+		let remainingBudget = MAX_SUMMARY_CHARS - separatorCost
+		const budgets = new Map()
+		for (const key of ['commands', 'files', 'errors', 'task', 'deliverables']) {
+			const section = sections.find((candidate) => candidate.key === key)
+			if (section === undefined) continue
+			if (remainingBudget <= 0) {
+				budgets.set(key, 0)
+				continue
+			}
+			const fullLen = charCount(section.prefix + section.body)
+			const budget = Math.min(fullLen, section.softCap, remainingBudget)
+			budgets.set(key, budget)
+			remainingBudget -= budget
+		}
+		const parts = []
+		for (const section of sections) {
+			const budget = budgets.get(section.key) ?? 0
+			if (budget <= 0) continue
+			let text = ''
+			if (section.key === 'commands' && state.commands.length > 0) {
+				const avail = budget - charCount(section.prefix)
+				if (avail > 0) {
+					const fitted = fitCommandLabels(cmdLabels, avail)
+					if (fitted !== '') text = section.prefix + fitted
+				}
+			} else {
+				text = clipSectionText(section.prefix, section.body, budget)
+			}
+			if (text !== '') parts.push(text)
+		}
+		if (parts.length === 0) return null
 
 		const rawSummary = clipStr(parts.join('；'), MAX_SUMMARY_CHARS)
 		const safeSummary = redactSecrets(rawSummary).text
@@ -947,16 +1137,19 @@ export function createToolDigestBuffer() {
 		rememberEmitted(sessionId, safeSummary)
 
 		const status = unresolvedErrors.length > 0 ? 'error' : fixedCauses.length > 0 ? 'fixed' : 'ok'
+		const entities = new Set(state.entities)
+		for (const file of topFiles) entities.add(file)
 
 		return {
 			summary: safeSummary,
-			entities: [...state.entities],
+			entities: [...entities],
 			seq: state.seq,
 			ts: state.ts ?? Date.now(),
-			taskHint: state.taskHint || '',
+			taskHint,
 			status,
 			meta: {
-				files: [...state.files],
+				files: topFiles,
+				fileCount: Math.max(totalFiles, topFiles.length),
 				deliverables: [...state.deliverables],
 				commands: state.commands.map((c) => ({
 					category: c.category,

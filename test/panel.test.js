@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -409,7 +409,7 @@ test('settings updates and export/backup operations succeed', async () => {
 		await env.post({ op: 'set-raw-keep-days', rawKeepDays: 14 })
 		await env.post({ op: 'set-trash-days', trashDays: 7 })
 		const settings = readPanelSettings(env.home)
-		assert.deepEqual(settings, { enabled: false, rawSlim: false, rawKeepDays: 14, trashDays: 7 })
+		assert.deepEqual(settings, { enabled: false, rawSlim: false, rawKeepDays: 14, trashDays: 7, autoConsolidate: true })
 
 		writePanelSettings({ enabled: true }, env.home)
 		const md = await env.post({ op: 'export-markdown' })
@@ -1118,5 +1118,203 @@ test('Phase 1 panel retirement/retract ops and enriched timeline/digests/raws vi
 	} finally {
 		env.cleanup()
 		rmSync(otherRepo, { recursive: true, force: true })
+	}
+})
+
+test('fact-retract dryRun lists affected docs without mutating fact or markdown', async () => {
+	const env = makeEnv()
+	try {
+		const docPath = resolveMusePaths(env.home).globalMemory
+		const saved = await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 服务\n- **端口**：3000\n- 保留项：不动\n',
+		})
+		assert.equal(saved.status, 200)
+		const fact = env.store.searchFacts({ query: '端口 3000' })[0]
+		assert.ok(fact, 'the saved bullet is indexed as a fact')
+		const before = readMuseFile(docPath).content
+
+		const dry = await env.post({ op: 'fact-retract', id: fact.id, dryRun: true })
+		assert.equal(dry.status, 200)
+		assert.equal(dry.body.ok, true)
+		assert.equal(dry.body.preview, true)
+		assert.equal(dry.body.affectedDocs.length, 1)
+		assert.equal(dry.body.affectedDocs[0].path, docPath)
+		assert.ok(dry.body.affectedDocs[0].label)
+		assert.deepEqual(dry.body.affectedDocs[0].removedBlocks, ['- **端口**：3000'])
+		assert.equal(readMuseFile(docPath).content, before, 'dry-run leaves markdown untouched')
+		const live = env.store.listFacts({ status: 'all', limit: 200 }).rows.find((row) => row.id === fact.id)
+		assert.equal(live.active, true, 'dry-run leaves the fact active')
+		assert.equal(env.store.listActivity({ limit: 50 }).some((entry) => entry.kind === 'fact_retract'), false)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('fact-retract with syncDocs=false retracts fact without modifying MEMORY.md', async () => {
+	const env = makeEnv()
+	try {
+		const docPath = resolveMusePaths(env.home).globalMemory
+		await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 服务\n- **端口**：3000\n- 保留项：不动\n',
+		})
+		const fact = env.store.searchFacts({ query: '端口 3000' })[0]
+		assert.ok(fact)
+		const before = readMuseFile(docPath).content
+		const res = await env.post({ op: 'fact-retract', id: fact.id, syncDocs: false })
+		assert.equal(res.status, 200)
+		assert.equal(res.body.docSynced, false)
+		assert.equal(readMuseFile(docPath).content, before, 'the document keeps its bullet')
+		const live = env.store.listFacts({ status: 'all', limit: 200 }).rows.find((row) => row.id === fact.id)
+		assert.equal(live.active, false, 'the timeline fact is still retracted')
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('fact-retract with syncDocs=true removes bullet and fact-restore restores it idempotently even after manual edits', async () => {
+	const env = makeEnv()
+	try {
+		const docPath = resolveMusePaths(env.home).globalMemory
+		await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 服务\n- **端口**：3000\n- 保留项：不动\n',
+		})
+		const fact = env.store.searchFacts({ query: '端口 3000' })[0]
+		assert.ok(fact)
+
+		const retracted = await env.post({ op: 'fact-retract', id: fact.id, syncDocs: true })
+		assert.equal(retracted.status, 200)
+		assert.equal(retracted.body.docSynced, true)
+		assert.equal(retracted.body.affectedDocs.length, 1)
+		let afterRetract = readMuseFile(docPath).content
+		assert.equal(afterRetract.includes('- **端口**：3000'), false)
+		assert.match(afterRetract, /保留项：不动/)
+
+		writeMuseFile(docPath, afterRetract + '\n- 手动补充：别覆盖这一行\n')
+		const restored = await env.post({ op: 'fact-restore', id: fact.id, restoreDocs: true })
+		assert.equal(restored.status, 200)
+		assert.equal(restored.body.docRestored, true)
+		assert.equal(restored.body.restoredDocs.length, 1)
+		let afterRestore = readMuseFile(docPath).content
+		assert.match(afterRestore, /手动补充：别覆盖这一行/, 'manual edits survive restore')
+		assert.match(afterRestore, /保留项：不动/)
+		assert.equal(afterRestore.split('- **端口**：3000').length - 1, 1, 'the removed bullet returns once')
+
+		const secondRestore = await env.post({ op: 'fact-restore', id: fact.id, restoreDocs: true })
+		assert.equal(secondRestore.status, 200)
+		assert.equal(secondRestore.body.docRestored, false)
+		assert.equal(readMuseFile(docPath).content, afterRestore)
+
+		// A later retract followed by a manual re-add must not create a duplicate on restore.
+		const retractedAgain = await env.post({ op: 'fact-retract', id: fact.id, syncDocs: true })
+		assert.equal(retractedAgain.status, 200)
+		const afterRetractAgain = readMuseFile(docPath).content
+		writeMuseFile(docPath, afterRetractAgain + '- **端口**：3000\n')
+		const restoredAgain = await env.post({ op: 'fact-restore', id: fact.id, restoreDocs: true })
+		assert.equal(restoredAgain.status, 200)
+		assert.equal(restoredAgain.body.docRestored, false)
+		assert.equal(readMuseFile(docPath).content.split('- **端口**：3000').length - 1, 1)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('quick-note returns activityId and targetKey that can be immediately reverted via revert-activity', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		const wsLoc = resolveWorkspaceMemoryLocation(env.home, { projectRoot: env.repo })
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n')
+		writeMuseFile(wsLoc.path, '# 本项目记忆\n')
+		const globalResult = await env.post({ op: 'quick-note', target: 'global', text: '- **速记验证**：稍后撤回' })
+		assert.equal(globalResult.status, 200)
+		assert.equal(globalResult.body.ok, true)
+		assert.equal(globalResult.body.target, 'global')
+		assert.equal(globalResult.body.targetKey, 'global-memory')
+		assert.ok(Number.isInteger(globalResult.body.activityId))
+		const globalEntry = env.store.getActivity(globalResult.body.activityId)
+		assert.ok(globalEntry)
+		assert.equal(globalEntry.kind, 'quick_note')
+		assert.equal(globalEntry.reverted, false)
+		assert.match(readMuseFile(paths.globalMemory).content, /速记验证/)
+		const revertedGlobal = await env.post({ op: 'revert-activity', id: globalResult.body.activityId })
+		assert.equal(revertedGlobal.status, 200)
+		assert.equal(revertedGlobal.body.ok, true)
+		assert.equal(readMuseFile(paths.globalMemory).content.includes('速记验证'), false)
+
+		const workspaceResult = await env.post({ op: 'quick-note', target: 'workspace', text: '只属于这个项目的速记', cwd: env.repo })
+		assert.equal(workspaceResult.status, 200)
+		assert.equal(workspaceResult.body.target, 'workspace')
+		assert.equal(workspaceResult.body.targetKey, 'ws:' + wsLoc.scopeKey)
+		assert.ok(Number.isInteger(workspaceResult.body.activityId))
+		assert.match(readMuseFile(wsLoc.path).content, /只属于这个项目的速记/)
+		const revertedWorkspace = await env.post({ op: 'revert-activity', id: workspaceResult.body.activityId })
+		assert.equal(revertedWorkspace.status, 200)
+		assert.equal(readMuseFile(wsLoc.path).content.includes('只属于这个项目的速记'), false)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('maintenance-run respects autoConsolidate=false and keeps MEMORY.md unchanged', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		const lines = []
+		for (let i = 0; i < 45; i += 1) {
+			lines.push('- 2026-01-01 历史条目 ' + i + '：这是一段用于触发自动拆片的较长背景说明内容，编号 ' + i + '，确保超过常驻字数预算阈值。')
+		}
+		const initialMd = '# 全体记忆\n\n## 关于你\n- 称呼：主人\n\n## 跨项目记忆\n' + lines.join('\n') + '\n'
+		writeMuseFile(paths.globalMemory, initialMd)
+		writePanelSettings({ autoConsolidate: false, aiSlimDays: 90, trashDays: 60 }, env.home)
+
+		const { status, body } = await env.post({ op: 'maintenance-run' })
+		assert.equal(status, 200)
+		assert.equal(body.ok, true)
+		assert.equal(body.report.autoConsolidated, null)
+		assert.equal(readMuseFile(paths.globalMemory).content, initialMd, 'autoConsolidate=false must leave MEMORY.md untouched')
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('maintenance-run fails safe when panel-settings.json is corrupt', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		const lines = []
+		for (let i = 0; i < 45; i += 1) {
+			lines.push('- 2026-01-01 损坏设置条目 ' + i + '：这是一段用于触发自动拆片的较长背景说明内容，编号 ' + i + '，确保超过常驻字数预算阈值。')
+		}
+		const initialMd = '# 全体记忆\n\n## 关于你\n- 称呼：主人\n\n## 跨项目记忆\n' + lines.join('\n') + '\n'
+		writeMuseFile(paths.globalMemory, initialMd)
+		writeFileSync(join(env.home, 'mind', 'panel-settings.json'), '{ not json', 'utf8')
+
+		const { status, body } = await env.post({ op: 'maintenance-run' })
+		assert.equal(status, 200)
+		assert.equal(body.ok, true)
+		assert.equal(body.report.autoConsolidated, null)
+		assert.equal(readMuseFile(paths.globalMemory).content, initialMd, 'corrupt settings must not rewrite MEMORY.md')
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('import-archive returns HTTP 413 when the compressed archive exceeds the size limit', async () => {
+	const env = makeEnv()
+	try {
+		// 90 MiB of base64 decodes to 67.5 MiB, just past the 64 MiB compressed cap.
+		const oversized = 'A'.repeat(90 * 1024 * 1024)
+		const { status, body } = await env.post({ op: 'import-archive', archiveBase64: oversized })
+		assert.equal(status, 413)
+		assert.equal(body.ok, false)
+		assert.equal(body.code, 'archive_too_large')
+	} finally {
+		env.cleanup()
 	}
 })

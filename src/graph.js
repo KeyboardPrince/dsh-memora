@@ -43,6 +43,40 @@ const CAUSE_CUE_RE = /报错|失败|导致|触发|卡死|锁库|崩溃|溢出|�
 
 const GENERIC_SYMBOLS = new Set(['true', 'false', 'null', 'undefined', 'const', 'let', 'var', 'return', 'async', 'await', 'function'])
 
+const NOISY_ENTITY_NAMES = new Set([
+	'toolargserror',
+	'fserror',
+	'coderunfailederror',
+	'toolcallerror',
+	'nativecommanderror',
+	'jsonschemaerror',
+	'harnesserror',
+	'error',
+	'exit',
+	'exists',
+	'equiv',
+])
+const NOISY_GIT_REF_RE = /^(?:origin|upstream|refs|heads|tags|head)\//
+const NOISY_EVENT_RE = /^(?:agent|session|turn|step|tool|compaction|user|assistant|system|command|context|compact)\//
+const HEX_HASH_RE = /^[0-9a-f]{7,12}$/
+const FILE_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1|txt|toml|env)$/i
+const REPO_PATH_PREFIX_RE = /^(?:(?:src|test|scripts|docs|locale)\/|\.\.?\/)/
+
+function isNoisyEntityName(normName, kind) {
+	const norm = normEntityName(normName)
+	if (norm === '') return false
+	if (NOISY_ENTITY_NAMES.has(norm)) return true
+	if (HEX_HASH_RE.test(norm)) return true
+	if (NOISY_GIT_REF_RE.test(norm)) return true
+	if (NOISY_EVENT_RE.test(norm)) return true
+	return false
+}
+
+function classifyBacktickToken(sym) {
+	if (!sym.includes('/')) return 'symbol'
+	return FILE_EXT_RE.test(sym) || REPO_PATH_PREFIX_RE.test(sym) ? 'file' : 'symbol'
+}
+
 function mintFactId() {
 	return 'f_' + randomBytes(6).toString('hex')
 }
@@ -75,6 +109,7 @@ export function extractEntities(text, extraEntities = []) {
 		if (cleaned.length < 2 || cleaned.length > 64) return
 		const norm = normEntityName(cleaned)
 		if (norm.length < 2 || GENERIC_SYMBOLS.has(norm)) return
+		if (isNoisyEntityName(norm, kind)) return
 		if (!found.has(norm)) {
 			found.set(norm, { normName: norm, displayName: cleaned, kind })
 		}
@@ -116,7 +151,7 @@ export function extractEntities(text, extraEntities = []) {
 	while ((m = BACKTICK_RE.exec(bounded)) !== null) {
 		const sym = m[1].trim()
 		if (sym.length >= 2 && sym.length <= 48 && !/\s{2,}/.test(sym)) {
-			add(sym, sym.includes('/') ? 'file' : 'symbol')
+			add(sym, classifyBacktickToken(sym))
 		}
 	}
 
@@ -1365,6 +1400,83 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	/**
+	 * Compact superseded fact history while keeping active and pinned rows intact.
+	 *
+	 * @param options - `{ maxPerKey?, maxAgeMs?, now? }`.
+	 * @returns `{ removed }`.
+	 */
+	function pruneHistoricalFacts({ maxPerKey = 5, maxAgeMs = 90 * 86_400_000, now: nowMs = now() } = {}) {
+		const keepPerKey = Number.isFinite(maxPerKey) ? Math.max(0, Math.floor(maxPerKey)) : 5
+		const maxAge = Number.isFinite(maxAgeMs) ? Math.max(0, maxAgeMs) : 90 * 86_400_000
+		const stamp = Number.isFinite(nowMs) ? nowMs : now()
+		const cutoff = stamp - maxAge
+		const removed = inTransaction(() => {
+			const rows = prepare(
+				'SELECT rowid, id, scope_kind AS scopeKind, scope_key AS scopeKey, subject, predicate, object, valid_to AS validTo FROM mem_fact WHERE valid_to IS NOT NULL AND pinned = 0 ORDER BY valid_from DESC, rowid DESC',
+			).all()
+			const groups = new Map()
+			const doomed = []
+			for (const row of rows) {
+				const key = [row.scopeKind, row.scopeKey, asciiLower(row.subject), asciiLower(row.predicate)].join('\0')
+				let group = groups.get(key)
+				if (group === undefined) {
+					group = { objects: new Set(), kept: 0 }
+					groups.set(key, group)
+				}
+				if (group.objects.has(row.object)) {
+					doomed.push(row)
+					continue
+				}
+				if (group.kept >= keepPerKey || Number(row.validTo) < cutoff) {
+					doomed.push(row)
+					continue
+				}
+				group.objects.add(row.object)
+				group.kept += 1
+			}
+			if (doomed.length === 0) return 0
+			const deleteFts = prepare('DELETE FROM mem_fact_fts WHERE rowid = ?')
+			const deleteMentions = prepare("DELETE FROM mem_mention WHERE ref_type = 'fact' AND ref_id = ?")
+			const deleteFact = prepare('DELETE FROM mem_fact WHERE rowid = ?')
+			let count = 0
+			for (const row of doomed) {
+				deleteFts.run(row.rowid)
+				deleteMentions.run(row.id)
+				const info = deleteFact.run(row.rowid)
+				count += Number(info.changes ?? 0)
+			}
+			if (count > 0) bumpFactRevision()
+			return count
+		})
+		return { removed }
+	}
+
+	/**
+	 * Delete pre-existing wrapper/error/ref/hash/event noise nodes and their mentions.
+	 *
+	 * @returns `{ nodesRemoved, mentionsRemoved }`.
+	 */
+	function pruneNoisyGraphNodes() {
+		const result = inTransaction(() => {
+			const rows = prepare('SELECT id, norm_name AS normName, kind FROM mem_node').all()
+			const deleteMentions = prepare('DELETE FROM mem_mention WHERE node_id = ?')
+			const deleteNode = prepare('DELETE FROM mem_node WHERE id = ?')
+			let nodesRemoved = 0
+			let mentionsRemoved = 0
+			for (const row of rows) {
+				if (!isNoisyEntityName(row.normName, row.kind)) continue
+				const mentionInfo = deleteMentions.run(row.id)
+				mentionsRemoved += Number(mentionInfo.changes ?? 0)
+				const nodeInfo = deleteNode.run(row.id)
+				nodesRemoved += Number(nodeInfo.changes ?? 0)
+			}
+			return { nodesRemoved, mentionsRemoved }
+		})
+		nodeIdCache.clear()
+		return result
+	}
+
+	/**
 	 * Remove mentions pointing to permanently deleted raws and prune isolated
 	 * nodes. Also enforces the two-stage island threshold: an entity that has
 	 * only ever appeared in a single place can never link two memories, so it is
@@ -1414,6 +1526,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		getFactRevision,
 		getFactRelations,
 		getGraphSummary,
+		pruneHistoricalFacts,
+		pruneNoisyGraphNodes,
 		pruneOrphanGraphEdges,
 	}
 }

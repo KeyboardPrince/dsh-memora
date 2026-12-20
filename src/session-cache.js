@@ -172,6 +172,7 @@ export function createStandingSnapshotCache(options = {}) {
 
 		const existing = snapshots.get(sessionId)
 		if (existing === undefined) {
+			if (standingText.trim() === '') return { standing: '', delta: '', frozen: false, changed: false }
 			const fresh = {
 				staticStanding: standingText,
 				baseGlobal: current?.globalMemory ?? '',

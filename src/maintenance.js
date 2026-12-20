@@ -1,9 +1,9 @@
 /**
  * Idle silent maintenance & gentle health reminders.
  *
- * Zero-risk maintenance only: it may touch derived ledgers/indexes, but it must
- * NEVER rewrite any user-facing Markdown document. Document slimming is always
- * an explicit preview + user-confirmed action in `consolidate.js`.
+ * Keeps derived ledgers/indexes fresh and runs low-risk autonomous housekeeping:
+ * snapshot pruning, expired AI slimming, trash purge, and snapshot-backed safe
+ * consolidation that never auto-applies conflicts, pins, or protected labels.
  *
  * @module @local/dsh-mind/maintenance
  */
@@ -11,7 +11,7 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { extractFactsFromMarkdown } from './consolidate.js'
+import { consolidateMemory, extractFactsFromMarkdown } from './consolidate.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
@@ -21,6 +21,8 @@ import {
 	resolveMusePaths,
 } from './muse-files.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
+import { slimExpiredAiRaws } from './skeleton-slim.js'
+import { pruneConsolidateSnapshots } from './slim-snapshots.js'
 
 export const DEFAULT_IDLE_MINUTES = 5
 export const IDLE_MIN_INTERVAL_MS = 60_000
@@ -60,7 +62,7 @@ export function syncDocumentLedger({ home, store, now = Date.now() }) {
 		const facts = []
 		for (const doc of docs) {
 			if (!doc || typeof doc.content !== 'string' || doc.content.trim() === '') continue
-			facts.push(...extractFactsFromMarkdown(doc.content, defaultSubject))
+			facts.push(...extractFactsFromMarkdown(doc.content, doc.defaultSubject ?? defaultSubject))
 		}
 		const res = safeCall(
 			() =>
@@ -82,12 +84,15 @@ export function syncDocumentLedger({ home, store, now = Date.now() }) {
 	}
 	try {
 		const globalDoc = readMuseFile(paths.globalMemory)
-		const globalTopics = listTopicMemories(home).map((t) => ({ content: t.content }))
+		const globalTopics = listTopicMemories(home).map((t) => ({ content: t.content, defaultSubject: t.topic }))
 		runScope(SCOPE_PERSON, PERSON_SCOPE_KEY, [globalDoc, ...globalTopics], '全局偏好')
 		for (const ws of listWorkspaceMemories(home)) {
 			const wsFile = readMuseFile(ws.path)
-			const wsTopics = listTopicMemories(home, { scopeKey: ws.scopeKey }).map((t) => ({ content: t.content }))
-			runScope(SCOPE_PROJECT, ws.scopeKey, [wsFile, ...wsTopics], ws.workspaceName || '项目')
+			const wsTopics = listTopicMemories(home, { scopeKey: ws.scopeKey }).map((t) => ({
+				content: t.content,
+				defaultSubject: t.topic,
+			}))
+			runScope(SCOPE_PROJECT, ws.scopeKey, [wsFile, ...wsTopics], ws.workspaceName || '项目记忆')
 		}
 	} catch {
 		// Best-effort: an unreadable doc must never break idle maintenance.
@@ -96,26 +101,56 @@ export function syncDocumentLedger({ home, store, now = Date.now() }) {
 }
 
 /**
- * Run one silent maintenance pass. Pure derived-state upkeep only.
+ * Run one silent maintenance pass with low-risk housekeeping.
  *
- * @param options - `{ home, store, now?, onResumeIndex? }`.
+ * @param options - `{ home, store, now?, onResumeIndex?, aiSlimDays?, trashDays?,
+ *   autoConsolidate?, snapshotMaxKeep?, snapshotMaxAgeDays? }`.
  */
 export function runIdleMaintenance(options = {}) {
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
 	const store = options.store ?? null
 	const home = options.home
+	const DAY_MS = 86_400_000
+	const aiSlimDays = Number.isFinite(options.aiSlimDays) ? Math.max(0, Math.floor(options.aiSlimDays)) : 30
+	const trashDays = Number.isFinite(options.trashDays) ? Math.max(0, Math.floor(options.trashDays)) : 30
+	const autoConsolidate = options.autoConsolidate !== false
+	const snapshotMaxKeep = Number.isFinite(options.snapshotMaxKeep) ? Math.max(1, Math.floor(options.snapshotMaxKeep)) : 10
+	const snapshotMaxAgeDays = Number.isFinite(options.snapshotMaxAgeDays)
+		? Math.max(0, options.snapshotMaxAgeDays)
+		: 14
 	const report = {
 		at: nowMs,
 		documentsTouched: 0,
+		snapshotsPruned: { removed: 0, kept: 0 },
+		aiSlimmed: null,
+		trashPurged: 0,
+		autoConsolidated: null,
 		echo: null,
 		segmentedFts: 0,
 		graphPruned: null,
 		ledger: null,
+		factsPruned: null,
+		noisyNodesPruned: null,
 		optimized: false,
 		indexResumeRequested: false,
 	}
 
+	if (typeof home === 'string' && home !== '') {
+		report.snapshotsPruned = safeCall(
+			() => pruneConsolidateSnapshots(home, { maxKeep: snapshotMaxKeep, maxAgeMs: snapshotMaxAgeDays * DAY_MS, now: nowMs }),
+			{ removed: 0, kept: 0 },
+		)
+	}
+
 	if (store) {
+		if (aiSlimDays > 0 && typeof store.db?.prepare === 'function') {
+			report.aiSlimmed = safeCall(() => slimExpiredAiRaws(store, { days: aiSlimDays, now: nowMs }), null)
+		}
+		if (trashDays > 0 && typeof store.purgeDeletedRaws === 'function') {
+			report.trashPurged = Number(
+				safeCall(() => store.purgeDeletedRaws({ olderThanMs: trashDays * DAY_MS, now: nowMs }), 0) ?? 0,
+			)
+		}
 		if (typeof store.rechunkLegacyRawChunks === 'function') {
 			report.rechunked = safeCall(() => store.rechunkLegacyRawChunks(), null)
 		}
@@ -132,6 +167,12 @@ export function runIdleMaintenance(options = {}) {
 			report.staleAuxVectors = Number(safeCall(() => store.pruneStaleAuxEmbeddings(), 0) ?? 0)
 		}
 		report.ledger = syncDocumentLedger({ home, store, now: nowMs })
+		if (typeof store.pruneHistoricalFacts === 'function') {
+			report.factsPruned = safeCall(() => store.pruneHistoricalFacts({ now: nowMs }), null)
+		}
+		if (typeof store.pruneNoisyGraphNodes === 'function') {
+			report.noisyNodesPruned = safeCall(() => store.pruneNoisyGraphNodes(), null)
+		}
 		if (typeof store.pruneOrphanGraphEdges === 'function') {
 			report.graphPruned = safeCall(() => store.pruneOrphanGraphEdges(), null)
 		}
@@ -149,6 +190,30 @@ export function runIdleMaintenance(options = {}) {
 				.run(String(nowMs), nowMs)
 		} catch {
 			// Meta table may be absent in mocked stores.
+		}
+	}
+	if (autoConsolidate && typeof home === 'string' && home !== '') {
+		const preview = safeCall(
+			() => consolidateMemory({ home, store, dryRun: true, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+			null,
+		)
+		if (preview && !preview.snapshotError) {
+			const docs = [preview.global, ...(preview.workspaces ?? [])].filter(Boolean)
+			const nearBudget = docs.some((doc) => {
+				const budget = Number(doc.budget) || 0
+				return budget > 0 && Number(doc.charsBefore) / budget >= BUDGET_REMINDER_RATIO
+			})
+			const hasSafeChanges = Number(preview.deduplicated) > 0 || (preview.shardedTopics?.length ?? 0) > 0
+			if (nearBudget || hasSafeChanges) {
+				const applied = safeCall(
+					() => consolidateMemory({ home, store, dryRun: false, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+					null,
+				)
+				if (applied && !applied.dryRun && !applied.snapshotError && (applied.changedFiles?.length ?? 0) > 0) {
+					report.autoConsolidated = applied
+					report.documentsTouched = applied.changedFiles.length
+				}
+			}
 		}
 	}
 	if (typeof options.onResumeIndex === 'function') {

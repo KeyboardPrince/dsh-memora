@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
     function renderMuseInlineMd(text, onOpenTopicLink, keyPrefix) {
       var value = String(text == null ? '' : text)
       var parts = []
-      var re = /(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|__[^_\n]+__|\*[^*]+\*|`[^`]+`)/g
+      var re = /(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|__[^_\n]+__|\*[^*]+\*|``(?:[^`\n]|`(?!`))+``|`[^`\n]+`)/g
       var last = 0
       var match
       var idx = 0
@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
                 }, lbl))
               })(safeDecodeUri(topicMatch[1]), label, idx++)
             } else {
-              parts.push(h('span', { key: pfx + 'txt-' + (idx++), className: 'soul-md-link-text' }, label))
+              parts.push(h('span', { key: pfx + 'txt-' + (idx++), className: 'soul-md-link-text', title: href || undefined }, label))
             }
           } else {
             parts.push(tok)
@@ -160,12 +160,115 @@ window.__ModuleLoader__.load({
         } else if (tok.charAt(0) === '*') {
           parts.push(h('em', { key: pfx + 'i-' + (idx++) }, tok.slice(1, -1)))
         } else if (tok.charAt(0) === '`') {
-          parts.push(h('code', { key: pfx + 'c-' + (idx++), className: 'soul-muse-code' }, tok.slice(1, -1)))
+          var isDouble = tok.length >= 4 && tok.charAt(1) === '`'
+          var codeText = isDouble ? tok.slice(2, -2) : tok.slice(1, -1)
+          // CommonMark: a double-backtick span strips one symmetric padding space on each side.
+          if (isDouble && codeText.length >= 2 && codeText.charAt(0) === ' ' && codeText.charAt(codeText.length - 1) === ' ' && codeText.trim() !== '') {
+            codeText = codeText.slice(1, -1)
+          }
+          var codeKey = pfx + 'c-' + (idx++)
+          if (codeText.trim() !== '') {
+            parts.push(h('code', { key: codeKey, className: 'soul-muse-code' }, codeText))
+          } else if (codeText !== '') {
+            // A whitespace-only span is plain spacing, never an empty code pill.
+            parts.push(codeText)
+          }
         }
         last = re.lastIndex
       }
       if (last < value.length) parts.push(value.slice(last))
       return parts
+    }
+
+    /**
+     * Split a quote into non-empty lines and render each line: headings lose their
+     * leading hashes and become bold, fenced code blocks lose their ``` markers and
+     * stay literal monospace lines, everything else goes through inline Markdown.
+     */
+    function renderQuoteParagraphs(text, keyPrefix) {
+      var lines = String(text == null ? '' : text).split(/\r?\n/)
+      var start = 0
+      var end = lines.length
+      while (start < end && lines[start].trim() === '') start += 1
+      while (end > start && lines[end - 1].trim() === '') end -= 1
+      var prefix = keyPrefix || 'quote'
+      var out = []
+      var inFence = false
+      for (var i = start; i < end; i += 1) {
+        var rawLine = lines[i]
+        var trimmed = rawLine.trim()
+        var fence = /^\s*```(.*)$/.exec(rawLine)
+        if (fence) {
+          var info = fence[1].trim()
+          if (!inFence) {
+            inFence = true
+            if (info !== '') {
+              out.push(h('div', { key: prefix + '-lang-' + i, className: 'soul-quote-code-lang' }, info))
+            }
+          } else {
+            inFence = false
+          }
+          continue
+        }
+        if (inFence) {
+          out.push(h('div', { key: prefix + '-line-' + i, className: 'soul-quote-line soul-quote-code-line' }, rawLine))
+          continue
+        }
+        if (trimmed === '') continue
+        var heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(rawLine)
+        if (heading) {
+          out.push(h('div', { key: prefix + '-line-' + i, className: 'soul-quote-line soul-quote-heading' }, h('strong', null, renderMuseInlineMd(heading[1], null, prefix + '-p' + i))))
+          continue
+        }
+        out.push(h('div', { key: prefix + '-line-' + i, className: 'soul-quote-line' }, renderMuseInlineMd(rawLine, null, prefix + '-p' + i)))
+      }
+      return out
+    }
+
+    /** Shared quote preview card for Timeline source quotes (expandable) and Digest turn previews. */
+    function QuotePreviewCard(props) {
+      var p = props || {}
+      var t = typeof p.t === 'function' ? p.t : localT
+      var full = String(p.text == null ? '' : p.text)
+      var preview = typeof p.previewText === 'string' && p.previewText !== '' ? p.previewText : full
+      var expandable = p.expandable === true
+      var isUser = p.role !== 'assistant'
+      var roleLabel = t(isUser ? 'mind_role_user' : 'mind_role_assistant')
+      var state = useState(false)
+      var expanded = state[0]
+      var setExpanded = state[1]
+      if (!expandable) {
+        return h('button', {
+          type: 'button',
+          className: 'soul-digest-turn' + (isUser ? ' user' : ''),
+          onClick: function () { if (typeof p.onOpen === 'function') p.onOpen() },
+        },
+          h('span', { className: 'soul-digest-turn-role' }, roleLabel),
+          h('div', { className: 'soul-digest-turn-text' }, renderQuoteParagraphs(preview, p.keyPrefix || 'turn')))
+      }
+      var canExpand = full.length > 220 || full.split(/\r?\n/).length > 3
+      var shown = expanded ? full : preview
+      var bodyClass = 'soul-digest-turn-text ' + (expanded ? 'soul-quote-open' : 'soul-quote-clamped')
+      return h('div', { className: 'soul-digest-turn soul-quote-card' + (isUser ? ' user' : '') },
+        h('div', { className: 'soul-quote-card-head' },
+          h('span', { className: 'soul-quote-card-meta' },
+            h('span', { className: 'soul-digest-turn-role' }, roleLabel),
+            p.timestamp ? h('span', { className: 'soul-quote-card-time' }, String(p.timestamp)) : null),
+          p.jumpLabel
+            ? h('button', { type: 'button', className: 'soul-insp-link', onClick: function () { if (typeof p.onJump === 'function') p.onJump() } }, String(p.jumpLabel))
+            : null),
+        h('div', { className: bodyClass }, renderQuoteParagraphs(shown, p.keyPrefix || 'quote')),
+        canExpand
+          ? h('button', {
+              type: 'button',
+              className: 'soul-quote-toggle',
+              'aria-expanded': expanded ? 'true' : 'false',
+              onClick: function (e) {
+                if (e && typeof e.stopPropagation === 'function') e.stopPropagation()
+                setExpanded(!expanded)
+              },
+            }, t(expanded ? 'mind_tl_src_collapse' : 'mind_tl_src_expand'))
+          : null)
     }
 
     function renderMuseMarkdownPreview(md, options) {
@@ -531,6 +634,15 @@ window.__ModuleLoader__.load({
       '.soul-wb-updated{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}',
       '.soul-muse-about{width:100%;margin:0 0 var(--soul-s20);padding:2px 0 2px var(--soul-s12);border-left:2px solid var(--soul-line2);color:var(--soul-ink3);font:var(--dsw-font-xxs-12);line-height:1.7}',
       '.soul-muse-about strong{color:var(--soul-ink2);font-weight:600}',
+      '.soul-about-details{width:100%;margin:0 0 var(--soul-s20);font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
+      '.soul-about-details summary{width:fit-content;cursor:pointer;padding:2px 0;color:var(--soul-ink3);font-weight:500}',
+      '.soul-about-details summary:hover{color:var(--soul-ink2)}',
+      '.soul-about-details .soul-muse-about{margin:var(--soul-s8) 0 0}',
+      '.soul-welcome-banner{width:100%;max-width:680px;margin:0 0 var(--soul-s20);padding:var(--soul-s14) var(--soul-s16);border:.5px solid var(--soul-line);border-radius:var(--soul-r-md);background:var(--soul-panel);display:flex;flex-direction:column;gap:var(--soul-s8);flex:none}',
+      '.soul-welcome-banner.split-wide{max-width:1180px}',
+      '.soul-welcome-title{font:var(--dsw-font-xs-13);font-weight:600;color:var(--soul-ink)}',
+      '.soul-welcome-body{font:var(--dsw-font-xxs-12);line-height:1.7;color:var(--soul-ink2)}',
+      '.soul-welcome-banner .soul-btn{align-self:flex-start}',
       '.soul-toc-bar{display:flex;align-items:center;gap:var(--soul-s6);flex-wrap:wrap;margin:0 0 var(--soul-s20);padding-bottom:var(--soul-s12);border-bottom:.5px solid var(--soul-line)}',
       '.soul-toc-label{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);margin-right:4px}',
       '.soul-toc-btn{border:0;padding:2px var(--soul-s8);border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);cursor:pointer;transition:background-color var(--soul-motion) var(--soul-ease),color var(--soul-motion) var(--soul-ease)}',
@@ -579,7 +691,19 @@ window.__ModuleLoader__.load({
       '.soul-raws-tab{height:24px;padding:0 7px;border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink3);font:var(--dsw-font-xxs-12);font-weight:500;white-space:nowrap;flex:1 1 auto;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px}',
       '.soul-raws-tab:hover{color:var(--soul-ink)}',
       '.soul-raws-tab.active{background:var(--soul-panel);color:var(--soul-ink);font-weight:600;box-shadow:var(--soul-elev-soft)}',
-      '.soul-raws-subbar{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);flex-wrap:wrap}',
+      '.soul-raws-filter-left{display:flex;align-items:center;gap:var(--soul-s6);flex-wrap:nowrap;min-width:0;flex:1}',
+      '.soul-raws-dd{flex:1;min-width:0;max-width:100%;position:relative}',
+      '.soul-raws-dd .soul-raws-dd-trigger{width:100%;max-width:100%}',
+      '.soul-raws-dd-menu{left:0;right:auto}',
+      '.soul-tl-dd.soul-raws-status-dd{flex:none;position:relative}',
+      '.soul-raws-status-tabs{position:absolute;top:calc(100% + 4px);right:0;min-width:136px;z-index:30;padding:var(--soul-s4);border:.5px solid var(--soul-line2);border-radius:var(--soul-r-md);background:var(--dsw-menu-surface-fill,#fcfdfeb3);backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--soul-shadow);display:flex;flex-direction:column;gap:2px}',
+      '.soul-raws-status-tab{width:100%;height:28px;padding:0 var(--soul-s8);border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);white-space:nowrap}',
+      '.soul-raws-status-tab:hover{background:var(--soul-hover);color:var(--soul-ink)}',
+      '.soul-raws-status-tab.active{background:var(--soul-panel);color:var(--soul-ink);font-weight:600}',
+      '.soul-raws-top-row{display:flex;align-items:center;gap:var(--soul-s8);flex-wrap:nowrap;min-width:0}',
+      '.soul-raws-top-row .soul-raws-search{flex:1;min-width:0}',
+      '.soul-raws-top-row .soul-raws-top-action{flex:none;height:34px;padding:0 var(--soul-s10)}',
+      '.soul-raws-subbar{display:flex;align-items:center;gap:var(--soul-s6);flex-wrap:nowrap;min-width:0}',
       '.soul-raws-matchbar{display:flex;align-items:center;gap:var(--soul-s8)}',
       '.soul-raws-matchbar .soul-seg{flex:1;min-width:0}',
       '.soul-raws-action-btn{flex:none;height:28px;padding:0 var(--soul-s8);border:0;border-radius:var(--soul-r-sm);background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;white-space:nowrap;margin-left:auto}',
@@ -623,7 +747,11 @@ window.__ModuleLoader__.load({
       '.soul-raws-confirm-acts{display:flex;align-items:center;gap:var(--soul-s8);flex:none}',
       '.soul-raws-reader-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:32px var(--soul-s32) 64px;display:flex;flex-direction:column;align-items:center}',
       '.soul-raws-article{width:100%;max-width:680px;display:flex;flex-direction:column;gap:24px}',
+      '.soul-raws-fulltext-wrap{position:relative}',
       '.soul-raws-fulltext{font:var(--dsw-font-s-14);line-height:1.85;color:var(--soul-ink);white-space:pre-wrap;overflow-wrap:anywhere}',
+      '.soul-raws-fulltext.clamped{max-height:280px;overflow:hidden}',
+      '.soul-raws-fulltext-fade{position:absolute;left:0;right:0;bottom:0;height:64px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--soul-panel))}',
+      '.soul-raws-fulltext-toggle{align-self:flex-start;margin-top:var(--soul-s8)}',
       '.soul-raws-dl{margin:0;padding-top:var(--soul-s16);border-top:.5px solid var(--soul-line);display:flex;flex-direction:column;gap:var(--soul-s10)}',
       '.soul-raws-dl-row{display:grid;grid-template-columns:92px minmax(0,1fr);gap:var(--soul-s12);align-items:baseline}',
       '.soul-raws-dl-row dt{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
@@ -664,6 +792,11 @@ window.__ModuleLoader__.load({
       '.soul-modal-actions{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:var(--soul-s8);padding:var(--soul-s20) var(--soul-s24) 0;flex-wrap:wrap}',
       '.soul-modal-actions .soul-btn{min-width:72px}',
       '.soul-modal-actions .right{margin-left:auto}',
+      '.soul-raws-cleanup-samples{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding:10px 12px;border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-bg)}',
+      '.soul-raws-cleanup-samples-title{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);margin-bottom:2px}',
+      '.soul-raws-cleanup-sample{display:flex;align-items:baseline;gap:8px;font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-ink2)}',
+      '.soul-raws-cleanup-sample-tag{flex:none;padding:1px 6px;border-radius:var(--soul-r-xs);border:.5px solid var(--soul-line);background:var(--soul-panel);color:var(--soul-ink3);font-size:11px;white-space:nowrap}',
+      '.soul-raws-cleanup-sample-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.soul-confirm-text{font:var(--dsw-font-xs-13);line-height:1.7;color:var(--soul-ink2);overflow-wrap:anywhere}',
       '.soul-confirm-list{max-height:220px;overflow-y:auto;padding:var(--soul-s10) var(--soul-s12);background:var(--soul-bg);border-radius:var(--soul-r-sm);font:var(--dsw-font-xxs-12);line-height:1.7;color:var(--soul-ink2)}',
       // Form fields inside modals (Spec 12 input)
@@ -682,6 +815,8 @@ window.__ModuleLoader__.load({
       '.soul-cons-metric-val{font:var(--dsw-font-s-14);font-weight:600;color:var(--soul-ink);font-variant-numeric:tabular-nums}',
       '.soul-cons-sec{display:flex;flex-direction:column;gap:var(--soul-s8)}',
       '.soul-cons-sec-title{font:var(--dsw-font-xxs-12);font-weight:600;color:var(--soul-ink2)}',
+      '.soul-cons-snapshots-toggle{align-self:flex-start;border:0;padding:0;background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px}',
+      '.soul-cons-snapshots-toggle:hover{color:var(--soul-ink)}',
       '.soul-cons-diff{padding:var(--soul-s8) 0;border-bottom:.5px solid var(--soul-line);display:flex;flex-direction:column;gap:4px}',
       '.soul-cons-diff:last-child{border-bottom:0}',
       '.soul-cons-diff-meta{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
@@ -772,15 +907,17 @@ window.__ModuleLoader__.load({
       '.soul-insp-empty{padding:var(--soul-s14) var(--soul-s4);font:var(--dsw-font-xxs-12);color:var(--soul-ink3);line-height:1.6}',
       '.soul-insp-quick{flex:none;border-top:.5px solid var(--soul-line);background:var(--soul-panel)}',
       '.soul-insp-quick-err{padding:var(--soul-s8) var(--soul-s16) 0;font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-danger)}',
-      '.soul-insp-quick-row{display:flex;flex-direction:column;gap:var(--soul-s8);padding:var(--soul-s10) var(--soul-s16)}',
-      '.soul-insp-quick-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8)}',
-      '.soul-insp-quick-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--soul-r-sm);background:var(--soul-bg);border:.5px solid var(--soul-line);flex:none}',
-      '.soul-insp-quick-seg button{height:24px;padding:0 var(--soul-s8);border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink3);font:var(--dsw-font-xxs-12);cursor:pointer;white-space:nowrap}',
-      '.soul-insp-quick-seg button.active{background:var(--soul-panel);color:var(--soul-ink);font-weight:600}',
-      '.soul-insp-quick-input{width:100%;min-width:0;height:32px;padding:0 var(--soul-s10);border:.5px solid var(--soul-line2);border-radius:var(--soul-r-sm);background:var(--soul-layer3);color:var(--soul-ink);font:var(--dsw-font-xs-13)}',
-      '.soul-insp-quick-input:focus{border-color:var(--soul-accent)}',
-      '.soul-insp-quick-send{flex:none;height:28px;padding:0 var(--soul-s12);border:0;border-radius:var(--soul-r-sm);background:var(--soul-btn-fill);color:var(--soul-on-brand);font:var(--dsw-font-xxs-12);font-weight:500;white-space:nowrap;cursor:pointer}',
+      '.soul-insp-quick-row{padding:var(--soul-s10) var(--soul-s16)}',
+      '.soul-insp-quick-bar{display:flex;align-items:center;height:34px;border:.5px solid var(--soul-line2);border-radius:var(--soul-r-sm);background:var(--soul-layer3);overflow:hidden}',
+      '.soul-insp-quick-bar:focus-within{border-color:var(--soul-accent)}',
+      '.soul-insp-quick-target{flex:none;height:100%;padding:0 var(--soul-s10);border:0;border-right:.5px solid var(--soul-line);background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);font-weight:500;white-space:nowrap;cursor:pointer}',
+      '.soul-insp-quick-target:hover:not(:disabled){background:var(--soul-bg);color:var(--soul-ink)}',
+      '.soul-insp-quick-target:disabled{color:var(--soul-ink3);cursor:default}',
+      '.soul-insp-quick-input{flex:1;min-width:0;height:100%;padding:0 var(--soul-s10);border:0;outline:0;background:transparent;color:var(--soul-ink);font:var(--dsw-font-xs-13)}',
+      '.soul-insp-quick-send{flex:none;height:26px;margin-right:4px;padding:0 var(--soul-s10);border:0;border-radius:var(--soul-r-xs);background:var(--soul-btn-fill);color:var(--soul-on-brand);font:var(--dsw-font-xxs-12);font-weight:500;white-space:nowrap;cursor:pointer}',
       '.soul-insp-quick-send:hover:not(:disabled){background:var(--soul-btn-fill-hover)}',
+      '.soul-insp-quick-done{display:flex;align-items:center;gap:var(--soul-s8);flex-wrap:wrap;padding:0 var(--soul-s16) var(--soul-s10);font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-ink2)}',
+      '.soul-insp-quick-done-text{flex:1;min-width:0}',
       '.soul-wb-engine-line{font:var(--dsw-font-xxs-12);color:var(--soul-ink2);font-variant-numeric:tabular-nums;line-height:1.6}',
       '.soul-insp-topics-block{padding:var(--soul-s10) var(--soul-s4) var(--soul-s4);display:flex;flex-direction:column;gap:var(--soul-s6)}',
       '.soul-insp-topics-lbl{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
@@ -791,16 +928,15 @@ window.__ModuleLoader__.load({
       '.soul-insp-tidy-btn:hover{background:var(--soul-warn-bg)}',
       '.soul-insp-act-ico.consolidate{color:var(--soul-accent)}',
       // Quotes time window & engineering digests
-      '.soul-raws-days{display:flex;align-items:center;gap:var(--soul-s4);flex-wrap:wrap}',
-      '.soul-raws-day-btn{height:24px;padding:0 var(--soul-s8);border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink3);font:var(--dsw-font-xxs-12);cursor:pointer;transition:background-color var(--soul-motion) var(--soul-ease),color var(--soul-motion) var(--soul-ease)}',
-      '.soul-raws-day-btn:hover{background:var(--soul-hover);color:var(--soul-ink)}',
-      '.soul-raws-day-btn.active{background:var(--soul-panel);color:var(--soul-ink);font-weight:600;box-shadow:inset 0 0 0 .5px var(--soul-line)}',
+      '.soul-raws-status-toggle{flex:none;height:28px;padding:0 var(--soul-s8);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-panel);color:var(--soul-ink2);font:var(--dsw-font-xxs-12);cursor:pointer;display:inline-flex;align-items:center;justify-content:space-between;gap:var(--soul-s6);white-space:nowrap}',
+      '.soul-raws-status-toggle:hover{background:var(--soul-hover);color:var(--soul-ink)}',
+      '.soul-raws-status-toggle.active{border-color:var(--soul-line2);color:var(--soul-ink);font-weight:600}',
       '.soul-digest-ents{display:flex;flex-wrap:wrap;gap:var(--soul-s6)}',
       '.soul-ent-btn{height:26px;padding:0 var(--soul-s10);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-bg);color:var(--soul-ink2);font-family:var(--soul-code);font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:background-color var(--soul-motion) var(--soul-ease),border-color var(--soul-motion) var(--soul-ease),color var(--soul-motion) var(--soul-ease)}',
       '.soul-ent-btn:hover{background:var(--soul-hover);border-color:var(--soul-accent);color:var(--soul-accent)}',
       '.soul-ent-rel{font-family:var(--soul-font);color:var(--soul-ink3);font-size:12px}',
       // Bi-Temporal Fact Timeline (2-column matching workbench grammar)
-      '.soul-tl-split{flex:1;min-height:0;height:100%;display:grid;grid-template-columns:minmax(320px,388px) minmax(0,1fr);background:var(--soul-bg)}',
+      '.soul-tl-split{flex:1;min-height:0;height:100%;display:grid;grid-template-columns:minmax(320px,396px) minmax(0,1fr);background:var(--soul-bg)}',
       '.soul-tl-pane{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--soul-bg);border-right:.5px solid var(--soul-line)}',
       '.soul-tl-head{flex:none;padding:var(--soul-s14) var(--soul-s14) var(--soul-s12);border-bottom:.5px solid var(--soul-line);display:flex;flex-direction:column;gap:var(--soul-s10)}',
       '.soul-tl-head .soul-seg{width:100%}',
@@ -868,6 +1004,13 @@ window.__ModuleLoader__.load({
       // Phase 3 UI additions — session modes, recalled card, reminders
       '.soul-insp-session{flex:none;padding:var(--soul-s8) var(--soul-s16);border-bottom:.5px solid var(--soul-line);display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);flex-wrap:wrap}',
       '.soul-insp-session-lbl{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
+      '.soul-insp-session-legend{flex-basis:100%;font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-ink3)}',
+      '.soul-insp-global-confirm{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);flex-wrap:wrap;padding:var(--soul-s8) var(--soul-s16);background:var(--soul-warn-bg);border-bottom:.5px solid var(--soul-line)}',
+      '.soul-insp-global-confirm-text{flex:1;min-width:180px;font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-warn)}',
+      '.soul-insp-global-confirm-actions{display:flex;align-items:center;gap:var(--soul-s6);flex:none}',
+      '.soul-insp-confirm-btn{height:24px;padding:0 var(--soul-s8);border:.5px solid var(--soul-line);border-radius:var(--soul-r-xs);background:var(--soul-panel);color:var(--soul-ink2);font:var(--dsw-font-xxs-12);cursor:pointer;white-space:nowrap}',
+      '.soul-insp-confirm-btn.danger{color:var(--soul-danger);border-color:var(--soul-danger-line)}',
+      '.soul-insp-notice{padding:var(--soul-s6) var(--soul-s16);font:var(--dsw-font-xxs-12);line-height:1.5;color:var(--soul-ink2);background:var(--soul-hover);border-bottom:.5px solid var(--soul-line)}',
       '.soul-insp-recall-list{display:flex;flex-direction:column}',
       '.soul-insp-recall-item{display:flex;align-items:flex-start;gap:var(--soul-s8);padding:10px var(--soul-s4);border-bottom:.5px solid var(--soul-line)}',
       '.soul-insp-recall-item.retired{opacity:.55}',
@@ -892,7 +1035,6 @@ window.__ModuleLoader__.load({
       '.soul-promo-preview{padding:var(--soul-s10) var(--soul-s12);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-panel);font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--soul-ink2);max-height:120px;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-wrap}',
       '.soul-promo-row{display:flex;align-items:center;gap:var(--soul-s8);flex-wrap:wrap}',
       // Digests construction cards
-      '.soul-digest-scope{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);padding:var(--soul-s8) var(--soul-s14);border-bottom:.5px solid var(--soul-line)}',
       '.soul-digest-card{width:100%;padding:10px var(--soul-s12);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-panel);display:flex;flex-direction:column;gap:5px}',
       '.soul-digest-card.active{border-color:var(--soul-accent);box-shadow:var(--soul-elev-soft)}',
       '.soul-raws-item.soul-digest-item{padding:4px 0;border:0;background:transparent}',
@@ -913,6 +1055,17 @@ window.__ModuleLoader__.load({
       '.soul-digest-turn.user{border-left:2px solid var(--soul-accent)}',
       '.soul-digest-turn-role{font:var(--dsw-font-xxs-12);font-weight:600;color:var(--soul-ink2)}',
       '.soul-digest-turn-text{font:var(--dsw-font-xxs-12);line-height:1.6;color:var(--soul-ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}',
+      '.soul-quote-card{cursor:default}',
+      '.soul-quote-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);width:100%}',
+      '.soul-quote-card-meta{display:inline-flex;align-items:center;gap:var(--soul-s6);min-width:0}',
+      '.soul-quote-clamped{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}',
+      '.soul-quote-open{display:block;-webkit-line-clamp:unset;overflow:visible}',
+      '.soul-quote-line{margin:0 0 4px}',
+      '.soul-quote-line:last-child{margin-bottom:0}',
+      '.soul-quote-heading{font-weight:600}',
+      '.soul-quote-code-lang{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);margin:2px 0 0}',
+      '.soul-quote-code-line{white-space:pre-wrap;font-family:var(--soul-code);font-size:12px;line-height:1.55;color:var(--soul-ink2)}',
+      '.soul-quote-toggle{align-self:flex-start;margin-top:2px;padding:0;border:0;background:transparent;color:var(--soul-accent);font:var(--dsw-font-xxs-12);cursor:pointer}',
       '.soul-digest-cmd-row{display:flex;align-items:flex-start;gap:var(--soul-s6);font:var(--dsw-font-xxs-12);line-height:1.55;color:var(--soul-ink2);overflow-wrap:anywhere}',
       '.soul-digest-cmd-ok{color:var(--soul-ok);flex:none}',
       '.soul-digest-cmd-fail{color:var(--soul-danger);flex:none}',
@@ -928,8 +1081,10 @@ window.__ModuleLoader__.load({
       '.soul-tl-dd-trigger:focus-visible{outline:none;border-color:var(--soul-accent)}',
       '.soul-tl-dd-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
       '.soul-tl-dd-arrow{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--soul-ink3)}',
+      '.soul-tl-dd-arrow.open svg{transform:rotate(180deg)}',
       '.soul-tl-dd-menu{position:absolute;top:calc(100% + 4px);left:0;min-width:100%;max-width:260px;max-height:260px;overflow-y:auto;z-index:30;padding:var(--soul-s4);border:.5px solid var(--soul-line2);border-radius:var(--soul-r-md);background:var(--dsw-menu-surface-fill,#fcfdfeb3);backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));box-shadow:var(--soul-shadow);display:flex;flex-direction:column;gap:2px}',
-      '.soul-tl-dd.month .soul-tl-dd-menu{left:auto;right:0}',
+      '.soul-tl-dd.month .soul-tl-dd-menu,.soul-tl-dd-menu.align-right{left:auto;right:0;min-width:144px}',
+      '.soul-tl-more-btn{padding:0 var(--soul-s8);min-width:28px;justify-content:center;font-size:15px;line-height:1}',
       '.soul-tl-dd-item{width:100%;height:28px;padding:0 var(--soul-s8);border:0;border-radius:var(--soul-r-xs);background:transparent;color:var(--soul-ink2);font:var(--dsw-font-xxs-12);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;display:flex;align-items:center;gap:var(--soul-s6);flex:none}',
       '.soul-tl-dd-item:hover{background:var(--soul-hover);color:var(--soul-ink)}',
       '.soul-tl-dd-item.active{background:var(--soul-panel);color:var(--soul-ink);font-weight:600}',
@@ -994,11 +1149,16 @@ window.__ModuleLoader__.load({
       '.soul-cons-protected-chip{padding:0 6px;border-radius:var(--soul-r-xs);background:var(--soul-panel);border:.5px solid var(--soul-line);color:var(--soul-ink3)}',
       '.soul-cons-move-row{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s10);padding:var(--soul-s8) 0;border-bottom:.5px solid var(--soul-line);font:var(--dsw-font-xxs-12);color:var(--soul-ink2);line-height:1.55}',
       '.soul-cons-snapshot-row{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);padding:var(--soul-s6) 0;border-bottom:.5px solid var(--soul-line);font:var(--dsw-font-xxs-12);color:var(--soul-ink2)}',
+      '.soul-cons-snapshot-copy{min-width:0;overflow-wrap:anywhere}',
+      '.soul-cons-snapshot-kind{display:inline-block;padding:0 5px;border-radius:var(--soul-r-xs);background:var(--soul-hover);color:var(--soul-ink);font-weight:600;white-space:nowrap}',
       '.soul-cons-applied{padding:var(--soul-s12) var(--soul-s14);border-radius:var(--soul-r-md);background:var(--soul-accent-soft);color:var(--soul-ink);font:var(--dsw-font-xs-13);line-height:1.7;display:flex;flex-direction:column;gap:var(--soul-s6)}',
       '.soul-cons-applied-code{font-family:var(--soul-code);font-size:12px;color:var(--soul-ink2);overflow-wrap:anywhere}',
       // Settings redesign extras
       '.soul-set-subsec{display:flex;flex-direction:column}',
       '.soul-set-subsec-title{margin:var(--soul-s16) 0 var(--soul-s4);font:var(--dsw-font-xxs-12);font-weight:600;color:var(--soul-ink3);letter-spacing:.02em}',
+      '.soul-set-advanced-toggle{display:flex;align-items:center;gap:6px;border:0;padding:var(--soul-s10) 0;background:transparent;cursor:pointer;color:var(--soul-ink2);text-align:left}',
+      '.soul-set-advanced-toggle:hover{color:var(--soul-ink)}',
+      '.soul-set-advanced{display:flex;flex-direction:column;gap:var(--soul-s18)}',
       '.soul-set-health-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--soul-s10);padding:var(--soul-s12) 0}',
       '.soul-set-health-item{padding:var(--soul-s10) var(--soul-s12);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-bg);display:flex;flex-direction:column;gap:3px}',
       '.soul-set-health-lbl{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
@@ -1027,8 +1187,8 @@ window.__ModuleLoader__.load({
       '@media(prefers-reduced-motion:reduce){.soul-root *,.soul-root *::before,.soul-root *::after,.soul-insp-root *,.soul-insp-root *::before,.soul-insp-root *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}',
     ].join('')
 
-    var ZH = {"soul":"记忆与人格","save":"保存","saving":"保存中…","enable_memory":"启用记忆","confirm":"确认","no_match":"没有符合条件的记忆","error_body":"读取记忆失败：连不上本地库。检查 mind.db 是否在、或稍后重试。","loading":"加载中…","action_failed":"操作失败：{0}","time_just_now":"刚刚","time_minutes":"{0} 分钟前","time_hours":"{0} 小时前","time_days":"{0} 天前","time_weeks":"{0} 周前","time_months":"{0} 个月前","never":"从未","err_secret_refused":"这段文本里有密钥，没有保存。去掉密钥再试。","status_vector_on":"向量路 开","status_vector_off":"语义搜索未启用","status_vector_unknown":"向量路 未知","status_db_ok":"本地库 连上","status_db_error":"本地库 连不上","export_json":"导出 JSON","export_done":"已导出","backup_done":"已保存备份","trash_keep_label":"自动清理：保留最近","trash_clear_btn":"清空回收站","trash_confirm_text":"确认清空回收站？所有已删除的原话将被永久删除，删了不可恢复。","trash_cleared":"已清空 {0} 条","trash_days_saved":"已设为保留 {0} 天","raw_search_placeholder":"搜索原话…","raw_delete":"删除","raw_delete_confirm_none":"这句没被任何记忆用到，删了不影响。","raw_delete_confirm_cited":"被 {0} 条记忆用到，删了那几条的出处会少一条。","raw_delete_ok":"删了，可以撤销。","raw_restore":"恢复","raw_restored":"恢复了。","raw_cleanup":"清理","raw_cleanup_action":"清理水话和过期原话","raw_cleanup_confirm_text":"会把过程水话和过期未引用 AI 长回复移入回收站或卸载，被记忆引用的原话保留。之后可在回收站恢复，继续吗？","raw_cleanup_confirm_action":"确认清理","raw_cleanup_done":"清理了 {0} 条，可在「已删除」里恢复。","raw_load_more":"加载更多（还有 {0} 条）","raw_load_more_approx":"加载更多","cancel":"取消","close":"关闭","confirm_please":"请确认这一步","raw_deleted_empty":"回收站是空的","raw_detail_title":"原话详情","undo":"撤销","raw_keep_now":"立即清除","raw_keep_forever":"永久保留","raw_keep_now_confirm":"无引用原话会立即移入回收站；被记忆引用的出处保留。","raw_keep_now_action":"立即清除原话","raw_keep_cleaned":"已移入回收站 {0} 条","raw_keep_invalid":"保留天数须为大于等于 1 的整数","settings_saved":"设置已保存","forget_undo_done":"记忆及其原话已恢复","forget_undo_partial":"只撤回一部分：回来 {0} 项；已在别处删掉 {1} 项；已被清空 {2} 项；其他没回来 {3} 项","forget_undo_already":"这些条目本来就在，不用再撤","forget_undo_done_mixed":"已撤回：回来 {0} 项，另有 {1} 项本来就在","forget_undo_expired":"这个撤销已经失效，没法按它恢复","raw_delete_plain":"删了","toast_close":"关闭","settings_broken_hint":"设置文件读不出来：下面这些开关一律只读，改不动。修好文件（或删掉它重新初始化）再回来。","export_markdown_done":"已导出可读 Markdown 备份","muse_default_name":"助手","muse_status_on":"已启用","muse_status_off":"已暂停","muse_card_soul":"原则与风格","muse_card_global":"全体记忆","muse_card_workspace":"本项目记忆","muse_no_workspace":"当前未打开项目工作区","muse_chars":"字","muse_unsaved":"未保存","muse_saved":"已保存","muse_about_identity":"关于此文件：记录它的名字、对你的称呼、角色设定与风格气质。每轮对话都会读取；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_soul":"关于此文件：定义它的核心原则、行为边界与语言表达习惯。每轮对话都会注入提示词；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_global_memory":"关于此文件：跨工作区的长期记忆。「## 关于你」放个人偏好与背景，「## 跨项目记忆」放长期安排与重要结论。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_about_ws_memory":"关于此文件：当前项目工作区的专属记忆，存放在 ~/.dsh/mind/workspaces/ 下，不会污染项目 Git 仓库。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_guide_desc":"检视当前会话注入的人设与记忆文档及近期动态，并一键跳转工作台编辑。","muse_tab_docs":"文档","muse_tab_raws":"原话搜索","muse_tab_settings":"设置","muse_empty_activity":"模型更新记忆、检索原话或触发密钥拦截时，会显示在这里。","mind_right_tab":"记忆","mind_about_lead":"关于此文件：","mind_group_global":"全局文档","mind_group_workspaces":"项目记忆","mind_ws_empty":"打开任意项目工作区后会自动显示在这里。","mind_ws_current":"当前","mind_ws_uncreated":"未创建","mind_ws_delete":"删除","mind_ws_delete_title":"删除项目记忆","mind_ws_delete_confirm":"确定删除「{0}」的项目记忆文件（MEMORY.md）吗？删除后无法恢复。","mind_ws_deleted":"已删除项目记忆","mind_budget_over":"超出常驻注入字数上限，超出部分将在提示词中截断","mind_mode_read":"阅读","mind_mode_edit":"编辑","mind_dblclick_edit":"双击进入编辑","mind_set_core_title":"核心与护栏","mind_set_enable_desc":"每轮对话注入人设与长期记忆，并允许模型维护 MEMORY.md。","mind_set_dir_title":"本地存储目录","mind_set_dir_desc":"所有 Markdown 文档与原话库均保存在本地，绝不写入项目 Git 仓库。","mind_set_secret_title":"密钥防泄漏护栏","mind_set_secret_desc":"写入文档或原话库前自动拦截 API Key、Token、私钥等敏感凭证。","mind_set_always_on":"始终开启","mind_set_raw_title":"原话记录保留策略（供 mind_memory_search 追溯）","raw_slim_label":"原话瘦身","raw_slim_desc":"自动过滤纯应答、寒暄等无信息短句，不落库。","raw_keep_label":"逐字原话保留时长","raw_keep_desc":"到期后未被引用的原话自动移入回收站。","raw_keep_days_opt":"按天保留","raw_keep_none":"立即清理","trash_days_label":"回收站保留天数","trash_days_desc":"0 表示永久保留，超过天数后自动彻底清理。","purge_trash":"立即清空","mind_set_export_title":"备份与迁移","export_md":"导出 Markdown","mind_export_backup":"备份数据库 (mind.db)","mind_doc_identity_sub":"身份与称呼","mind_scope_global_session":"全局会话","mind_open_workbench":"工作台","mind_insp_injected_title":"本轮注入文档","mind_insp_activity_title":"近期动态","mind_edit_in_workbench":"在工作台编辑","mind_role_user":"你","mind_role_assistant":"助手","mind_raw_filter_user":"我说的","mind_raw_filter_all":"全部","mind_raw_filter_trash":"回收站","mind_raw_search_clear":"清除搜索","mind_raw_meta_time":"记录时间","mind_raw_meta_project":"所属项目","mind_raw_meta_session":"会话","mind_raw_meta_status":"状态","mind_raw_status_archived":"已存档（供 mind_memory_search 检索）","mind_raw_status_deleted":"位于回收站（可随时恢复）","mind_raw_empty_pick":"在左侧选择一条原话以查看完整内容。","mind_raw_empty":"暂无原话记录。对话结束后会自动存档，供 mind_memory_search 随时回溯。","mind_set_page_desc":"记忆开关、自动瘦身、健康体检与本地备份策略。","mind_export_md_desc":"导出所有人设、记忆文档与专题分片为单个可读 .md 文件。","mind_export_json_desc":"导出完整结构化数据，便于脚本分析或迁移。","mind_export_backup_desc":"热拷贝本地 SQLite 数据库快照（mind.db），保存位置由你在弹出的窗口里选择。","mind_export_btn":"导出","mind_backup_btn":"立即备份","mind_import_json":"从 JSON 导入","mind_import_json_desc":"选择之前导出的 .json 文件，覆盖恢复 IDENTITY.md、SOUL.md、全体与各项目 MEMORY.md 及专题分片。","mind_import_btn":"选择文件","mind_import_title":"从 JSON 导入","mind_import_confirm":"导入会覆盖当前对应的 Markdown 文档（IDENTITY.md、SOUL.md、全体与各项目 MEMORY.md 及专题分片）。导入前会自动保存快照，之后可在整理快照里撤回。确定继续吗？","mind_import_invalid":"这个文件不是合法的 dsh-memora JSON 导出，没有导入。","mind_import_done":"已导入 {0} 份文档","mind_import_snapshot_saved":"已保存导入前快照，可随时撤回","err_settings_corrupt":"设置文件已损坏，请检查 panel-settings.json","mind_refresh":"刷新","mind_fresh_badge":"刚更新","mind_act_reverted":"已撤回","mind_act_before":"修改前","mind_act_after":"修改后","mind_act_section":"目标小节","mind_act_appended":"追加内容","mind_act_chars":"字数变化","mind_act_truncated":"超出常驻注入上限，末尾内容不会被注入。","mind_act_query":"搜索词","mind_act_days":"时间范围（{0}）","mind_act_hits":"命中 {0} 条","mind_act_guard_target":"被拦截目标","mind_act_guard_rule":"规则","mind_act_revert":"撤回","mind_act_reverting":"撤回中…","mind_quick_target_ws":"本项目","mind_quick_target_global":"全体","mind_quick_placeholder":"随手记一条约定，或 #专题名 归档专题…","mind_quick_send":"写入","mind_quick_sending":"写入中…","mind_md_empty":"还没有内容，双击此处或切到编辑模式开始编写…","mind_fmt_bold":"加粗","mind_fmt_italic":"斜体","mind_fmt_h1":"一级标题","mind_fmt_h2":"二级标题","mind_fmt_h3":"三级标题","mind_fmt_ul":"列表项","mind_fmt_code":"行内代码","mind_fmt_bold_sample":"加粗文本","mind_fmt_italic_sample":"斜体文本","mind_fmt_code_sample":"代码","mind_mode_split":"分屏","mind_discard_draft":"放弃修改","mind_doc_filter_placeholder":"筛选文档与专题…","mind_doc_filter_empty":"没有匹配的文档或专题","mind_outline_label":"章节目录","mind_back_to_parent":"返回主文档","mind_pinned_hint":"已置顶：超预算时优先保留","mind_topics_label":"专题分片","mind_topic_expand":"展开专题分片","mind_topic_collapse":"收起专题分片","mind_topics_badge":"{0} 个专题分片","mind_topic_new":"新建专题","mind_topic_new_title":"新建专题分片","mind_topic_new_sub":"按主题独立归档，不挤占主 MEMORY.md 常驻字数。","mind_topic_scope_label":"归属范围","mind_topic_scope_global":"全局专题","mind_topic_scope_ws":"项目专题：{0}","mind_topic_name_label":"专题名称","mind_topic_name_placeholder":"例如：部署规范、数据库、代码风格","mind_topic_path_preview":"保存路径：topics/{0}.md","mind_topic_create_btn":"创建并编辑","mind_topic_created":"已创建专题 {0}.md","mind_topic_delete":"删除专题","mind_topic_delete_title":"删除专题分片","mind_topic_delete_confirm":"确定删除专题「{0}.md」吗？删除后无法恢复。","mind_topic_deleted":"已删除专题分片","mind_about_topic":"关于此文件：按主题拆分的 L1 专题分片（topics/*.md）。平时不占每轮常驻字数，仅在对话相关或调用 mind_memory_search 时按需检索。此说明不会写入文件。","err_invalid_topic":"专题名称无效，请输入字母、数字或中文名称。","mind_consolidate_btn":"整理记忆","mind_consolidate_slim_btn":"整理瘦身","mind_consolidate_title":"记忆整理预览","mind_consolidate_sub":"纯本地确定性整理，不消耗任何模型额度；合并的旧条目会保留在时间线历史里，随时可撤回。","mind_consolidate_scope_current":"当前范围","mind_consolidate_scope_all":"全部工作区","mind_consolidate_stat_chars":"预计字数","mind_consolidate_stat_dedup":"合并重复","mind_consolidate_stat_shards":"拆出专题","mind_consolidate_stat_facts":"同步事实","mind_consolidate_retired_title":"将被合并归档的重复条目","mind_consolidate_shards_title":"超限章节将拆入专题分片","mind_consolidate_clean":"当前记忆结构很整洁，暂无重复条目或超限章节。仍可执行一次事实同步与本地索引优化。","mind_consolidate_over_budget_remaining":"{0} 仍接近或超出预算上限，但剩余条目属于置顶/受保护内容或条数较少无法自动拆出，建议直接手动精简或移入专题。","mind_consolidate_confirm":"确认执行整理","mind_consolidate_confirm_no_changes":"同步事实并检查索引","mind_consolidate_running":"整理中…","mind_consolidate_done":"整理完成：去重 {0} 条，拆片 {1} 个，同步事实 {2} 条","mind_consolidate_noop":"已完成索引优化与事实检查，文档无需变动","mind_consolidate_old":"归档旧句","mind_consolidate_kept":"保留新句","muse_tab_timeline":"时间线","mind_tl_search_placeholder":"搜索主题、属性或结论…","mind_tl_filter_active":"现行","mind_tl_filter_superseded":"历史","mind_tl_filter_all":"全部","mind_tl_scope_all":"全部项目","mind_tl_scope_global":"全体记忆","mind_tl_scope_ws":"项目","mind_tl_new_btn":"记一条结论","mind_tl_new_title":"记一条长期结论","mind_tl_new_sub":"同一主题和事项已有结论时，会自动存为新版本，旧版本完整保留。","mind_tl_field_subject":"分类 / 主题","mind_tl_field_subject_ph":"例如：存储架构、代码规范、个人偏好","mind_tl_field_predicate":"事项名","mind_tl_field_predicate_ph":"例如：数据库、测试命令、沟通风格","mind_tl_field_object":"结论","mind_tl_field_object_ph":"写清楚这条结论，支持多行…","mind_tl_field_pinned":"置顶这条结论（检索时优先展示）","mind_tl_save_btn":"保存结论","mind_tl_saved":"已记下这条结论","mind_tl_updated":"已更新结论，旧版本已保留。","mind_tl_revise_btn":"更新结论","mind_tl_revise_placeholder":"输入新的结论，支持多行；保存后会保留旧版本…","mind_tl_pin_btn":"置顶","mind_tl_unpin_btn":"取消置顶","mind_tl_pinned_tag":"已置顶","mind_tl_versions":"{0} 版","mind_tl_status_active":"现行有效","mind_tl_status_superseded":"已被替代","mind_tl_valid_from":"生效于 {0}","mind_tl_valid_range":"{0} ～ {1}","mind_tl_rail_title":"历史版本","mind_tl_graph_title":"关联记录","mind_tl_graph_neighbors":"相关结论","mind_tl_sources_title":"关联原话出处","mind_tl_jump_raw":"在原话中查看","mind_tl_empty":"还没有长期结论。点右上角「记一条结论」，或在文档里整理一下就会自动沉淀。","mind_tl_empty_history":"暂无历史变更记录。更新某条结论或将其标为过时后，旧版本会自动保留在这里。","mind_tl_empty_filtered":"当前筛选条件下没有符合的结论，试试切换月份或取消「仅看有变更」。","mind_tl_empty_pick":"在左侧选一条结论，查看它的历史版本、对话出处和关联记录。","mind_raw_filter_digests":"工程摘要","mind_raw_days_all":"全部时间","mind_raw_days_7":"近 7 天","mind_raw_days_30":"近 30 天","mind_raw_meta_match":"召回依据","mind_raw_match_keyword":"分词关键词命中","mind_raw_match_semantic":"本地语义向量","mind_raw_match_graph":"实体图谱关联","mind_raw_match_hybrid":"关键词 + 语义多路融合","mind_raw_scope_label":"搜索结果分组","mind_raw_scope_exact":"精确命中","mind_raw_scope_related":"语义相关","mind_raw_scope_all":"全部结果","mind_raw_scope_loading":"语义搜索中…","mind_raw_search_placeholder_digest":"搜索摘要、文件或命令…","mind_raw_scope_exact_empty":"没有精确命中。","mind_raw_scope_related_empty":"没有语义相关结果。","mind_raw_show_related":"查看 {0} 条语义相关结果","mind_raw_load_related_more":"加载更多语义相关结果","mind_digest_empty":"暂无工程操作摘要。模型修改文件、执行命令或定位报错后会自动沉淀于此。","mind_digest_empty_pick":"在左侧选择一条工程摘要以查看涉及的文件与实体。","mind_digest_entities":"关联实体与文件","mind_digest_search_entity":"检索该实体","mind_cmdk_trigger":"快速跳转","mind_cmdk_placeholder":"搜索文档、专题、时间线结论、原话、工程摘要，或执行操作…","mind_cmdk_empty":"没有匹配的结果或快捷操作","mind_cmdk_group_actions":"快捷操作","mind_cmdk_group_docs":"文档与专题","mind_cmdk_group_nav":"页面切换","mind_set_proactive_label":"主动历史召回","mind_set_proactive_desc":"对话涉及历史问题时，按意图门控自动补充高置信原话、专题与事实线索。","mind_set_maint_title":"记忆整理与索引状态","mind_set_consolidate_label":"记忆整理与瘦身","mind_set_consolidate_desc":"纯本地零模型去重、将超限章节自动拆入专题分片，并优化本地图谱与 SQLite 统计。","mind_set_consolidate_btn":"整理文档","mind_set_actions_hint":"整理文档：合并重复、拆分超长章节；清理旧表：只清理旧版本遗留的空表，先自动备份；补齐索引：重建搜索索引。","mind_set_engine_label":"本地索引概览","mind_set_engine_summary":"原话 {0} · 分块 {1} · 专题 {2} · 现行事实 {3} · 图谱 {4}/{5}","mind_set_tools_label":"记忆工具","mind_set_tools_ok":"模型可用的记忆工具已注册（{0}/{1}）","mind_set_tools_off":"记忆工具未完整注册（{0}/{1}），模型无法写入记忆","mind_set_tools_unknown":"读不到记忆工具状态","mind_insp_topics_title":"当前专题分片","mind_insp_tidy_btn":"整理","mind_insp_view_timeline":"在时间线查看","mind_act_cons_summary":"整理明细","mind_act_cons_shards":"已拆出专题","mind_act_fact_value":"事实结论","mind_act_import_summary":"导入结果","mind_act_delete_target":"已删除目标","mind_session_mode_label":"本会话记忆模式","mind_session_mode_normal":"正常","mind_session_mode_no_recall":"只记不翻","mind_session_mode_paused":"暂停","mind_session_mode_hint":"正常：照常注入并回想；只记不翻：不主动想起旧记忆；暂停：本会话不注入记忆。","mind_session_mode_saved":"本会话已切换为「{0}」","mind_insp_recalled_title":"本轮想起了哪几条旧记忆","mind_insp_recalled_empty":"这一轮还没有想起旧记忆。","mind_insp_recalled_retired":"已下架","mind_recall_mark_stale":"已过时","mind_insp_recall_kind_raw":"原话","mind_insp_recall_kind_fact":"长期结论","mind_insp_recall_kind_digest":"工程摘要","mind_insp_recall_kind_topic":"专题","mind_recall_retired_done":"已标为过时，下一轮不会再采用。","mind_reminders_tidy":"预览并整理","mind_reminders_multi":"{0} 已用 {1}% 预算，等 {2} 份文档已超整理线，可预览后整理","mind_raw_filter_retired":"已过时","raw_retired_empty":"没有已过时的原话。","raw_retire_btn":"标为过时","raw_unretire_btn":"恢复","raw_retire_done":"已标为过时，搜索不再采用它。","raw_unretire_done":"已恢复这条原话。","raw_promote_btn":"收进记忆","raw_promote_title":"收进记忆","raw_promote_sub":"把这条原话存进记忆文档、专题或时间线结论。","raw_promote_target_label":"存到","raw_promote_target_global":"全体记忆","raw_promote_target_workspace":"当前项目记忆","raw_promote_target_topic":"专题","raw_promote_target_timeline":"时间线结论","raw_promote_topic_label":"专题名称","raw_promote_topic_ph":"例如：部署规范、沟通偏好","raw_promote_topic_scope_label":"专题归属","raw_promote_topic_global":"全体专题","raw_promote_topic_workspace":"项目专题：{0}","raw_promote_subject_label":"主题","raw_promote_predicate_label":"结论名","raw_promote_predicate_ph":"例如：长期结论、部署规范","raw_promote_submit":"收进记忆","raw_promote_done":"已收进记忆。","raw_promote_done_timeline":"已收进时间线结论，并挂上这条出处。","raw_promote_need_topic":"请填写专题名称。","raw_promote_need_workspace":"当前没有打开项目工作区，无法存入项目记忆。","raw_promote_preview":"将写入：{0}","raw_cleanup_done_detail":"清理了 {0} 条：过程水话与旧空壳 {1} 条，超期未引用 AI 长回复 {2} 条。可在「已删除」里恢复。","mind_raw_status_retired":"已标为过时（不会进入搜索，可恢复）","mind_digest_scope_current":"当前项目","mind_digest_scope_all":"全部项目","mind_digest_files_count":"{0} 个文件","mind_digest_badge_tests_ok":"测试通过","mind_digest_badge_tests_fail":"测试失败","mind_digest_badge_build_ok":"构建通过","mind_digest_badge_build_fail":"构建失败","mind_digest_badge_fixed":"已修复","mind_digest_badge_retired":"已过时","mind_digest_badge_errors":"{0} 个报错","mind_digest_turns_title":"触发本轮的对话","mind_digest_turns_hint":"点一条可跳回原话详情","mind_digest_commands_title":"执行过的关键命令","mind_digest_deliverables_title":"交付成果","mind_digest_errors_title":"遇到的问题","mind_digest_files_title":"涉及的文件","mind_digest_save_memory":"收进项目记忆","mind_digest_save_memory_global":"收进全体记忆","mind_digest_save_memory_done":"已收进记忆文档。","mind_digest_save_memory_other":"这条摘要属于其他项目，先切换到对应项目再收进记忆。","mind_digest_retire_btn":"标为过时","mind_digest_unretire_btn":"恢复","mind_digest_retired_done":"已标为过时。","mind_digest_unretired_done":"已恢复。","mind_digest_delete_title":"删除工程摘要","mind_digest_delete_confirm":"确定删除这条工程摘要吗？删除后无法恢复。","mind_digest_deleted_done":"已删除工程摘要。","mind_tl_only_changed":"仅看有变更","mind_tl_month_all":"全部月份","mind_tl_show_older":"展开更早的 {0} 个版本","mind_tl_hide_older":"收起更早的版本","mind_tl_retract_btn":"标为过时","mind_tl_restore_btn":"恢复","mind_tl_retracted_done":"已标为过时；需要时可在「历史」里恢复。","mind_tl_restored_done":"已恢复这条结论。","mind_tl_open_doc_btn":"打开来源文档 →","mind_tl_versions_total":"共 {0} 版","mind_tl_merged_versions":"另有 {0} 条内容相同的自动记录，已折叠显示","mind_tl_show_raw_history":"查看原始审计记录（共 {0} 条）","mind_tl_hide_raw_history":"收起原始审计记录","mind_tl_write_doc":"同时写入记忆文档","mind_tl_scope_label":"归属","mind_tl_subject_suggest_label":"从当前文档章节里选","mind_tl_predicate_suggest_label":"已有事项","mind_tl_update_hint":"已有相同结论；保存后更新为第 {0} 版，旧版本会保留。","mind_tl_rel_fixes":"修复","mind_tl_rel_causes":"导致","mind_tl_rel_uses":"使用","mind_tl_rel_depends":"依赖","mind_tl_rel_mentions":"提及","mind_tl_rel_related":"相关","mind_tl_rel_contains":"包含","mind_tl_rel_generic":"关联","mind_consolidate_kind_duplicate":"重复 · 默认合并","mind_consolidate_kind_conflict":"疑似冲突 · 请确认","mind_consolidate_check_label":"合并这条旧句","mind_consolidate_trash_retired":"同时将已标为过时的 {0} 条旧原话移入回收站（可从回收站恢复）","mind_consolidate_trash_done":"已把 {0} 条过时原话移入回收站","mind_consolidate_protected":"已保护跳过 {0} 条，不会自动改动。","mind_consolidate_protected_labels":"受保护标签：{0}","mind_consolidate_moves_title":"将搬入专题的条目","mind_consolidate_move_line":"{0} 行 · {1} 字","mind_consolidate_move_target":"搬往 {0} → topics/{1}.md","mind_consolidate_snapshots_title":"可撤回的整理快照","mind_consolidate_snapshots_empty":"还没有整理快照。","mind_consolidate_undo_btn":"撤回这次整理","mind_consolidate_undo_older":"撤回这次快照","mind_consolidate_undo_done":"已撤回整理，文档恢复到整理前的样子。","mind_consolidate_applied_title":"整理已应用","mind_consolidate_snapshot_id":"快照编号：{0}","mind_consolidate_snapshot_summary":"合并 {0} 条 · 拆片 {1} 个 · 同步事实 {2} 条 · {3} 个文件","mind_consolidate_snapshot_import":"导入前快照 · {0} 个文件","mind_consolidate_no_snapshot":"本次没有生成快照（文档可能没有变化）。","mind_consolidate_close":"完成","mind_consolidate_conflict_note":"疑似冲突默认不勾选，确认后再合并。","mind_set_daily_title":"日常开关","mind_set_idle_label":"空闲自动静默维护","mind_set_idle_desc":"空闲时后台做零风险保养（同步账本、整理索引），不会自动改写你的文档。","mind_set_dir_open":"打开文件夹","mind_set_dir_copy":"复制路径","mind_set_dir_opened_hint":"请在文件管理器中打开：{0}","mind_set_dir_opened":"已在文件管理器中打开记忆目录。","mind_set_path_copied":"已复制本地目录路径。","mind_set_copy_fallback":"复制不可用，请手动复制路径：{0}","mind_set_slim_title":"自动瘦身","mind_set_ai_slim_label":"AI 长回复瘦身天数","mind_set_ai_slim_desc":"超过这个天数的 AI 长回复，只卸载未被引用的部分。","mind_set_ai_slim_policy":"你说的话、工程摘要和被引用的原话永久保留；超期仅卸载未被引用的 AI 长回复。","mind_set_ai_slim_saved":"已设为 {0} 天，之后只卸载超期且未被引用的 AI 长回复。","mind_set_health_title":"健康体检","mind_set_health_storage":"已占硬盘","mind_set_health_storage_desc":"本地模型、原话库与索引都在这里。","mind_set_health_records":"记录条数","mind_set_health_records_val":"原话 {0} 条 · 工程摘要 {1} 条 · 现行结论 {2} 条","mind_set_health_search":"本地语义搜索","mind_set_health_search_ready":"已就绪","mind_set_health_search_loading":"准备中","mind_set_health_search_off":"未就绪","mind_set_health_search_unknown":"未知","mind_set_health_last_maint":"上次静默维护：{0}","mind_set_health_never":"还没有运行过","mind_set_cleanup_legacy_btn":"清理旧版残留表","mind_set_cleanup_legacy_confirm_title":"清理旧版本废弃表","mind_set_cleanup_legacy_confirm":"会先自动备份再清理旧版本留下的废弃表，并压缩空闲空间；不影响现有记忆。继续吗？","mind_set_cleanup_legacy_done":"大扫除完成，释放了 {0}。","mind_set_cleanup_legacy_nothing":"没有需要清理的旧表。","mind_set_cleanup_backup_path":"清理前备份：{0}","mind_set_maintenance_btn":"重建搜索索引","mind_set_maintenance_done":"已补齐索引并刷新健康状态。","mind_set_maintenance_running":"维护中…","mind_set_cleanup_running":"清理中…","mind_set_export_human":"导出给人看","mind_set_export_backup_sec":"整库备份 / 导入恢复","mind_set_import_snapshot_hint":"导入前会自动保存恢复快照，可随时撤回。","mind_cmdk_group_timeline":"时间线结论","mind_cmdk_group_raws":"原话","mind_cmdk_group_digests":"工程摘要","mind_cmdk_searching":"正在搜索全库…","mind_cmdk_hint":"输入关键词，同时搜索文档、专题、时间线、原话和工程摘要","mind_set_cleanup_legacy_confirm_action":"确认大扫除","mind_digest_badge_failed":"有失败项","mind_digest_badge_ok":"已完成"}
-    var EN = {"soul":"Memory & Persona","save":"Save","saving":"Saving…","enable_memory":"Enable memory","confirm":"Confirm","no_match":"No matching memory","error_body":"Could not read memory: the local database is unreachable. Check whether mind.db exists, or try again later.","loading":"Loading…","action_failed":"Action failed: {0}","time_just_now":"just now","time_minutes":"{0}m ago","time_hours":"{0}h ago","time_days":"{0}d ago","time_weeks":"{0}w ago","time_months":"{0}mo ago","never":"never","err_secret_refused":"That text looks like a credential, so it was not saved. Remove it and try again.","status_vector_on":"Vector on","status_vector_off":"Semantic search off","status_vector_unknown":"Vector unknown","status_db_ok":"Database connected","status_db_error":"Database unreachable","export_json":"Export JSON","export_done":"Exported","backup_done":"Backup saved","trash_keep_label":"Auto-clean: keep last","trash_clear_btn":"Empty recycle bin","trash_confirm_text":"Empty the recycle bin? All recycled fragments will be permanently removed; this cannot be undone.","trash_cleared":"Removed {0}","trash_days_saved":"Now keeping {0} days","raw_search_placeholder":"Search quotes…","raw_delete":"Delete","raw_delete_confirm_none":"No memory uses this one; deleting it changes nothing else.","raw_delete_confirm_cited":"Used by {0} memories; deleting it leaves them one source short.","raw_delete_ok":"Deleted. You can undo.","raw_restore":"Restore","raw_restored":"Restored.","raw_cleanup":"Clean up","raw_cleanup_action":"Clean filler and expired quotes","raw_cleanup_confirm_text":"Filler messages and expired uncited long AI replies will be moved to the recycle bin or unloaded; quotes cited by memory stay protected. You can restore them from the recycle bin. Continue?","raw_cleanup_confirm_action":"Clean now","raw_cleanup_done":"Cleaned {0}; restore them under Deleted.","raw_load_more":"Load more ({0} left)","raw_load_more_approx":"Load more","cancel":"Cancel","close":"Close","confirm_please":"Please confirm this step","raw_deleted_empty":"The trash is empty","raw_detail_title":"Quote detail","undo":"Undo","raw_keep_now":"Clear now","raw_keep_forever":"Keep forever","raw_keep_now_confirm":"Uncited quotes will enter the recycle bin now; cited sources remain.","raw_keep_now_action":"Clear quotes now","raw_keep_cleaned":"Moved {0} quotes to the recycle bin","raw_keep_invalid":"Days must be an integer of at least 1","settings_saved":"Settings saved","forget_undo_done":"Memory and its quotes restored","forget_undo_partial":"Only part came back: {0} restored, {1} deleted elsewhere, {2} purged, {3} other items missing","forget_undo_already":"These are already back, nothing to undo","forget_undo_done_mixed":"Undone: {0} restored, {1} were already back","forget_undo_expired":"This undo has expired; nothing can be restored with it","raw_delete_plain":"Deleted","toast_close":"Close","settings_broken_hint":"The settings file cannot be read: the switches below are read-only until it is fixed (or removed to re-initialise).","export_markdown_done":"Readable Markdown backup exported","muse_default_name":"Assistant","muse_status_on":"Active","muse_status_off":"Paused","muse_card_soul":"Principles & Style","muse_card_global":"Global Memory","muse_card_workspace":"Workspace Memory","muse_no_workspace":"No active workspace","muse_chars":"chars","muse_unsaved":"Unsaved","muse_saved":"Saved","muse_about_identity":"About this file: Records its name, how it calls you, role, and style. Read every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_soul":"About this file: Defines core principles, boundaries, and communication style. Injected every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_global_memory":"About this file: Cross-workspace long-term memory. Put personal preferences under '## 关于你' and cross-project decisions under '## 跨项目记忆'. Injected as background every turn. This note is not part of the file.","muse_about_ws_memory":"About this file: Memory scoped to this workspace, stored under ~/.dsh/mind/workspaces/ so it never pollutes your Git repo. Injected as background every turn. This note is not part of the file.","muse_guide_desc":"Inspect persona & memory files injected for this session and recent activity.","muse_tab_docs":"Documents","muse_tab_raws":"Quotes","muse_tab_settings":"Settings","muse_empty_activity":"Model memory writes, quote searches and secret blocks show up here.","mind_right_tab":"Memory","mind_about_lead":"About this file: ","mind_group_global":"Global documents","mind_group_workspaces":"Workspace memories","mind_ws_empty":"Open any project workspace to manage its MEMORY.md here.","mind_ws_current":"Active","mind_ws_uncreated":"Not created","mind_ws_delete":"Delete","mind_ws_delete_title":"Delete project memory","mind_ws_delete_confirm":"Delete the project memory file (MEMORY.md) for \"{0}\"? This cannot be undone.","mind_ws_deleted":"Project memory deleted","mind_budget_over":"Exceeds standing prompt budget; extra text will be clipped","mind_mode_read":"Read","mind_mode_edit":"Edit","mind_dblclick_edit":"Double-click to edit","mind_set_core_title":"Core & Guardrails","mind_set_enable_desc":"Inject persona and memory each turn and let the model update MEMORY.md.","mind_set_dir_title":"Local storage directory","mind_set_dir_desc":"All Markdown files and verbatim logs live locally and never pollute your Git repos.","mind_set_secret_title":"Secret guardrails","mind_set_secret_desc":"Automatically blocks API keys, tokens, and private keys before any write.","mind_set_always_on":"Always on","mind_set_raw_title":"Verbatim quote retention (for mind_memory_search)","raw_slim_label":"Slim quotes","raw_slim_desc":"Automatically skip filler acknowledgements and greetings on write.","raw_keep_label":"Quote retention","raw_keep_desc":"Expired uncited quotes automatically move to the recycle bin.","raw_keep_days_opt":"By days","raw_keep_none":"Clear now","trash_days_label":"Recycle bin retention (days)","trash_days_desc":"0 keeps forever; older entries are purged automatically.","purge_trash":"Empty bin","mind_set_export_title":"Backup & migration","export_md":"Export Markdown","mind_export_backup":"Backup database (mind.db)","mind_doc_identity_sub":"Identity & addressing","mind_scope_global_session":"Global session","mind_open_workbench":"Workbench","mind_insp_injected_title":"Injected documents","mind_insp_activity_title":"Recent activity","mind_edit_in_workbench":"Edit in workbench","mind_role_user":"You","mind_role_assistant":"Assistant","mind_raw_filter_user":"Mine","mind_raw_filter_all":"All","mind_raw_filter_trash":"Bin","mind_raw_search_clear":"Clear search","mind_raw_meta_time":"Recorded","mind_raw_meta_project":"Project","mind_raw_meta_session":"Session","mind_raw_meta_status":"Status","mind_raw_status_archived":"Archived (searchable via mind_memory_search)","mind_raw_status_deleted":"In recycle bin (restorable)","mind_raw_empty_pick":"Select a quote on the left to read it in full.","mind_raw_empty":"No verbatim quotes yet. Finished turns are archived here for mind_memory_search.","mind_set_page_desc":"Memory switches, automatic slimming, health check, and local backups.","mind_export_md_desc":"Export all persona, memory documents, and topic shards into a single readable .md file.","mind_export_json_desc":"Export structured JSON data for scripting or migration.","mind_export_backup_desc":"Create a hot snapshot copy of your local SQLite database (mind.db) and save it wherever you choose.","mind_export_btn":"Export","mind_backup_btn":"Back up","mind_import_json":"Import from JSON","mind_import_json_desc":"Pick a previously exported .json file to overwrite IDENTITY.md, SOUL.md, global and project MEMORY.md files, and topic shards.","mind_import_btn":"Choose file","mind_import_title":"Import from JSON","mind_import_confirm":"Importing overwrites the matching Markdown documents (IDENTITY.md, SOUL.md, global and project MEMORY.md files, and topic shards). A pre-import snapshot is saved first, so you can undo it from consolidation snapshots. Continue?","mind_import_invalid":"That file is not a valid dsh-memora JSON export, so nothing was imported.","mind_import_done":"Imported {0} documents","mind_import_snapshot_saved":"Pre-import snapshot saved; undo any time","err_settings_corrupt":"The settings file is corrupt; check panel-settings.json","mind_refresh":"Refresh","mind_fresh_badge":"Just updated","mind_act_reverted":"Reverted","mind_act_before":"Before","mind_act_after":"After","mind_act_section":"Target section","mind_act_appended":"Appended","mind_act_chars":"Length change","mind_act_truncated":"Over the standing injection budget; the tail is not injected.","mind_act_query":"Query","mind_act_days":"Range ({0})","mind_act_hits":"{0} hits","mind_act_guard_target":"Blocked target","mind_act_guard_rule":"Rule","mind_act_revert":"Revert","mind_act_reverting":"Reverting…","mind_quick_target_ws":"This project","mind_quick_target_global":"Global","mind_quick_placeholder":"Jot down a rule, or #topic note to file a shard…","mind_quick_send":"Save","mind_quick_sending":"Saving…","mind_md_empty":"Nothing here yet. Double-click or switch to Edit to start writing…","mind_fmt_bold":"Bold","mind_fmt_italic":"Italic","mind_fmt_h1":"Heading 1","mind_fmt_h2":"Heading 2","mind_fmt_h3":"Heading 3","mind_fmt_ul":"Bullet list","mind_fmt_code":"Inline code","mind_fmt_bold_sample":"bold text","mind_fmt_italic_sample":"italic text","mind_fmt_code_sample":"code","mind_mode_split":"Split","mind_discard_draft":"Discard","mind_doc_filter_placeholder":"Filter docs and topics…","mind_doc_filter_empty":"No matching documents or topics","mind_outline_label":"Outline","mind_back_to_parent":"Back to MEMORY.md","mind_pinned_hint":"Pinned: preserved first when trimming","mind_topics_label":"Topic shards","mind_topic_expand":"Expand topic shards","mind_topic_collapse":"Collapse topic shards","mind_topics_badge":"{0} topic shards","mind_topic_new":"New topic","mind_topic_new_title":"New topic shard","mind_topic_new_sub":"Stored separately under topics/ so it never crowds standing MEMORY.md.","mind_topic_scope_label":"Scope","mind_topic_scope_global":"Global topic","mind_topic_scope_ws":"Project topic: {0}","mind_topic_name_label":"Topic name","mind_topic_name_placeholder":"e.g. deployment, database, style-guide","mind_topic_path_preview":"File path: topics/{0}.md","mind_topic_create_btn":"Create and edit","mind_topic_created":"Created topic {0}.md","mind_topic_delete":"Delete topic","mind_topic_delete_title":"Delete topic shard","mind_topic_delete_confirm":"Delete topic shard \"{0}.md\"? This cannot be undone.","mind_topic_deleted":"Topic shard deleted","mind_about_topic":"About this file: An L1 topic shard under topics/*.md. It does not consume standing prompt budget every turn and is retrieved on demand. This note is not part of the file.","err_invalid_topic":"Invalid topic name. Enter letters, numbers, or words.","mind_consolidate_btn":"Consolidate","mind_consolidate_slim_btn":"Slim & tidy","mind_consolidate_title":"Memory consolidation preview","mind_consolidate_sub":"100% local deterministic cleanup with zero model tokens. Merged old lines stay in timeline history and can be undone at any time.","mind_consolidate_scope_current":"Current scope","mind_consolidate_scope_all":"All workspaces","mind_consolidate_stat_chars":"Projected chars","mind_consolidate_stat_dedup":"Deduplicated","mind_consolidate_stat_shards":"Sharded topics","mind_consolidate_stat_facts":"Facts synced","mind_consolidate_retired_title":"Duplicate lines to retire","mind_consolidate_shards_title":"Oversized sections to shard","mind_consolidate_clean":"Memory files are already clean with no duplicates or oversized sections. You can still run fact sync and local index optimization.","mind_consolidate_over_budget_remaining":"{0} is still near or over the budget limit, but the remaining entries are pinned/protected or too few to split out automatically. Manually trim them or move them into a topic.","mind_consolidate_confirm":"Apply consolidation","mind_consolidate_confirm_no_changes":"Sync facts and check index","mind_consolidate_running":"Consolidating…","mind_consolidate_done":"Consolidated: {0} deduplicated, {1} sharded, {2} facts synced","mind_consolidate_noop":"Index optimization and fact check complete; documents unchanged","mind_consolidate_old":"Retired","mind_consolidate_kept":"Kept","muse_tab_timeline":"Timeline","mind_tl_search_placeholder":"Search subject, attribute, or decision…","mind_tl_filter_active":"Active","mind_tl_filter_superseded":"History","mind_tl_filter_all":"All","mind_tl_scope_all":"All projects","mind_tl_scope_global":"Global memory","mind_tl_scope_ws":"Project","mind_tl_new_btn":"Add conclusion","mind_tl_new_title":"Record a long-term conclusion","mind_tl_new_sub":"If a conclusion already exists for the same subject and item, saving creates a new version and keeps the older versions intact.","mind_tl_field_subject":"Category / Subject","mind_tl_field_subject_ph":"e.g. Storage, Style Guide, Preferences","mind_tl_field_predicate":"Item name","mind_tl_field_predicate_ph":"e.g. Database, test command, tone","mind_tl_field_object":"Conclusion","mind_tl_field_object_ph":"Write the conclusion clearly; multiple lines are supported…","mind_tl_field_pinned":"Pin this conclusion (prioritized during retrieval)","mind_tl_save_btn":"Save conclusion","mind_tl_saved":"Conclusion saved","mind_tl_updated":"Conclusion updated; older versions are kept.","mind_tl_revise_btn":"Update","mind_tl_revise_placeholder":"Enter the new conclusion (multi-line supported); older versions are kept…","mind_tl_pin_btn":"Pin","mind_tl_unpin_btn":"Unpin","mind_tl_pinned_tag":"Pinned","mind_tl_versions":"{0} versions","mind_tl_status_active":"Active","mind_tl_status_superseded":"Superseded","mind_tl_valid_from":"Valid since {0}","mind_tl_valid_range":"{0} to {1}","mind_tl_rail_title":"Version history","mind_tl_graph_title":"Related records","mind_tl_graph_neighbors":"Related conclusions","mind_tl_sources_title":"Source verbatim quotes","mind_tl_jump_raw":"Open in Quotes","mind_tl_empty":"No long-term conclusions yet. Click Add conclusion or tidy your documents to create one automatically.","mind_tl_empty_history":"No historical versions yet. Updating a conclusion or marking it outdated keeps older versions here.","mind_tl_empty_filtered":"No conclusions match the current filters. Try another month or turn off \"Changed only\".","mind_tl_empty_pick":"Select a conclusion on the left to see its version history, sources, and related records.","mind_raw_filter_digests":"Digests","mind_raw_days_all":"Any time","mind_raw_days_7":"Last 7d","mind_raw_days_30":"Last 30d","mind_raw_meta_match":"Matched by","mind_raw_match_keyword":"Segmented keyword","mind_raw_match_semantic":"Local semantic vector","mind_raw_match_graph":"Entity graph link","mind_raw_match_hybrid":"Keyword + semantic hybrid","mind_raw_scope_label":"Search result groups","mind_raw_scope_exact":"Exact matches","mind_raw_scope_related":"Semantic matches","mind_raw_scope_all":"All results","mind_raw_scope_loading":"Searching semantic matches…","mind_raw_search_placeholder_digest":"Search digests, files, or commands…","mind_raw_scope_exact_empty":"No exact matches.","mind_raw_scope_related_empty":"No semantically related results.","mind_raw_show_related":"View {0} semantically related results","mind_raw_load_related_more":"Load more semantic matches","mind_digest_empty":"No engineering digests yet. File edits, commands, and error fixes are archived here automatically.","mind_digest_empty_pick":"Select an engineering digest on the left to view touched files and entities.","mind_digest_entities":"Linked files & entities","mind_digest_search_entity":"Search entity","mind_cmdk_trigger":"Jump","mind_cmdk_placeholder":"Search documents, topics, timeline conclusions, quotes, digests, or run actions…","mind_cmdk_empty":"No matching results or actions","mind_cmdk_group_actions":"Quick actions","mind_cmdk_group_docs":"Documents & topics","mind_cmdk_group_nav":"Navigation","mind_set_proactive_label":"Proactive historical recall","mind_set_proactive_desc":"Automatically surface high-confidence quotes, topics, and facts when a turn references past context.","mind_set_maint_title":"Consolidation & Index Health","mind_set_consolidate_label":"Memory consolidation","mind_set_consolidate_desc":"Zero-LLM local deduplication, automatic section sharding into topics/*.md, and SQLite/graph maintenance.","mind_set_consolidate_btn":"Tidy documents","mind_set_actions_hint":"Tidy documents merges duplicates and splits oversized sections; Clean legacy tables only drops empty tables left by old versions after an automatic backup; Rebuild search index refreshes the search index.","mind_set_engine_label":"Local index overview","mind_set_engine_summary":"Quotes {0} · Chunks {1} · Topics {2} · Active facts {3} · Graph {4}/{5}","mind_set_tools_label":"Memory tools","mind_set_tools_ok":"Memory tools registered for the model ({0}/{1})","mind_set_tools_off":"Memory tools not fully registered ({0}/{1}); the model cannot write memory","mind_set_tools_unknown":"Memory tool status unavailable","mind_insp_topics_title":"Active topic shards","mind_insp_tidy_btn":"Tidy","mind_insp_view_timeline":"View in Timeline","mind_act_cons_summary":"Consolidation summary","mind_act_cons_shards":"Sharded topics","mind_act_fact_value":"Fact decision","mind_act_import_summary":"Import summary","mind_act_delete_target":"Deleted target","mind_session_mode_label":"Session memory mode","mind_session_mode_normal":"Normal","mind_session_mode_no_recall":"Record only","mind_session_mode_paused":"Paused","mind_session_mode_hint":"Normal: inject and recall as usual; Record only: never recall old memories proactively; Paused: inject no memory for this session.","mind_session_mode_saved":"Session mode switched to \"{0}\"","mind_insp_recalled_title":"Old memories recalled this turn","mind_insp_recalled_empty":"No old memories recalled this turn yet.","mind_insp_recalled_retired":"Retired","mind_recall_mark_stale":"Outdated","mind_insp_recall_kind_raw":"Quote","mind_insp_recall_kind_fact":"Conclusion","mind_insp_recall_kind_digest":"Digest","mind_insp_recall_kind_topic":"Topic","mind_recall_retired_done":"Marked outdated; it will not be used next turn.","mind_reminders_tidy":"Preview & tidy","mind_reminders_multi":"{0} is using {1}% of its budget; {2} documents are over the tidy threshold. Preview & tidy.","mind_raw_filter_retired":"Outdated","raw_retired_empty":"No outdated quotes.","raw_retire_btn":"Mark outdated","raw_unretire_btn":"Restore","raw_retire_done":"Marked outdated; search will skip it.","raw_unretire_done":"Quote restored.","raw_promote_btn":"Save to memory","raw_promote_title":"Save to memory","raw_promote_sub":"Save this quote into a memory document, a topic, or a timeline conclusion.","raw_promote_target_label":"Save to","raw_promote_target_global":"Global memory","raw_promote_target_workspace":"Current project memory","raw_promote_target_topic":"Topic","raw_promote_target_timeline":"Timeline conclusion","raw_promote_topic_label":"Topic name","raw_promote_topic_ph":"e.g. deployment, communication style","raw_promote_topic_scope_label":"Topic scope","raw_promote_topic_global":"Global topic","raw_promote_topic_workspace":"Project topic: {0}","raw_promote_subject_label":"Subject","raw_promote_predicate_label":"Conclusion name","raw_promote_predicate_ph":"e.g. long-term decision, deployment rule","raw_promote_submit":"Save","raw_promote_done":"Saved to memory.","raw_promote_done_timeline":"Saved as a timeline conclusion with this source attached.","raw_promote_need_topic":"Enter a topic name.","raw_promote_need_workspace":"No project workspace is open, so project memory is unavailable.","raw_promote_preview":"Will write: {0}","raw_cleanup_done_detail":"Cleaned {0}: {1} filler/empty items and {2} expired uncited AI replies. Restore them under Deleted.","mind_raw_status_retired":"Marked outdated (excluded from search, restorable)","mind_digest_scope_current":"Current project","mind_digest_scope_all":"All projects","mind_digest_files_count":"{0} files","mind_digest_badge_tests_ok":"Tests passed","mind_digest_badge_tests_fail":"Tests failed","mind_digest_badge_build_ok":"Build passed","mind_digest_badge_build_fail":"Build failed","mind_digest_badge_fixed":"Fixed","mind_digest_badge_retired":"Outdated","mind_digest_badge_errors":"{0} errors","mind_digest_turns_title":"Conversation that triggered this turn","mind_digest_turns_hint":"Click a turn to open its quote detail","mind_digest_commands_title":"Key commands run","mind_digest_deliverables_title":"Deliverables","mind_digest_errors_title":"Problems hit","mind_digest_files_title":"Files touched","mind_digest_save_memory":"Save to project memory","mind_digest_save_memory_global":"Save to global memory","mind_digest_save_memory_done":"Saved to the memory document.","mind_digest_save_memory_other":"This digest belongs to another project; switch to that project first.","mind_digest_retire_btn":"Mark outdated","mind_digest_unretire_btn":"Restore","mind_digest_retired_done":"Marked outdated.","mind_digest_unretired_done":"Restored.","mind_digest_delete_title":"Delete engineering digest","mind_digest_delete_confirm":"Delete this engineering digest? This cannot be undone.","mind_digest_deleted_done":"Engineering digest deleted.","mind_tl_only_changed":"Changed only","mind_tl_month_all":"All months","mind_tl_show_older":"Show {0} earlier versions","mind_tl_hide_older":"Hide earlier versions","mind_tl_retract_btn":"Mark outdated","mind_tl_restore_btn":"Restore","mind_tl_retracted_done":"Marked outdated; restore it under History if needed.","mind_tl_restored_done":"Conclusion restored.","mind_tl_open_doc_btn":"Open source document →","mind_tl_versions_total":"{0} versions","mind_tl_merged_versions":"{0} identical automatic records merged into this version","mind_tl_show_raw_history":"Show raw audit trail ({0} records)","mind_tl_hide_raw_history":"Hide raw audit trail","mind_tl_write_doc":"Also write into the memory document","mind_tl_scope_label":"Belongs to","mind_tl_subject_suggest_label":"Pick a section from this document","mind_tl_predicate_suggest_label":"Existing items","mind_tl_update_hint":"An active entry already exists; saving creates version {0} and keeps older versions.","mind_tl_rel_fixes":"fixes","mind_tl_rel_causes":"causes","mind_tl_rel_uses":"uses","mind_tl_rel_depends":"depends on","mind_tl_rel_mentions":"mentions","mind_tl_rel_related":"related","mind_tl_rel_contains":"contains","mind_tl_rel_generic":"related","mind_consolidate_kind_duplicate":"Duplicate · merged by default","mind_consolidate_kind_conflict":"Possible conflict · confirm","mind_consolidate_check_label":"Merge this old line","mind_consolidate_trash_retired":"Also move {0} outdated quotes into the recycle bin (restorable)","mind_consolidate_trash_done":"Moved {0} outdated quotes into the recycle bin","mind_consolidate_protected":"{0} protected lines skipped and left untouched.","mind_consolidate_protected_labels":"Protected labels: {0}","mind_consolidate_moves_title":"Lines to move into topics","mind_consolidate_move_line":"{0} lines · {1} chars","mind_consolidate_move_target":"Move to {0} → topics/{1}.md","mind_consolidate_snapshots_title":"Undoable consolidation snapshots","mind_consolidate_snapshots_empty":"No consolidation snapshots yet.","mind_consolidate_undo_btn":"Undo this consolidation","mind_consolidate_undo_older":"Undo this snapshot","mind_consolidate_undo_done":"Consolidation undone; documents restored.","mind_consolidate_applied_title":"Consolidation applied","mind_consolidate_snapshot_id":"Snapshot: {0}","mind_consolidate_snapshot_summary":"{0} deduplicated · {1} shards · {2} facts synced · {3} files","mind_consolidate_snapshot_import":"Pre-import snapshot · {0} files","mind_consolidate_no_snapshot":"No snapshot was created (documents may be unchanged).","mind_consolidate_close":"Done","mind_consolidate_conflict_note":"Possible conflicts are unchecked by default; review before merging.","mind_set_daily_title":"Daily switches","mind_set_idle_label":"Idle silent maintenance","mind_set_idle_desc":"Zero-risk upkeep while idle (ledger sync, index tuning); it never rewrites your documents automatically.","mind_set_dir_open":"Open folder","mind_set_dir_copy":"Copy path","mind_set_dir_opened_hint":"Open this folder in your file manager: {0}","mind_set_dir_opened":"Opened the memory folder in your file manager.","mind_set_path_copied":"Local folder path copied.","mind_set_copy_fallback":"Copy unavailable; copy this path manually: {0}","mind_set_slim_title":"Automatic slimming","mind_set_ai_slim_label":"AI long-reply slimming age (days)","mind_set_ai_slim_desc":"AI replies older than this only have their uncited parts unloaded.","mind_set_ai_slim_policy":"Your own words, engineering digests, and cited quotes are kept forever; only expired uncited AI replies are unloaded.","mind_set_ai_slim_saved":"Now {0} days; only expired uncited AI replies will be unloaded.","mind_set_health_title":"Health check","mind_set_health_storage":"Disk used","mind_set_health_storage_desc":"Local model, quote database, and indexes live here.","mind_set_health_records":"Records","mind_set_health_records_val":"{0} quotes · {1} digests · {2} active conclusions","mind_set_health_search":"Local semantic search","mind_set_health_search_ready":"Ready","mind_set_health_search_loading":"Preparing","mind_set_health_search_off":"Not ready","mind_set_health_search_unknown":"Unknown","mind_set_health_last_maint":"Last silent maintenance: {0}","mind_set_health_never":"Not run yet","mind_set_cleanup_legacy_btn":"Clean legacy tables","mind_set_cleanup_legacy_confirm_title":"Clean legacy tables","mind_set_cleanup_legacy_confirm":"A backup is taken automatically before cleaning tables left by older versions and compacting free space. Existing memory is untouched. Continue?","mind_set_cleanup_legacy_done":"Cleanup done; reclaimed {0}.","mind_set_cleanup_legacy_nothing":"No legacy tables to clean.","mind_set_cleanup_backup_path":"Backup before cleanup: {0}","mind_set_maintenance_btn":"Rebuild search index","mind_set_maintenance_done":"Index refreshed and health status updated.","mind_set_maintenance_running":"Running…","mind_set_cleanup_running":"Cleaning…","mind_set_export_human":"Export for reading","mind_set_export_backup_sec":"Full backup / restore","mind_set_import_snapshot_hint":"A restore snapshot is saved before import, so you can undo it at any time.","mind_cmdk_group_timeline":"Timeline conclusions","mind_cmdk_group_raws":"Quotes","mind_cmdk_group_digests":"Engineering digests","mind_cmdk_searching":"Searching all sources…","mind_cmdk_hint":"Type a keyword to search documents, topics, timeline, quotes, and digests together","mind_set_cleanup_legacy_confirm_action":"Clean tables now","mind_digest_badge_failed":"Failed","mind_digest_badge_ok":"Completed"}
+    var ZH = {"soul":"记忆与人格","save":"保存","saving":"保存中…","enable_memory":"启用记忆","confirm":"确认","no_match":"没有符合条件的记忆","error_body":"读取记忆失败：连不上本地库。检查 mind.db 是否在、或稍后重试。","loading":"加载中…","action_failed":"操作失败：{0}","time_just_now":"刚刚","time_minutes":"{0} 分钟前","time_hours":"{0} 小时前","time_days":"{0} 天前","time_weeks":"{0} 周前","time_months":"{0} 个月前","never":"从未","err_secret_refused":"这段文本里有密钥，没有保存。去掉密钥再试。","status_vector_on":"向量路 开","status_vector_off":"关键词搜索可用 · 可选语义搜索未开启","status_vector_unknown":"向量路 未知","status_db_ok":"本地库 连上","status_db_error":"本地库 连不上","export_json":"导出文档与原话 (JSON)","export_done":"已导出","backup_done":"已保存备份","trash_keep_label":"自动清理：保留最近","trash_clear_btn":"清空回收站","trash_confirm_text":"确认清空回收站？所有已删除的原话将被永久删除，删了不可恢复。","trash_cleared":"已清空 {0} 条","trash_cleared_skipped":"已清空 {0} 条；另有 {1} 条仍被时间线里的现行结论引用，已保留。","trash_days_saved":"已设为保留 {0} 天","raw_search_placeholder":"搜索原话…","raw_delete":"删除","raw_delete_confirm_none":"这句没被任何记忆用到，删了不影响。","raw_delete_confirm_cited":"被 {0} 条记忆用到，删了那几条的出处会少一条。","raw_delete_ok":"删了，可以撤销。","raw_restore":"恢复","raw_restored":"恢复了。","raw_cleanup":"清理","raw_cleanup_action":"清理水话和过期原话","raw_cleanup_preview_text":"将移入回收站：寒暄或过程水话 {0} 条，旧工程摘要 {1} 条，超过 {2} 天且未被引用的 AI 长回复 {3} 条；被引用内容保留，可在回收站恢复。","raw_copy_full":"复制全文","raw_copied":"已复制原文。","raw_cleanup_preview_empty":"当前没有需要清理的水话或过期原话。","raw_cleanup_confirm_action":"确认清理","raw_cleanup_done":"清理了 {0} 条，可在「已删除」里恢复。","raw_cleanup_samples_title":"待清理示例","raw_cleanup_sample_noise":"水话","raw_cleanup_sample_expired":"超期长回复","raw_cleanup_sample_digest":"旧摘要","raw_load_more":"加载更多（还有 {0} 条）","raw_load_more_approx":"加载更多","cancel":"取消","close":"关闭","confirm_please":"请确认这一步","raw_deleted_empty":"回收站是空的","raw_detail_title":"原话详情","undo":"撤销","raw_keep_now":"立即清除","raw_keep_forever":"永久保留","raw_keep_now_confirm":"无引用原话会立即移入回收站；被记忆引用的出处保留。","raw_keep_now_action":"立即清除原话","raw_keep_cleaned":"已移入回收站 {0} 条","raw_keep_invalid":"保留天数须为大于等于 1 的整数","settings_saved":"设置已保存","forget_undo_done":"记忆及其原话已恢复","forget_undo_partial":"只撤回一部分：回来 {0} 项；已在别处删掉 {1} 项；已被清空 {2} 项；其他没回来 {3} 项","forget_undo_already":"这些条目本来就在，不用再撤","forget_undo_done_mixed":"已撤回：回来 {0} 项，另有 {1} 项本来就在","forget_undo_expired":"这个撤销已经失效，没法按它恢复","raw_delete_plain":"删了","toast_close":"关闭","settings_broken_hint":"设置文件读不出来：下面这些开关一律只读，改不动。修好文件（或删掉它重新初始化）再回来。","export_markdown_done":"已导出可读 Markdown 备份","muse_default_name":"助手","muse_status_on":"已启用","muse_status_off":"已暂停","muse_card_soul":"原则与风格","muse_card_global":"全体记忆","muse_card_workspace":"本项目记忆","muse_no_workspace":"当前未打开项目工作区","muse_chars":"字","muse_unsaved":"未保存","muse_saved":"已保存","muse_about_identity":"关于此文件：记录它的名字、对你的称呼、角色设定与风格气质。每轮对话都会读取；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_soul":"关于此文件：定义它的核心原则、行为边界与语言表达习惯。每轮对话都会注入提示词；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_global_memory":"关于此文件：跨工作区的长期记忆。「## 关于你」放个人偏好与背景，「## 跨项目记忆」放长期安排与重要结论。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_about_ws_memory":"关于此文件：当前项目工作区的专属记忆，存放在 ~/.dsh/mind/workspaces/ 下，不会污染项目 Git 仓库。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_guide_desc":"检视当前会话注入的人设与记忆文档及近期动态，并一键跳转工作台编辑。","muse_tab_docs":"文档","muse_tab_raws":"原话搜索","muse_tab_settings":"设置","muse_empty_activity":"模型更新记忆、检索原话或触发密钥拦截时，会显示在这里。","mind_right_tab":"记忆","mind_about_lead":"关于此文件：","mind_about_summary":"这是什么","mind_welcome_title":"欢迎使用记忆与人格","mind_welcome_body":"聊天时它会自动记下有用的信息；这里展示的是它会带进以后对话的记忆。现在直接开始聊天就行，想改助手名字或规矩时再点编辑。","mind_welcome_dismiss":"知道了","mind_group_global":"全局文档","mind_group_workspaces":"项目记忆","mind_ws_empty":"打开任意项目工作区后会自动显示在这里。","mind_ws_current":"当前","mind_ws_uncreated":"未创建","mind_ws_delete":"删除","mind_ws_delete_title":"删除项目记忆","mind_ws_delete_confirm":"确定删除「{0}」的项目记忆文件（MEMORY.md）吗？删除后无法恢复。","mind_ws_deleted":"已删除项目记忆","mind_budget_over":"超出常驻注入字数上限，超出部分将在提示词中截断","mind_mode_read":"阅读","mind_mode_edit":"编辑","mind_dblclick_edit":"双击进入编辑","mind_set_core_title":"核心与护栏","mind_set_enable_desc":"每轮对话注入人设与长期记忆，并允许模型维护 MEMORY.md。","mind_set_dir_title":"本地存储目录","mind_set_dir_desc":"所有 Markdown 文档与原话库均保存在本地，绝不写入项目 Git 仓库。","mind_set_secret_title":"密钥防泄漏护栏","mind_set_secret_desc":"写入文档或原话库前自动拦截 API Key、Token、私钥等敏感凭证。","mind_set_always_on":"始终开启","mind_set_raw_title":"原话记录保留策略（供 mind_memory_search 追溯）","raw_slim_label":"原话瘦身","raw_slim_desc":"自动过滤纯应答、寒暄等无信息短句，不落库。","raw_keep_label":"逐字原话保留时长","raw_keep_desc":"到期后未被引用的原话自动移入回收站。","raw_keep_days_opt":"按天保留","raw_keep_none":"立即清理","trash_days_label":"回收站保留天数","trash_days_desc":"0 表示永久保留，超过天数后自动彻底清理。","purge_trash":"立即清空","mind_set_export_title":"备份与迁移","export_md":"导出 Markdown","mind_export_backup":"备份数据库 (mind.db)","mind_doc_identity_sub":"身份与称呼","mind_scope_global_session":"全局会话","mind_open_workbench":"工作台","mind_insp_injected_title":"本轮注入文档","mind_insp_activity_title":"近期动态","mind_edit_in_workbench":"在工作台编辑","mind_role_user":"你","mind_role_assistant":"助手","mind_raw_filter_user":"我说的","mind_raw_filter_all":"全部对话","mind_raw_filter_trash":"回收站","mind_raw_search_clear":"清除搜索","mind_raw_meta_time":"记录时间","mind_raw_meta_project":"所属项目","mind_raw_meta_session":"会话","mind_raw_meta_status":"状态","mind_raw_status_archived":"已存档（可随时搜索回溯）","mind_raw_status_deleted":"位于回收站（可随时恢复）","mind_raw_empty_pick":"在左侧选择一条原话以查看完整内容。","mind_raw_empty":"暂无原话记录。对话结束后会自动存档，供 mind_memory_search 随时回溯。","mind_set_page_desc":"记忆开关、日常维护与整包备份策略。","mind_export_md_desc":"导出所有人设、记忆文档与专题分片为单个可读 .md 文件。","mind_export_json_desc":"导出文档与原话为 JSON 文件；注意：后续导入 JSON 时仅恢复 Markdown 文档，原话、时间线和工程摘要不会导回。","mind_export_backup_desc":"热拷贝完整本地数据库文件（mind.db，含原话、时间线与工程摘要）；换机恢复请优先使用上方 .memora.gz 整包。","mind_export_btn":"导出","mind_backup_btn":"立即备份","mind_import_json":"从 JSON 恢复文档","mind_import_json_desc":"仅覆盖恢复 IDENTITY.md、SOUL.md、全体/项目 MEMORY.md 和专题；不会恢复原话、时间线、工程摘要或设置。","mind_import_btn":"选择文件","mind_import_title":"从 JSON 导入","mind_import_confirm":"导入会覆盖当前对应的 Markdown 文档（IDENTITY.md、SOUL.md、全体与各项目 MEMORY.md 及专题分片）。导入前会自动保存快照，之后可在整理快照里撤回。确定继续吗？","mind_import_invalid":"这个文件不是合法的 dsh-memora JSON 导出，没有导入。","mind_import_done":"已导入 {0} 份文档","mind_import_snapshot_saved":"已保存导入前快照，可随时撤回","mind_import_undo_btn":"撤回导入","err_settings_corrupt":"设置文件已损坏，请检查 panel-settings.json","mind_refresh":"刷新","mind_fresh_badge":"刚更新","mind_act_reverted":"已撤回","mind_act_before":"修改前","mind_act_after":"修改后","mind_act_section":"目标小节","mind_act_appended":"追加内容","mind_act_chars":"字数变化","mind_act_truncated":"超出常驻注入上限，末尾内容不会被注入。","mind_act_query":"搜索词","mind_act_days":"时间范围（{0}）","mind_act_hits":"命中 {0} 条","mind_act_guard_target":"被拦截目标","mind_act_guard_rule":"规则","mind_act_revert":"撤回","mind_act_reverting":"撤回中…","mind_quick_target_ws":"本项目","mind_quick_target_global":"全体","mind_quick_placeholder":"随手记一条约定，或 #专题名 归档专题…","mind_quick_placeholder_target":"将记到：{0}（可写 #专题名 归档专题）…","mind_quick_saved":"已记到{0}记忆","mind_quick_view":"查看","mind_quick_send":"写入","mind_quick_sending":"写入中…","mind_md_empty":"还没有内容，双击此处或切到编辑模式开始编写…","mind_fmt_bold":"加粗","mind_fmt_italic":"斜体","mind_fmt_h1":"一级标题","mind_fmt_h2":"二级标题","mind_fmt_h3":"三级标题","mind_fmt_ul":"列表项","mind_fmt_code":"行内代码","mind_fmt_bold_sample":"加粗文本","mind_fmt_italic_sample":"斜体文本","mind_fmt_code_sample":"代码","mind_mode_split":"分屏","mind_discard_draft":"放弃修改","mind_doc_filter_placeholder":"筛选文档与专题…","mind_doc_filter_empty":"没有匹配的文档或专题","mind_outline_label":"章节目录","mind_back_to_parent":"返回主文档","mind_pinned_hint":"已置顶：超预算时优先保留","mind_topics_label":"专题分片","mind_topic_expand":"展开专题分片","mind_topic_collapse":"收起专题分片","mind_topics_badge":"{0} 个专题分片","mind_topic_new":"新建专题","mind_topic_new_title":"新建专题分片","mind_topic_new_sub":"按主题独立归档，不挤占主 MEMORY.md 常驻字数。","mind_topic_scope_label":"归属范围","mind_topic_scope_global":"全局专题","mind_topic_scope_ws":"项目专题：{0}","mind_topic_name_label":"专题名称","mind_topic_name_placeholder":"例如：部署规范、数据库、代码风格","mind_topic_path_preview":"保存路径：topics/{0}.md","mind_topic_create_btn":"创建并编辑","mind_topic_created":"已创建专题 {0}.md","mind_topic_delete":"删除专题","mind_topic_delete_title":"删除专题分片","mind_topic_delete_confirm":"确定删除专题「{0}.md」吗？删除后无法恢复。","mind_topic_deleted":"已删除专题分片","mind_about_topic":"关于此文件：按主题拆分的 L1 专题分片（topics/*.md）。平时不占每轮常驻字数，仅在对话相关或调用 mind_memory_search 时按需检索。此说明不会写入文件。","err_invalid_topic":"专题名称无效，请输入字母、数字或中文名称。","mind_consolidate_btn":"整理记忆","mind_consolidate_slim_btn":"整理瘦身","mind_consolidate_title":"记忆整理预览","mind_consolidate_sub":"纯本地确定性整理，不消耗任何模型额度；合并的旧条目会保留在时间线历史里，随时可撤回。","mind_consolidate_scope_current":"当前范围","mind_consolidate_scope_all":"全部工作区","mind_consolidate_stat_chars":"预计字数","mind_consolidate_stat_dedup":"合并重复","mind_consolidate_stat_shards":"拆出专题","mind_consolidate_stat_facts":"同步事实","mind_consolidate_retired_title":"将被合并归档的重复条目","mind_consolidate_shards_title":"超限章节将拆入专题分片","mind_consolidate_clean":"当前记忆结构很整洁，暂无重复条目或超限章节。仍可执行一次事实同步与本地索引优化。","mind_consolidate_over_budget_remaining":"{0} 仍接近或超出预算上限，但剩余条目属于置顶/受保护内容或条数较少无法自动拆出，建议直接手动精简或移入专题。","mind_consolidate_confirm":"确认执行整理","mind_consolidate_confirm_no_changes":"同步事实并检查索引","mind_consolidate_running":"整理中…","mind_consolidate_done":"整理完成：去重 {0} 条，拆片 {1} 个，同步事实 {2} 条","mind_consolidate_noop":"已完成索引优化与事实检查，文档无需变动","mind_consolidate_old":"归档旧句","mind_consolidate_kept":"保留新句","muse_tab_timeline":"时间线","mind_tl_search_placeholder":"搜索主题、属性或结论…","mind_tl_filter_active":"现行","mind_tl_filter_superseded":"历史","mind_tl_filter_all":"全部","mind_tl_scope_all":"全部项目","mind_tl_scope_global":"全体记忆","mind_tl_scope_ws":"项目","mind_tl_updated":"已更新结论，旧版本已保留。","mind_tl_revise_btn":"更新结论","mind_tl_revise_placeholder":"输入新的结论，支持多行；保存后会保留旧版本…","mind_tl_pin_btn":"置顶","mind_tl_unpin_btn":"取消置顶","mind_tl_pinned_tag":"已置顶","mind_tl_versions":"{0} 版","mind_tl_status_active":"现行有效","mind_tl_status_superseded":"已被替代","mind_tl_valid_from":"生效于 {0}","mind_tl_valid_range":"{0} ～ {1}","mind_tl_rail_title":"历史版本","mind_tl_graph_title":"关联记录","mind_tl_graph_neighbors":"相关结论","mind_tl_sources_title":"关联原话出处","mind_tl_jump_raw":"在原话中查看","mind_tl_src_expand":"展开全文","mind_tl_src_collapse":"收起","mind_tl_empty":"还没有长期结论。在对话里记录或在文档里整理后会自动沉淀到这里。","mind_tl_empty_history":"暂无历史变更记录。更新某条结论或将其标为过时后，旧版本会自动保留在这里。","mind_tl_empty_filtered":"当前筛选条件下没有符合的结论，试试切换月份或取消「仅看有变更」。","mind_tl_empty_pick":"在左侧选一条结论，查看它的历史版本、对话出处和关联记录。","mind_raw_filter_digests":"工程摘要","mind_raw_days_all":"不限时间","mind_raw_days_7":"近 7 天","mind_raw_days_30":"近 30 天","mind_raw_meta_match":"召回依据","mind_raw_match_keyword":"分词关键词命中","mind_raw_match_semantic":"本地语义向量","mind_raw_match_graph":"实体图谱关联","mind_raw_match_hybrid":"关键词 + 语义多路融合","mind_raw_scope_label":"搜索结果分组","mind_raw_scope_exact":"直接提到","mind_raw_scope_related":"意思相关","mind_raw_scope_all":"全部命中","mind_raw_scope_loading":"语义搜索中…","mind_raw_search_placeholder_digest":"搜索摘要、文件或命令…","mind_raw_scope_exact_empty":"没有精确命中。","mind_raw_scope_related_empty":"没有语义相关结果。","mind_raw_show_related":"查看 {0} 条语义相关结果","raw_search_placeholder_scope":"正在搜：{0}…","mind_raw_also_search_assistant":"也搜助手说过的话","mind_raw_load_related_more":"加载更多语义相关结果","mind_digest_empty":"暂无工程操作摘要。模型修改文件、执行命令或定位报错后会自动沉淀于此。","mind_digest_empty_pick":"在左侧选择一条工程摘要以查看涉及的文件与实体。","mind_digest_entities":"关联实体与文件","mind_digest_search_entity":"检索该实体","mind_cmdk_trigger":"快速跳转","mind_cmdk_placeholder":"搜索文档、专题、时间线结论、原话、工程摘要，或执行操作…","mind_cmdk_empty":"没有匹配的结果或快捷操作","mind_cmdk_group_actions":"快捷操作","mind_cmdk_group_docs":"文档与专题","mind_cmdk_group_nav":"页面切换","mind_set_proactive_label":"主动历史召回","mind_set_proactive_desc":"聊到以前提过的话题时，自动翻出相关的旧原话、专题和长期结论（原“意图门控”机制）。","mind_set_maint_title":"记忆整理与索引状态","mind_set_consolidate_label":"记忆整理与瘦身","mind_set_consolidate_desc":"纯本地零模型去重、将超限章节自动拆入专题分片，并优化本地图谱与 SQLite 统计。","mind_set_consolidate_btn":"整理文档","mind_set_actions_hint":"清理旧表：先自动备份再清理旧版本残留空表；立即维护：同步账本、补齐搜索索引并执行一次常规维护。","mind_set_engine_label":"本地索引概览","mind_set_engine_summary":"原话 {0} · 分块 {1} · 专题 {2} · 现行事实 {3} · 图谱 {4}/{5}","mind_set_tools_label":"记忆工具","mind_set_tools_ok":"模型可用的记忆工具已注册（{0}/{1}）","mind_set_tools_off":"记忆工具未完整注册（{0}/{1}），模型无法写入记忆","mind_set_tools_unknown":"读不到记忆工具状态","mind_insp_topics_title":"当前专题分片","mind_insp_tidy_btn":"整理","mind_insp_view_timeline":"在时间线查看","mind_act_cons_summary":"整理明细","mind_act_cons_shards":"已拆出专题","mind_act_fact_value":"事实结论","mind_act_import_summary":"导入结果","mind_act_delete_target":"已删除目标","mind_session_mode_label":"本会话记忆模式","mind_session_mode_normal":"正常","mind_session_mode_no_recall":"只记不翻","mind_session_mode_paused":"暂停","mind_session_mode_hint":"正常＝照常记录并回想；只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻。","mind_session_mode_saved":"本会话已切换为「{0}」","mind_session_mode_legend":"只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻","mind_disable_global_confirm_title":"暂停全部会话的记忆？","mind_disable_global_confirm_text":"关闭后，所有项目和会话都会停止记住新内容与调用旧记忆。若只想临时关闭当前对话，请使用右侧栏的「本会话记忆模式」。","mind_disable_global_confirm_btn":"确认全局暂停","mind_global_enabled_toast":"已启用全局记忆","mind_global_paused_toast":"已暂停全部会话的记忆","mind_insp_recalled_title":"本轮想起了哪几条旧记忆","mind_insp_recalled_empty":"这一轮还没有想起旧记忆。","mind_insp_recalled_retired":"已下架","mind_recall_mark_stale":"已过时","mind_insp_recall_kind_raw":"原话","mind_insp_recall_kind_fact":"长期结论","mind_insp_recall_kind_digest":"工程摘要","mind_insp_recall_kind_topic":"专题","mind_recall_retired_done":"已标为过时，下一轮不会再采用。","mind_reminders_tidy":"预览并整理","mind_reminders_multi":"{0} 已用 {1}% 预算，等 {2} 份文档已超整理线，可预览后整理","mind_raw_filter_retired":"已过时","mind_raw_status_filter":"状态筛选","raw_retired_empty":"没有已过时的原话。","raw_retire_btn":"标为过时","raw_unretire_btn":"恢复","raw_retire_done":"已标为过时，搜索不再采用它。","raw_unretire_done":"已恢复这条原话。","raw_promote_btn":"收进记忆","raw_promote_title":"收进记忆","raw_promote_sub":"把这条原话存进记忆文档、专题或时间线结论。","raw_promote_target_label":"存到","raw_promote_target_global":"全体记忆","raw_promote_target_workspace":"当前项目记忆","raw_promote_target_topic":"专题","raw_promote_target_timeline":"时间线结论","raw_promote_topic_label":"专题名称","raw_promote_topic_ph":"例如：部署规范、沟通偏好","raw_promote_topic_scope_label":"专题归属","raw_promote_topic_global":"全体专题","raw_promote_topic_workspace":"项目专题：{0}","raw_promote_subject_label":"主题","raw_promote_predicate_label":"结论名","raw_promote_predicate_ph":"例如：长期结论、部署规范","raw_promote_submit":"收进记忆","raw_promote_done":"已收进记忆。","raw_promote_done_timeline":"已收进时间线结论，并挂上这条出处。","raw_promote_need_topic":"请填写专题名称。","raw_promote_need_workspace":"当前没有打开项目工作区，无法存入项目记忆。","raw_promote_preview":"将写入：{0}","raw_cleanup_done_detail":"清理了 {0} 条：过程水话与旧空壳 {1} 条，超期未引用 AI 长回复 {2} 条。可在「已删除」里恢复。","mind_raw_status_retired":"已标为过时（不会进入搜索，可恢复）","mind_digest_scope_current":"当前项目","mind_digest_scope_all":"全部项目","mind_digest_files_count":"{0} 个文件","mind_digest_badge_tests_ok":"测试通过","mind_digest_badge_tests_fail":"测试失败","mind_digest_badge_build_ok":"构建通过","mind_digest_badge_build_fail":"构建失败","mind_digest_badge_fixed":"已修复","mind_digest_badge_retired":"已过时","mind_digest_badge_errors":"{0} 个报错","mind_digest_turns_title":"触发本轮的对话","mind_digest_turns_hint":"点一条可跳回原话详情","mind_digest_commands_title":"执行过的关键命令","mind_digest_deliverables_title":"交付成果","mind_digest_errors_title":"遇到的问题","mind_digest_files_title":"涉及的文件","mind_digest_save_memory":"收进项目记忆","mind_digest_save_memory_global":"收进全体记忆","mind_digest_save_memory_done":"已收进记忆文档。","mind_digest_save_memory_other":"这条摘要属于其他项目，先切换到对应项目再收进记忆。","mind_digest_retire_btn":"标为过时","mind_digest_unretire_btn":"恢复","mind_digest_retired_done":"已标为过时。","mind_digest_unretired_done":"已恢复。","mind_digest_delete_title":"删除工程摘要","mind_digest_delete_confirm":"确定删除这条工程摘要吗？删除后无法恢复。","mind_digest_deleted_done":"已删除工程摘要。","mind_tl_only_changed":"仅看有变更","mind_tl_month_all":"全部月份","mind_tl_show_older":"展开更早的 {0} 个版本","mind_tl_hide_older":"收起更早的版本","mind_tl_retract_btn":"标为过时","mind_tl_restore_btn":"恢复","mind_tl_retract_confirm_title":"将这条结论标为过时？","mind_tl_retract_confirm_docs":"将同步从以下文档移除对应条目（恢复时会一并还原）：{0}","mind_tl_retract_confirm_no_docs":"仅在时间线中标为过时，不改动任何记忆文档。","mind_tl_retract_sync_docs_chk":"同时从记忆文档中移除对应条目","mind_tl_retracted_doc_done":"已标为过时，并从 {0} 份文档移除；可在「历史」里一并恢复。","mind_tl_restored_doc_done":"已恢复这条结论，并还原了对应文档条目。","mind_tl_retracted_done":"已标为过时；需要时可在「历史」里恢复。","mind_tl_restored_done":"已恢复这条结论。","mind_tl_open_doc_btn":"打开来源文档 →","mind_tl_more_actions":"更多操作","mind_tl_versions_total":"共 {0} 版","mind_tl_merged_versions":"另有 {0} 条内容相同的自动记录，已折叠显示","mind_tl_show_raw_history":"查看原始审计记录（共 {0} 条）","mind_tl_hide_raw_history":"收起原始审计记录","mind_tl_write_doc":"同时写入记忆文档","mind_tl_scope_label":"归属","mind_tl_subject_suggest_label":"从当前文档章节里选","mind_tl_predicate_suggest_label":"已有事项","mind_tl_update_hint":"已有相同结论；保存后更新为第 {0} 版，旧版本会保留。","mind_tl_rel_fixes":"修复","mind_tl_rel_causes":"导致","mind_tl_rel_uses":"使用","mind_tl_rel_depends":"依赖","mind_tl_rel_mentions":"提及","mind_tl_rel_related":"相关","mind_tl_rel_contains":"包含","mind_tl_rel_generic":"关联","mind_consolidate_kind_duplicate":"重复 · 默认合并","mind_consolidate_kind_conflict":"疑似冲突 · 请确认","mind_consolidate_check_label":"合并这条旧句","mind_consolidate_trash_retired":"同时将已标为过时的 {0} 条旧原话移入回收站（可从回收站恢复）","mind_consolidate_trash_done":"已把 {0} 条过时原话移入回收站","mind_consolidate_protected":"已保护跳过 {0} 条，不会自动改动。","mind_consolidate_protected_labels":"受保护标签：{0}","mind_consolidate_moves_title":"将搬入专题的条目","mind_consolidate_move_line":"{0} 行 · {1} 字","mind_consolidate_move_target":"搬往 {0} → topics/{1}.md","mind_consolidate_snapshots_title":"可撤回的整理快照","mind_consolidate_snapshots_toggle":"可撤回的最近记录（{0} 条）","mind_consolidate_snapshots_empty":"还没有整理快照。","mind_consolidate_undo_btn":"撤回这次整理","mind_consolidate_undo_older":"撤回这次快照","mind_consolidate_undo_done":"已撤回整理，文档恢复到整理前的样子。","mind_snapshot_kind_consolidate":"整理记录","mind_snapshot_kind_import":"导入记录","mind_snapshot_kind_pre_undo":"撤回前自动备份","mind_snapshot_undo_confirm_title":"确认恢复到这条记录之前？","mind_snapshot_undo_confirm_note":"恢复前会自动备份你当前的文档版本，随时可以反悔。","mind_snapshot_action_overwrite":"覆盖恢复","mind_snapshot_action_delete":"移除新建文件","mind_snapshot_undo_confirm_btn":"确认恢复","mind_consolidate_applied_title":"整理已应用","mind_consolidate_snapshot_id":"快照编号：{0}","mind_consolidate_snapshot_summary":"合并 {0} 条 · 拆片 {1} 个 · 同步事实 {2} 条 · {3} 个文件","mind_consolidate_snapshot_import":"导入前快照 · {0} 个文件","mind_consolidate_no_snapshot":"本次没有生成快照（文档可能没有变化）。","mind_consolidate_close":"完成","mind_consolidate_conflict_note":"疑似冲突默认不勾选，确认后再合并。","mind_set_daily_title":"日常开关","mind_set_basic_title":"常用设置","mind_set_maintenance_title":"维护与回收","mind_set_archive_title":"整包备份与换机恢复","mind_set_advanced_title":"高级与诊断","mind_set_auto_consolidate_label":"自动整理","mind_set_auto_consolidate_desc":"空闲时自动合并安全重复并拆分超长章节；冲突、置顶与受保护条目永不自动改动。","mind_set_cleanup_quotes_btn":"清理水话与过期原话","mind_set_recycle_btn":"查看回收站","mind_set_snapshots_count":"最近可撤回记录（{0} 条）","mind_archive_export":"一键整包备份 (.memora.gz)","mind_archive_export_desc":"打包全部 Markdown、专题与 mind.db 为一个 .memora.gz 文件，适合换机或长期存档。","mind_archive_export_btn":"一键备份","mind_archive_import":"从整包恢复 (.memora.gz)","mind_archive_import_desc":"选择整包文件覆盖当前文档与数据库；恢复前会自动备份当前数据目录。","mind_archive_import_btn":"选择整包文件","mind_archive_export_done":"整包备份已保存","mind_archive_import_title":"从整包恢复","mind_archive_import_confirm":"恢复会覆盖当前全部文档与本地数据库；恢复前会自动备份当前数据目录。确定继续吗？","mind_archive_import_done":"已恢复 {0} 份文档","mind_archive_backup_notice":"恢复前备份：{0}","mind_archive_invalid":"这个文件不是合法的 .memora.gz 整包备份，没有恢复。","mind_archive_busy":"恢复中…","mind_set_idle_label":"空闲自动静默维护","mind_set_idle_desc":"空闲时后台做静默维护（同步账本、整理索引与过期清理）；是否自动整理文档由上方「自动整理」开关控制。","mind_set_dir_open":"打开文件夹","mind_set_dir_copy":"复制路径","mind_set_dir_opened_hint":"请在文件管理器中打开：{0}","mind_set_dir_opened":"已在文件管理器中打开记忆目录。","mind_set_path_copied":"已复制本地目录路径。","mind_set_copy_fallback":"复制不可用，请手动复制路径：{0}","mind_set_slim_title":"自动瘦身","mind_set_ai_slim_label":"AI 长回复瘦身天数","mind_set_ai_slim_desc":"超过这个天数的 AI 长回复，只卸载未被引用的部分。","mind_set_ai_slim_policy":"你说的话、工程摘要和被引用的原话永久保留；超期仅卸载未被引用的 AI 长回复。","mind_set_ai_slim_saved":"已设为 {0} 天，之后只卸载超期且未被引用的 AI 长回复。","mind_set_health_title":"健康体检","mind_set_health_storage":"已占硬盘","mind_set_health_storage_desc":"本地模型、原话库与索引都在这里。","mind_set_health_records":"记录条数","mind_set_health_records_val":"原话 {0} 条 · 工程摘要 {1} 条 · 现行结论 {2} 条","mind_set_health_search":"本地语义搜索","mind_set_health_search_ready":"已就绪","mind_set_health_search_loading":"准备中","mind_set_health_search_off":"未就绪","mind_set_health_search_unknown":"未知","mind_set_health_last_maint":"上次静默维护：{0}","mind_set_health_never":"还没有运行过","mind_set_cleanup_legacy_btn":"清理旧版残留表","mind_set_cleanup_legacy_confirm_title":"清理旧版本废弃表","mind_set_cleanup_legacy_confirm":"会先自动备份再清理旧版本留下的废弃表，并压缩空闲空间；不影响现有记忆。继续吗？","mind_set_cleanup_legacy_done":"大扫除完成，释放了 {0}。","mind_set_cleanup_legacy_nothing":"没有需要清理的旧表。","mind_set_cleanup_backup_path":"清理前备份：{0}","mind_set_maintenance_btn":"立即维护","mind_set_maintenance_done":"已补齐索引并刷新健康状态。","mind_set_maintenance_running":"维护中…","mind_set_cleanup_running":"清理中…","mind_set_export_human":"导出给人看","mind_set_export_backup_sec":"整库备份 / 导入恢复","mind_set_export_docs_sec":"导出与恢复文档 (JSON)","mind_set_export_db_sec":"整库备份 (mind.db)","mind_set_import_snapshot_hint":"导入前会自动保存恢复快照，可随时撤回。","mind_cmdk_group_timeline":"时间线结论","mind_cmdk_group_raws":"原话","mind_cmdk_group_digests":"工程摘要","mind_cmdk_searching":"正在搜索全库…","mind_cmdk_hint":"输入关键词，同时搜索文档、专题、时间线、原话和工程摘要","mind_set_cleanup_legacy_confirm_action":"确认大扫除","mind_digest_badge_failed":"有失败项","mind_digest_badge_ok":"已完成","mind_set_db_maint_title":"数据库与索引维护"}
+    var EN = {"soul":"Memory & Persona","save":"Save","saving":"Saving…","enable_memory":"Enable memory","confirm":"Confirm","no_match":"No matching memory","error_body":"Could not read memory: the local database is unreachable. Check whether mind.db exists, or try again later.","loading":"Loading…","action_failed":"Action failed: {0}","time_just_now":"just now","time_minutes":"{0}m ago","time_hours":"{0}h ago","time_days":"{0}d ago","time_weeks":"{0}w ago","time_months":"{0}mo ago","never":"never","err_secret_refused":"That text looks like a credential, so it was not saved. Remove it and try again.","status_vector_on":"Vector on","status_vector_off":"Keyword search ready · Optional semantic search off","status_vector_unknown":"Vector unknown","status_db_ok":"Database connected","status_db_error":"Database unreachable","export_json":"Export docs & raws (JSON)","export_done":"Exported","backup_done":"Backup saved","trash_keep_label":"Auto-clean: keep last","trash_clear_btn":"Empty recycle bin","trash_confirm_text":"Empty the recycle bin? All recycled fragments will be permanently removed; this cannot be undone.","trash_cleared":"Removed {0}","trash_cleared_skipped":"Removed {0}; kept {1} still cited by active timeline conclusions.","trash_days_saved":"Now keeping {0} days","raw_search_placeholder":"Search quotes…","raw_delete":"Delete","raw_delete_confirm_none":"No memory uses this one; deleting it changes nothing else.","raw_delete_confirm_cited":"Used by {0} memories; deleting it leaves them one source short.","raw_delete_ok":"Deleted. You can undo.","raw_restore":"Restore","raw_restored":"Restored.","raw_cleanup":"Clean up","raw_cleanup_action":"Clean filler and expired quotes","raw_cleanup_preview_text":"Will move to Recycle Bin: {0} filler quotes, {1} legacy digests, {3} unreferenced AI long replies older than {2} days. Cited items are kept and all cleaned items can be restored.","raw_copy_full":"Copy full text","raw_copied":"Copied to clipboard.","raw_cleanup_preview_empty":"Nothing to clean right now.","raw_cleanup_confirm_action":"Clean now","raw_cleanup_done":"Cleaned {0}; restore them under Deleted.","raw_cleanup_samples_title":"Sample items","raw_cleanup_sample_noise":"Filler","raw_cleanup_sample_expired":"Expired AI","raw_cleanup_sample_digest":"Digest","raw_load_more":"Load more ({0} left)","raw_load_more_approx":"Load more","cancel":"Cancel","close":"Close","confirm_please":"Please confirm this step","raw_deleted_empty":"The trash is empty","raw_detail_title":"Quote detail","undo":"Undo","raw_keep_now":"Clear now","raw_keep_forever":"Keep forever","raw_keep_now_confirm":"Uncited quotes will enter the recycle bin now; cited sources remain.","raw_keep_now_action":"Clear quotes now","raw_keep_cleaned":"Moved {0} quotes to the recycle bin","raw_keep_invalid":"Days must be an integer of at least 1","settings_saved":"Settings saved","forget_undo_done":"Memory and its quotes restored","forget_undo_partial":"Only part came back: {0} restored, {1} deleted elsewhere, {2} purged, {3} other items missing","forget_undo_already":"These are already back, nothing to undo","forget_undo_done_mixed":"Undone: {0} restored, {1} were already back","forget_undo_expired":"This undo has expired; nothing can be restored with it","raw_delete_plain":"Deleted","toast_close":"Close","settings_broken_hint":"The settings file cannot be read: the switches below are read-only until it is fixed (or removed to re-initialise).","export_markdown_done":"Readable Markdown backup exported","muse_default_name":"Assistant","muse_status_on":"Active","muse_status_off":"Paused","muse_card_soul":"Principles & Style","muse_card_global":"Global Memory","muse_card_workspace":"Workspace Memory","muse_no_workspace":"No active workspace","muse_chars":"chars","muse_unsaved":"Unsaved","muse_saved":"Saved","muse_about_identity":"About this file: Records its name, how it calls you, role, and style. Read every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_soul":"About this file: Defines core principles, boundaries, and communication style. Injected every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_global_memory":"About this file: Cross-workspace long-term memory. Put personal preferences under '## 关于你' and cross-project decisions under '## 跨项目记忆'. Injected as background every turn. This note is not part of the file.","muse_about_ws_memory":"About this file: Memory scoped to this workspace, stored under ~/.dsh/mind/workspaces/ so it never pollutes your Git repo. Injected as background every turn. This note is not part of the file.","muse_guide_desc":"Inspect persona & memory files injected for this session and recent activity.","muse_tab_docs":"Documents","muse_tab_raws":"Quotes","muse_tab_settings":"Settings","muse_empty_activity":"Model memory writes, quote searches and secret blocks show up here.","mind_right_tab":"Memory","mind_about_lead":"About this file: ","mind_about_summary":"What is this file?","mind_welcome_title":"Welcome to Memory & Persona","mind_welcome_body":"Useful details from your chats are saved automatically. This page shows what carries into future chats—just start chatting, and edit name or rules whenever you like.","mind_welcome_dismiss":"Got it","mind_group_global":"Global documents","mind_group_workspaces":"Workspace memories","mind_ws_empty":"Open any project workspace to manage its MEMORY.md here.","mind_ws_current":"Active","mind_ws_uncreated":"Not created","mind_ws_delete":"Delete","mind_ws_delete_title":"Delete project memory","mind_ws_delete_confirm":"Delete the project memory file (MEMORY.md) for \"{0}\"? This cannot be undone.","mind_ws_deleted":"Project memory deleted","mind_budget_over":"Exceeds standing prompt budget; extra text will be clipped","mind_mode_read":"Read","mind_mode_edit":"Edit","mind_dblclick_edit":"Double-click to edit","mind_set_core_title":"Core & Guardrails","mind_set_enable_desc":"Inject persona and memory each turn and let the model update MEMORY.md.","mind_set_dir_title":"Local storage directory","mind_set_dir_desc":"All Markdown files and verbatim logs live locally and never pollute your Git repos.","mind_set_secret_title":"Secret guardrails","mind_set_secret_desc":"Automatically blocks API keys, tokens, and private keys before any write.","mind_set_always_on":"Always on","mind_set_raw_title":"Verbatim quote retention (for mind_memory_search)","raw_slim_label":"Slim quotes","raw_slim_desc":"Automatically skip filler acknowledgements and greetings on write.","raw_keep_label":"Quote retention","raw_keep_desc":"Expired uncited quotes automatically move to the recycle bin.","raw_keep_days_opt":"By days","raw_keep_none":"Clear now","trash_days_label":"Recycle bin retention (days)","trash_days_desc":"0 keeps forever; older entries are purged automatically.","purge_trash":"Empty bin","mind_set_export_title":"Backup & migration","export_md":"Export Markdown","mind_export_backup":"Backup database (mind.db)","mind_doc_identity_sub":"Identity & addressing","mind_scope_global_session":"Global session","mind_open_workbench":"Workbench","mind_insp_injected_title":"Injected documents","mind_insp_activity_title":"Recent activity","mind_edit_in_workbench":"Edit in workbench","mind_role_user":"You","mind_role_assistant":"Assistant","mind_raw_filter_user":"Mine","mind_raw_filter_all":"All chats","mind_raw_filter_trash":"Bin","mind_raw_search_clear":"Clear search","mind_raw_meta_time":"Recorded","mind_raw_meta_project":"Project","mind_raw_meta_session":"Session","mind_raw_meta_status":"Status","mind_raw_status_archived":"Archived (searchable anytime)","mind_raw_status_deleted":"In recycle bin (restorable)","mind_raw_empty_pick":"Select a quote on the left to read it in full.","mind_raw_empty":"No verbatim quotes yet. Finished turns are archived here for mind_memory_search.","mind_set_page_desc":"Memory switches, daily maintenance, and full-archive backups.","mind_export_md_desc":"Export all persona, memory documents, and topic shards into a single readable .md file.","mind_export_json_desc":"Exports documents and raws as JSON. Note: importing JSON only restores Markdown documents (not raws, timeline, or digests).","mind_export_backup_desc":"Creates a consistent copy of mind.db (raws, timeline, digests); use the .memora.gz archive above for one-click migration restore.","mind_export_btn":"Export","mind_backup_btn":"Back up","mind_import_json":"Restore documents from JSON","mind_import_json_desc":"Restores Markdown documents & topics only; does not restore raws, timeline, digests, or settings.","mind_import_btn":"Choose file","mind_import_title":"Import from JSON","mind_import_confirm":"Importing overwrites the matching Markdown documents (IDENTITY.md, SOUL.md, global and project MEMORY.md files, and topic shards). A pre-import snapshot is saved first, so you can undo it from consolidation snapshots. Continue?","mind_import_invalid":"That file is not a valid dsh-memora JSON export, so nothing was imported.","mind_import_done":"Imported {0} documents","mind_import_snapshot_saved":"Pre-import snapshot saved; undo any time","mind_import_undo_btn":"Undo import","err_settings_corrupt":"The settings file is corrupt; check panel-settings.json","mind_refresh":"Refresh","mind_fresh_badge":"Just updated","mind_act_reverted":"Reverted","mind_act_before":"Before","mind_act_after":"After","mind_act_section":"Target section","mind_act_appended":"Appended","mind_act_chars":"Length change","mind_act_truncated":"Over the standing injection budget; the tail is not injected.","mind_act_query":"Query","mind_act_days":"Range ({0})","mind_act_hits":"{0} hits","mind_act_guard_target":"Blocked target","mind_act_guard_rule":"Rule","mind_act_revert":"Revert","mind_act_reverting":"Reverting…","mind_quick_target_ws":"This project","mind_quick_target_global":"Global","mind_quick_placeholder":"Jot down a rule, or #topic note to file a shard…","mind_quick_placeholder_target":"Save to: {0} (or #topic to file)…","mind_quick_saved":"Saved to {0} memory","mind_quick_view":"View","mind_quick_send":"Save","mind_quick_sending":"Saving…","mind_md_empty":"Nothing here yet. Double-click or switch to Edit to start writing…","mind_fmt_bold":"Bold","mind_fmt_italic":"Italic","mind_fmt_h1":"Heading 1","mind_fmt_h2":"Heading 2","mind_fmt_h3":"Heading 3","mind_fmt_ul":"Bullet list","mind_fmt_code":"Inline code","mind_fmt_bold_sample":"bold text","mind_fmt_italic_sample":"italic text","mind_fmt_code_sample":"code","mind_mode_split":"Split","mind_discard_draft":"Discard","mind_doc_filter_placeholder":"Filter docs and topics…","mind_doc_filter_empty":"No matching documents or topics","mind_outline_label":"Outline","mind_back_to_parent":"Back to MEMORY.md","mind_pinned_hint":"Pinned: preserved first when trimming","mind_topics_label":"Topic shards","mind_topic_expand":"Expand topic shards","mind_topic_collapse":"Collapse topic shards","mind_topics_badge":"{0} topic shards","mind_topic_new":"New topic","mind_topic_new_title":"New topic shard","mind_topic_new_sub":"Stored separately under topics/ so it never crowds standing MEMORY.md.","mind_topic_scope_label":"Scope","mind_topic_scope_global":"Global topic","mind_topic_scope_ws":"Project topic: {0}","mind_topic_name_label":"Topic name","mind_topic_name_placeholder":"e.g. deployment, database, style-guide","mind_topic_path_preview":"File path: topics/{0}.md","mind_topic_create_btn":"Create and edit","mind_topic_created":"Created topic {0}.md","mind_topic_delete":"Delete topic","mind_topic_delete_title":"Delete topic shard","mind_topic_delete_confirm":"Delete topic shard \"{0}.md\"? This cannot be undone.","mind_topic_deleted":"Topic shard deleted","mind_about_topic":"About this file: An L1 topic shard under topics/*.md. It does not consume standing prompt budget every turn and is retrieved on demand. This note is not part of the file.","err_invalid_topic":"Invalid topic name. Enter letters, numbers, or words.","mind_consolidate_btn":"Consolidate","mind_consolidate_slim_btn":"Slim & tidy","mind_consolidate_title":"Memory consolidation preview","mind_consolidate_sub":"100% local deterministic cleanup with zero model tokens. Merged old lines stay in timeline history and can be undone at any time.","mind_consolidate_scope_current":"Current scope","mind_consolidate_scope_all":"All workspaces","mind_consolidate_stat_chars":"Projected chars","mind_consolidate_stat_dedup":"Deduplicated","mind_consolidate_stat_shards":"Sharded topics","mind_consolidate_stat_facts":"Facts synced","mind_consolidate_retired_title":"Duplicate lines to retire","mind_consolidate_shards_title":"Oversized sections to shard","mind_consolidate_clean":"Memory files are already clean with no duplicates or oversized sections. You can still run fact sync and local index optimization.","mind_consolidate_over_budget_remaining":"{0} is still near or over the budget limit, but the remaining entries are pinned/protected or too few to split out automatically. Manually trim them or move them into a topic.","mind_consolidate_confirm":"Apply consolidation","mind_consolidate_confirm_no_changes":"Sync facts and check index","mind_consolidate_running":"Consolidating…","mind_consolidate_done":"Consolidated: {0} deduplicated, {1} sharded, {2} facts synced","mind_consolidate_noop":"Index optimization and fact check complete; documents unchanged","mind_consolidate_old":"Retired","mind_consolidate_kept":"Kept","muse_tab_timeline":"Timeline","mind_tl_search_placeholder":"Search subject, attribute, or decision…","mind_tl_filter_active":"Active","mind_tl_filter_superseded":"History","mind_tl_filter_all":"All","mind_tl_scope_all":"All projects","mind_tl_scope_global":"Global memory","mind_tl_scope_ws":"Project","mind_tl_updated":"Conclusion updated; older versions are kept.","mind_tl_revise_btn":"Update","mind_tl_revise_placeholder":"Enter the new conclusion (multi-line supported); older versions are kept…","mind_tl_pin_btn":"Pin","mind_tl_unpin_btn":"Unpin","mind_tl_pinned_tag":"Pinned","mind_tl_versions":"{0} versions","mind_tl_status_active":"Active","mind_tl_status_superseded":"Superseded","mind_tl_valid_from":"Valid since {0}","mind_tl_valid_range":"{0} to {1}","mind_tl_rail_title":"Version history","mind_tl_graph_title":"Related records","mind_tl_graph_neighbors":"Related conclusions","mind_tl_sources_title":"Source verbatim quotes","mind_tl_jump_raw":"Open in Quotes","mind_tl_src_expand":"Show full quote","mind_tl_src_collapse":"Collapse","mind_tl_empty":"No long-term conclusions yet. Record them in chat or organize your documents to populate this timeline.","mind_tl_empty_history":"No historical versions yet. Updating a conclusion or marking it outdated keeps older versions here.","mind_tl_empty_filtered":"No conclusions match the current filters. Try another month or turn off \"Changed only\".","mind_tl_empty_pick":"Select a conclusion on the left to see its version history, sources, and related records.","mind_raw_filter_digests":"Digests","mind_raw_days_all":"Any time","mind_raw_days_7":"Last 7d","mind_raw_days_30":"Last 30d","mind_raw_meta_match":"Matched by","mind_raw_match_keyword":"Segmented keyword","mind_raw_match_semantic":"Local semantic vector","mind_raw_match_graph":"Entity graph link","mind_raw_match_hybrid":"Keyword + semantic hybrid","mind_raw_scope_label":"Search result groups","mind_raw_scope_exact":"Exact match","mind_raw_scope_related":"Related","mind_raw_scope_all":"All matches","mind_raw_scope_loading":"Searching semantic matches…","mind_raw_search_placeholder_digest":"Search digests, files, or commands…","mind_raw_scope_exact_empty":"No exact matches.","mind_raw_scope_related_empty":"No semantically related results.","mind_raw_show_related":"View {0} semantically related results","raw_search_placeholder_scope":"Searching: {0}…","mind_raw_also_search_assistant":"Also search assistant replies","mind_raw_load_related_more":"Load more semantic matches","mind_digest_empty":"No engineering digests yet. File edits, commands, and error fixes are archived here automatically.","mind_digest_empty_pick":"Select an engineering digest on the left to view touched files and entities.","mind_digest_entities":"Linked files & entities","mind_digest_search_entity":"Search entity","mind_cmdk_trigger":"Jump","mind_cmdk_placeholder":"Search documents, topics, timeline conclusions, quotes, digests, or run actions…","mind_cmdk_empty":"No matching results or actions","mind_cmdk_group_actions":"Quick actions","mind_cmdk_group_docs":"Documents & topics","mind_cmdk_group_nav":"Navigation","mind_set_proactive_label":"Proactive historical recall","mind_set_proactive_desc":"Automatically pulls relevant past quotes, topics, and conclusions when a chat touches earlier topics.","mind_set_maint_title":"Consolidation & Index Health","mind_set_consolidate_label":"Memory consolidation","mind_set_consolidate_desc":"Zero-LLM local deduplication, automatic section sharding into topics/*.md, and SQLite/graph maintenance.","mind_set_consolidate_btn":"Tidy documents","mind_set_actions_hint":"Clean legacy tables: backs up first, then drops unused tables from older versions; Run maintenance: syncs ledgers, backfills search indexes, and runs routine upkeep.","mind_set_engine_label":"Local index overview","mind_set_engine_summary":"Quotes {0} · Chunks {1} · Topics {2} · Active facts {3} · Graph {4}/{5}","mind_set_tools_label":"Memory tools","mind_set_tools_ok":"Memory tools registered for the model ({0}/{1})","mind_set_tools_off":"Memory tools not fully registered ({0}/{1}); the model cannot write memory","mind_set_tools_unknown":"Memory tool status unavailable","mind_insp_topics_title":"Active topic shards","mind_insp_tidy_btn":"Tidy","mind_insp_view_timeline":"View in Timeline","mind_act_cons_summary":"Consolidation summary","mind_act_cons_shards":"Sharded topics","mind_act_fact_value":"Fact decision","mind_act_import_summary":"Import summary","mind_act_delete_target":"Deleted target","mind_session_mode_label":"Session memory mode","mind_session_mode_normal":"Normal","mind_session_mode_no_recall":"Record only","mind_session_mode_paused":"Paused","mind_session_mode_hint":"Normal = remember and recall as usual; Record only = save without recalling; Paused = neither save nor recall in this session.","mind_session_mode_saved":"Session mode switched to \"{0}\"","mind_session_mode_legend":"Record only = save without recalling; Paused = neither save nor recall in this session","mind_disable_global_confirm_title":"Pause memory for all sessions?","mind_disable_global_confirm_text":"Turning this off pauses memory across all projects and sessions. To pause only this chat, use Session Memory Mode in the right sidebar.","mind_disable_global_confirm_btn":"Pause globally","mind_global_enabled_toast":"Global memory enabled","mind_global_paused_toast":"Memory paused for all sessions","mind_insp_recalled_title":"Old memories recalled this turn","mind_insp_recalled_empty":"No old memories recalled this turn yet.","mind_insp_recalled_retired":"Retired","mind_recall_mark_stale":"Outdated","mind_insp_recall_kind_raw":"Quote","mind_insp_recall_kind_fact":"Conclusion","mind_insp_recall_kind_digest":"Digest","mind_insp_recall_kind_topic":"Topic","mind_recall_retired_done":"Marked outdated; it will not be used next turn.","mind_reminders_tidy":"Preview & tidy","mind_reminders_multi":"{0} is using {1}% of its budget; {2} documents are over the tidy threshold. Preview & tidy.","mind_raw_filter_retired":"Outdated","mind_raw_status_filter":"Status filters","raw_retired_empty":"No outdated quotes.","raw_retire_btn":"Mark outdated","raw_unretire_btn":"Restore","raw_retire_done":"Marked outdated; search will skip it.","raw_unretire_done":"Quote restored.","raw_promote_btn":"Save to memory","raw_promote_title":"Save to memory","raw_promote_sub":"Save this quote into a memory document, a topic, or a timeline conclusion.","raw_promote_target_label":"Save to","raw_promote_target_global":"Global memory","raw_promote_target_workspace":"Current project memory","raw_promote_target_topic":"Topic","raw_promote_target_timeline":"Timeline conclusion","raw_promote_topic_label":"Topic name","raw_promote_topic_ph":"e.g. deployment, communication style","raw_promote_topic_scope_label":"Topic scope","raw_promote_topic_global":"Global topic","raw_promote_topic_workspace":"Project topic: {0}","raw_promote_subject_label":"Subject","raw_promote_predicate_label":"Conclusion name","raw_promote_predicate_ph":"e.g. long-term decision, deployment rule","raw_promote_submit":"Save","raw_promote_done":"Saved to memory.","raw_promote_done_timeline":"Saved as a timeline conclusion with this source attached.","raw_promote_need_topic":"Enter a topic name.","raw_promote_need_workspace":"No project workspace is open, so project memory is unavailable.","raw_promote_preview":"Will write: {0}","raw_cleanup_done_detail":"Cleaned {0}: {1} filler/empty items and {2} expired uncited AI replies. Restore them under Deleted.","mind_raw_status_retired":"Marked outdated (excluded from search, restorable)","mind_digest_scope_current":"Current project","mind_digest_scope_all":"All projects","mind_digest_files_count":"{0} files","mind_digest_badge_tests_ok":"Tests passed","mind_digest_badge_tests_fail":"Tests failed","mind_digest_badge_build_ok":"Build passed","mind_digest_badge_build_fail":"Build failed","mind_digest_badge_fixed":"Fixed","mind_digest_badge_retired":"Outdated","mind_digest_badge_errors":"{0} errors","mind_digest_turns_title":"Conversation that triggered this turn","mind_digest_turns_hint":"Click a turn to open its quote detail","mind_digest_commands_title":"Key commands run","mind_digest_deliverables_title":"Deliverables","mind_digest_errors_title":"Problems hit","mind_digest_files_title":"Files touched","mind_digest_save_memory":"Save to project memory","mind_digest_save_memory_global":"Save to global memory","mind_digest_save_memory_done":"Saved to the memory document.","mind_digest_save_memory_other":"This digest belongs to another project; switch to that project first.","mind_digest_retire_btn":"Mark outdated","mind_digest_unretire_btn":"Restore","mind_digest_retired_done":"Marked outdated.","mind_digest_unretired_done":"Restored.","mind_digest_delete_title":"Delete engineering digest","mind_digest_delete_confirm":"Delete this engineering digest? This cannot be undone.","mind_digest_deleted_done":"Engineering digest deleted.","mind_tl_only_changed":"Changed only","mind_tl_month_all":"All months","mind_tl_show_older":"Show {0} earlier versions","mind_tl_hide_older":"Hide earlier versions","mind_tl_retract_btn":"Mark outdated","mind_tl_restore_btn":"Restore","mind_tl_retract_confirm_title":"Mark this conclusion as stale?","mind_tl_retract_confirm_docs":"Matching entries will also be removed from: {0} (restored together if you undo).","mind_tl_retract_confirm_no_docs":"Marks as stale in the timeline only; no memory documents will be changed.","mind_tl_retract_sync_docs_chk":"Also remove matching entry from memory documents","mind_tl_retracted_doc_done":"Marked stale and removed from {0} doc(s); restore from History to bring both back.","mind_tl_restored_doc_done":"Conclusion and matching document entry restored.","mind_tl_retracted_done":"Marked outdated; restore it under History if needed.","mind_tl_restored_done":"Conclusion restored.","mind_tl_open_doc_btn":"Open source document →","mind_tl_more_actions":"More actions","mind_tl_versions_total":"{0} versions","mind_tl_merged_versions":"{0} identical automatic records merged into this version","mind_tl_show_raw_history":"Show raw audit trail ({0} records)","mind_tl_hide_raw_history":"Hide raw audit trail","mind_tl_write_doc":"Also write into the memory document","mind_tl_scope_label":"Belongs to","mind_tl_subject_suggest_label":"Pick a section from this document","mind_tl_predicate_suggest_label":"Existing items","mind_tl_update_hint":"An active entry already exists; saving creates version {0} and keeps older versions.","mind_tl_rel_fixes":"fixes","mind_tl_rel_causes":"causes","mind_tl_rel_uses":"uses","mind_tl_rel_depends":"depends on","mind_tl_rel_mentions":"mentions","mind_tl_rel_related":"related","mind_tl_rel_contains":"contains","mind_tl_rel_generic":"related","mind_consolidate_kind_duplicate":"Duplicate · merged by default","mind_consolidate_kind_conflict":"Possible conflict · confirm","mind_consolidate_check_label":"Merge this old line","mind_consolidate_trash_retired":"Also move {0} outdated quotes into the recycle bin (restorable)","mind_consolidate_trash_done":"Moved {0} outdated quotes into the recycle bin","mind_consolidate_protected":"{0} protected lines skipped and left untouched.","mind_consolidate_protected_labels":"Protected labels: {0}","mind_consolidate_moves_title":"Lines to move into topics","mind_consolidate_move_line":"{0} lines · {1} chars","mind_consolidate_move_target":"Move to {0} → topics/{1}.md","mind_consolidate_snapshots_title":"Undoable consolidation snapshots","mind_consolidate_snapshots_toggle":"Recent undoable records ({0})","mind_consolidate_snapshots_empty":"No consolidation snapshots yet.","mind_consolidate_undo_btn":"Undo this consolidation","mind_consolidate_undo_older":"Undo this snapshot","mind_consolidate_undo_done":"Consolidation undone; documents restored.","mind_snapshot_kind_consolidate":"Consolidation","mind_snapshot_kind_import":"Import","mind_snapshot_kind_pre_undo":"Auto-backup before undo","mind_snapshot_undo_confirm_title":"Restore to before this record?","mind_snapshot_undo_confirm_note":"Your current documents will be backed up automatically before restoring.","mind_snapshot_action_overwrite":"Overwrite","mind_snapshot_action_delete":"Remove created file","mind_snapshot_undo_confirm_btn":"Restore","mind_consolidate_applied_title":"Consolidation applied","mind_consolidate_snapshot_id":"Snapshot: {0}","mind_consolidate_snapshot_summary":"{0} deduplicated · {1} shards · {2} facts synced · {3} files","mind_consolidate_snapshot_import":"Pre-import snapshot · {0} files","mind_consolidate_no_snapshot":"No snapshot was created (documents may be unchanged).","mind_consolidate_close":"Done","mind_consolidate_conflict_note":"Possible conflicts are unchecked by default; review before merging.","mind_set_daily_title":"Daily switches","mind_set_basic_title":"Basic settings","mind_set_maintenance_title":"Maintenance & Recovery","mind_set_archive_title":"Full Archive Backup & Restore","mind_set_advanced_title":"Advanced & Diagnostics","mind_set_auto_consolidate_label":"Auto-consolidation","mind_set_auto_consolidate_desc":"Automatically merge safe duplicates and shard oversized sections while idle; conflicts, pins, and protected labels are never auto-changed.","mind_set_cleanup_quotes_btn":"Clean filler and expired quotes","mind_set_recycle_btn":"Open recycle bin","mind_set_snapshots_count":"Recent undoable records ({0})","mind_archive_export":"One-click full backup (.memora.gz)","mind_archive_export_desc":"Pack all Markdown, topics, and mind.db into one .memora.gz for migration or long-term archive.","mind_archive_export_btn":"Back up now","mind_archive_import":"Restore from full archive (.memora.gz)","mind_archive_import_desc":"Choose an archive to overwrite current documents and database; the current data folder is backed up first.","mind_archive_import_btn":"Choose archive","mind_archive_export_done":"Full archive saved","mind_archive_import_title":"Restore from full archive","mind_archive_import_confirm":"Restore overwrites all current documents and the local database. The current data folder is backed up first. Continue?","mind_archive_import_done":"Restored {0} documents","mind_archive_backup_notice":"Pre-restore backup: {0}","mind_archive_invalid":"This file is not a valid .memora.gz archive; nothing was restored.","mind_archive_busy":"Restoring…","mind_set_idle_label":"Idle silent maintenance","mind_set_idle_desc":"Background upkeep while idle (ledger sync, index tuning, and retention cleanup); automatic document consolidation is controlled by the Auto-consolidation switch above.","mind_set_dir_open":"Open folder","mind_set_dir_copy":"Copy path","mind_set_dir_opened_hint":"Open this folder in your file manager: {0}","mind_set_dir_opened":"Opened the memory folder in your file manager.","mind_set_path_copied":"Local folder path copied.","mind_set_copy_fallback":"Copy unavailable; copy this path manually: {0}","mind_set_slim_title":"Automatic slimming","mind_set_ai_slim_label":"AI long-reply slimming age (days)","mind_set_ai_slim_desc":"AI replies older than this only have their uncited parts unloaded.","mind_set_ai_slim_policy":"Your own words, engineering digests, and cited quotes are kept forever; only expired uncited AI replies are unloaded.","mind_set_ai_slim_saved":"Now {0} days; only expired uncited AI replies will be unloaded.","mind_set_health_title":"Health check","mind_set_health_storage":"Disk used","mind_set_health_storage_desc":"Local model, quote database, and indexes live here.","mind_set_health_records":"Records","mind_set_health_records_val":"{0} quotes · {1} digests · {2} active conclusions","mind_set_health_search":"Local semantic search","mind_set_health_search_ready":"Ready","mind_set_health_search_loading":"Preparing","mind_set_health_search_off":"Not ready","mind_set_health_search_unknown":"Unknown","mind_set_health_last_maint":"Last silent maintenance: {0}","mind_set_health_never":"Not run yet","mind_set_cleanup_legacy_btn":"Clean legacy tables","mind_set_cleanup_legacy_confirm_title":"Clean legacy tables","mind_set_cleanup_legacy_confirm":"A backup is taken automatically before cleaning tables left by older versions and compacting free space. Existing memory is untouched. Continue?","mind_set_cleanup_legacy_done":"Cleanup done; reclaimed {0}.","mind_set_cleanup_legacy_nothing":"No legacy tables to clean.","mind_set_cleanup_backup_path":"Backup before cleanup: {0}","mind_set_maintenance_btn":"Run maintenance","mind_set_maintenance_done":"Index refreshed and health status updated.","mind_set_maintenance_running":"Running…","mind_set_cleanup_running":"Cleaning…","mind_set_export_human":"Export for reading","mind_set_export_backup_sec":"Full backup / restore","mind_set_export_docs_sec":"Export & restore documents (JSON)","mind_set_export_db_sec":"Full database backup (mind.db)","mind_set_import_snapshot_hint":"A restore snapshot is saved before import, so you can undo it at any time.","mind_cmdk_group_timeline":"Timeline conclusions","mind_cmdk_group_raws":"Quotes","mind_cmdk_group_digests":"Engineering digests","mind_cmdk_searching":"Searching all sources…","mind_cmdk_hint":"Type a keyword to search documents, topics, timeline, quotes, and digests together","mind_set_cleanup_legacy_confirm_action":"Clean tables now","mind_digest_badge_failed":"Failed","mind_digest_badge_ok":"Completed","mind_set_db_maint_title":"Database & index maintenance"}
 
     function fill(template, params) {
       if (params === undefined) return template
@@ -1222,11 +1382,221 @@ window.__ModuleLoader__.load({
       return nodes.length ? nodes : value
     }
 
+    /**
+     * Pick a readable excerpt from a long quote for the collapsed Timeline source card.
+     * Prefers the paragraph that shares terms with the conclusion, falls back to the
+     * leading characters, and trims cut edges so inline Markdown stays well-formed.
+     */
+    function focusQuoteExcerpt(rawText, focusQuery, maxChars) {
+      var text = String(rawText == null ? '' : rawText)
+      var limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 240
+      if (text.length <= limit) return text
+      var query = String(focusQuery == null ? '' : focusQuery)
+      var tokens = []
+      var seen = {}
+      function addToken(raw) {
+        var tok = String(raw || '').toLowerCase()
+        if (tok === '' || seen[tok]) return
+        seen[tok] = true
+        tokens.push(tok)
+      }
+      var asciiRe = /[A-Za-z0-9_]{3,}/g
+      var m
+      while ((m = asciiRe.exec(query)) !== null) {
+        if (tokens.length >= 12) break
+        addToken(m[0])
+      }
+      var cjkRe = /[\u3400-\u9fff]{2,}/g
+      while ((m = cjkRe.exec(query)) !== null) {
+        if (tokens.length >= 12) break
+        addToken(m[0])
+      }
+      if (tokens.length === 0) {
+        var leadOnly = alignExcerptBounds(text, 0, Math.min(text.length, limit), Infinity, limit)
+        var leadText = trimUnclosedInlineMd(text.slice(leadOnly.start, leadOnly.end), '')
+        return leadText + (leadOnly.end < text.length ? '…' : '')
+      }
+
+      // Paragraphs keep their offsets in the original text.
+      var paragraphs = []
+      var re = /[^\r\n]+/g
+      while ((m = re.exec(text)) !== null) {
+        var para = m[0]
+        if (para.trim() === '') continue
+        // Mask link targets with same-length spaces so match offsets stay aligned
+        // with the raw text (file paths must not influence scoring).
+        var visible = para.replace(/\[([^\]]+)\]\([^)]*\)/g, function (whole, label) {
+          var pad = Math.max(0, whole.length - label.length)
+          return label + new Array(pad + 1).join(' ')
+        })
+        paragraphs.push({ start: m.index, end: m.index + para.length, visible: visible })
+      }
+      var best = null
+      for (var pi = 0; pi < paragraphs.length; pi += 1) {
+        var para = paragraphs[pi]
+        var haystack = para.visible.toLowerCase()
+        var hits = []
+        for (var ti = 0; ti < tokens.length; ti += 1) {
+          var at = haystack.indexOf(tokens[ti])
+          if (at >= 0) hits.push(at)
+        }
+        if (hits.length === 0) continue
+        if (best === null || hits.length > best.score) {
+          hits.sort(function (a, b) { return a - b })
+          best = { score: hits.length, start: para.start, firstHit: hits[0] }
+        }
+      }
+
+      var start = 0
+      var end = limit
+      var leadEllipsis = false
+      var tailEllipsis = true
+      // Focus on the matching paragraph; also focus inside a single long paragraph
+      // when its hit lies beyond the leading window.
+      if (best !== null && (best.start > 0 || best.firstHit >= limit)) {
+        var hitOffset = best.firstHit
+        var paraStart = best.start
+        if (paraStart > 0 && hitOffset < limit * 0.6) {
+          start = paraStart
+        } else {
+          start = paraStart + hitOffset - Math.floor(limit * 0.3)
+        }
+        if (start < 0) start = 0
+        end = Math.min(text.length, start + limit)
+        if (end >= text.length) tailEllipsis = false
+        leadEllipsis = start > 0
+      }
+      // Never begin or end a window inside a Markdown link or backtick code span.
+      var hitPos = best !== null ? best.start + best.firstHit : Infinity
+      var aligned = alignExcerptBounds(text, start, end, hitPos, limit)
+      start = aligned.start
+      end = aligned.end
+      leadEllipsis = start > 0
+      tailEllipsis = end < text.length
+      var slice = text.slice(start, end)
+      var trimmed = trimUnclosedInlineMd(slice, text.slice(0, start))
+      if (trimmed === '') {
+        leadEllipsis = false
+        var fallback = alignExcerptBounds(text, 0, Math.min(text.length, limit), Infinity, limit)
+        start = fallback.start
+        end = fallback.end
+        tailEllipsis = end < text.length
+        trimmed = trimUnclosedInlineMd(text.slice(start, end), '')
+      }
+      return (leadEllipsis ? '…' : '') + trimmed + (tailEllipsis ? '…' : '')
+    }
+
+    /** Inline spans (Markdown links and backtick code) an excerpt window must never cut. */
+    function inlineProtectedSpans(text) {
+      var spans = []
+      var re = /(\[[^\]]+\]\([^)]+\)|``(?:[^`\n]|`(?!`))+``|`[^`\n]+`)/g
+      var m
+      while ((m = re.exec(text)) !== null) {
+        spans.push({ start: m.index, end: m.index + m[0].length, kind: m[0].charAt(0) === '[' ? 'link' : 'code' })
+      }
+      return spans
+    }
+
+    /**
+     * Slide an excerpt window's edges out of any Markdown link or code span they landed in.
+     * A start inside a span jumps past it when the matched phrase still fits (or back to its
+     * opening marker otherwise); an end inside a span pulls back before its opening marker.
+     */
+    function alignExcerptBounds(text, start, end, hitPos, limit) {
+      var spans = inlineProtectedSpans(text)
+      for (var i = 0; i < spans.length; i += 1) {
+        var sp = spans[i]
+        if (sp.start < start && start < sp.end) {
+          if (sp.end <= hitPos && sp.end < end) {
+            start = sp.end
+            end = Math.min(text.length, start + limit)
+          } else {
+            start = sp.start
+          }
+          break
+        }
+      }
+      for (var j = 0; j < spans.length; j += 1) {
+        var se = spans[j]
+        if (se.start < end && end < se.end) {
+          end = se.start
+          break
+        }
+      }
+      if (end <= start) {
+        start = 0
+        end = Math.min(text.length, limit)
+        for (var k = 0; k < spans.length; k += 1) {
+          var sk = spans[k]
+          if (sk.start < end && end < sk.end) {
+            end = sk.start
+            break
+          }
+        }
+      }
+      return { start: start, end: end }
+    }
+
+    /**
+     * Trim a sliced excerpt back to a safe inline-Markdown boundary.
+     * `prefixText` is the original text before the slice: if it already opened a
+     * `code` or **bold** span, the slice's leading closing marker is dropped too.
+     */
+    function trimUnclosedInlineMd(slice, prefixText) {
+      var s = String(slice || '')
+      var prefix = String(prefixText || '')
+      function settle(marker) {
+        if (countOf(prefix, marker) % 2 === 1) {
+          var closeAt = s.indexOf(marker)
+          if (closeAt >= 0) s = s.slice(closeAt + marker.length)
+        }
+        if (countOf(s, marker) % 2 === 1) {
+          s = s.slice(0, s.lastIndexOf(marker))
+        }
+      }
+      settle('`')
+      settle('**')
+      return s.replace(/\s+$/, '')
+    }
+
+    function countOf(haystack, needle) {
+      if (needle === '') return 0
+      var n = 0
+      var from = 0
+      while (true) {
+        var at = haystack.indexOf(needle, from)
+        if (at < 0) break
+        n += 1
+        from = at + needle.length
+      }
+      return n
+    }
+
     /** Build a POST body without spelling new op names as `op: '...'` literals. */
     function opBody(name, extra) {
       var body = extra ? Object.assign({}, extra) : {}
       body.op = name
       return body
+    }
+
+    function readPref(key, fallback) {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return fallback
+        var value = window.localStorage.getItem(key)
+        return value === null || value === undefined ? fallback : value
+      } catch {
+        return fallback
+      }
+    }
+
+    function writePref(key, val) {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return false
+        window.localStorage.setItem(key, String(val))
+        return true
+      } catch {
+        return false
+      }
     }
 
     function apiGet(params, init) {
@@ -1302,9 +1672,10 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function switchBtn(checked, disabled, onClick) {
+    function switchBtn(checked, disabled, onClick, label) {
       return h('button', {
         type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false',
+        'aria-label': label || undefined,
         className: 'soul-switch' + (checked ? ' on' : ''), disabled: disabled,
         onClick: onClick,
       })
@@ -1423,25 +1794,6 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    function extractSectionTitles(md) {
-      var lines = String(md || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)
-      var out = []
-      var seen = {}
-      var inCode = false
-      for (var i = 0; i < lines.length; i += 1) {
-        var line = lines[i].trim()
-        if (/^```/.test(line)) { inCode = !inCode; continue }
-        if (inCode) continue
-        var m = /^#{2,3}\s+(.+)$/.exec(line)
-        if (!m) continue
-        var title = m[1].trim()
-        if (title === '' || seen[title]) continue
-        seen[title] = true
-        out.push(title)
-      }
-      return out
-    }
-
     var RELATION_LABEL_KEYS = {
       fixes: 'mind_tl_rel_fixes',
       fix: 'mind_tl_rel_fixes',
@@ -1516,6 +1868,56 @@ window.__ModuleLoader__.load({
     }
     function digestIsRetired(row) {
       return Boolean(row && (row.status === 'retired' || row.retiredAt))
+    }
+
+    /** Mirrors src/tool-digest.js resolveDigestTaskHint for legacy rows already stored in mind.db. */
+    function formatDigestCardTitle(row) {
+      var r = row && typeof row === 'object' ? row : {}
+      var meta = r.meta && typeof r.meta === 'object' ? r.meta : {}
+      var raw = String(r.taskHint == null ? '' : r.taskHint).replace(/\s+/g, ' ').trim()
+      if (raw === '') return ''
+      var lowInfo = /^(?:继续|好|好的|行|可以|嗯|执行|执行吧|开始|开始吧|动手|动手吧|按计划执行|照做|做吧|改吧|修吧|ok|okay|yes|go|continue|proceed|do it|run it|apply)[!！。.~～\s]*$/i
+      var atPath = /@(?:"([^"]+)"|'([^']+)'|([A-Za-z]:[\\/][^\s]+|\/[^\s]+))/g
+      function clip(s) {
+        var chars = Array.from(String(s == null ? '' : s).replace(/\s+/g, ' ').trim())
+        if (chars.length <= 48) return chars.join('')
+        return chars.slice(0, 47).join('') + '…'
+      }
+      function baseName(p) {
+        var parts = String(p || '').replace(/\\/g, '/').split('/').filter(function (x) { return x !== '' })
+        return parts.length > 0 ? parts[parts.length - 1] : ''
+      }
+      var refBase = ''
+      var cleaned = raw.replace(atPath, function (whole, dq, sq, bare) {
+        var p = dq || sq || bare || ''
+        var base = baseName(p)
+        if (refBase === '' && base !== '') refBase = base
+        return base
+      })
+      if (refBase !== '') {
+        var remainder = raw.replace(atPath, '').trim()
+        if (remainder === '' || lowInfo.test(remainder)) return clip('执行 ' + refBase)
+        return clip(cleaned.trim())
+      }
+      if (lowInfo.test(raw)) {
+        var files = digestFilesOf(meta)
+        var declared = typeof meta.fileCount === 'number' && isFinite(meta.fileCount) ? meta.fileCount : digestFileCount(meta)
+        var total = typeof declared === 'number' && declared > files.length ? declared : files.length
+        if (files.length > 0) {
+          var more = total > 2 ? ' 等 ' + total + ' 个文件' : ''
+          return clip('修改 ' + files.slice(0, 2).join('、') + more)
+        }
+        var commands = digestCommandsOf(meta)
+        if (commands.length > 0) {
+          var first = commands[0]
+          var desc = typeof first.description === 'string' ? first.description.trim() : ''
+          var cmd = typeof first.cmd === 'string' ? first.cmd.trim() : ''
+          if (desc !== '' || cmd !== '') return clip(desc || cmd)
+        }
+        var deliverables = digestDeliverablesOf(meta)
+        if (deliverables.length > 0) return clip('交付 ' + deliverables[0])
+      }
+      return clip(raw)
     }
     function digestBadgesOf(row, meta, t) {
       var badges = []
@@ -1806,6 +2208,7 @@ window.__ModuleLoader__.load({
       var r = st && st.report ? st.report : null
       var [selectedMap, setSelectedMap] = useState({})
       var [trashRetired, setTrashRetired] = useState(false)
+      var [showSnapshots, setShowSnapshots] = useState(false)
       useEffect(function () {
         var items = r && Array.isArray(r.items) ? r.items : []
         var next = {}
@@ -1816,6 +2219,7 @@ window.__ModuleLoader__.load({
         setSelectedMap(next)
       }, [r])
       useEffect(function () { setTrashRetired(false) }, [r])
+      useEffect(function () { setShowSnapshots(false) }, [r])
       if (!st || !st.open) return null
       var charsBefore = 0
       var baseCharsAfter = 0
@@ -1997,28 +2401,40 @@ window.__ModuleLoader__.load({
                         h('code', { className: 'soul-wb-path' }, 'topics/' + item.slug + '.md (' + item.chars + ')'))
                     }))
                 : null),
-          h('div', { key: 'snaps', className: 'soul-cons-sec' },
-            h('div', { className: 'soul-cons-sec-title' }, t('mind_consolidate_snapshots_title')),
-            snapshots.length === 0
-              ? h('div', { className: 'soul-form-note' }, t('mind_consolidate_snapshots_empty'))
-              : snapshots.map(function (snap) {
-                  var sid = snap && snap.snapshotId ? snap.snapshotId : ''
-                  if (!sid) return null
-                  var snapSummary = snap && snap.summary && typeof snap.summary === 'object' ? snap.summary : null
-                  var snapMeta = snapSummary && (snapSummary.kind === 'consolidate' || snapSummary.deduplicated > 0 || snapSummary.factsSynced > 0 || snapSummary.shardedTopics.length > 0)
-                    ? t('mind_consolidate_snapshot_summary', {
-                        0: snapSummary.deduplicated || 0,
-                        1: snapSummary.shardedTopics.length || 0,
-                        2: snapSummary.factsSynced || 0,
-                        3: snapSummary.fileCount || 0,
-                      })
-                    : (snapSummary && snapSummary.kind === 'import-json' ? t('mind_consolidate_snapshot_import', { 0: snapSummary.fileCount || 0 }) : '')
-                  return h('div', { key: 'snap-' + sid, className: 'soul-cons-snapshot-row' },
-                    h('span', null,
-                      sid + ' · ' + formatFullDate(snap.createdAtMs || snap.createdAt) + (snap.size !== undefined ? ' · ' + formatBytes(snap.size) : ''),
-                      snapMeta ? h('span', { className: 'soul-cons-snapshot-note' }, ' · ' + snapMeta) : null),
-                    h('button', { type: 'button', className: 'soul-btn small', disabled: applying || undoing, onClick: function () { p.onUndoSnapshot(sid) } }, t('mind_consolidate_undo_older')))
-                })),
+          snapshots.length > 0
+            ? h('div', { key: 'snaps', className: 'soul-cons-sec' },
+                h('button', {
+                  type: 'button',
+                  className: 'soul-cons-snapshots-toggle',
+                  'aria-expanded': showSnapshots ? 'true' : 'false',
+                  onClick: function () { setShowSnapshots(function (value) { return !value }) },
+                }, t('mind_consolidate_snapshots_toggle', { 0: snapshots.length }) + (showSnapshots ? '▾' : '▸')),
+                showSnapshots
+                  ? snapshots.map(function (snap) {
+                      var sid = snap && snap.snapshotId ? snap.snapshotId : ''
+                      if (!sid) return null
+                      var snapSummary = snap && snap.summary && typeof snap.summary === 'object' ? snap.summary : null
+                      var snapKind = snapSummary && typeof snapSummary.kind === 'string' ? snapSummary.kind : 'consolidate'
+                      var kindLabel = snapKind === 'import-json' ? t('mind_snapshot_kind_import')
+                        : snapKind === 'pre-undo' ? t('mind_snapshot_kind_pre_undo') : t('mind_snapshot_kind_consolidate')
+                      var snapMeta = snapSummary && (snapKind === 'consolidate' || snapSummary.deduplicated > 0 || snapSummary.factsSynced > 0 || (Array.isArray(snapSummary.shardedTopics) && snapSummary.shardedTopics.length > 0))
+                        ? t('mind_consolidate_snapshot_summary', {
+                            0: snapSummary.deduplicated || 0,
+                            1: Array.isArray(snapSummary.shardedTopics) ? snapSummary.shardedTopics.length : 0,
+                            2: snapSummary.factsSynced || 0,
+                            3: snapSummary.fileCount || 0,
+                          })
+                        : (snapSummary && snapSummary.kind === 'import-json' ? t('mind_consolidate_snapshot_import', { 0: snapSummary.fileCount || 0 }) : '')
+                      var snapTooltip = sid + (snap.size !== undefined ? ' · ' + formatBytes(snap.size) : '')
+                      return h('div', { key: 'snap-' + sid, className: 'soul-cons-snapshot-row' },
+                        h('span', { className: 'soul-cons-snapshot-copy', title: snapTooltip },
+                          h('span', { className: 'soul-cons-snapshot-kind' }, kindLabel),
+                          ' · ' + formatFullDate(snap.createdAtMs || snap.createdAt),
+                          snapMeta ? h('span', { className: 'soul-cons-snapshot-note' }, ' · ' + snapMeta) : null),
+                        h('button', { type: 'button', className: 'soul-btn small', disabled: applying || undoing, onClick: function () { p.onUndoSnapshot(sid) } }, t('mind_consolidate_undo_older')))
+                    })
+                  : null)
+            : null,
         ]
       }
 
@@ -2161,96 +2577,6 @@ window.__ModuleLoader__.load({
             ]
           : null,
         formField(t('raw_detail_title'), h('div', { className: 'soul-promo-preview' }, String(raw.text || ''))))
-    })
-
-    /** Record a long-term conclusion modal (Spec 5.7). */
-    var NewFactModalView = memo(function NewFactModalView(p) {
-      var st = p.state
-      if (!st || !st.open) return null
-      var t = p.t
-      var workspaces = Array.isArray(p.workspaces) ? p.workspaces : []
-      var sections = Array.isArray(p.sections) ? p.sections : []
-      var suggestions = Array.isArray(p.predicateSuggestions) ? p.predicateSuggestions : []
-      var matched = p.matchedExisting || null
-      var valid = String(st.subject || '').trim() !== '' && String(st.predicate || '').trim() !== '' && String(st.object || '').trim() !== ''
-      var predTerm = String(st.predicate || '').trim().toLowerCase()
-      var seenPred = {}
-      var filteredSuggestions = suggestions.filter(function (item) {
-        if (!item || !item.predicate) return false
-        if (predTerm !== '' && String(item.predicate).toLowerCase().indexOf(predTerm) < 0) return false
-        var k = String(item.predicate).toLowerCase() + '\0' + String(item.subject || '').toLowerCase()
-        if (seenPred[k]) return false
-        seenPred[k] = true
-        return true
-      }).slice(0, 6)
-      function pickScope(kind, key) {
-        if (!st.busy) p.onChange({ scopeKind: kind, scopeKey: kind === 'project' ? key : '', error: '' })
-      }
-      return h(ModalShell, {
-        wide: true,
-        busy: st.busy,
-        dialogRef: p.dialogRef,
-        title: t('mind_tl_new_title'),
-        sub: t('mind_tl_new_sub'),
-        closeLabel: t('close'),
-        onClose: p.onClose,
-        actions: [
-          h('button', { key: 'cancel', className: 'soul-btn', type: 'button', disabled: st.busy, onClick: p.onClose }, t('cancel')),
-          h('button', { key: 'ok', className: 'soul-btn primary', type: 'button', disabled: st.busy || !valid, onClick: p.onSubmit }, st.busy ? t('saving') : t('mind_tl_save_btn')),
-        ],
-      },
-        st.error ? h('div', { className: 'soul-errbox', role: 'alert' }, st.error) : null,
-        formField(t('mind_tl_scope_label'),
-          h('div', { className: 'soul-form-chips' },
-            h('button', { type: 'button', className: 'soul-form-chip' + (st.scopeKind !== 'project' ? ' active' : ''), disabled: st.busy, onClick: function () { pickScope('person', '') } }, t('muse_card_global')),
-            workspaces.map(function (w) {
-              var activeWs = st.scopeKind === 'project' && st.scopeKey === w.scopeKey
-              return h('button', { key: 'scope-' + w.scopeKey, type: 'button', className: 'soul-form-chip' + (activeWs ? ' active' : ''), disabled: st.busy, onClick: function () { pickScope('project', w.scopeKey) } }, w.workspaceName || w.scopeKey)
-            }))),
-        formField(t('mind_tl_field_subject'),
-          h('input', { id: 'soul-fact-subject', type: 'text', className: 'soul-form-input', value: st.subject || '', placeholder: t('mind_tl_field_subject_ph'), disabled: st.busy, onChange: function (e) { p.onChange({ subject: e.target.value, error: '' }) } }),
-          {
-            htmlFor: 'soul-fact-subject',
-            extra: sections.length > 0
-              ? h('div', { className: 'soul-form-field' },
-                  h('span', { className: 'soul-form-note' }, t('mind_tl_subject_suggest_label')),
-                  h('div', { className: 'soul-form-chips' },
-                    sections.slice(0, 16).map(function (sec) {
-                      return h('button', { key: 'sec-' + sec, type: 'button', className: 'soul-form-chip' + (String(st.subject || '').trim() === sec ? ' active' : ''), disabled: st.busy, onClick: function () { p.onChange({ subject: sec, error: '' }) } }, sec)
-                    })))
-              : null,
-          }),
-        formField(t('mind_tl_field_predicate'),
-          h('input', { id: 'soul-fact-predicate', type: 'text', className: 'soul-form-input', value: st.predicate || '', placeholder: t('mind_tl_field_predicate_ph'), disabled: st.busy, onChange: function (e) { p.onChange({ predicate: e.target.value, error: '' }) } }),
-          {
-            htmlFor: 'soul-fact-predicate',
-            extra: [
-              filteredSuggestions.length > 0
-                ? h('div', { key: 'sug', className: 'soul-form-field' },
-                    h('span', { className: 'soul-form-note' }, t('mind_tl_predicate_suggest_label')),
-                    h('div', { className: 'soul-form-suggest' },
-                      filteredSuggestions.map(function (item) {
-                        return h('button', { key: 'pred-' + item.subject + '-' + item.predicate, type: 'button', className: 'soul-form-suggest-row', disabled: st.busy, onClick: function () { p.onChange({ predicate: item.predicate, subject: String(st.subject || '').trim() === '' ? item.subject : st.subject, error: '' }) } },
-                          h('span', null, item.predicate + (item.subject ? ' · ' + item.subject : '')),
-                          h('span', { className: 'soul-form-note' }, t('mind_tl_versions_total', { 0: item.versionCount || 1 })))
-                      })))
-                : null,
-              matched ? h('div', { key: 'upd', className: 'soul-form-update-note' }, t('mind_tl_update_hint', { 0: (Number(matched.versionCount) || 1) + 1 })) : null,
-            ],
-          }),
-        formField(t('mind_tl_field_object'),
-          h('textarea', {
-            id: 'soul-fact-object', className: 'soul-form-textarea tall', value: st.object || '', placeholder: t('mind_tl_field_object_ph'), disabled: st.busy,
-            onChange: function (e) { p.onChange({ object: e.target.value, error: '' }) },
-            onKeyDown: function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && valid && !st.busy) { e.preventDefault(); p.onSubmit() } },
-          }),
-          { htmlFor: 'soul-fact-object' }),
-        h('label', { className: 'soul-check-row' },
-          h('input', { type: 'checkbox', checked: st.writeDoc !== false, disabled: st.busy, onChange: function (e) { p.onChange({ writeDoc: Boolean(e.target.checked) }) } }),
-          h('span', null, t('mind_tl_write_doc'))),
-        h('label', { className: 'soul-check-row' },
-          h('input', { type: 'checkbox', checked: st.pinned === true, disabled: st.busy, onChange: function (e) { p.onChange({ pinned: Boolean(e.target.checked) }) } }),
-          h('span', null, t('mind_tl_field_pinned'))))
     })
 
     /** Global Ctrl+K Command Palette: unified instant search across docs, topics, timeline, quotes, digests + actions. */
@@ -2468,12 +2794,14 @@ window.__ModuleLoader__.load({
       var [showRawHistory, setShowRawHistory] = useState(false)
       var [openMenu, setOpenMenu] = useState(null)
       var filterRowRef = useRef(null)
+      var detailMoreRef = useRef(null)
 
       useEffect(function () {
         setRevising(false)
         setReviseVal('')
         setShowAllVersions(false)
         setShowRawHistory(false)
+        setOpenMenu(null)
       }, [sel && sel.id])
 
       useEffect(function () {
@@ -2481,6 +2809,8 @@ window.__ModuleLoader__.load({
         function onDocDown(e) {
           var root = filterRowRef.current
           if (root && e && e.target && typeof root.contains === 'function' && root.contains(e.target)) return
+          var moreRoot = detailMoreRef.current
+          if (moreRoot && e && e.target && typeof moreRoot.contains === 'function' && moreRoot.contains(e.target)) return
           setOpenMenu(null)
         }
         function onDocKey(e) {
@@ -2543,8 +2873,7 @@ window.__ModuleLoader__.load({
                 className: 'soul-raws-clear',
                 'aria-label': t('mind_raw_search_clear'),
                 onClick: function () { p.onQueryChange('') },
-              }, '×') : null),
-            h('button', { type: 'button', className: 'soul-btn small', onClick: p.onOpenNewFact }, iconPlus(), t('mind_tl_new_btn'))),
+              }, '×') : null)),
           h(SegmentedControl, {
             compact: true,
             ariaLabel: t('muse_tab_timeline'),
@@ -2685,28 +3014,60 @@ window.__ModuleLoader__.load({
           if (effectiveHistory[hi] && effectiveHistory[hi].active) activeVer = effectiveHistory[hi]
         }
         if (!activeVer) activeVer = history[0] || sel
+        var focusQuery = [sel && sel.subject, sel && sel.predicate, activeVer && activeVer.object].filter(Boolean).join(' ')
         var visibleHistory = history.length > 3 && !showAllVersions ? history.slice(0, 2) : history
         var selScopeName = typeof p.scopeNameOf === 'function' ? p.scopeNameOf(sel) : workspaceDisplayName(null, sel.scopeKind, sel.scopeKey, sel, t)
         var activeIsActive = activeVer && activeVer.active === true
-        var headActs = []
-        headActs.push(h('button', {
-          key: 'pin',
-          type: 'button',
-          className: 'soul-btn small' + (activeVer && activeVer.pinned ? ' accent-quiet' : ''),
-          disabled: p.busy,
-          onClick: function () { p.onTogglePin(activeVer) },
-        }, iconPin(), activeVer && activeVer.pinned ? t('mind_tl_unpin_btn') : t('mind_tl_pin_btn')))
-        headActs.push(h('button', {
-          key: 'revise',
-          type: 'button',
-          className: 'soul-btn small primary',
-          disabled: p.busy,
-          onClick: function () { setRevising(!revising); setReviseVal((activeVer && activeVer.object) || '') },
-        }, t('mind_tl_revise_btn')))
-        headActs.push(activeIsActive
-          ? h('button', { key: 'retract', type: 'button', className: 'soul-btn small', disabled: p.busy, onClick: function () { p.onRetract(activeVer) } }, t('mind_tl_retract_btn'))
-          : h('button', { key: 'restore', type: 'button', className: 'soul-btn small', disabled: p.busy, onClick: function () { p.onRestore(activeVer) } }, t('mind_tl_restore_btn')))
-        headActs.push(h('button', { key: 'doc', type: 'button', className: 'soul-btn small ghost', onClick: function () { p.onOpenDoc(sel) } }, t('mind_tl_open_doc_btn')))
+        var headActs = [
+          h('button', { key: 'doc', type: 'button', className: 'soul-btn small ghost', onClick: function () { p.onOpenDoc(sel) } }, t('mind_tl_open_doc_btn')),
+          h('div', { key: 'more', className: 'soul-tl-dd', ref: detailMoreRef },
+            h('button', {
+              type: 'button',
+              className: 'soul-btn small ghost soul-tl-more-btn',
+              disabled: p.busy,
+              title: t('mind_tl_more_actions'),
+              'aria-label': t('mind_tl_more_actions'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': openMenu === 'detail-more' ? 'true' : 'false',
+              onClick: function () { setOpenMenu(function (prev) { return prev === 'detail-more' ? null : 'detail-more' }) },
+            }, '⋯'),
+            openMenu === 'detail-more'
+              ? h('div', { className: 'soul-tl-dd-menu align-right', role: 'menu', 'aria-label': t('mind_tl_more_actions') },
+                  activeIsActive
+                    ? h('button', {
+                        key: 'retract',
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'soul-tl-dd-item',
+                        disabled: p.busy,
+                        onClick: function () { setOpenMenu(null); p.onRetract(activeVer) },
+                      }, h('span', { className: 'soul-tl-dd-item-label' }, t('mind_tl_retract_btn')))
+                    : h('button', {
+                        key: 'restore',
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'soul-tl-dd-item',
+                        disabled: p.busy,
+                        onClick: function () { setOpenMenu(null); p.onRestore(activeVer) },
+                      }, h('span', { className: 'soul-tl-dd-item-label' }, t('mind_tl_restore_btn'))),
+                  h('button', {
+                    key: 'pin',
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'soul-tl-dd-item' + (activeVer && activeVer.pinned ? ' active' : ''),
+                    disabled: p.busy,
+                    onClick: function () { setOpenMenu(null); p.onTogglePin(activeVer) },
+                  }, h('span', { className: 'soul-tl-dd-check' }, iconPin()), h('span', { className: 'soul-tl-dd-item-label' }, activeVer && activeVer.pinned ? t('mind_tl_unpin_btn') : t('mind_tl_pin_btn'))),
+                  h('button', {
+                    key: 'revise',
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'soul-tl-dd-item',
+                    disabled: p.busy,
+                    onClick: function () { setOpenMenu(null); setRevising(!revising); setReviseVal((activeVer && activeVer.object) || '') },
+                  }, h('span', { className: 'soul-tl-dd-item-label' }, t('mind_tl_revise_btn'))))
+              : null),
+        ]
 
         rightPane = [
           h('div', { key: 'head', className: 'soul-tl-detail-head' },
@@ -2830,11 +3191,19 @@ window.__ModuleLoader__.load({
                       ? h('section', { key: 'src', className: 'soul-tl-sec' },
                           h('h3', { className: 'soul-tl-sec-title' }, t('mind_tl_sources_title')),
                           sourceRaws.map(function (raw) {
-                            return h('div', { key: raw.id, className: 'soul-tl-src-row' },
-                              h('div', { className: 'soul-tl-src-meta' },
-                                h('span', null, (raw.role === 'assistant' ? t('mind_role_assistant') : t('mind_role_user')) + ' · ' + formatFullDate(raw.ts)),
-                                h('button', { type: 'button', className: 'soul-insp-link', onClick: function () { p.onJumpRaw(raw) } }, t('mind_tl_jump_raw') + ' →')),
-                              h('div', { className: 'soul-tl-src-text' }, raw.text))
+                            return h(QuotePreviewCard, {
+                              key: raw.id,
+                              role: raw.role,
+                              timestamp: formatFullDate(raw.ts),
+                              text: raw.text,
+                              previewText: focusQuoteExcerpt(raw.text, focusQuery, 240),
+                              expandable: true,
+                              jumpLabel: t('mind_tl_jump_raw') + ' →',
+                              onJump: function () { p.onJumpRaw(raw) },
+                              onOpen: function () { p.onJumpRaw(raw) },
+                              t: t,
+                              keyPrefix: 'tl-src-' + raw.id,
+                            })
                           }))
                       : null,
                   ])),
@@ -3184,15 +3553,18 @@ window.__ModuleLoader__.load({
           : null,
         p.error ? h('div', { className: 'soul-errbox', role: 'alert', style: { margin: '12px 24px 0' } }, p.error) : null,
         h('div', { className: 'soul-muse-canvas' },
+          p.welcomeBanner || null,
           h('div', { className: 'soul-muse-sheet' + (p.mode === 'split' ? ' split-wide' : '') },
             h('header', { className: 'soul-muse-sheet-head' },
               h('h1', { className: 'soul-muse-sheet-title' }, meta.title),
               h('div', { className: 'soul-muse-sheet-meta' },
                 h('code', { className: 'soul-wb-path' }, meta.path),
                 meta.updatedAt ? h('span', { className: 'soul-wb-updated' }, formatFullDate(meta.updatedAt)) : null)),
-            h('blockquote', { className: 'soul-muse-about' },
-              h('strong', null, meta.aboutLead),
-              meta.aboutBody),
+            h('details', { className: 'soul-about-details' },
+              h('summary', null, t('mind_about_summary')),
+              h('blockquote', { className: 'soul-muse-about' },
+                h('strong', null, meta.aboutLead),
+                meta.aboutBody)),
             p.mode !== 'edit' && headings.length >= 3
               ? h('nav', { className: 'soul-toc-bar', 'aria-label': t('mind_outline_label') },
                   h('span', { className: 'soul-toc-label' }, t('mind_outline_label')),
@@ -3228,6 +3600,8 @@ window.__ModuleLoader__.load({
       var clearToast = props.clearToast
       var setConfirmState = props.setConfirmState
       var openConsolidateModal = props.openConsolidateModal
+      var navigate = props.navigate
+      var onUndoImportSnapshot = props.onUndoImportSnapshot
       var load = props.load
       var bumpRaws = props.bumpRaws
       var bumpDocs = props.bumpDocs
@@ -3239,6 +3613,8 @@ window.__ModuleLoader__.load({
       var purgeTrash = props.purgeTrash
 
       var [proactiveRecall, setProactiveRecall] = useState(true)
+      var [autoConsolidate, setAutoConsolidate] = useState(true)
+      var [showAdvanced, setShowAdvanced] = useState(false)
       var [rawSlim, setRawSlim] = useState(true)
       var [idleMaintenance, setIdleMaintenance] = useState(true)
       var [aiSlimDays, setAiSlimDays] = useState(30)
@@ -3250,17 +3626,38 @@ window.__ModuleLoader__.load({
       var [cleanupNotice, setCleanupNotice] = useState(null)
       var importInputRef = useRef(null)
       var [importBusy, setImportBusy] = useState(false)
+      var archiveInputRef = useRef(null)
+      var [archiveBusy, setArchiveBusy] = useState(false)
+      var [archiveNotice, setArchiveNotice] = useState(null)
+      var [recentSnapshotCount, setRecentSnapshotCount] = useState(0)
 
       // Settings state follows the server payload; load() only refreshes data.
       useEffect(function () {
         var settings = (data && data.settings) || {}
         setProactiveRecall(settings.proactiveRecall !== false)
+        setAutoConsolidate(settings.autoConsolidate !== false)
         setRawSlim(settings.rawSlim !== false)
         setIdleMaintenance(settings.idleMaintenance !== false)
         var slimDays = Number.isInteger(settings.aiSlimDays) && settings.aiSlimDays >= 1 ? settings.aiSlimDays : 30
         setAiSlimDays(slimDays)
         setAiSlimDraft(String(slimDays))
       }, [data && data.settings])
+
+      useEffect(function () {
+        if (!active || (typeof settingsBroken === 'function' && settingsBroken())) {
+          setRecentSnapshotCount(0)
+          return
+        }
+        var cancelled = false
+        Promise.resolve()
+          .then(function () { return post(opBody('consolidate-snapshots', {})) })
+          .then(function (payload) {
+            if (cancelled) return
+            setRecentSnapshotCount(payload && payload.ok === true && Array.isArray(payload.snapshots) ? payload.snapshots.length : 0)
+          })
+          .catch(function () { if (!cancelled) setRecentSnapshotCount(0) })
+        return function () { cancelled = true }
+      }, [active])
 
       // Legacy op kept reachable for older profiles / static contract checks; the UI no longer exposes it.
       async function legacySaveRawKeep(keepDays) {
@@ -3279,6 +3676,7 @@ window.__ModuleLoader__.load({
         })
       }
       function toggleProactiveRecall() { return toggleBoolSetting({ op: 'set-proactive-recall', proactiveRecall: !proactiveRecall }, proactiveRecall, setProactiveRecall, 'proactiveRecall') }
+      function toggleAutoConsolidate() { return toggleBoolSetting({ op: 'set-auto-consolidate', autoConsolidate: !autoConsolidate }, autoConsolidate, setAutoConsolidate, null) }
       function toggleRawSlim() { return toggleBoolSetting({ op: 'set-raw-slim', rawSlim: !rawSlim }, rawSlim, setRawSlim, 'rawSlim') }
       function toggleIdleMaintenance() { return toggleBoolSetting(opBody('set-idle-maintenance', { idleMaintenance: !idleMaintenance }), idleMaintenance, setIdleMaintenance, null) }
       function saveAiSlimDays() {
@@ -3400,6 +3798,74 @@ window.__ModuleLoader__.load({
           },
         })
       }
+      function exportArchive() {
+        return runExport({
+          suggestedName: 'dsh-memora-' + fileStamp(true) + '.memora.gz', description: t('mind_archive_export'), mime: 'application/gzip', ext: '.memora.gz', doneToast: t('mind_archive_export_done'),
+          getBlob: async function () {
+            var response = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'export-archive' }) })
+            var type = response.headers && typeof response.headers.get === 'function' ? String(response.headers.get('content-type') || '') : ''
+            if (!response.ok || type.indexOf('application/json') >= 0) {
+              var payload = null
+              try { payload = await response.json() } catch { payload = null }
+              var message = payload && (payload.error || payload.message)
+              showError(typeof message === 'string' && message !== '' ? message : t('error_body'))
+              return null
+            }
+            return response.blob()
+          },
+        })
+      }
+      function bytesToBase64(bytes) {
+        var binary = ''
+        var chunk = 0x8000
+        for (var i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+        return btoa(binary)
+      }
+      function openArchivePicker() {
+        if (archiveBusy) return
+        var input = archiveInputRef.current
+        if (input && typeof input.click === 'function') input.click()
+      }
+      async function readArchiveFile(event) {
+        var input = event && event.target
+        var file = input && input.files && input.files[0]
+        if (!file) return
+        var bytes = null
+        try {
+          if (typeof file.arrayBuffer === 'function') bytes = new Uint8Array(await file.arrayBuffer())
+          else if (typeof file.text === 'function') bytes = new TextEncoder().encode(await file.text())
+        } catch { bytes = null } finally { if (input) input.value = '' }
+        if (!bytes || bytes.length === 0) { showError(t('mind_archive_invalid')); return }
+        var base64 = ''
+        try { base64 = bytesToBase64(bytes) } catch { showError(t('mind_archive_invalid')); return }
+        setConfirmState({
+          title: t('mind_archive_import_title'),
+          text: t('mind_archive_import_confirm'),
+          label: t('mind_archive_import_btn'),
+          danger: true,
+          onConfirm: function () { void runImportArchive(base64) },
+        })
+      }
+      async function runImportArchive(base64) {
+        setArchiveBusy(true)
+        setArchiveNotice(null)
+        clearToast()
+        try {
+          var payload = await post({ op: 'import-archive', archiveBase64: base64 })
+          if (!payload || payload.ok !== true) { showError(errorTextOf(payload, t)); return }
+          var restored = Number(payload.restoredDocs) || 0
+          setArchiveNotice({ restoredDocs: restored, backupDir: typeof payload.backupDir === 'string' ? payload.backupDir : '' })
+          bumpDocs()
+          bumpRaws()
+          if (payload.muse) {
+            setData(function (prev) { return prev ? Object.assign({}, prev, { muse: payload.muse }) : prev })
+            notifyMindSync({ muse: payload.muse, enabled: enabled })
+          }
+          await load(true)
+          showToast(t('mind_archive_import_done', { 0: restored }))
+        } catch (error) { showError(t('action_failed', { 0: String((error && error.message) || error) })) }
+        finally { setArchiveBusy(false) }
+      }
       function openImportPicker() {
         if (importBusy) return
         var input = importInputRef.current
@@ -3437,7 +3903,16 @@ window.__ModuleLoader__.load({
             notifyMindSync({ muse: payload.muse, enabled: enabled })
           }
           await load(true)
-          showToast(t('mind_import_done', { 0: count }) + (payload.snapshotId ? ' · ' + t('mind_import_snapshot_saved') : ''))
+          if (payload.snapshotId && typeof onUndoImportSnapshot === 'function') {
+            showToast(t('mind_import_done', { 0: count }), {
+              undo: {
+                label: t('mind_import_undo_btn'),
+                onClick: function () { return onUndoImportSnapshot(payload.snapshotId) },
+              },
+            })
+          } else {
+            showToast(t('mind_import_done', { 0: count }))
+          }
         } catch (error) { showError(t('action_failed', { 0: String(error && error.message || error) })) }
         finally { setImportBusy(false) }
       }
@@ -3489,107 +3964,166 @@ window.__ModuleLoader__.load({
               h('p', { className: 'soul-wb-set-sub' }, t('mind_set_page_desc'))),
             broken ? h('div', { className: 'soul-errbox', role: 'alert' }, settingsError && settingsError.message ? settingsError.message : t('settings_broken_hint')) : null,
 
-            // 1) Daily switches
+            // 1) Basic controls
             h('section', { className: 'soul-wb-sec' },
-              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_daily_title')),
-              settingRow(t('enable_memory'), t('mind_set_enable_desc'), switchBtn(enabled, broken, function () { if (!broken) void toggleEnabled() })),
-              settingRow(t('mind_set_proactive_label'), t('mind_set_proactive_desc'), switchBtn(proactiveRecall, broken, function () { if (!broken) void toggleProactiveRecall() })),
-              settingRow(t('mind_set_idle_label'), t('mind_set_idle_desc'), switchBtn(idleMaintenance, broken || idleBusy, function () { if (!broken) void toggleIdleMaintenance() })),
-              settingRow(t('mind_set_dir_title'), t('mind_set_dir_desc'),
-                h('div', { className: 'soul-set-dir-row' },
-                  h('code', { className: 'soul-wb-code-val', title: dataDir }, dataDir),
-                  h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void openDataDir(dataDir) } }, t('mind_set_dir_open')),
-                  h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void copyDataDir(dataDir) } }, t('mind_set_dir_copy'))),
-                true),
-              settingRow(t('mind_set_secret_title'), t('mind_set_secret_desc'),
-                h('span', { className: 'soul-wb-status-ok' }, h('span', { className: 'soul-wb-status-dot', 'aria-hidden': 'true' }), t('mind_set_always_on')))),
+              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_basic_title')),
+              settingRow(t('enable_memory'), t('mind_set_enable_desc'), switchBtn(enabled, broken, function () { if (!broken) void toggleEnabled() }, t('enable_memory'))),
+              settingRow(t('mind_set_proactive_label'), t('mind_set_proactive_desc'), switchBtn(proactiveRecall, broken, function () { if (!broken) void toggleProactiveRecall() }, t('mind_set_proactive_label'))),
+              settingRow(t('mind_set_auto_consolidate_label'), t('mind_set_auto_consolidate_desc'), switchBtn(autoConsolidate, broken, function () { if (!broken) void toggleAutoConsolidate() }, t('mind_set_auto_consolidate_label')))),
 
-            // 2) Automatic slimming
+            // 2) Maintenance & recovery quick card
             h('section', { className: 'soul-wb-sec' },
-              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_slim_title')),
-              settingRow(t('raw_slim_label'), t('raw_slim_desc'), switchBtn(rawSlim, broken, function () { if (!broken) void toggleRawSlim() })),
-              h('div', { className: 'soul-set-policy' }, t('mind_set_ai_slim_policy')),
-              settingRow(t('mind_set_ai_slim_label'), t('mind_set_ai_slim_desc'),
-                h('div', { className: 'soul-wb-set-ctrl' },
-                  h('div', { className: 'soul-wb-inline-input' },
-                    h('input', { type: 'number', min: 1, max: 3650, className: 'soul-wb-num', value: aiSlimDraft, disabled: broken || aiSlimBusy, 'aria-label': t('mind_set_ai_slim_label'), onChange: function (e) { setAiSlimDraft(e.target.value) } }),
-                    h('button', { type: 'button', className: 'soul-btn small', disabled: broken || aiSlimBusy || !aiDaysValid || Number(aiSlimDraft) === aiSlimDays, onClick: function () { void saveAiSlimDays() } }, t('save')))),
-                true),
-              settingRow(t('trash_days_label'), t('trash_days_desc'),
-                h('div', { className: 'soul-wb-set-ctrl' },
-                  h('input', { type: 'number', min: 0, max: 3650, className: 'soul-wb-num', value: trashDraft, disabled: broken || trashBusy, 'aria-label': t('trash_days_label'), onChange: function (e) { setTrashDraft(e.target.value) } }),
-                  h('button', { type: 'button', className: 'soul-btn small', disabled: broken || trashBusy || !trashValid || Number(trashDraft) === trashDays, onClick: function () { void saveTrashDays() } }, t('save')),
-                  h('button', {
-                    type: 'button', className: 'soul-btn small danger', disabled: trashBusy,
-                    onClick: function () { setConfirmState({ title: t('trash_clear_btn'), text: t('trash_confirm_text'), label: t('trash_clear_btn'), danger: true, onConfirm: function () { void purgeTrash() } }) },
-                  }, t('purge_trash'))),
-                true)),
-
-            // 3) Health check in plain language
-            h('section', { className: 'soul-wb-sec' },
-              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_health_title')),
-              h('div', { className: 'soul-set-health-grid' },
-                h('div', { className: 'soul-set-health-item' },
-                  h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_storage')),
-                  h('span', { className: 'soul-set-health-val' }, totalBytes === null ? '—' : formatBytes(totalBytes)),
-                  h('span', { className: 'soul-wb-set-desc' }, t('mind_set_health_storage_desc'))),
-                h('div', { className: 'soul-set-health-item' },
-                  h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_records')),
-                  h('span', { className: 'soul-set-health-val' }, recordsLine)),
-                h('div', { className: 'soul-set-health-item' },
-                  h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_search')),
-                  h('span', { className: 'soul-set-health-val ' + vecTone }, vecLabel),
-                  h('span', { className: 'soul-wb-set-desc' }, t('mind_set_health_last_maint', { 0: lastMaint })))),
+              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_maintenance_title')),
               h('div', { className: 'soul-set-actions' },
-                h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void openConsolidateModal(false, currentScopeKey) } }, iconSpark(), t('mind_set_consolidate_btn')),
-                h('button', { type: 'button', className: 'soul-btn small', disabled: cleanupBusy, onClick: askCleanupLegacy }, cleanupBusy ? t('mind_set_cleanup_running') : t('mind_set_cleanup_legacy_btn')),
-                h('button', { type: 'button', className: 'soul-btn small', disabled: maintBusy, onClick: function () { void runMaintenance() } }, maintBusy ? t('mind_set_maintenance_running') : t('mind_set_maintenance_btn'))),
-              h('div', { className: 'soul-form-note' }, t('mind_set_actions_hint')),
-              cleanupNotice
-                ? h('div', { className: 'soul-set-notice' },
-                    h('div', null, t('mind_set_cleanup_legacy_done', { 0: formatBytes(cleanupNotice.reclaimed) })),
-                    cleanupNotice.backupPath ? h('div', null, t('mind_set_cleanup_backup_path', { 0: cleanupNotice.backupPath })) : null)
-                : null,
-              h('div', { className: 'soul-wb-set-row wrap' },
-                h('div', { className: 'soul-wb-set-copy' },
-                  h('div', { className: 'soul-wb-set-name' }, t('mind_set_tools_label')),
-                  h('div', { className: 'soul-wb-set-desc' },
-                    (function () {
-                      var tools = (data && data.status && data.status.tools) || null
-                      if (tools === null) return t('mind_set_tools_unknown')
-                      var ok = Number(tools.okCount) || 0
-                      var total = Number(tools.total) || 0
-                      var line = tools.live === true
-                        ? t('mind_set_tools_ok', { 0: ok, 1: total })
-                        : t('mind_set_tools_off', { 0: ok, 1: total })
-                      var reason = typeof tools.globalError === 'string' ? tools.globalError : ''
-                      if (!reason && tools.failures) {
-                        var names = Object.keys(tools.failures)
-                        if (names.length > 0) reason = names[0] + ': ' + tools.failures[names[0]]
-                      }
-                      return reason ? line + ' · ' + reason : line
-                    })()))),
-              h('details', { className: 'soul-set-details' },
-                h('summary', null, t('mind_set_engine_label')),
-                h('div', { className: 'soul-wb-engine-line' }, engineSummary))),
+                h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void openConsolidateModal(false, currentScopeKey) } }, iconSpark(), t('mind_consolidate_btn')),
+                h('button', { type: 'button', className: 'soul-btn small', onClick: function () { if (typeof navigate === 'function') navigate({ route: 'raws', rawCleanup: true }) } }, t('mind_set_cleanup_quotes_btn')),
+                h('button', { type: 'button', className: 'soul-btn small', onClick: function () { if (typeof navigate === 'function') navigate({ route: 'raws', rawRole: 'deleted' }) } }, t('mind_set_recycle_btn')),
+                h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void openConsolidateModal(false, currentScopeKey) } }, t('mind_set_snapshots_count', { 0: recentSnapshotCount })))),
 
-            // 4) Backup & migration
+            // 3) Full archive backup & restore
             h('section', { className: 'soul-wb-sec' },
-              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_export_title')),
-              h('div', { className: 'soul-set-subsec' },
-                h('div', { className: 'soul-set-subsec-title' }, t('mind_set_export_human')),
-                settingRow(t('export_md'), t('mind_export_md_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportMarkdown() } }, t('mind_export_btn')))),
-              h('div', { className: 'soul-set-subsec' },
-                h('div', { className: 'soul-set-subsec-title' }, t('mind_set_export_backup_sec')),
-                settingRow(t('export_json'), t('mind_export_json_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportJson() } }, t('mind_export_btn'))),
-                settingRow(t('mind_export_backup'), t('mind_export_backup_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportBackup() } }, t('mind_backup_btn'))),
-                settingRow(t('mind_import_json'), t('mind_import_json_desc') + ' ' + t('mind_set_import_snapshot_hint'), [
-                  h('button', { key: 'btn', type: 'button', className: 'soul-btn small', disabled: importBusy, onClick: openImportPicker }, t('mind_import_btn')),
-                  h('input', { key: 'inp', type: 'file', accept: 'application/json,.json', style: { display: 'none' }, 'aria-hidden': 'true', ref: function (el) { importInputRef.current = el }, onChange: function (event) { void readImportFile(event) } }),
-                ])))))
+              h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_archive_title')),
+              settingRow(t('mind_archive_export'), t('mind_archive_export_desc'),
+                h('button', { type: 'button', className: 'soul-btn small', disabled: archiveBusy, onClick: function () { void exportArchive() } }, t('mind_archive_export_btn'))),
+              settingRow(t('mind_archive_import'), t('mind_archive_import_desc'), [
+                h('button', { key: 'archive-btn', type: 'button', className: 'soul-btn small', disabled: archiveBusy, onClick: openArchivePicker }, archiveBusy ? t('mind_archive_busy') : t('mind_archive_import_btn')),
+                h('input', { key: 'archive-input', type: 'file', accept: 'application/gzip,.gz,.memora.gz', style: { display: 'none' }, 'aria-hidden': 'true', ref: function (el) { archiveInputRef.current = el }, onChange: function (event) { void readArchiveFile(event) } }),
+              ]),
+              archiveNotice
+                ? h('div', { className: 'soul-set-notice' },
+                    h('div', null, t('mind_archive_import_done', { 0: archiveNotice.restoredDocs })),
+                    archiveNotice.backupDir ? h('div', null, t('mind_archive_backup_notice', { 0: archiveNotice.backupDir })) : null)
+                : null),
+
+            // 4) Advanced & diagnostics (collapsed by default)
+            h('button', {
+              type: 'button',
+              className: 'soul-set-advanced-toggle',
+              'aria-expanded': showAdvanced ? 'true' : 'false',
+              onClick: function () { setShowAdvanced(function (value) { return !value }) },
+            }, h('span', { className: 'soul-wb-sec-title' }, t('mind_set_advanced_title') + (showAdvanced ? ' ▾' : ' ▸'))),
+            showAdvanced
+              ? h('div', { className: 'soul-set-advanced' }, [
+                  h('section', { key: 'adv-slim', className: 'soul-wb-sec' },
+                    h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_slim_title')),
+                    settingRow(t('raw_slim_label'), t('raw_slim_desc'), switchBtn(rawSlim, broken, function () { if (!broken) void toggleRawSlim() }, t('raw_slim_label'))),
+                    h('div', { className: 'soul-set-policy' }, t('mind_set_ai_slim_policy')),
+                    settingRow(t('mind_set_ai_slim_label'), t('mind_set_ai_slim_desc'),
+                      h('div', { className: 'soul-wb-set-ctrl' },
+                        h('div', { className: 'soul-wb-inline-input' },
+                          h('input', { type: 'number', min: 1, max: 3650, className: 'soul-wb-num', value: aiSlimDraft, disabled: broken || aiSlimBusy, 'aria-label': t('mind_set_ai_slim_label'), onChange: function (e) { setAiSlimDraft(e.target.value) } }),
+                          h('button', { type: 'button', className: 'soul-btn small', disabled: broken || aiSlimBusy || !aiDaysValid || Number(aiSlimDraft) === aiSlimDays, onClick: function () { void saveAiSlimDays() } }, t('save')))),
+                      true),
+                    settingRow(t('trash_days_label'), t('trash_days_desc'),
+                      h('div', { className: 'soul-wb-set-ctrl' },
+                        h('input', { type: 'number', min: 0, max: 3650, className: 'soul-wb-num', value: trashDraft, disabled: broken || trashBusy, 'aria-label': t('trash_days_label'), onChange: function (e) { setTrashDraft(e.target.value) } }),
+                        h('button', { type: 'button', className: 'soul-btn small', disabled: broken || trashBusy || !trashValid || Number(trashDraft) === trashDays, onClick: function () { void saveTrashDays() } }, t('save')),
+                        h('button', {
+                          type: 'button', className: 'soul-btn small danger', disabled: trashBusy,
+                          onClick: function () { setConfirmState({ title: t('trash_clear_btn'), text: t('trash_confirm_text'), label: t('trash_clear_btn'), danger: true, onConfirm: function () { void purgeTrash() } }) },
+                        }, t('purge_trash'))),
+                      true),
+                    settingRow(t('mind_set_idle_label'), t('mind_set_idle_desc'), switchBtn(idleMaintenance, broken || idleBusy, function () { if (!broken) void toggleIdleMaintenance() }, t('mind_set_idle_label')))),
+                  h('section', { key: 'adv-health', className: 'soul-wb-sec' },
+                    h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_health_title')),
+                    h('div', { className: 'soul-set-health-grid' },
+                      h('div', { className: 'soul-set-health-item' },
+                        h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_storage')),
+                        h('span', { className: 'soul-set-health-val' }, totalBytes === null ? '—' : formatBytes(totalBytes)),
+                        h('span', { className: 'soul-wb-set-desc' }, t('mind_set_health_storage_desc'))),
+                      h('div', { className: 'soul-set-health-item' },
+                        h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_records')),
+                        h('span', { className: 'soul-set-health-val' }, recordsLine)),
+                      h('div', { className: 'soul-set-health-item' },
+                        h('span', { className: 'soul-set-health-lbl' }, t('mind_set_health_search')),
+                        h('span', { className: 'soul-set-health-val ' + vecTone }, vecLabel),
+                        h('span', { className: 'soul-wb-set-desc' }, t('mind_set_health_last_maint', { 0: lastMaint })))),
+                    settingRow(t('mind_set_dir_title'), t('mind_set_dir_desc'),
+                      h('div', { className: 'soul-set-dir-row' },
+                        h('code', { className: 'soul-wb-code-val', title: dataDir }, dataDir),
+                        h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void openDataDir(dataDir) } }, t('mind_set_dir_open')),
+                        h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void copyDataDir(dataDir) } }, t('mind_set_dir_copy'))),
+                      true),
+                    settingRow(t('mind_set_secret_title'), t('mind_set_secret_desc'),
+                      h('span', { className: 'soul-wb-status-ok' }, h('span', { className: 'soul-wb-status-dot', 'aria-hidden': 'true' }), t('mind_set_always_on'))),
+                    settingRow(t('mind_set_db_maint_title'), t('mind_set_actions_hint'),
+                      h('div', { className: 'soul-set-dir-row' },
+                        h('button', { type: 'button', className: 'soul-btn small', disabled: cleanupBusy, onClick: askCleanupLegacy }, cleanupBusy ? t('mind_set_cleanup_running') : t('mind_set_cleanup_legacy_btn')),
+                        h('button', { type: 'button', className: 'soul-btn small', disabled: maintBusy, onClick: function () { void runMaintenance() } }, maintBusy ? t('mind_set_maintenance_running') : t('mind_set_maintenance_btn'))),
+                      true),
+                    cleanupNotice
+                      ? h('div', { className: 'soul-set-notice' },
+                          h('div', null, t('mind_set_cleanup_legacy_done', { 0: formatBytes(cleanupNotice.reclaimed) })),
+                          cleanupNotice.backupPath ? h('div', null, t('mind_set_cleanup_backup_path', { 0: cleanupNotice.backupPath })) : null)
+                      : null,
+                    h('div', { className: 'soul-wb-set-row wrap' },
+                      h('div', { className: 'soul-wb-set-copy' },
+                        h('div', { className: 'soul-wb-set-name' }, t('mind_set_tools_label')),
+                        h('div', { className: 'soul-wb-set-desc' },
+                          (function () {
+                            var tools = (data && data.status && data.status.tools) || null
+                            if (tools === null) return t('mind_set_tools_unknown')
+                            var ok = Number(tools.okCount) || 0
+                            var total = Number(tools.total) || 0
+                            var line = tools.live === true
+                              ? t('mind_set_tools_ok', { 0: ok, 1: total })
+                              : t('mind_set_tools_off', { 0: ok, 1: total })
+                            var reason = typeof tools.globalError === 'string' ? tools.globalError : ''
+                            if (!reason && tools.failures) {
+                              var names = Object.keys(tools.failures)
+                              if (names.length > 0) reason = names[0] + ': ' + tools.failures[names[0]]
+                            }
+                            return reason ? line + ' · ' + reason : line
+                          })()))),
+                    h('details', { className: 'soul-set-details' },
+                      h('summary', null, t('mind_set_engine_label')),
+                      h('div', { className: 'soul-wb-engine-line' }, engineSummary))),
+                  h('section', { key: 'adv-exports', className: 'soul-wb-sec' },
+                    h('h2', { className: 'soul-wb-sec-title' }, t('mind_set_export_title')),
+                    h('div', { className: 'soul-set-subsec' },
+                      h('div', { className: 'soul-set-subsec-title' }, t('mind_set_export_human')),
+                      settingRow(t('export_md'), t('mind_export_md_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportMarkdown() } }, t('mind_export_btn')))),
+                    h('div', { className: 'soul-set-subsec' },
+                      h('div', { className: 'soul-set-subsec-title' }, t('mind_set_export_docs_sec')),
+                      settingRow(t('export_json'), t('mind_export_json_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportJson() } }, t('mind_export_btn'))),
+                      settingRow(t('mind_import_json'), t('mind_import_json_desc') + ' ' + t('mind_set_import_snapshot_hint'), [
+                        h('button', { key: 'btn', type: 'button', className: 'soul-btn small', disabled: importBusy, onClick: openImportPicker }, t('mind_import_btn')),
+                        h('input', { key: 'inp', type: 'file', accept: 'application/json,.json', style: { display: 'none' }, 'aria-hidden': 'true', ref: function (el) { importInputRef.current = el }, onChange: function (event) { void readImportFile(event) } }),
+                      ])),
+                    h('div', { className: 'soul-set-subsec' },
+                      h('div', { className: 'soul-set-subsec-title' }, t('mind_set_export_db_sec')),
+                      settingRow(t('mind_export_backup'), t('mind_export_backup_desc'), h('button', { type: 'button', className: 'soul-btn small', onClick: function () { void exportBackup() } }, t('mind_backup_btn')))))
+                ])
+              : null
+          ))
       }
       return h('div', { style: hidden ? { display: 'none' } : { display: 'contents' } }, renderPage())
     }
+
+    var RetractFactModalView = memo(function RetractFactModalView(p) {
+      var st = p.state
+      var t = p.t
+      if (!st || st.open !== true) return null
+      var docs = Array.isArray(st.affectedDocs) ? st.affectedDocs : []
+      var labels = docs.map(function (doc) { return String((doc && (doc.label || doc.path)) || '') }).filter(function (label) { return label !== '' }).join('、')
+      var busy = st.busy === true
+      return h(ModalShell, {
+        role: 'alertdialog',
+        dialogRef: p.dialogRef,
+        title: t('mind_tl_retract_confirm_title'),
+        sub: t('confirm_please'),
+        closeLabel: t('close'),
+        onClose: function () { if (!busy) p.onClose() },
+        actions: [
+          h('button', { key: 'cancel', type: 'button', className: 'soul-btn', disabled: busy, onClick: p.onClose }, t('cancel')),
+          h('button', { key: 'confirm', type: 'button', className: 'soul-btn right primary', disabled: busy, onClick: p.onConfirm }, busy ? t('loading') : t('confirm')),
+        ],
+      },
+        h('div', { className: 'soul-confirm-text' }, docs.length > 0
+          ? t('mind_tl_retract_confirm_docs', { 0: labels })
+          : t('mind_tl_retract_confirm_no_docs')),
+        st.error ? h('div', { className: 'soul-errbox', role: 'alert' }, st.error) : null)
+    })
 
     function TimelineView(props) {
       var active = props.active === true
@@ -3610,7 +4144,6 @@ window.__ModuleLoader__.load({
       var tlDetailSeq = useRef(0)
       var tlDetailCache = useRef({})
       var tlDetailOrder = useRef([])
-      var factSuggestSeq = useRef(0)
       var [timeline, setTimeline] = useState({ rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, months: [], hasMore: false, nextCursor: null, revision: '', loading: false, loadingMore: false, error: '' })
       var [tlQuery, setTlQuery] = useState('')
       var [tlStatus, setTlStatus] = useState('active')
@@ -3620,68 +4153,19 @@ window.__ModuleLoader__.load({
       var [tlBusy, setTlBusy] = useState(false)
       var [tlMonth, setTlMonth] = useState('all')
       var [tlOnlyChanged, setTlOnlyChanged] = useState(false)
-      var [newFactState, setNewFactState] = useState({ open: false, scopeKind: 'person', scopeKey: '', subject: '', predicate: '', object: '', pinned: false, writeDoc: true, busy: false, error: '' })
-      var [factSuggest, setFactSuggest] = useState({ loading: false, rows: [] })
-      var factDialogRef = useRef(null)
-      var factOpener = useRef(null)
-      var factWasOpen = useRef(false)
-
-      function defaultNewFactScope() {
-        var museNow = (data && data.muse) || {}
-        var wsList = workspaceEntries(museNow)
-        if (typeof tlScope === 'string' && tlScope.indexOf('ws:') === 0) {
-          var key = tlScope.slice(3)
-          for (var i = 0; i < wsList.length; i += 1) {
-            if (wsList[i].scopeKey === key) return { scopeKind: 'project', scopeKey: key }
-          }
-        }
-        if (tlScope === 'global') return { scopeKind: 'person', scopeKey: '' }
-        if (museNow.workspaceMemory && museNow.workspaceMemory.scopeKey) return { scopeKind: 'project', scopeKey: museNow.workspaceMemory.scopeKey }
-        return { scopeKind: 'person', scopeKey: '' }
-      }
-      function makeNewFactState() {
-        var sc = defaultNewFactScope()
-        return { open: true, scopeKind: sc.scopeKind, scopeKey: sc.scopeKey, subject: '', predicate: '', object: '', pinned: false, writeDoc: true, busy: false, error: '' }
-      }
+      var [retractPreview, setRetractPreview] = useState(null)
+      var retractDialogRef = useRef(null)
 
       useEffect(function () {
         if (!intent) return
-        var mine = (typeof intent.factQuery === 'string' && intent.factQuery !== '') || intent.newFact === true
+        var mine = typeof intent.factQuery === 'string' && intent.factQuery !== ''
         if (!mine) return
-        if (typeof intent.factQuery === 'string' && intent.factQuery !== '') setTlQuery(intent.factQuery)
+        setTlQuery(intent.factQuery)
         if (typeof intent.factId === 'string' && intent.factId !== '') setTlSelectedId(intent.factId)
-        if (intent.newFact) setNewFactState(makeNewFactState())
         onIntentConsumed(intent.seq)
       }, [intent && intent.seq])
 
-      useDialogFocus(newFactState.open, factDialogRef, '#soul-fact-subject')
-
-      useEffect(function () {
-        if (!newFactState.open) return undefined
-        var seqId = factSuggestSeq.current + 1
-        factSuggestSeq.current = seqId
-        setFactSuggest({ loading: true, rows: [] })
-        var params = ['view=timeline', 'status=active', 'limit=200']
-        if (newFactState.scopeKind === 'project' && newFactState.scopeKey) {
-          params.push('scope=workspace')
-          params.push('scopeKey=' + encodeURIComponent(newFactState.scopeKey))
-        } else {
-          params.push('scope=global')
-        }
-        if (cwd) params.push('cwd=' + encodeURIComponent(cwd))
-        fetch(API + '?' + params.join('&'))
-          .then(function (r) { return r.json() })
-          .then(function (payload) {
-            if (factSuggestSeq.current !== seqId) return
-            if (!payload || payload.ok !== true) { setFactSuggest({ loading: false, rows: [] }); return }
-            setFactSuggest({ loading: false, rows: Array.isArray(payload.rows) ? payload.rows : [] })
-          })
-          .catch(function () {
-            if (factSuggestSeq.current !== seqId) return
-            setFactSuggest({ loading: false, rows: [] })
-          })
-        return undefined
-      }, [newFactState.open, newFactState.scopeKind, newFactState.scopeKey])
+      useDialogFocus(retractPreview !== null && retractPreview.open === true, retractDialogRef)
 
       function timelineDetailKey(row) {
         if (!row) return ''
@@ -3886,45 +4370,6 @@ window.__ModuleLoader__.load({
         void loadFactDetail(tlSelectedRow)
       }, [active, tlSelectedKey])
 
-      async function submitNewFact() {
-        if (newFactState.busy) return
-        var scopeKind = newFactState.scopeKind === 'project' ? 'project' : 'person'
-        var museNow = (data && data.muse) || {}
-        var activeWs = museNow.workspaceMemory
-        var scopeKey = scopeKind === 'project' ? (newFactState.scopeKey || (activeWs && activeWs.scopeKey) || '') : ''
-        if (scopeKind === 'project' && scopeKey === '') {
-          setNewFactState(function (prev) { return Object.assign({}, prev, { error: t('mind_tl_empty') }) })
-          return
-        }
-        setNewFactState(function (prev) { return Object.assign({}, prev, { busy: true, error: '' }) })
-        clearToast()
-        try {
-          var payload = await post({
-            op: 'fact-upsert',
-            scopeKind: scopeKind,
-            scopeKey: scopeKey,
-            subject: String(newFactState.subject || '').trim(),
-            predicate: String(newFactState.predicate || '').trim(),
-            object: String(newFactState.object || '').trim(),
-            pinned: newFactState.pinned === true,
-            origin: 'manual',
-            writeDoc: newFactState.writeDoc !== false,
-          })
-          if (!payload || payload.ok !== true) {
-            setNewFactState(function (prev) { return Object.assign({}, prev, { busy: false, error: errorTextOf(payload, t) }) })
-            return
-          }
-          setNewFactState({ open: false, scopeKind: 'person', scopeKey: '', subject: '', predicate: '', object: '', pinned: false, writeDoc: true, busy: false, error: '' })
-          var createdId = payload.result && payload.result.id ? payload.result.id : ''
-          if (createdId) setTlSelectedId(createdId)
-          showToast(payload.result && payload.result.supersededId ? t('mind_tl_updated') : t('mind_tl_saved'))
-          clearTimelineDetailCache()
-          if (typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
-          await loadTimeline(true, { focusId: createdId })
-        } catch (error) {
-          setNewFactState(function (prev) { return Object.assign({}, prev, { busy: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
-        }
-      }
       function reviseFact(row, nextObj) {
         if (!row) return
         return runPostAction({
@@ -3953,16 +4398,60 @@ window.__ModuleLoader__.load({
           },
         })
       }
+      async function askRetractFact(row) {
+        if (!row || tlBusy) return
+        setTlBusy(true)
+        try {
+          var payload = await post(opBody('fact-retract', { id: row.id, dryRun: true }))
+          if (!payload || payload.ok !== true) { showError(errorTextOf(payload, t)); return }
+          var docs = Array.isArray(payload.affectedDocs) ? payload.affectedDocs : []
+          setRetractPreview({ open: true, row: row, affectedDocs: docs, busy: false, error: '' })
+        } catch (error) {
+          showError(t('action_failed', { 0: String((error && error.message) || error) }))
+        } finally { setTlBusy(false) }
+      }
+
+      async function confirmRetractFact() {
+        var preview = retractPreview
+        if (!preview || preview.busy === true) return
+        setRetractPreview(function (prev) { return prev ? Object.assign({}, prev, { busy: true, error: '' }) : prev })
+        try {
+          var payload = await post(opBody('fact-retract', { id: preview.row.id, syncDocs: preview.affectedDocs.length > 0 }))
+          if (!payload || payload.ok !== true) {
+            var message = errorTextOf(payload, t)
+            setRetractPreview(function (prev) { return prev ? Object.assign({}, prev, { busy: false, error: message }) : prev })
+            return
+          }
+          var docSynced = payload.docSynced === true
+          var syncedCount = Array.isArray(payload.affectedDocs) && payload.affectedDocs.length > 0
+            ? payload.affectedDocs.length
+            : (docSynced && preview.affectedDocs.length > 0 ? preview.affectedDocs.length : 0)
+          setRetractPreview(null)
+          showToast(docSynced
+            ? t('mind_tl_retracted_doc_done', { 0: syncedCount })
+            : t('mind_tl_retracted_done'))
+          clearTimelineDetailCache()
+          setTlSelectedId(preview.row.id)
+          if (docSynced && typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
+          await loadTimeline(true, { focusId: preview.row.id })
+        } catch (error) {
+          var catchMessage = t('action_failed', { 0: String((error && error.message) || error) })
+          setRetractPreview(function (prev) { return prev ? Object.assign({}, prev, { busy: false, error: catchMessage }) : prev })
+        }
+      }
+
       function toggleFactRetired(row, restore) {
         if (!row) return
+        if (!restore) { void askRetractFact(row); return }
         return runPostAction({
           busy: tlBusy, setBusy: setTlBusy, post: post, clearToast: clearToast, showError: showError, t: t,
-          body: opBody(restore ? 'fact-restore' : 'fact-retract', { id: row.id }),
-          onOk: async function () {
-            showToast(restore ? t('mind_tl_restored_done') : t('mind_tl_retracted_done'))
+          body: opBody('fact-restore', { id: row.id, restoreDocs: true }),
+          onOk: async function (payload) {
+            var docRestored = payload && payload.docRestored === true
+            showToast(docRestored ? t('mind_tl_restored_doc_done') : t('mind_tl_restored_done'))
             clearTimelineDetailCache()
             setTlSelectedId(row.id)
-            if (typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
+            if (docRestored && typeof props.bumpDocs === 'function') props.bumpDocs({ timeline: false })
             await loadTimeline(true, { focusId: row.id })
           },
         })
@@ -4005,7 +4494,6 @@ window.__ModuleLoader__.load({
               revision: timeline.revision,
             })
           },
-          onOpenNewFact: function () { setNewFactState(makeNewFactState()) },
           onTogglePin: function (row) { void togglePinFact(row) },
           onRevise: function (row, nextObj) { void reviseFact(row, nextObj) },
           onRetract: function (row) { void toggleFactRetired(row, false) },
@@ -4017,51 +4505,14 @@ window.__ModuleLoader__.load({
       }
 
       var overlays = []
-      if (newFactState.open) {
-        var museForModal = (data && data.muse) || {}
-        var modalSections = []
-        if (newFactState.scopeKind === 'project' && newFactState.scopeKey) {
-          var wsForSections = Array.isArray(museForModal.workspaces) ? museForModal.workspaces.filter(function (w) { return w && w.scopeKey === newFactState.scopeKey })[0] : null
-          if (!wsForSections && museForModal.workspaceMemory && museForModal.workspaceMemory.scopeKey === newFactState.scopeKey) wsForSections = museForModal.workspaceMemory
-          if (wsForSections) modalSections = extractSectionTitles(wsForSections.content || wsForSections.template || '')
-        } else {
-          modalSections = extractSectionTitles((museForModal.globalMemory && museForModal.globalMemory.content) || '')
-        }
-        var suggestionPool = factSuggest.rows.length > 0 ? factSuggest.rows : tlVisibleRows
-        var predicateSuggestions = suggestionPool.map(function (row) {
-          return { subject: row.subject || '', predicate: row.predicate || '', versionCount: Math.max(1, Number(row.versionCount) || 1) }
-        }).filter(function (item) { return item.predicate !== '' })
-        var matchedExisting = null
-        var wantSubject = String(newFactState.subject || '').trim().toLowerCase()
-        var wantPredicate = String(newFactState.predicate || '').trim().toLowerCase()
-        if (wantSubject !== '' && wantPredicate !== '') {
-          var wantKind = newFactState.scopeKind === 'project' ? 'project' : 'person'
-          var poolForMatch = (factSuggest.rows || []).concat(tlVisibleRows)
-          for (var mi = 0; mi < poolForMatch.length; mi += 1) {
-            var mr = poolForMatch[mi]
-            if (!mr) continue
-            var mrKind = (mr.scopeKind === 'project' || mr.scopeKind === 'workspace') ? 'project' : 'person'
-            if (mrKind !== wantKind) continue
-            if (wantKind === 'project' && String(mr.scopeKey || '') !== String(newFactState.scopeKey || '')) continue
-            if (String(mr.subject || '').trim().toLowerCase() !== wantSubject) continue
-            if (String(mr.predicate || '').trim().toLowerCase() !== wantPredicate) continue
-            if (mr.active === false || (mr.validTo != null && mr.active !== true)) continue
-            matchedExisting = { versionCount: Math.max(1, Number(mr.versionCount) || 1) }
-            break
-          }
-        }
-        overlays.push(h(NewFactModalView, {
-          key: 'new-fact',
-          state: newFactState,
-          dialogRef: factDialogRef,
-          workspaces: workspaceEntries(museForModal),
-          sections: modalSections,
-          predicateSuggestions: predicateSuggestions,
-          matchedExisting: matchedExisting,
+      if (retractPreview !== null && retractPreview.open === true) {
+        overlays.push(h(RetractFactModalView, {
+          key: 'retract-fact',
+          state: retractPreview,
+          dialogRef: retractDialogRef,
           t: t,
-          onClose: function () { setNewFactState(function (prev) { return Object.assign({}, prev, { open: false }) }) },
-          onChange: function (patch) { setNewFactState(function (prev) { return Object.assign({}, prev, patch) }) },
-          onSubmit: function () { void submitNewFact() },
+          onClose: function () { setRetractPreview(null) },
+          onConfirm: function () { void confirmRetractFact() },
         }))
       }
       return h('div', { style: hidden ? { display: 'none' } : { display: 'contents' } }, renderPage(), overlays)
@@ -4084,6 +4535,7 @@ window.__ModuleLoader__.load({
       var query = props.query
       var head = props.head
       var rawDays = props.rawDays
+      var digestScope = props.digestScope === 'workspace' ? 'workspace' : 'all'
       var onPickEntity = props.onPickEntity
       var onOpenRaw = props.onOpenRaw
       var focusId = props.focusId || null
@@ -4097,15 +4549,53 @@ window.__ModuleLoader__.load({
       var [digests, setDigests] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, revision: '', loading: false, loadingMore: false, error: '' })
       var [digestSelectedId, setDigestSelectedId] = useState(null)
       var [digestFocusedRow, setDigestFocusedRow] = useState(null)
-      var [digestScope, setDigestScope] = useState('all')
+      var digestScopeSeen = useRef(digestScope)
       var [digestBusy, setDigestBusy] = useState(false)
       var [digestDetails, setDigestDetails] = useState({})
       var [digestDetailLoading, setDigestDetailLoading] = useState(false)
       var [digestDetailError, setDigestDetailError] = useState('')
+      var [digestMoreOpen, setDigestMoreOpen] = useState(false)
+      var digestMoreRef = useRef(null)
 
       useEffect(function () {
         if (focusId) setDigestSelectedId(focusId)
       }, [focusId])
+
+      useEffect(function () {
+        setDigestMoreOpen(false)
+      }, [digestSelectedId])
+
+      useEffect(function () {
+        if (!digestMoreOpen) return undefined
+        function onDocDown(e) {
+          var root = digestMoreRef.current
+          if (root && e && e.target && typeof root.contains === 'function' && root.contains(e.target)) return
+          setDigestMoreOpen(false)
+        }
+        function onDocKey(e) {
+          if (e && e.key === 'Escape') setDigestMoreOpen(false)
+        }
+        if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+          document.addEventListener('mousedown', onDocDown)
+          document.addEventListener('keydown', onDocKey)
+          return function () {
+            if (typeof document.removeEventListener === 'function') {
+              document.removeEventListener('mousedown', onDocDown)
+              document.removeEventListener('keydown', onDocKey)
+            }
+          }
+        }
+        return undefined
+      }, [digestMoreOpen])
+
+      // Changing the project scope (from the shared header dropdown) clears the selection,
+      // mirroring what the old in-pane scope switcher did. The first run is skipped so a
+      // navigation focusId is never cleared on mount.
+      useEffect(function () {
+        if (digestScopeSeen.current === digestScope) return
+        digestScopeSeen.current = digestScope
+        setDigestSelectedId(null)
+      }, [digestScope])
 
       function isProjectRow(row) {
         return Boolean(row && (row.scopeKind === 'project' || row.scopeKind === 'workspace'))
@@ -4411,25 +4901,8 @@ window.__ModuleLoader__.load({
 
         function onQuotesKeyDown(e) { handleListArrows(e, rows, sel, function (row) { setDigestSelectedId(row.id) }) }
 
-        var scopeBar = h('div', { className: 'soul-digest-scope' },
-          h(SegmentedControl, {
-            compact: true,
-            ariaLabel: t('mind_digest_scope_all'),
-            value: currentKey && digestScope === 'workspace' ? 'workspace' : 'all',
-            items: [
-              { value: 'workspace', label: t('mind_digest_scope_current'), disabled: !currentKey },
-              { value: 'all', label: t('mind_digest_scope_all') },
-            ],
-            onChange: function (val) {
-              if (val === 'workspace' && !currentKey) return
-              setDigestScope(val)
-              setDigestSelectedId(null)
-            },
-          }))
-
         var leftPane = h('aside', { className: 'soul-raws-pane', 'aria-label': t('muse_tab_raws') },
           head,
-          scopeBar,
           h(VirtualList, {
             items: rows,
             rowHeight: 128,
@@ -4449,7 +4922,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'soul-raws-item-top' },
                     h('span', { className: 'soul-digest-proj', title: proj }, proj),
                     h('span', { className: 'soul-raws-time' }, formatRelative(r.ts, nowMs(), t))),
-                  r.taskHint ? h('div', { className: 'soul-digest-task' }, highlightText(r.taskHint, query)) : null,
+                  formatDigestCardTitle(r) ? h('div', { className: 'soul-digest-task' }, highlightText(formatDigestCardTitle(r), query)) : null,
                   h('div', { className: 'soul-digest-snippet' }, highlightText(r.summary || '', query)),
                   (badges.length > 0 || fileCount !== null)
                     ? h('div', { className: 'soul-digest-badges' },
@@ -4475,29 +4948,46 @@ window.__ModuleLoader__.load({
           var canSaveMemory = !isProjectSel || (typeof sel.scopeKey === 'string' && sel.scopeKey.trim() !== '')
           var saveMemoryLabel = isProjectSel ? t('mind_digest_save_memory') : t('mind_digest_save_memory_global')
           var retiredSel = digestIsRetired(sel)
-          var actions = []
-          actions.push(h('button', {
-            key: 'save-mem',
-            type: 'button',
-            className: 'soul-btn small',
-            disabled: digestBusy || !canSaveMemory,
-            title: canSaveMemory ? saveMemoryLabel : t('mind_digest_save_memory_other'),
-            onClick: function () { void saveDigestToMemory(sel) },
-          }, saveMemoryLabel))
-          actions.push(h('button', {
-            key: 'retire',
-            type: 'button',
-            className: 'soul-btn small',
-            disabled: digestBusy,
-            onClick: function () { void toggleDigestRetired(sel) },
-          }, retiredSel ? t('mind_digest_unretire_btn') : t('mind_digest_retire_btn')))
-          actions.push(h('button', {
-            key: 'delete',
-            type: 'button',
-            className: 'soul-raws-del-btn',
-            disabled: digestBusy,
-            onClick: function () { askDeleteDigest(sel) },
-          }, iconTrash(), t('raw_delete')))
+          var actions = [
+            h('button', {
+              key: 'delete',
+              type: 'button',
+              className: 'soul-raws-del-btn',
+              disabled: digestBusy,
+              onClick: function () { setDigestMoreOpen(false); askDeleteDigest(sel) },
+            }, iconTrash(), t('raw_delete')),
+            h('div', { key: 'more', className: 'soul-tl-dd', ref: digestMoreRef },
+              h('button', {
+                type: 'button',
+                className: 'soul-btn small ghost soul-tl-more-btn soul-digest-more-btn',
+                disabled: digestBusy,
+                title: t('mind_tl_more_actions'),
+                'aria-label': t('mind_tl_more_actions'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': digestMoreOpen ? 'true' : 'false',
+                onClick: function () { setDigestMoreOpen(function (prev) { return !prev }) },
+              }, '⋯'),
+              digestMoreOpen
+                ? h('div', { className: 'soul-tl-dd-menu align-right', role: 'menu', 'aria-label': t('mind_tl_more_actions') },
+                    h('button', {
+                      key: 'save-mem',
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'soul-tl-dd-item',
+                      disabled: digestBusy || !canSaveMemory,
+                      title: canSaveMemory ? saveMemoryLabel : t('mind_digest_save_memory_other'),
+                      onClick: function () { setDigestMoreOpen(false); void saveDigestToMemory(sel) },
+                    }, h('span', { className: 'soul-tl-dd-item-label' }, saveMemoryLabel)),
+                    h('button', {
+                      key: 'retire',
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'soul-tl-dd-item',
+                      disabled: digestBusy,
+                      onClick: function () { setDigestMoreOpen(false); void toggleDigestRetired(sel) },
+                    }, h('span', { className: 'soul-tl-dd-item-label' }, retiredSel ? t('mind_digest_unretire_btn') : t('mind_digest_retire_btn'))))
+                : null),
+          ]
           readerHeader = h('div', { className: 'soul-raws-reader-head' },
             h('div', { className: 'soul-raws-reader-meta' },
               h('span', { className: 'soul-digest-proj', title: projLabel }, projLabel),
@@ -4530,7 +5020,7 @@ window.__ModuleLoader__.load({
 
           readerContent = h('div', { className: 'soul-raws-reader-body' },
             h('article', { className: 'soul-raws-article' },
-              sel.taskHint ? h('h2', { className: 'soul-digest-task' }, highlightText(sel.taskHint, query)) : null,
+              formatDigestCardTitle(sel) ? h('h2', { className: 'soul-digest-task' }, highlightText(formatDigestCardTitle(sel), query)) : null,
               h('div', { className: 'soul-raws-fulltext' }, highlightText(sel.summary || '', query)),
               badges.length > 0 || fileCount !== null
                 ? h('div', { className: 'soul-digest-badges' },
@@ -4581,17 +5071,18 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'soul-form-note' }, t('mind_digest_turns_hint'))),
                     h('div', { className: 'soul-digest-turns' },
                       turns.slice(0, 6).map(function (turn, ti) {
-                        var roleKey = turn.role === 'assistant' ? 'mind_role_assistant' : 'mind_role_user'
                         var full = String(turn.text || '')
                         var preview = full.length > 420 ? full.slice(0, 420) + '…' : full
-                        return h('button', {
+                        return h(QuotePreviewCard, {
                           key: 'turn-' + (turn.id || ti),
-                          type: 'button',
-                          className: 'soul-digest-turn' + (turn.role === 'assistant' ? '' : ' user'),
-                          onClick: function () { if (typeof onOpenRaw === 'function') onOpenRaw(turn) },
-                        },
-                          h('span', { className: 'soul-digest-turn-role' }, t(roleKey)),
-                          h('span', { className: 'soul-digest-turn-text' }, preview))
+                          role: turn.role,
+                          text: full,
+                          previewText: preview,
+                          expandable: false,
+                          onOpen: function () { if (typeof onOpenRaw === 'function') onOpenRaw(turn) },
+                          t: t,
+                          keyPrefix: 'digest-turn-' + (turn.id || ti),
+                        })
                       })))
                 : null))
         } else {
@@ -4645,6 +5136,26 @@ window.__ModuleLoader__.load({
           onIntentConsumed(intent.seq)
           return
         }
+        if (intent.rawCleanup === true) {
+          setRawRole('all')
+          setQuery('')
+          setRawMatchScope('exact')
+          setRawSelectedId(null)
+          setRawDetail(null)
+          onIntentConsumed(intent.seq)
+          void askCleanup()
+          return
+        }
+        if (intent.rawRole === 'retired' || intent.rawRole === 'deleted') {
+          setRawRole(intent.rawRole)
+          setShowStatusTabs(true)
+          setQuery('')
+          setRawMatchScope('exact')
+          setRawSelectedId(null)
+          setRawDetail(null)
+          onIntentConsumed(intent.seq)
+          return
+        }
         if (!intent.rawId) return
         setRawRole('all')
         if (intent.clearQuery) setQuery('')
@@ -4660,19 +5171,66 @@ window.__ModuleLoader__.load({
       var rawDetailCache = useRef({})
       var rawDetailOrder = useRef([])
       var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, revision: '', approximateTotal: false, counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, loadingMore: false, error: '', semanticLoading: false, semanticHasMore: false, semanticLimit: RAW_PAGE_SIZE, semanticKey: '' })
-      var [rawRole, setRawRole] = useState('user')
+      var [rawRole, setRawRoleState] = useState(function () { return readPref('dsh_memora_raw_role', 'all') === 'user' ? 'user' : 'all' })
       var [rawDays, setRawDays] = useState(0)
+      var [digestScope, setDigestScope] = useState('all')
+      var [openRawMenu, setOpenRawMenu] = useState(null)
+      var [showStatusTabs, setShowStatusTabs] = useState(false)
+      var rawMuseNow = (data && data.muse) || {}
+      var rawWsNow = rawMuseNow.workspaceMemory || null
+      var rawCurrentKey = rawWsNow && typeof rawWsNow.scopeKey === 'string' ? rawWsNow.scopeKey : ''
+      var rawFilterRowRef = useRef(null)
+      var rawDetailMoreRef = useRef(null)
+
+      // Close the header filter / status / detail overflow dropdown on outside mousedown / Escape, like the timeline's.
+      useEffect(function () {
+        if (openRawMenu === null && !showStatusTabs) return undefined
+        function onDocDown(e) {
+          var root = rawFilterRowRef.current
+          if (root && e && e.target && typeof root.contains === 'function' && root.contains(e.target)) return
+          var moreRoot = rawDetailMoreRef.current
+          if (moreRoot && e && e.target && typeof moreRoot.contains === 'function' && moreRoot.contains(e.target)) return
+          setOpenRawMenu(null)
+          setShowStatusTabs(false)
+        }
+        function onDocKey(e) {
+          if (e && e.key === 'Escape') {
+            setOpenRawMenu(null)
+            setShowStatusTabs(false)
+          }
+        }
+        if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+          document.addEventListener('mousedown', onDocDown)
+          document.addEventListener('keydown', onDocKey)
+          return function () {
+            if (typeof document.removeEventListener === 'function') {
+              document.removeEventListener('mousedown', onDocDown)
+              document.removeEventListener('keydown', onDocKey)
+            }
+          }
+        }
+        return undefined
+      }, [openRawMenu, showStatusTabs])
       var [rawMatchScope, setRawMatchScope] = useState('exact')
       var [rawPage, setRawPage] = useState(RAW_PAGE_SIZE)
       var [rawConfirm, setRawConfirm] = useState(null)
-      var [rawCleanupConfirm, setRawCleanupConfirm] = useState(false)
+      var [rawCleanupState, setRawCleanupState] = useState(null)
+      var rawCleanupSeq = useRef(0)
+      var rawCleanupDialogRef = useRef(null)
+      useDialogFocus(Boolean(rawCleanupState && rawCleanupState.loading !== true && rawCleanupState.preview && (Number(rawCleanupState.preview.total) || 0) > 0), rawCleanupDialogRef)
       var [rawBusy, setRawBusy] = useState(false)
       var [rawSelectedId, setRawSelectedId] = useState(null)
+      var [expandedRawId, setExpandedRawId] = useState(null)
       var [rawDetail, setRawDetail] = useState(null)
       var [rawFocusId, setRawFocusId] = useState(null)
       var [digestFocusId, setDigestFocusId] = useState(null)
       var [promoteState, setPromoteState] = useState(null)
       var promoteDialogRef = useRef(null)
+
+      function setRawRole(value) {
+        setRawRoleState(value)
+        if (value === 'all' || value === 'user') writePref('dsh_memora_raw_role', value)
+      }
 
       function cacheRawDetail(row, detail) {
         if (!row || !row.id || !detail || typeof detail !== 'object') return null
@@ -4941,15 +5499,40 @@ window.__ModuleLoader__.load({
           },
         })
       }
-      function askCleanup() {
+      async function askCleanup() {
         clearToast()
-        setRawCleanupConfirm(true)
+        var seq = rawCleanupSeq.current + 1
+        rawCleanupSeq.current = seq
+        setRawCleanupState({ loading: true })
+        try {
+          var payload = await post(opBody('cleanup-raws', { dryRun: true }))
+          if (rawCleanupSeq.current !== seq) return
+          if (!payload || payload.ok !== true) {
+            setRawCleanupState(null)
+            showError(errorTextOf(payload, t))
+            return
+          }
+          if ((Number(payload.total) || 0) <= 0) {
+            setRawCleanupState(null)
+            showToast(t('raw_cleanup_preview_empty'))
+            return
+          }
+          setRawCleanupState({ loading: false, preview: payload, error: '' })
+        } catch (error) {
+          if (rawCleanupSeq.current !== seq) return
+          setRawCleanupState(null)
+          showError(t('action_failed', { 0: String((error && error.message) || error) }))
+        }
       }
       function cancelCleanup() {
-        setRawCleanupConfirm(false)
+        rawCleanupSeq.current += 1
+        setRawCleanupState(null)
       }
       function confirmCleanup() {
-        setRawCleanupConfirm(false)
+        var st = rawCleanupState
+        if (!st || st.loading === true || !st.preview || Number(st.preview.total) <= 0) return
+        rawCleanupSeq.current += 1
+        setRawCleanupState(null)
         return runCleanup()
       }
       function setRawRetired(id, retire) {
@@ -5047,12 +5630,51 @@ window.__ModuleLoader__.load({
         var isTrash = role === 'deleted'
         var isRetired = role === 'retired'
         var roleTabs = [
-          { value: 'user', label: t('mind_raw_filter_user'), count: counts.user || 0 },
           { value: 'all', label: t('mind_raw_filter_all'), count: counts.all || 0 },
+          { value: 'user', label: t('mind_raw_filter_user'), count: counts.user || 0 },
           { value: 'digests', label: t('mind_raw_filter_digests') },
           { value: 'retired', label: t('mind_raw_filter_retired'), count: counts.retired || 0 },
           { value: 'deleted', label: t('mind_raw_filter_trash'), count: counts.deleted || 0 },
         ]
+        var primaryRoleTabs = roleTabs.slice(0, 3)
+        var statusRoleTabs = roleTabs.slice(3)
+        var roleLabels = {
+          all: t('mind_raw_filter_all'),
+          user: t('mind_raw_filter_user'),
+          digests: t('mind_raw_filter_digests'),
+          retired: t('mind_raw_filter_retired'),
+          deleted: t('mind_raw_filter_trash'),
+        }
+        var searchPlaceholder = role === 'digests'
+          ? t('mind_raw_search_placeholder_digest')
+          : t('raw_search_placeholder_scope', { 0: roleLabels[role] || t('mind_raw_filter_all') })
+        function switchRawRole(value) {
+          setRawConfirm(null)
+          setTrashConfirm(false)
+          setOpenRawMenu(null)
+          setRawSelectedId(null)
+          setRawDetail(null)
+          setRawFocusId(null)
+          setDigestFocusId(null)
+          setRawRole(value)
+          if (value !== 'retired' && value !== 'deleted') setShowStatusTabs(false)
+        }
+        function renderRoleTab(it, secondary) {
+          var active = role === it.value
+          var cls = secondary
+            ? 'soul-raws-status-tab' + (active ? ' active' : '')
+            : 'soul-raws-tab' + (active ? ' active' : '')
+          return h('button', {
+            key: (secondary ? 'raw-status-' : 'raw-tab-') + it.value,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': active ? 'true' : 'false',
+            className: cls,
+            onClick: function () { switchRawRole(it.value) },
+          },
+            h('span', null, it.label),
+            it.count !== undefined && it.count !== null ? h('span', { className: 'soul-seg-count' }, String(it.count)) : null)
+        }
         var searchActive = query.trim() !== ''
         var exactScopeCount = String(rawExactRows.length) + (raws.hasMore === true ? '+' : '')
         var relatedScopeCount = raws.semanticLoading && rawSemanticRows.length === 0
@@ -5065,59 +5687,109 @@ window.__ModuleLoader__.load({
           { value: 'semantic', label: t('mind_raw_scope_related'), count: relatedScopeCount },
           { value: 'all', label: t('mind_raw_scope_all'), count: allScopeCount },
         ]
-        var head = h('div', { className: 'soul-raws-head' },
-            h('label', { className: 'soul-raws-search' },
-              iconSearch(),
-              h('input', {
-                type: 'text',
-                id: 'soul-raw-search',
-                value: query,
-                placeholder: t(role === 'digests' ? 'mind_raw_search_placeholder_digest' : 'raw_search_placeholder'),
-                'aria-label': t(role === 'digests' ? 'mind_raw_search_placeholder_digest' : 'raw_search_placeholder'),
-                onChange: function (e) { setQuery(e.target.value); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
-              }),
-              query ? h('button', {
+        // Compact dropdown shared by the time window, the digest project scope, and the status list.
+        function renderRawDropdown(key, ariaLabel, title, options, onPick) {
+          var open = openRawMenu === key
+          var selected = options.filter(function (op) { return op.selected })[0] || options[0]
+          return h('div', { className: 'soul-tl-dd soul-raws-dd', key: 'dd-' + key },
+            h('button', {
+              type: 'button',
+              className: 'soul-tl-dd-trigger soul-raws-dd-trigger ' + key + '-trigger',
+              'aria-haspopup': 'listbox',
+              'aria-expanded': open ? 'true' : 'false',
+              'aria-label': ariaLabel,
+              title: title,
+              onClick: function () { setOpenRawMenu(function (prev) { return prev === key ? null : key }) },
+            },
+              h('span', { className: 'soul-tl-dd-value' }, selected ? selected.label : ''),
+              h('span', { className: 'soul-tl-dd-arrow' }, iconChevronDown())),
+            open
+              ? h('div', { className: 'soul-tl-dd-menu soul-raws-dd-menu', role: 'listbox', 'aria-label': ariaLabel },
+                  options.map(function (op) {
+                    return h('button', {
+                      key: key + '-' + op.value,
+                      type: 'button',
+                      role: 'option',
+                      'aria-selected': op.selected ? 'true' : 'false',
+                      disabled: op.disabled === true,
+                      title: op.label,
+                      className: 'soul-tl-dd-item soul-raws-dd-item ' + key + '-option' + (op.selected ? ' active' : ''),
+                      onClick: function () {
+                        if (op.disabled === true) return
+                        onPick(op.value)
+                        setOpenRawMenu(null)
+                      },
+                    },
+                      op.selected ? h('span', { className: 'soul-tl-dd-check' }, iconCheck()) : h('span', { className: 'soul-tl-dd-check', 'aria-hidden': 'true' }),
+                      h('span', { className: 'soul-tl-dd-item-label' }, op.label))
+                  }))
+              : null)
+        }
+        var dayOptions = [
+          { value: 0, label: t('mind_raw_days_all') },
+          { value: 7, label: t('mind_raw_days_7') },
+          { value: 30, label: t('mind_raw_days_30') },
+        ].map(function (dw) { return { value: dw.value, label: dw.label, selected: rawDays === dw.value } })
+        var digestScopeOptions = [
+          { value: 'all', label: t('mind_digest_scope_all') },
+          { value: 'workspace', label: t('mind_digest_scope_current'), disabled: !rawCurrentKey },
+        ].map(function (op) { return { value: op.value, label: op.label, disabled: op.disabled === true, selected: (rawCurrentKey && digestScope === 'workspace' ? 'workspace' : 'all') === op.value } })
+        var filterRow = h('div', { className: 'soul-raws-subbar', ref: rawFilterRowRef },
+          h('div', { className: 'soul-raws-filter-left' },
+            !isTrash && !isRetired
+              ? renderRawDropdown('raw-days', t('mind_raw_meta_time'), t('mind_raw_meta_time'), dayOptions, function (value) {
+                  setRawDays(Number(value))
+                  setRawSelectedId(null)
+                  setRawDetail(null)
+                  setRawPage(RAW_PAGE_SIZE)
+                  setRawFocusId(null)
+                })
+              : null,
+            role === 'digests'
+              ? renderRawDropdown('digest-scope', t('mind_digest_scope_all'), t('mind_digest_scope_all'), digestScopeOptions, function (value) {
+                  if (value === 'workspace' && !rawCurrentKey) return
+                  setDigestScope(value)
+                })
+              : null,
+            h('div', { className: 'soul-tl-dd soul-raws-status-dd' },
+              h('button', {
                 type: 'button',
-                className: 'soul-raws-clear',
-                title: t('mind_raw_search_clear'),
-                'aria-label': t('mind_raw_search_clear'),
-                onClick: function () { setQuery(''); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
-              }, '×') : null),
-            h('div', { className: 'soul-raws-tabs', role: 'tablist', 'aria-label': t('muse_tab_raws') },
-              roleTabs.map(function (it) {
-                var active = role === it.value
-                return h('button', {
-                  key: 'raw-tab-' + it.value,
+                className: 'soul-raws-status-toggle' + (isTrash || isRetired ? ' active' : ''),
+                'aria-expanded': showStatusTabs ? 'true' : 'false',
+                onClick: function () { setShowStatusTabs(function (value) { return !value }); setOpenRawMenu(null) },
+              },
+                h('span', { className: 'soul-tl-dd-value' }, t('mind_raw_status_filter')),
+                h('span', { className: 'soul-tl-dd-arrow' + (showStatusTabs ? ' open' : '') }, iconChevronDown())),
+              showStatusTabs
+                ? h('div', { id: 'soul-raws-status-tabs', className: 'soul-raws-status-tabs', role: 'tablist', 'aria-label': t('mind_raw_filter_retired') + ' / ' + t('mind_raw_filter_trash') },
+                    statusRoleTabs.map(function (it) { return renderRoleTab(it, true) }))
+                : null)))
+        var topAction = isTrash
+          ? h('button', { type: 'button', className: 'soul-btn small danger soul-raws-top-action', disabled: trashBusy || counts.deleted === 0, onClick: function () { setTrashConfirm(true) } }, t('purge_trash'))
+          : h('button', { type: 'button', className: 'soul-btn small soul-raws-top-action', title: t('raw_cleanup_action'), 'aria-label': t('raw_cleanup_action'), onClick: askCleanup }, t('raw_cleanup'))
+        var head = h('div', { className: 'soul-raws-head' },
+            h('div', { className: 'soul-raws-top-row' },
+              h('label', { className: 'soul-raws-search' },
+                iconSearch(),
+                h('input', {
+                  type: 'text',
+                  id: 'soul-raw-search',
+                  value: query,
+                  placeholder: searchPlaceholder,
+                  'aria-label': searchPlaceholder,
+                  onChange: function (e) { setQuery(e.target.value); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                }),
+                query ? h('button', {
                   type: 'button',
-                  role: 'tab',
-                  'aria-selected': active ? 'true' : 'false',
-                  className: 'soul-raws-tab' + (active ? ' active' : ''),
-                  onClick: function () { setRawConfirm(null); setTrashConfirm(false); setRawSelectedId(null); setRawDetail(null); setRawFocusId(null); setDigestFocusId(null); setRawRole(it.value) },
-                },
-                  h('span', null, it.label),
-                  it.count !== undefined && it.count !== null ? h('span', { className: 'soul-seg-count' }, String(it.count)) : null)
-              })),
-            h('div', { className: 'soul-raws-subbar' },
-              !isTrash && !isRetired
-                ? h('div', { className: 'soul-raws-days', role: 'group' },
-                    [
-                      { value: 0, label: t('mind_raw_days_all') },
-                      { value: 7, label: t('mind_raw_days_7') },
-                      { value: 30, label: t('mind_raw_days_30') },
-                    ].map(function (dw) {
-                      var active = rawDays === dw.value
-                      return h('button', {
-                        key: 'd-' + dw.value,
-                        type: 'button',
-                        'aria-pressed': active ? 'true' : 'false',
-                        className: 'soul-raws-day-btn' + (active ? ' active' : ''),
-                        onClick: function () { setRawDays(dw.value); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
-                      }, dw.label)
-                    }))
-                : null,
-              isTrash
-                ? h('button', { type: 'button', className: 'soul-raws-action-btn danger', disabled: trashBusy || counts.deleted === 0, onClick: function () { setTrashConfirm(true) } }, t('purge_trash'))
-                : h('button', { type: 'button', className: 'soul-raws-action-btn', onClick: askCleanup }, t('raw_cleanup_action'))),
+                  className: 'soul-raws-clear',
+                  title: t('mind_raw_search_clear'),
+                  'aria-label': t('mind_raw_search_clear'),
+                  onClick: function () { setQuery(''); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                }, '×') : null),
+              topAction),
+            h('div', { className: 'soul-raws-tabs', role: 'tablist', 'aria-label': t('muse_tab_raws') },
+              primaryRoleTabs.map(function (it) { return renderRoleTab(it, false) })),
+            filterRow,
             searchActive && role !== 'digests' && !isTrash && !isRetired
               ? h('div', { className: 'soul-raws-matchbar' },
                   h(SegmentedControl, {
@@ -5146,6 +5818,7 @@ window.__ModuleLoader__.load({
             active: active,
             rawPage: rawPage,
             rawDays: rawDays,
+            digestScope: digestScope,
             onLoadMore: function () { setRawPage(rawPage + RAW_PAGE_SIZE) },
             onPickEntity: function (ent) { setRawRole('all'); setQuery(ent); setRawMatchScope('exact'); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null); setDigestFocusId(null) },
             onOpenRaw: onJumpRaw,
@@ -5166,6 +5839,13 @@ window.__ModuleLoader__.load({
           : rows
         var navigationRows = listItems.filter(function (row) { return row && !row.__rawSection })
         var emptyNode = null
+        var alsoSearchAssistant = searchActive && role === 'user'
+          ? h('button', {
+              type: 'button',
+              className: 'soul-raws-empty-action soul-raws-empty-action-assistant',
+              onClick: function () { setRawRole('all') },
+            }, t('mind_raw_also_search_assistant'))
+          : null
         if (searchActive) {
           if (rawMatchScope === 'exact' && rawExactRows.length === 0 && rawSemanticRows.length > 0) {
             emptyNode = h('div', { className: 'soul-raws-empty' },
@@ -5174,13 +5854,16 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'soul-raws-empty-action',
                 onClick: function () { setRawMatchScope('semantic') },
-              }, t('mind_raw_show_related', { 0: rawSemanticRows.length })))
+              }, t('mind_raw_show_related', { 0: rawSemanticRows.length })),
+              alsoSearchAssistant)
           } else if (rawMatchScope === 'semantic') {
             emptyNode = h('div', { className: 'soul-raws-empty' },
-              raws.semanticLoading ? t('mind_cmdk_searching') : t('mind_raw_scope_related_empty'))
+              raws.semanticLoading ? t('mind_cmdk_searching') : t('mind_raw_scope_related_empty'),
+              alsoSearchAssistant)
           } else {
             emptyNode = h('div', { className: 'soul-raws-empty' },
-              raws.semanticLoading ? t('mind_cmdk_searching') : t('no_match'))
+              raws.semanticLoading ? t('mind_cmdk_searching') : t('no_match'),
+              alsoSearchAssistant)
           }
         } else {
           emptyNode = h('div', { className: 'soul-raws-empty' },
@@ -5266,14 +5949,6 @@ window.__ModuleLoader__.load({
         var readerBanner = null
         var readerContent = null
 
-        if (rawCleanupConfirm) {
-          readerBanner = h('div', { className: 'soul-raws-confirm' },
-            h('span', { className: 'soul-raws-confirm-copy' }, t('raw_cleanup_confirm_text')),
-            h('div', { className: 'soul-raws-confirm-acts' },
-              h('button', { type: 'button', className: 'soul-btn small', onClick: cancelCleanup }, t('cancel')),
-              h('button', { type: 'button', className: 'soul-btn small danger', disabled: rawBusy, onClick: function () { void confirmCleanup() } }, rawBusy ? t('loading') : t('raw_cleanup_confirm_action'))))
-        }
-
         if (isTrash && trashConfirm) {
           readerBanner = h('div', { className: 'soul-raws-confirm' },
             h('span', { className: 'soul-raws-confirm-copy' }, t('trash_confirm_text')),
@@ -5306,9 +5981,58 @@ window.__ModuleLoader__.load({
             headerActs.push(h('button', { key: 'unretire', type: 'button', className: 'soul-btn small primary', disabled: rawBusy, onClick: function () { void unretireRaw(sel.id) } }, t('raw_unretire_btn')))
             headerActs.push(h('button', { key: 'delete-retired', type: 'button', className: 'soul-raws-del-btn', onClick: function () { askDeleteRaw(sel) } }, iconTrash(), t('raw_delete')))
           } else {
-            headerActs.push(h('button', { key: 'retire', type: 'button', className: 'soul-btn small', disabled: rawBusy, onClick: function () { void retireRaw(sel.id) } }, t('raw_retire_btn')))
-            headerActs.push(h('button', { key: 'promote', type: 'button', className: 'soul-btn small primary', disabled: !fullRaw || fullRaw.loading === true, onClick: function () { openPromoteModal(Object.assign({}, sel, fullRaw || {})) } }, t('raw_promote_btn')))
-            headerActs.push(h('button', { key: 'delete', type: 'button', className: 'soul-raws-del-btn', onClick: function () { askDeleteRaw(sel) } }, iconTrash(), t('raw_delete')))
+            headerActs.push(h('button', { key: 'delete', type: 'button', className: 'soul-raws-del-btn', onClick: function () { setOpenRawMenu(null); askDeleteRaw(sel) } }, iconTrash(), t('raw_delete')))
+            headerActs.push(h('div', { key: 'more', className: 'soul-tl-dd', ref: rawDetailMoreRef },
+              h('button', {
+                type: 'button',
+                className: 'soul-btn small ghost soul-tl-more-btn soul-raw-more-btn',
+                disabled: rawBusy,
+                title: t('mind_tl_more_actions'),
+                'aria-label': t('mind_tl_more_actions'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': openRawMenu === 'raw-more' ? 'true' : 'false',
+                onClick: function () { setOpenRawMenu(function (prev) { return prev === 'raw-more' ? null : 'raw-more' }) },
+              }, '⋯'),
+              openRawMenu === 'raw-more'
+                ? h('div', { className: 'soul-tl-dd-menu align-right', role: 'menu', 'aria-label': t('mind_tl_more_actions') },
+                    h('button', {
+                      key: 'copy',
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'soul-tl-dd-item',
+                      disabled: !fullRaw || typeof fullRaw.text !== 'string' || fullRaw.loading === true,
+                      onClick: function () {
+                        setOpenRawMenu(null)
+                        var copyText = fullRaw && typeof fullRaw.text === 'string' ? fullRaw.text : ''
+                        if (!copyText) return
+                        var clip = typeof navigator !== 'undefined' && navigator && navigator.clipboard
+                        if (clip && typeof clip.writeText === 'function') {
+                          Promise.resolve(clip.writeText(copyText)).then(
+                            function () { showToast(t('raw_copied')) },
+                            function (err) { showError(t('action_failed', { 0: String((err && err.message) || err) })) }
+                          )
+                        } else {
+                          showError(t('action_failed', { 0: 'clipboard unavailable' }))
+                        }
+                      },
+                    }, h('span', { className: 'soul-tl-dd-item-label' }, t('raw_copy_full'))),
+                    h('button', {
+                      key: 'promote',
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'soul-tl-dd-item',
+                      disabled: !fullRaw || fullRaw.loading === true,
+                      onClick: function () { setOpenRawMenu(null); openPromoteModal(Object.assign({}, sel, fullRaw || {})) },
+                    }, h('span', { className: 'soul-tl-dd-item-label' }, t('raw_promote_btn'))),
+                    h('button', {
+                      key: 'retire',
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'soul-tl-dd-item',
+                      disabled: rawBusy,
+                      onClick: function () { setOpenRawMenu(null); void retireRaw(sel.id) },
+                    }, h('span', { className: 'soul-tl-dd-item-label' }, t('raw_retire_btn'))))
+                : null))
           }
           readerHeader = h('div', { className: 'soul-raws-reader-head' },
             h('div', { className: 'soul-raws-reader-meta' },
@@ -5318,10 +6042,25 @@ window.__ModuleLoader__.load({
               h('span', { className: 'soul-raws-reader-rel' }, formatRelative(sel.ts, nowMs(), t))),
             h('div', { className: 'soul-raws-reader-acts' }, headerActs))
 
+          var hasFullText = Boolean(fullRaw && typeof fullRaw.text === 'string')
+          var isLongRaw = hasFullText && (fullRaw.text.length > 400 || fullRaw.text.split(/\r?\n/).length > 10)
+          var hasSearchQuery = String(query || '').trim() !== ''
+          var isRawExpanded = !isLongRaw || hasSearchQuery || expandedRawId === sel.id
           readerContent = h('div', { className: 'soul-raws-reader-body' },
             h('article', { className: 'soul-raws-article' },
-              fullRaw && typeof fullRaw.text === 'string'
-                ? h('div', { className: 'soul-raws-fulltext' }, highlightText(fullRaw.text, query))
+              hasFullText
+                ? h('div', { className: 'soul-raws-fulltext-wrap' },
+                    h('div', { className: 'soul-raws-fulltext' + (isRawExpanded ? '' : ' clamped') },
+                      hasSearchQuery ? highlightText(fullRaw.text, query) : renderQuoteParagraphs(fullRaw.text, 'raw-' + sel.id)),
+                    isRawExpanded ? null : h('div', { className: 'soul-raws-fulltext-fade', 'aria-hidden': 'true' }),
+                    isLongRaw && !hasSearchQuery
+                      ? h('button', {
+                          type: 'button',
+                          className: 'soul-quote-toggle soul-raws-fulltext-toggle',
+                          'aria-expanded': isRawExpanded ? 'true' : 'false',
+                          onClick: function () { setExpandedRawId(isRawExpanded ? null : sel.id) },
+                        }, t(isRawExpanded ? 'mind_tl_src_collapse' : 'mind_tl_src_expand'))
+                      : null)
                 : (rawDetail && rawDetail.loading === true
                     ? h('div', { className: 'soul-form-note' }, t('loading'))
                     : h('div', { className: 'soul-form-update-note' }, (rawDetail && rawDetail.id === sel.id && rawDetail.error) || t('loading'))),
@@ -5354,6 +6093,40 @@ window.__ModuleLoader__.load({
           onChange: updatePromote,
           onSubmit: function () { void submitPromote() },
         }))
+      }
+      if (rawCleanupState && rawCleanupState.loading !== true && rawCleanupState.preview && (Number(rawCleanupState.preview.total) || 0) > 0) {
+        var cPrev = rawCleanupState.preview
+        var cSamples = Array.isArray(cPrev.samples) ? cPrev.samples.slice(0, 5) : []
+        overlays.push(h(ModalShell, {
+          key: 'raw-cleanup',
+          busy: rawBusy,
+          dialogRef: rawCleanupDialogRef,
+          title: t('raw_cleanup_action'),
+          closeLabel: t('close'),
+          onClose: cancelCleanup,
+          actions: [
+            h('button', { key: 'cancel', type: 'button', className: 'soul-btn', disabled: rawBusy, onClick: cancelCleanup }, t('cancel')),
+            h('button', { key: 'confirm', type: 'button', className: 'soul-btn danger', disabled: rawBusy, onClick: function () { void confirmCleanup() } }, rawBusy ? t('loading') : t('raw_cleanup_confirm_action')),
+          ],
+        },
+          h('p', { className: 'soul-modal-text' }, t('raw_cleanup_preview_text', {
+            0: Number(cPrev.rawsCleaned) || 0,
+            1: Number(cPrev.digestsCleaned) || 0,
+            2: Number(cPrev.days) || 30,
+            3: Number(cPrev.expiredRemoved) || 0,
+          })),
+          cSamples.length > 0
+            ? h('div', { className: 'soul-raws-cleanup-samples' },
+                h('div', { className: 'soul-raws-cleanup-samples-title' }, t('raw_cleanup_samples_title')),
+                cSamples.map(function (sample, idx) {
+                  var tagKey = sample && sample.kind === 'expired'
+                    ? 'raw_cleanup_sample_expired'
+                    : (sample && sample.kind === 'digest' ? 'raw_cleanup_sample_digest' : 'raw_cleanup_sample_noise')
+                  return h('div', { key: idx, className: 'soul-raws-cleanup-sample' },
+                    h('span', { className: 'soul-raws-cleanup-sample-tag' }, t(tagKey)),
+                    h('span', { className: 'soul-raws-cleanup-sample-text', title: String((sample && sample.text) || '') }, String((sample && sample.text) || '')))
+                }))
+            : null))
       }
       return h('div', { style: hidden ? { display: 'none' } : { display: 'contents' } }, renderPage(), overlays)
     }
@@ -5401,6 +6174,7 @@ window.__ModuleLoader__.load({
         return 'preview'
       })
       var [museDrafts, setMuseDrafts] = useState({})
+      var [welcomeDismissed, setWelcomeDismissed] = useState(function () { return readPref('dsh_memora_welcome_dismissed', '') === '1' })
       var museBases = useRef({})
       var museDraftsRef = useRef({})
       var [museSaving, setMuseSaving] = useState(false)
@@ -5412,6 +6186,10 @@ window.__ModuleLoader__.load({
       var topicOpener = useRef(null)
       var topicWasOpen = useRef(false)
       var topicSeq = useRef(0)
+      function dismissWelcome() {
+        setWelcomeDismissed(true)
+        writePref('dsh_memora_welcome_dismissed', '1')
+      }
       // Sync core document bases whenever server muse payload refreshes
       useEffect(function () {
         var m = data && data.muse
@@ -5693,6 +6471,12 @@ window.__ModuleLoader__.load({
           h(DocEditorPane, {
             t: t,
             meta: meta,
+            welcomeBanner: !welcomeDismissed
+              ? h('div', { className: 'soul-welcome-banner' + (museMode === 'split' ? ' split-wide' : ''), role: 'region', 'aria-label': t('mind_welcome_title') },
+                  h('div', { className: 'soul-welcome-title' }, t('mind_welcome_title')),
+                  h('div', { className: 'soul-welcome-body' }, t('mind_welcome_body')),
+                  h('button', { type: 'button', className: 'soul-btn small', onClick: dismissWelcome }, t('mind_welcome_dismiss')))
+              : null,
             draft: draft,
             isDirty: isDirty,
             mode: museMode,
@@ -6113,7 +6897,10 @@ window.__ModuleLoader__.load({
           onBlur: blurToast,
         },
           h('span', null, node.text),
-          undo !== null ? h('button', { type: 'button', onClick: function () { void undoForgetHandle(undo) } }, t('undo')) : null,
+          undo !== null ? h('button', { type: 'button', onClick: function () {
+            if (typeof undo.onClick === 'function') { void undo.onClick(); return }
+            void undoForgetHandle(undo)
+          } }, (undo && typeof undo.label === 'string' && undo.label !== '') ? undo.label : t('undo')) : null,
           h('button', { className: 'soul-toast-close', type: 'button', title: t('toast_close'), 'aria-label': t('toast_close'), onClick: function () { toastHover.current = false; toastFocus.current = false; clearToast() } }, iconClose()))
       }
 
@@ -6188,7 +6975,9 @@ window.__ModuleLoader__.load({
         try {
           var payload = await post(opBody('consolidate-undo', { snapshotId: snapshotId }))
           if (!payload || payload.ok !== true) {
-            setConsState(function (prev) { return Object.assign({}, prev, { undoing: false, error: errorTextOf(payload, t) }) })
+            var undoError = errorTextOf(payload, t)
+            setConsState(function (prev) { return Object.assign({}, prev, { undoing: false, error: undoError }) })
+            showError(undoError)
             return
           }
           bumpDocs()
@@ -6201,20 +6990,61 @@ window.__ModuleLoader__.load({
           setConsState({ open: false, allWorkspaces: false, scopeKey: '', loading: false, applying: false, report: null, error: '', snapshots: Array.isArray(payload.snapshots) ? payload.snapshots : [], appliedReport: null, appliedSnapshotId: null, undoing: false })
           void load(true)
         } catch (error) {
-          setConsState(function (prev) { return Object.assign({}, prev, { undoing: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
+          var catchMessage = t('action_failed', { 0: String(error && error.message || error) })
+          setConsState(function (prev) { return Object.assign({}, prev, { undoing: false, error: catchMessage }) })
+          showError(catchMessage)
         }
       }
 
-      function toggleEnabled() {
-        var next = !enabled
+      async function askUndoSnapshot(snapshotId) {
+        if (!snapshotId) return
+        try {
+          var payload = await post(opBody('consolidate-snapshot-inspect', { snapshotId: snapshotId }))
+          if (!payload || payload.ok !== true) { showError(errorTextOf(payload, t)); return }
+          var files = Array.isArray(payload.files) ? payload.files : []
+          var list = files.map(function (file) {
+            var actionLabel = file && file.action === 'delete' ? t('mind_snapshot_action_delete') : t('mind_snapshot_action_overwrite')
+            return actionLabel + ' · ' + String((file && (file.relPath || file.path)) || '')
+          })
+          setConfirmState({
+            title: t('mind_snapshot_undo_confirm_title'),
+            text: t('mind_snapshot_undo_confirm_note'),
+            list: list,
+            label: t('mind_snapshot_undo_confirm_btn'),
+            danger: true,
+            onConfirm: function () { return undoConsolidateSnapshot(snapshotId) },
+          })
+        } catch (error) {
+          showError(t('action_failed', { 0: String((error && error.message) || error) }))
+        }
+      }
+
+      function setGlobalEnabled(next) {
         setEnabled(next)
         var rollback = function () { setEnabled(settingsTruth.current.enabled) }
         return runPostAction({
           post: post, body: { op: 'set-enabled', enabled: next }, t: t,
           onFail: function (payload) { rollback(); showError(errorTextOf(payload, t)) },
           onCatch: function (msg) { rollback(); showError(msg) },
-          onOk: function () { settingsTruth.current.enabled = next; notifyMindSync({ enabled: next }) },
+          onOk: function () {
+            settingsTruth.current.enabled = next
+            notifyMindSync({ enabled: next })
+            showToast(t(next ? 'mind_global_enabled_toast' : 'mind_global_paused_toast'))
+          },
         })
+      }
+
+      function toggleEnabled() {
+        if (settingsBroken()) return Promise.resolve()
+        if (!enabled) return setGlobalEnabled(true)
+        setConfirmState({
+          title: t('mind_disable_global_confirm_title'),
+          text: t('mind_disable_global_confirm_text'),
+          label: t('mind_disable_global_confirm_btn'),
+          danger: true,
+          onConfirm: function () { return setGlobalEnabled(false) },
+        })
+        return Promise.resolve()
       }
 
       function saveTrashDays() {
@@ -6236,7 +7066,9 @@ window.__ModuleLoader__.load({
           setBusy: setTrashBusy, post: post, body: { op: 'purge-trash' }, showError: showError, t: t,
           onOk: function (payload) {
             setTrashConfirm(false)
-            showToast(t('trash_cleared', { 0: payload.purged || 0 }))
+            var purged = payload.purged || 0
+            var skippedCited = Number(payload.skippedCited) || 0
+            showToast(skippedCited > 0 ? t('trash_cleared_skipped', { 0: purged, 1: skippedCited }) : t('trash_cleared', { 0: purged }))
             bumpRaws()
           },
         })
@@ -6268,7 +7100,6 @@ window.__ModuleLoader__.load({
         var navGrp = t('mind_cmdk_group_nav')
         list.push({ id: 'act-consolidate', group: actGrp, label: t('mind_consolidate_btn'), sub: t('mind_consolidate_title'), keywords: 'consolidate tidy slim 整理 瘦身 去重', run: function () { void openConsolidateModal(false) } })
         list.push({ id: 'act-new-topic', group: actGrp, label: t('mind_topic_new'), sub: t('mind_topic_scope_global'), keywords: 'topic shard new 新建 专题', run: function () { navigate({ route: 'memory', newTopic: { scope: 'global', scopeKey: '', workspaceName: '' } }) } })
-        list.push({ id: 'act-new-fact', group: actGrp, label: t('mind_tl_new_btn'), sub: t('muse_tab_timeline'), keywords: 'fact timeline 记录 事实 时间线', run: function () { navigate({ route: 'timeline', newFact: true }) } })
         var m = data && data.muse
         if (m) {
           list.push({ id: 'doc-id', group: docGrp, label: 'IDENTITY.md', sub: t('mind_doc_identity_sub'), keywords: 'identity 人设 身份', content: (m.identity && m.identity.content) || '', run: function () { navigate({ route: 'memory', docKey: 'identity' }) } })
@@ -6342,6 +7173,7 @@ window.__ModuleLoader__.load({
           clearToast: clearToast,
           setConfirmState: setConfirmState,
           openConsolidateModal: openConsolidateModal,
+          navigate: navigate,
           toggleEnabled: toggleEnabled,
           settingsTruth: settingsTruth,
           intent: intent,
@@ -6360,6 +7192,7 @@ window.__ModuleLoader__.load({
           purgeTrash: purgeTrash,
           nowMs: nowMs,
           onJumpRaw: function (raw) { navigate({ route: 'raws', rawId: raw.id, clearQuery: true }) },
+          onUndoImportSnapshot: function (snapshotId) { return undoConsolidateSnapshot(snapshotId) },
           onIntentConsumed: consumeIntent,
         }
       }
@@ -6388,7 +7221,7 @@ window.__ModuleLoader__.load({
           onClose: function () { setConsState(function (prev) { return Object.assign({}, prev, { open: false }) }) },
           onScopeChange: function (all) { void openConsolidateModal(all, consState.scopeKey) },
           onConfirm: function (selectedIds, options) { void confirmConsolidate(selectedIds, options) },
-          onUndoSnapshot: function (snapshotId) { void undoConsolidateSnapshot(snapshotId) },
+          onUndoSnapshot: function (snapshotId) { void askUndoSnapshot(snapshotId) },
         }))
       }
       if (cmdkOpen) {
@@ -6478,9 +7311,15 @@ window.__ModuleLoader__.load({
       var [openActId, setOpenActId] = useState(null)
       var [loading, setLoading] = useState(false)
       var [noteText, setNoteText] = useState('')
-      var [noteTarget, setNoteTarget] = useState('global')
+      var [noteTarget, setNoteTarget] = useState(function () {
+        var saved = readPref('dsh_memora_quick_target', '')
+        return saved === 'workspace' || saved === 'global' ? saved : ''
+      })
       var [noteBusy, setNoteBusy] = useState(false)
+      var [quickDone, setQuickDone] = useState(null)
       var [inspError, setInspError] = useState('')
+      var [inspNotice, setInspNotice] = useState('')
+      var [globalConfirm, setGlobalConfirm] = useState(false)
       var [revertBusyId, setRevertBusyId] = useState(null)
       var [recalled, setRecalled] = useState([])
       var [hasRecalled, setHasRecalled] = useState(false)
@@ -6488,6 +7327,8 @@ window.__ModuleLoader__.load({
       var [recallOpen, setRecallOpen] = useState(true)
       var [recallBusyId, setRecallBusyId] = useState(null)
       var [modeBusy, setModeBusy] = useState(false)
+      var noticeTimer = useRef(null)
+      var quickDoneTimer = useRef(null)
       var lastFetchAtRef = useRef(0)
       var tabVisible = p.tabVisible !== false && !(p.tab && p.tab.visible === false)
 
@@ -6544,8 +7385,36 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      async function toggleEnabledInline() {
-        var next = !memEnabled
+      useEffect(function () {
+        return function () {
+          if (noticeTimer.current !== null) { clearTimeout(noticeTimer.current); noticeTimer.current = null }
+          if (quickDoneTimer.current !== null) { clearTimeout(quickDoneTimer.current); quickDoneTimer.current = null }
+        }
+      }, [])
+
+      function flashInspNotice(text) {
+        setInspNotice(text)
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(function () {
+          noticeTimer.current = null
+          setInspNotice('')
+        }, 4000)
+      }
+
+      function clearQuickDoneTimer() {
+        if (quickDoneTimer.current !== null) { clearTimeout(quickDoneTimer.current); quickDoneTimer.current = null }
+      }
+
+      function chooseNoteTarget(val) {
+        if (val !== 'workspace' && val !== 'global') return
+        setNoteTarget(val)
+        writePref('dsh_memora_quick_target', val)
+      }
+
+      async function setGlobalEnabledInline(next) {
+        var prev = memEnabled
+        setGlobalConfirm(false)
+        setInspError('')
         setMemEnabled(next)
         try {
           var res = await fetch(API, {
@@ -6555,9 +7424,18 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ op: 'set-enabled', enabled: next }),
           })
           var json = await res.json()
-          if (!json || !json.ok) { setMemEnabled(!next); return }
+          if (!json || !json.ok) { setMemEnabled(prev); setInspError(errorTextOf(json, t)); return }
           notifyMindSync({ enabled: next })
-        } catch { setMemEnabled(!next) }
+          flashInspNotice(t(next ? 'mind_global_enabled_toast' : 'mind_global_paused_toast'))
+        } catch (error) {
+          setMemEnabled(prev)
+          setInspError(t('action_failed', { 0: String((error && error.message) || error) }))
+        }
+      }
+
+      function onStatusPillClick() {
+        if (memEnabled) setGlobalConfirm(true)
+        else void setGlobalEnabledInline(true)
       }
 
       function shortTime(ts) {
@@ -6571,6 +7449,8 @@ window.__ModuleLoader__.load({
       async function submitQuickNote() {
         var text = noteText.trim()
         if (text === '' || noteBusy) return
+        clearQuickDoneTimer()
+        setQuickDone(null)
         setNoteBusy(true); setInspError('')
         try {
           var json = await postMindOp({ op: 'quick-note', target: quickTarget, text: text, cwd: propCwd || sharedMindCwd })
@@ -6579,6 +7459,21 @@ window.__ModuleLoader__.load({
           if (json.muse) setMuse(json.muse)
           notifyMindSync({ muse: json.muse, enabled: memEnabled })
           if (!json.muse) void fetchInspector(true)
+          var savedTarget = json.target === 'workspace' || json.target === 'global' ? json.target : quickTarget
+          var savedLabel = savedTarget === 'workspace' ? t('mind_quick_target_ws') : t('mind_quick_target_global')
+          var savedTargetKey = typeof json.targetKey === 'string' && json.targetKey !== ''
+            ? json.targetKey
+            : (savedTarget === 'workspace' ? 'ws:' + ((ws && ws.scopeKey) || '') : 'global-memory')
+          setQuickDone({
+            text: t('mind_quick_saved', { 0: savedLabel }),
+            targetKey: savedTargetKey,
+            activityId: json.activityId !== undefined ? json.activityId : null,
+          })
+          clearQuickDoneTimer()
+          quickDoneTimer.current = setTimeout(function () {
+            quickDoneTimer.current = null
+            setQuickDone(null)
+          }, 6000)
         } catch (error) {
           setInspError(t('action_failed', { 0: String((error && error.message) || error) }))
         } finally { setNoteBusy(false) }
@@ -6608,6 +7503,9 @@ window.__ModuleLoader__.load({
           var json = await postMindOp(opBody('set-session-mode', { sessionId: sessionId, mode: mode }))
           if (!json || json.ok !== true) { setSessionMode(prev); setInspError(errorTextOf(json, t)); return }
           if (typeof json.mode === 'string' && json.mode !== '') setSessionMode(json.mode)
+          var modeLabel = mode === 'no-recall' ? t('mind_session_mode_no_recall')
+            : mode === 'paused' ? t('mind_session_mode_paused') : t('mind_session_mode_normal')
+          flashInspNotice(t('mind_session_mode_saved', { 0: modeLabel }))
         } catch (error) {
           setSessionMode(prev)
           setInspError(t('action_failed', { 0: String((error && error.message) || error) }))
@@ -6637,7 +7535,10 @@ window.__ModuleLoader__.load({
       var ws = m.workspaceMemory || null
       var budgets = m.budgets || { globalMemory: 3000, workspaceMemory: 2000 }
       var activity = Array.isArray(m.activity) ? m.activity : []
-      var quickTarget = ws && noteTarget === 'workspace' ? 'workspace' : 'global'
+      var quickTarget = ws ? (noteTarget === 'global' ? 'global' : 'workspace') : 'global'
+      var quickPlaceholder = t('mind_quick_placeholder_target', {
+        0: quickTarget === 'workspace' ? t('mind_quick_target_ws') : t('mind_quick_target_global'),
+      })
 
       var FRESH_WINDOW_MS = 5 * 60 * 1000
       var nowTs = Date.now()
@@ -6794,7 +7695,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'soul-insp-root' },
         h('header', { className: 'soul-insp-head' },
           h('div', { className: 'soul-insp-head-left' },
-            h('button', { type: 'button', role: 'switch', 'aria-checked': memEnabled ? 'true' : 'false', className: 'soul-muse-status-pill' + (memEnabled ? ' on' : ' paused'), onClick: function () { void toggleEnabledInline() } },
+            h('button', { type: 'button', role: 'switch', 'aria-checked': memEnabled ? 'true' : 'false', className: 'soul-muse-status-pill' + (memEnabled ? ' on' : ' paused'), onClick: onStatusPillClick },
               h('span', { className: 'soul-muse-status-dot', 'aria-hidden': 'true' }),
               memEnabled ? t('muse_status_on') : t('muse_status_off')),
             h('span', { className: 'soul-insp-ws-chip', title: ws && ws.workspaceName ? ws.workspaceName : t('mind_scope_global_session') }, ws && ws.workspaceName ? ws.workspaceName : t('mind_scope_global_session'))),
@@ -6804,6 +7705,14 @@ window.__ModuleLoader__.load({
               : null,
             h('button', { type: 'button', className: 'soul-insp-icon-btn', title: t('mind_refresh'), 'aria-label': t('mind_refresh'), onClick: function () { void fetchInspector(true) } }, refreshIcon),
             h('button', { type: 'button', className: 'soul-insp-wb-btn', onClick: function () { openWorkbenchDoc(null, 'preview') } }, t('mind_open_workbench'), openIcon))),
+        globalConfirm
+          ? h('div', { className: 'soul-insp-global-confirm', role: 'alertdialog', 'aria-label': t('mind_disable_global_confirm_title') },
+              h('div', { className: 'soul-insp-global-confirm-text' }, t('mind_disable_global_confirm_text')),
+              h('div', { className: 'soul-insp-global-confirm-actions' },
+                h('button', { type: 'button', className: 'soul-insp-confirm-btn', onClick: function () { setGlobalConfirm(false) } }, t('cancel')),
+                h('button', { type: 'button', className: 'soul-insp-confirm-btn danger', onClick: function () { void setGlobalEnabledInline(false) } }, t('mind_disable_global_confirm_btn'))))
+          : null,
+        inspNotice ? h('div', { className: 'soul-insp-notice', role: 'status' }, inspNotice) : null,
         sessionId
           ? h('div', { className: 'soul-insp-session', title: t('mind_session_mode_hint') },
               h('span', { className: 'soul-insp-session-lbl' }, t('mind_session_mode_label')),
@@ -6818,7 +7727,8 @@ window.__ModuleLoader__.load({
                   { value: 'paused', label: t('mind_session_mode_paused') },
                 ],
                 onChange: function (val) { void changeSessionMode(val) },
-              }))
+              }),
+              h('div', { className: 'soul-insp-session-legend' }, t('mind_session_mode_legend')))
           : null,
         h('div', { className: 'soul-insp-scroll' },
           muse === null && loading
@@ -6934,26 +7844,42 @@ window.__ModuleLoader__.load({
         h('div', { className: 'soul-insp-quick' },
           inspError ? h('div', { className: 'soul-insp-quick-err', role: 'alert' }, inspError) : null,
           h('div', { className: 'soul-insp-quick-row' },
-            h('input', {
-              type: 'text',
-              className: 'soul-insp-quick-input',
-              value: noteText,
-              placeholder: t('mind_quick_placeholder'),
-              'aria-label': t('mind_quick_placeholder'),
-              onChange: function (event) { setNoteText((event && event.target && event.target.value) || '') },
-              onKeyDown: function (event) {
-                if (!event || event.key !== 'Enter') return
-                var native = event.nativeEvent || event
-                if (native.isComposing === true || event.isComposing === true) return
-                if (typeof event.preventDefault === 'function') event.preventDefault()
-                void submitQuickNote()
-              },
-            }),
             h('div', { className: 'soul-insp-quick-bar' },
-              h('div', { className: 'soul-insp-quick-seg' },
-                h('button', { type: 'button', className: quickTarget === 'workspace' ? 'active' : '', disabled: !ws, onClick: function () { setNoteTarget('workspace') } }, t('mind_quick_target_ws')),
-                h('button', { type: 'button', className: quickTarget === 'global' ? 'active' : '', onClick: function () { setNoteTarget('global') } }, t('mind_quick_target_global'))),
-              h('button', { type: 'button', className: 'soul-insp-quick-send', disabled: noteBusy || noteText.trim() === '', onClick: function () { void submitQuickNote() } }, noteBusy ? t('mind_quick_sending') : t('mind_quick_send'))))))
+              h('button', {
+                type: 'button',
+                className: 'soul-insp-quick-target',
+                disabled: !ws,
+                title: quickPlaceholder,
+                'aria-label': quickPlaceholder,
+                onClick: function () { chooseNoteTarget(quickTarget === 'workspace' ? 'global' : 'workspace') },
+              }, quickTarget === 'workspace' ? t('mind_quick_target_ws') : t('mind_quick_target_global')),
+              h('input', {
+                type: 'text',
+                className: 'soul-insp-quick-input',
+                value: noteText,
+                placeholder: quickPlaceholder,
+                'aria-label': quickPlaceholder,
+                onChange: function (event) { setNoteText((event && event.target && event.target.value) || '') },
+                onKeyDown: function (event) {
+                  if (!event || event.key !== 'Enter') return
+                  var native = event.nativeEvent || event
+                  if (native.isComposing === true || event.isComposing === true) return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  void submitQuickNote()
+                },
+              }),
+              h('button', { type: 'button', className: 'soul-insp-quick-send', disabled: noteBusy || noteText.trim() === '', onClick: function () { void submitQuickNote() } }, noteBusy ? t('mind_quick_sending') : t('mind_quick_send')))),
+          quickDone
+            ? h('div', { className: 'soul-insp-quick-done', role: 'status' },
+                h('span', { className: 'soul-insp-quick-done-text' }, quickDone.text),
+                h('button', { type: 'button', className: 'soul-insp-link', onClick: function () { openWorkbenchDoc(quickDone.targetKey, 'preview') } }, t('mind_quick_view')),
+                h('button', { type: 'button', className: 'soul-insp-link', disabled: revertBusyId !== null || quickDone.activityId === null || quickDone.activityId === undefined, onClick: function () {
+                  var done = quickDone
+                  clearQuickDoneTimer()
+                  setQuickDone(null)
+                  if (done && done.activityId !== null && done.activityId !== undefined) void revertActivity(done.activityId)
+                } }, t('undo')))
+            : null))
     }
 
     function mountStyles() {
@@ -7023,6 +7949,11 @@ window.__ModuleLoader__.load({
       rightTab: MindRightTab,
       i18n: { zh: ZH, en: EN },
       helpers: {
+        renderMuseInlineMd: renderMuseInlineMd,
+        renderQuoteParagraphs: renderQuoteParagraphs,
+        QuotePreviewCard: QuotePreviewCard,
+        focusQuoteExcerpt: focusQuoteExcerpt,
+        formatDigestCardTitle: formatDigestCardTitle,
         focusableIn: focusableIn,
         focusFirstIn: focusFirstIn,
         trapDialogFocus: trapDialogFocus,

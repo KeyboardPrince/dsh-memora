@@ -990,6 +990,7 @@ export function searchMuseNotes(home, options = {}) {
 			hits.push({
 				source: 'note',
 				scope: doc.scope,
+				scopeKey: doc.scopeKey,
 				file: doc.file,
 				topic: doc.topic,
 				workspaceName: doc.workspaceName,

@@ -661,12 +661,15 @@ export function buildProactiveRecall(options = {}) {
 				}
 			}
 			for (const f of factHits) {
+				const fTs = f.validFrom ?? f.eventTs ?? nowMs
+				const fDate = formatDateShort(fTs)
+				const fPrefix = fDate ? '[事实 ' + f.id + ' ' + fDate + '] ' : '[事实 ' + f.id + '] '
 				mergeCandidate({
 					ref: 'fact:' + f.id,
 					kind: 'fact',
 					scopeKind: f.scopeKind ?? 'person',
-					ts: f.validFrom ?? f.eventTs ?? nowMs,
-					line: '[事实] ' + clipOneLine(f.summary, 150),
+					ts: fTs,
+					line: fPrefix + clipOneLine(f.summary, 150),
 					haystack: [f.subject, f.predicate, f.object, f.summary].filter(Boolean).join(' '),
 					vectorSim: null,
 				})
@@ -694,6 +697,9 @@ export function buildProactiveRecall(options = {}) {
 				mergeCandidate({
 					ref,
 					kind: 'topic',
+					topic: hit.topic,
+					topicScope: hit.scope ?? 'global',
+					topicScopeKey: hit.scope === 'workspace' ? (hit.scopeKey ?? scope?.key ?? '') : 'person',
 					scopeKind: hit.scope === 'workspace' ? 'project' : 'person',
 					ts: hit.updatedAt ?? nowMs,
 					line: prefix + clipOneLine(hit.text, 150),
@@ -751,12 +757,15 @@ export function buildProactiveRecall(options = {}) {
 							.prepare('SELECT id, scope_kind AS scopeKind, subject, predicate, object, summary, valid_from AS validFrom, event_ts AS eventTs FROM mem_fact WHERE id = ? AND valid_to IS NULL')
 							.get(hit.refId)
 						if (row) {
+							const rTs = row.validFrom ?? row.eventTs ?? hit.ts ?? nowMs
+							const rDate = formatDateShort(rTs)
+							const rPrefix = rDate ? '[事实 ' + row.id + ' ' + rDate + '] ' : '[事实 ' + row.id + '] '
 							mergeCandidate({
 								ref,
 								kind: 'fact',
 								scopeKind: row.scopeKind ?? 'person',
-								ts: row.validFrom ?? row.eventTs ?? hit.ts ?? nowMs,
-								line: '[事实] ' + clipOneLine(row.summary, 150),
+								ts: rTs,
+								line: rPrefix + clipOneLine(row.summary, 150),
 								haystack: [row.subject, row.predicate, row.object, row.summary].filter(Boolean).join(' '),
 								vectorSim: hit.similarity,
 							})
@@ -800,6 +809,9 @@ export function buildProactiveRecall(options = {}) {
 							mergeCandidate({
 								ref,
 								kind: 'topic',
+								topic: parsed.topic,
+								topicScope: parsed.scope,
+								topicScopeKey: parsed.scope === 'workspace' ? parsed.scopeKey : 'person',
 								scopeKind: parsed.scope === 'workspace' ? 'project' : 'person',
 								ts: file.updatedAt ?? hit.ts ?? nowMs,
 								line: '[专题:' + parsed.topic + '] ' + clipOneLine(file.content, 150),
@@ -960,6 +972,21 @@ export function buildProactiveRecall(options = {}) {
 	if (kept.length === 0) return { block: '', refs: [], clues: [], items: [] }
 
 	const refs = kept.map((k) => k.ref)
+	if (store && typeof store.recordTopicHit === 'function') {
+		const countedTopics = new Set()
+		for (const item of kept) {
+			if (item.kind !== 'topic' || !item.topic) continue
+			const scopeKey = item.topicScope === 'workspace' ? (item.topicScopeKey ?? '') : 'person'
+			const key = scopeKey + '\0' + item.topic
+			if (countedTopics.has(key)) continue
+			countedTopics.add(key)
+			try {
+				store.recordTopicHit({ scopeKey, topic: item.topic, now: nowMs })
+			} catch {
+				// Best-effort topic heat tracking.
+			}
+		}
+	}
 	if (options.markRefs !== false && buffer && sessionId && typeof buffer.markInjectedRefs === 'function') {
 		buffer.markInjectedRefs(sessionId, refs, turnId)
 	}

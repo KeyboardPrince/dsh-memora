@@ -8,20 +8,26 @@
  * @module @local/dsh-mind/panel-export
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
+import { atomicWriteFileStrict } from './atomic-write.js'
+import { resolveSoulDbPath } from './db.js'
 import { resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
 	isValidWorkspaceScopeKey,
 	listTopicMemories,
 	listWorkspaceMemories,
+	MUSE_MEMORY_FILE,
+	MUSE_TOPICS_DIR,
 	readMuseFile,
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveWorkspaceMemoryLocation,
 	resetMuseFileCache,
+	topicSlug,
 	writeMuseFile,
 } from './muse-files.js'
 import { detectSecret, secretRefusal } from './secrets.js'
@@ -30,6 +36,12 @@ import { syncDocumentLedger } from './maintenance.js'
 
 /** How many verbatim rows one JSON export carries. */
 const EXPORT_MAX_ROWS = 100000
+
+/** Hard cap on the compressed `.memora.gz` payload the panel accepts. */
+export const MAX_ARCHIVE_COMPRESSED_BYTES = 64 * 1024 * 1024
+
+/** Cap on the uncompressed JSON payload of one `.memora.gz` archive. */
+export const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 export function renderReadableBackupMarkdown(home) {
 	const resolvedHome = home ?? resolveSoulHome()
 	const paths = resolveMusePaths(resolvedHome)
@@ -151,6 +163,286 @@ export function backupDatabase(store) {
 		throw new Error('数据库备份写入失败', { cause: error })
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
+/** Build a complete `.memora.gz` archive: all documents plus a hot SQLite copy. */
+export function buildFullArchiveBuffer(home, store, options = {}) {
+	const resolvedHome = home ?? resolveSoulHome()
+	const exportedAt = new Date().toISOString()
+	const exported = buildJsonExport(resolvedHome, store)
+	const envelope = {
+		format: 'dsh-memora-archive',
+		version: 1,
+		exportedAt,
+		documents: exported.documents,
+		dbBase64: backupDatabase(store).toString('base64'),
+	}
+	const limit = Number.isFinite(options.maxUncompressedBytes) && options.maxUncompressedBytes > 0
+		? Math.floor(options.maxUncompressedBytes)
+		: MAX_ARCHIVE_UNCOMPRESSED_BYTES
+	const payload = Buffer.from(JSON.stringify(envelope), 'utf8')
+	if (payload.length > limit) {
+		throw Object.assign(new Error('归档未压缩体积超过上限，无法打包导出'), { code: 'archive_too_large' })
+	}
+	return gzipSync(payload)
+}
+
+function archiveFail(error, code) {
+	return { ok: false, error, code }
+}
+
+function isWithinDir(parent, candidate) {
+	const p = resolve(parent)
+	const c = resolve(candidate)
+	return c === p || c.startsWith(p + sep)
+}
+
+function isValidArchiveTopic(topic) {
+	return (
+		typeof topic === 'string' &&
+		topic !== '' &&
+		topic === topicSlug(topic) &&
+		!/[/\\]|\.\./.test(topic)
+	)
+}
+
+function buildArchiveRestorePlan(resolvedHome, paths, documents) {
+	if (typeof documents !== 'object' || documents === null || Array.isArray(documents)) {
+		return archiveFail('归档缺少合法的 documents 字段', 'invalid_document')
+	}
+	const plan = []
+	for (const [key, filePath, label] of [
+		['identity', paths.identity, 'IDENTITY.md'],
+		['soul', paths.soul, 'SOUL.md'],
+		['globalMemory', paths.globalMemory, 'MEMORY.md'],
+	]) {
+		const raw = documents[key]
+		const content = raw === undefined || raw === null ? '' : raw
+		if (typeof content !== 'string') return archiveFail(label + ' 内容不是字符串', 'invalid_document')
+		if (!isWithinDir(paths.root, filePath)) return archiveFail('归档文档路径越界', 'invalid_path')
+		plan.push({ kind: key, filePath, content })
+	}
+	if (documents.globalTopics !== undefined && documents.globalTopics !== null && !Array.isArray(documents.globalTopics)) {
+		return archiveFail('归档的全局专题不是数组', 'invalid_topic')
+	}
+	const addTopics = (topics, scopeKey, workspaceName, prefix) => {
+		for (const entry of topics) {
+			if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+				return archiveFail(prefix + ' 专题条目不是对象', 'invalid_topic')
+			}
+			if (!isValidArchiveTopic(entry.topic)) {
+				return archiveFail(prefix + ' 含非法专题名称：' + String(entry.topic ?? ''), 'invalid_topic')
+			}
+			if (typeof entry.content !== 'string') {
+				return archiveFail(prefix + ' 专题内容不是字符串', 'invalid_topic')
+			}
+			const loc = scopeKey === null
+				? resolveTopicLocation(resolvedHome, { topic: entry.topic })
+				: resolveTopicLocation(resolvedHome, { scopeKey, workspaceName, topic: entry.topic })
+			const baseDir = scopeKey === null ? join(paths.root, 'topics') : paths.workspacesDir
+			if (loc === null || !isWithinDir(baseDir, loc.path)) {
+				return archiveFail(prefix + ' 专题路径越界', 'invalid_path')
+			}
+			plan.push({ kind: 'topic', filePath: loc.path, content: entry.content })
+		}
+		return null
+	}
+	if (documents.workspaces !== undefined && documents.workspaces !== null && !Array.isArray(documents.workspaces)) {
+		return archiveFail('归档的工作区列表不是数组', 'invalid_scope')
+	}
+	for (const entry of Array.isArray(documents.workspaces) ? documents.workspaces : []) {
+		if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+			return archiveFail('归档的工作区条目不是对象', 'invalid_scope')
+		}
+		const scopeKey = typeof entry.scopeKey === 'string' ? entry.scopeKey.trim() : ''
+		if (!isValidWorkspaceScopeKey(scopeKey)) return archiveFail('归档包含无效的工作区标识', 'invalid_scope')
+		const raw = entry.content
+		const content = raw === undefined || raw === null ? '' : raw
+		if (typeof content !== 'string') return archiveFail('工作区记忆内容不是字符串', 'invalid_document')
+		const workspaceName = typeof entry.workspaceName === 'string' ? entry.workspaceName : ''
+		const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey, workspaceName })
+		if (loc === null || !isWithinDir(paths.workspacesDir, loc.path)) {
+			return archiveFail('归档工作区路径越界', 'invalid_scope')
+		}
+		plan.push({ kind: 'workspace', filePath: loc.path, content })
+		if (entry.topics !== undefined && entry.topics !== null && !Array.isArray(entry.topics)) {
+			return archiveFail('工作区专题不是数组', 'invalid_topic')
+		}
+		const failed = addTopics(entry.topics ?? [], scopeKey, workspaceName, 'workspaces/' + scopeKey + '/topics/')
+		if (failed !== null) return failed
+	}
+	const failed = addTopics(documents.globalTopics ?? [], null, '', 'topics/')
+	if (failed !== null) return failed
+	return { ok: true, plan }
+}
+
+/**
+ * Remove topic and workspace Markdown files that are not part of the archive's
+ * restore plan, so restoring behaves as a clean mirror instead of a merge. Only
+ * paths inside the memory root are touched, and only after the pre-restore
+ * backup already exists.
+ */
+function pruneOrphanRestoredFiles(paths, plannedSet) {
+	let pruned = 0
+	const dropOrphan = (targetPath) => {
+		const resolvedTarget = resolve(targetPath)
+		if (!isWithinDir(paths.root, resolvedTarget)) return
+		if (plannedSet.has(resolvedTarget)) return
+		rmSync(resolvedTarget, { force: true })
+		pruned += 1
+	}
+	const pruneTopicsDir = (topicsDir) => {
+		if (!existsSync(topicsDir)) return
+		for (const entry of readdirSync(topicsDir, { withFileTypes: true })) {
+			if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+			dropOrphan(join(topicsDir, entry.name))
+		}
+	}
+	const removeEmptyDir = (dir) => {
+		const resolvedDir = resolve(dir)
+		if (resolvedDir === resolve(paths.root) || !isWithinDir(paths.root, resolvedDir)) return
+		if (existsSync(resolvedDir) && readdirSync(resolvedDir).length === 0) {
+			rmSync(resolvedDir, { recursive: true, force: true })
+		}
+	}
+	pruneTopicsDir(join(paths.root, MUSE_TOPICS_DIR))
+	if (existsSync(paths.workspacesDir)) {
+		for (const entry of readdirSync(paths.workspacesDir, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue
+			const wsDir = join(paths.workspacesDir, entry.name)
+			const wsMemory = join(wsDir, MUSE_MEMORY_FILE)
+			if (existsSync(wsMemory)) dropOrphan(wsMemory)
+			const wsTopics = join(wsDir, MUSE_TOPICS_DIR)
+			pruneTopicsDir(wsTopics)
+			try {
+				removeEmptyDir(wsTopics)
+				removeEmptyDir(wsDir)
+			} catch {
+				// Best-effort cleanup of now-empty workspace directories.
+			}
+		}
+	}
+	return pruned
+}
+
+/**
+ * Validate and restore a `.memora.gz` archive.
+ *
+ * Every format, SQLite header, scope key, topic and path boundary check runs
+ * before the current store is closed or any file is touched. A sibling
+ * `mind-pre-restore-<ts>` copy is then made before documents and `mind.db` are
+ * replaced atomically. Topic and workspace Markdown files absent from the
+ * archive, plus stale `mind.vec.bin` vector caches, are pruned.
+ */
+export function restoreFullArchiveBuffer(home, buffer, options = {}) {
+	const resolvedHome = home ?? resolveSoulHome()
+	let bytes
+	if (Buffer.isBuffer(buffer)) bytes = buffer
+	else if (buffer instanceof Uint8Array) bytes = Buffer.from(buffer)
+	else if (buffer instanceof ArrayBuffer) bytes = Buffer.from(new Uint8Array(buffer))
+	else return archiveFail('归档内容不是二进制数据', 'invalid_archive')
+	if (bytes.length === 0) return archiveFail('归档内容为空', 'invalid_gzip')
+	const maxOutputLength = Number.isFinite(options?.maxOutputLength) && options.maxOutputLength > 0
+		? Math.floor(options.maxOutputLength)
+		: MAX_ARCHIVE_UNCOMPRESSED_BYTES
+	let jsonText
+	try {
+		jsonText = gunzipSync(bytes, { maxOutputLength }).toString('utf8')
+	} catch (error) {
+		if (error?.code === 'ERR_BUFFER_TOO_LARGE') {
+			return archiveFail('归档解压后超过大小上限，无法恢复', 'archive_too_large')
+		}
+		return archiveFail('归档压缩数据损坏或无法解压', 'invalid_gzip')
+	}
+	let envelope
+	try {
+		envelope = JSON.parse(jsonText)
+	} catch {
+		return archiveFail('归档内容不是合法 JSON', 'invalid_json')
+	}
+	if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
+		return archiveFail('归档格式无效', 'invalid_format')
+	}
+	if (envelope.format !== 'dsh-memora-archive') return archiveFail('不是 dsh-memora 整包归档', 'invalid_format')
+	if (envelope.version !== 1) return archiveFail('不支持的归档版本', 'invalid_version')
+	const paths = resolveMusePaths(resolvedHome)
+	const planResult = buildArchiveRestorePlan(resolvedHome, paths, envelope.documents)
+	if (!planResult.ok) return planResult
+	if (typeof envelope.dbBase64 !== 'string') return archiveFail('归档缺少数据库内容', 'invalid_database')
+	const compactDb = envelope.dbBase64.replace(/\s+/g, '')
+	if (compactDb === '' || compactDb.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compactDb)) {
+		return archiveFail('归档数据库编码无效', 'invalid_database')
+	}
+	const dbBuffer = Buffer.from(compactDb, 'base64')
+	if (dbBuffer.length < 16 || dbBuffer.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') {
+		return archiveFail('归档数据库不是有效的 SQLite 文件', 'invalid_database')
+	}
+	const exportedAt = typeof envelope.exportedAt === 'string' ? envelope.exportedAt : null
+	const dbPath = resolveSoulDbPath(resolvedHome)
+	const legacyTopDbPath = join(resolvedHome, 'mind.db')
+	const dbTargets = [dbPath]
+	if (resolve(legacyTopDbPath) !== resolve(dbPath) && existsSync(legacyTopDbPath)) dbTargets.push(legacyTopDbPath)
+	const nowMs = Number.isFinite(options?.now) ? options.now : Date.now()
+	let backupDir = join(dirname(paths.root), 'mind-pre-restore-' + nowMs)
+	let bump = 0
+	while (existsSync(backupDir)) {
+		bump += 1
+		backupDir = join(dirname(paths.root), 'mind-pre-restore-' + (nowMs + bump))
+	}
+	try {
+		if (existsSync(paths.root)) cpSync(paths.root, backupDir, { recursive: true, force: true })
+		else mkdirSync(backupDir, { recursive: true })
+		if (dbTargets.length > 1 && !existsSync(join(backupDir, 'mind.db'))) {
+			cpSync(legacyTopDbPath, join(backupDir, 'mind.db'), { force: true })
+		}
+	} catch (error) {
+		return archiveFail('恢复前备份失败：' + String(error?.message ?? error), 'backup_failed')
+	}
+	let shouldReopen = false
+	try {
+		if (typeof options?.closeStore === 'function') {
+			options.closeStore()
+			shouldReopen = true
+		}
+		resetMuseFileCache()
+		resetIdentityCache()
+		const plannedSet = new Set(planResult.plan.map((item) => resolve(item.filePath)))
+		const prunedFiles = pruneOrphanRestoredFiles(paths, plannedSet)
+		for (const item of planResult.plan) {
+			mkdirSync(dirname(item.filePath), { recursive: true })
+			atomicWriteFileStrict(item.filePath, item.content, 'utf8')
+		}
+		for (const targetDb of dbTargets) {
+			mkdirSync(dirname(targetDb), { recursive: true })
+			rmSync(targetDb + '-wal', { force: true })
+			rmSync(targetDb + '-shm', { force: true })
+			rmSync(join(dirname(targetDb), 'mind.vec.bin'), { force: true })
+			atomicWriteFileStrict(targetDb, dbBuffer)
+		}
+		resetMuseFileCache()
+		resetIdentityCache()
+		if (typeof options?.reopenStore === 'function') {
+			options.reopenStore()
+			shouldReopen = false
+		}
+		return { ok: true, restoredDocs: planResult.plan.length, prunedFiles, backupDir, exportedAt }
+	} catch (error) {
+		resetMuseFileCache()
+		resetIdentityCache()
+		if (shouldReopen) {
+			try {
+				options.reopenStore?.()
+			} catch {
+				// Best-effort reopen after a failed restore.
+			}
+		}
+		return {
+			ok: false,
+			error: '恢复归档失败：' + String(error?.message ?? error),
+			code: 'restore_failed',
+			backupDir,
+		}
 	}
 }
 

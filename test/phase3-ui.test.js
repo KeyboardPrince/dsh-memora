@@ -829,7 +829,9 @@ test('phase3 quotes: retired group, retire/unretire ops and promote-raw modal ta
   })
   click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
-  click(byText(session.tree, t('mind_raw_filter_retired')))
+  click(byClass(session.tree, 'soul-raws-status-toggle'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_retired'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
   assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('status=retired') >= 0), 'retired filter sends status=retired')
   assert.match(toHtml(session.tree), /旧句子已经过时/)
@@ -840,11 +842,15 @@ test('phase3 quotes: retired group, retire/unretire ops and promote-raw modal ta
 
   click(byText(session.tree, t('mind_raw_filter_user')))
   session.tree = await rerender(session)
+  click(byClass(session.tree, 'soul-raw-more-btn'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('raw_retire_btn')))
   session.tree = await rerender(session)
   const retire = session.calls.find((c) => c.body && c.body.op === 'retire-raw')
   assert.equal(retire.body.id, 'r1')
 
+  click(byClass(session.tree, 'soul-raw-more-btn'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('raw_promote_btn')))
   session.tree = await rerender(session)
   let modal = byClass(session.tree, 'soul-modal')
@@ -866,6 +872,8 @@ test('phase3 quotes: retired group, retire/unretire ops and promote-raw modal ta
   assert.equal(promo.body.subject, '部署规范')
   assert.equal(promo.body.predicate, '发布流程')
 
+  click(byClass(session.tree, 'soul-raw-more-btn'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('raw_promote_btn')))
   session.tree = await rerender(session)
   modal = byClass(session.tree, 'soul-modal')
@@ -929,6 +937,8 @@ test('phase3 digests: project cards, scope filter, turn jump, save to memory, re
   assert.match(html, /重构下拉菜单/)
   assert.match(html, /2 个文件/)
   assert.match(html, new RegExp(t('mind_digest_badge_tests_ok')))
+  click(byClass(session.tree, 'digest-scope-trigger'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('mind_digest_scope_current')))
   session.tree = await rerender(session)
   const scoped = session.calls.filter((c) => c.body === null && c.url.indexOf('view=digests') >= 0).pop()
@@ -954,11 +964,15 @@ test('phase3 digests: project cards, scope filter, turn jump, save to memory, re
   s2.tree = await rerender(s2)
   click(byText(s2.tree, t('mind_raw_filter_digests')))
   s2.tree = await rerender(s2)
+  click(byClass(s2.tree, 'soul-digest-more-btn'))
+  s2.tree = await rerender(s2)
   click(byText(s2.tree, t('mind_digest_save_memory')))
   s2.tree = await rerender(s2)
   const note = s2.calls.find((c) => c.body && c.body.op === 'quick-note')
   assert.equal(note.body.target, 'workspace')
   assert.equal(note.body.text, '- [工程摘要] ' + row.summary)
+  click(byClass(s2.tree, 'soul-digest-more-btn'))
+  s2.tree = await rerender(s2)
   click(byText(s2.tree, t('mind_digest_retire_btn')))
   s2.tree = await rerender(s2)
   assert.equal(s2.calls.find((c) => c.body && c.body.op === 'digest-retire').body.id, 'd_1')
@@ -1002,7 +1016,7 @@ test('phase3 timeline: real project names, project filter, one-row grouping, fol
   click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
   let html = toHtml(session.tree)
-  const text = textOf(session.tree)
+  let text = textOf(session.tree)
   assert.equal(text.indexOf('本项目'), -1, 'timeline never uses the vague placeholder')
   assert.match(text, /存储架构 · 数据库/)
   assert.match(text, /共 4 版/)
@@ -1038,6 +1052,8 @@ test('phase3 timeline: real project names, project filter, one-row grouping, fol
   assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=timeline') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=empty-xyz') >= 0), 'project filter sends scopeKey')
   assert.equal(byClass(session.tree, 'soul-tl-dd-menu'), undefined, 'scope menu closes after choosing a project')
 
+  click(byClass(session.tree, 'soul-tl-more-btn'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('mind_tl_retract_btn')))
   session.tree = await rerender(session)
   const retract = session.calls.find((c) => c.body && c.body.op === 'fact-retract')
@@ -1064,79 +1080,11 @@ test('phase3 timeline restore: superseded latest row offers fact-restore', async
   })
   click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
+  click(byClass(session.tree, 'soul-tl-more-btn'))
+  session.tree = await rerender(session)
   click(byText(session.tree, t('mind_tl_restore_btn')))
   session.tree = await rerender(session)
   assert.equal(session.calls.find((c) => c.body && c.body.op === 'fact-restore').body.id, 'f_9')
-})
-
-test('phase3 new conclusion modal: real projects, section chips, predicate suggestions, version hint and writeDoc', async () => {
-  const t = tOf({ i18n: { zh: localeZh.messages } })
-  const state = fullState()
-  state.muse.globalMemory.content = '# 全体记忆\n## 偏好\n- 喜欢极简\n'
-  state.muse.workspaceMemory.content = '# 本项目记忆\n## 测试\n- 用 node --test\n'
-  state.muse.workspaces[0].content = '# 本项目记忆\n## 测试\n- 用 node --test\n'
-  const get = (url) => {
-    if (url.indexOf('view=timeline') >= 0) {
-      if (url.indexOf('status=active') >= 0 && url.indexOf('scope=global') >= 0) {
-        return { ok: true, rows: [{ id: 'f_g', scopeKind: 'person', scopeKey: 'person', subject: '偏好', predicate: '风格', object: '极简', active: true, validFrom: NOW - 1000, versionCount: 1 }], total: 1, counts: { active: 1, superseded: 0, all: 1 }, hasMore: false }
-      }
-      if (url.indexOf('status=active') >= 0 && url.indexOf('scope=workspace') >= 0) {
-        return { ok: true, rows: [{ id: 'f_w', scopeKind: 'project', scopeKey: 'demo-abc', subject: '测试', predicate: '命令', object: 'node --test', active: true, validFrom: NOW - 1000, versionCount: 2 }], total: 1, counts: { active: 1, superseded: 1, all: 2 }, hasMore: false }
-      }
-      return { ok: true, rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, hasMore: false }
-    }
-    if (url.indexOf('view=fact-history') >= 0) return { ok: true, history: [], entities: [], neighbors: [], sourceRaws: [] }
-    return state
-  }
-  const session = await mount({
-    get,
-    post: (body) => {
-      if (body.op === 'fact-upsert') return { ok: true, result: { id: 'f_new', supersededId: 'f_g', unchanged: false }, history: [] }
-      return postAnswer(body)
-    },
-  })
-  click(byText(session.tree, t('muse_tab_timeline'), (n) => n.props.role === 'tab'))
-  session.tree = await rerender(session)
-  click(byText(session.tree, t('mind_tl_new_btn')))
-  session.tree = await rerender(session)
-  let modal = byClass(session.tree, 'soul-modal')
-  assert.ok(modal)
-  const modalText = textOf(modal)
-  assert.match(modalText, /记一条长期结论/)
-  assert.equal(modalText.indexOf('本项目'), -1)
-  assert.match(modalText, /demo/)
-  assert.match(modalText, /empty/)
-  assert.match(modalText, /全体记忆/)
-  // switch ownership to global memory
-  click(findAll(modal, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-form-chip') >= 0 && textOf(n) === t('muse_card_global'))[0])
-  session.tree = await rerender(session)
-  modal = byClass(session.tree, 'soul-modal')
-  const sectionChip = findAll(modal, (n) => n.type === 'button' && String(n.props.className || '').indexOf('soul-form-chip') >= 0 && textOf(n) === '偏好')[0]
-  assert.ok(sectionChip, 'existing doc headings are offered as subject chips')
-  click(sectionChip)
-  session.tree = await session.mini.render(session.plugin.panel, session.props)
-  let subjectInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-fact-subject')[0]
-  assert.equal(subjectInput.props.value, '偏好')
-  const predicateInput = findAll(session.tree, (n) => n.type === 'input' && n.props.id === 'soul-fact-predicate')[0]
-  predicateInput.props.onChange({ target: { value: '风格' } })
-  session.tree = await rerender(session)
-  assert.ok(textOf(session.tree).indexOf(t('mind_tl_update_hint', { 0: 2 })) >= 0, 'existing active item hints the next version number')
-  const objectInput = findAll(session.tree, (n) => n.type === 'textarea' && n.props.id === 'soul-fact-object')[0]
-  objectInput.props.onChange({ target: { value: '极简\n第二行结论' } })
-  session.tree = await session.mini.render(session.plugin.panel, session.props)
-  const checkboxes = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'checkbox')
-  const writeDocBox = checkboxes.find((c) => c.props.checked === true)
-  assert.ok(writeDocBox, 'write into memory document is checked by default')
-  click(findAll(byClass(session.tree, 'soul-modal'), (n) => n.type === 'button' && textOf(n) === t('mind_tl_save_btn'))[0])
-  session.tree = await rerender(session)
-  const upsert = session.calls.find((c) => c.body && c.body.op === 'fact-upsert')
-  assert.ok(upsert)
-  assert.equal(upsert.body.scopeKind, 'person')
-  assert.equal(upsert.body.subject, '偏好')
-  assert.equal(upsert.body.predicate, '风格')
-  assert.equal(upsert.body.object, '极简\n第二行结论')
-  assert.equal(upsert.body.writeDoc, true)
-  assert.equal(upsert.body.origin, 'manual')
 })
 
 test('phase3 consolidate: per-item selection, protected/moves/snapshots preview, selectedIds apply and undo', async () => {
@@ -1163,6 +1111,7 @@ test('phase3 consolidate: per-item selection, protected/moves/snapshots preview,
           : { ok: true, report: Object.assign({}, report, { dryRun: false, snapshotId: 'snap-new' }), snapshots: snapshots.concat([{ snapshotId: 'snap-new', createdAtMs: NOW, size: 1500 }]), muse: fullState().muse }
       }
       if (body.op === 'consolidate-snapshots') return { ok: true, snapshots: snapshots }
+      if (body.op === 'consolidate-snapshot-inspect') return { ok: true, snapshotId: body.snapshotId, kind: 'consolidate', files: [{ path: '/home/user/.dsh/mind/MEMORY.md', relPath: 'MEMORY.md', action: 'overwrite', existed: true }] }
       if (body.op === 'consolidate-undo') return { ok: true, restored: ['MEMORY.md'], removed: [], snapshots: snapshots, muse: fullState().muse }
       return postAnswer(body)
     },
@@ -1178,7 +1127,11 @@ test('phase3 consolidate: per-item selection, protected/moves/snapshots preview,
   assert.match(html, new RegExp(t('mind_consolidate_protected', { 0: 1 }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   assert.ok(textOf(session.tree).indexOf('避坑') >= 0)
   assert.ok(textOf(session.tree).indexOf('topics/部署规范.md') >= 0)
-  assert.ok(textOf(session.tree).indexOf('snap-old') >= 0 || html.indexOf('snap-old') >= 0)
+  const snapshotToggle = byText(session.tree, t('mind_consolidate_snapshots_toggle', { 0: 1 }))
+  assert.ok(snapshotToggle, 'snapshot history starts collapsed')
+  click(snapshotToggle)
+  session.tree = await rerender(session)
+  assert.ok(textOf(session.tree).indexOf(t('mind_snapshot_kind_consolidate')) >= 0)
   const checks = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'checkbox')
   assert.equal(checks.length, 2)
   assert.equal(checks[0].props.checked, true, 'duplicate is checked by default')
@@ -1195,6 +1148,10 @@ test('phase3 consolidate: per-item selection, protected/moves/snapshots preview,
   const undoBtn = byText(session.tree, t('mind_consolidate_undo_btn'))
   assert.ok(undoBtn)
   click(undoBtn)
+  session.tree = await rerender(session)
+  const confirmUndoBtn = byText(session.tree, t('mind_snapshot_undo_confirm_btn'))
+  assert.ok(confirmUndoBtn, 'undoing a snapshot asks for confirmation first')
+  click(confirmUndoBtn)
   session.tree = await rerender(session)
   const undo = session.calls.find((c) => c.body && c.body.op === 'consolidate-undo')
   assert.equal(undo.body.snapshotId, 'snap-new')
@@ -1309,9 +1266,15 @@ test('phase3 settings: four blocks, idle switch, AI slim days, health cleanup/re
   click(byText(session.tree, t('muse_tab_settings'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
   let html = toHtml(session.tree)
-  const text = textOf(session.tree)
-  for (const key of ['mind_set_daily_title', 'mind_set_slim_title', 'mind_set_health_title', 'mind_set_export_title']) {
+  let text = textOf(session.tree)
+  for (const key of ['mind_set_basic_title', 'mind_set_maintenance_title', 'mind_set_archive_title', 'mind_set_advanced_title']) {
     assert.ok(text.indexOf(t(key)) >= 0, 'settings block present: ' + key)
+  }
+  click(byText(session.tree, t('mind_set_advanced_title')))
+  session.tree = await rerender(session)
+  text = textOf(session.tree)
+  for (const key of ['mind_set_slim_title', 'mind_set_health_title', 'mind_set_export_title']) {
+    assert.ok(textOf(session.tree).indexOf(t(key)) >= 0, 'advanced block present after expanding: ' + key)
   }
   assert.ok(text.indexOf('备份与迁移') >= 0 || text.indexOf(t('mind_set_export_title')) >= 0)
   assert.equal(text.indexOf('逐字原话保留时长'), -1, 'legacy raw keep days row is gone')
@@ -1320,9 +1283,11 @@ test('phase3 settings: four blocks, idle switch, AI slim days, health cleanup/re
   assert.ok(text.indexOf(t('mind_set_health_search_ready')) >= 0)
   assert.ok(text.indexOf(t('mind_set_tools_ok', { 0: 5, 1: 5 })) >= 0)
   const switches = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'switch')
-  assert.equal(switches.length, 4)
-  assert.equal(switches[2].props['aria-checked'], 'true')
-  click(switches[2])
+  assert.equal(switches.length, 5)
+  const idleSwitch = switches.find((n) => n.props['aria-label'] === t('mind_set_idle_label'))
+  assert.ok(idleSwitch)
+  assert.equal(idleSwitch.props['aria-checked'], 'true')
+  click(idleSwitch)
   session.tree = await rerender(session)
   assert.equal(session.calls.find((c) => c.body && c.body.op === 'set-idle-maintenance').body.idleMaintenance, false)
   const numbers = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'number')
@@ -1598,44 +1563,156 @@ test('audit UI fix 2+3: multiple reminders collapse into one banner; zero protec
   clean.mini.unmount()
 })
 
-test('audit UI layout: raw search tabs use compact role tabs and cleanup/purge actions live in a separate subbar', async () => {
+test('audit UI layout: raw search head is three flat rows (search + compact action, role tabs, one-line filters)', async () => {
   const t = tOf({ i18n: { zh: localeZh.messages } })
   const session = await mount({})
   click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
   const head = byClass(session.tree, 'soul-raws-head')
   assert.ok(head)
+  const clsOf = (n) => String(n.props.className || '').split(/\s+/)
+  // Row 1: search box + compact cleanup action on the same row.
+  const topRow = byClass(session.tree, 'soul-raws-top-row')
+  assert.ok(topRow, 'row 1 wraps the search box and the action button')
+  assert.equal(findAll(topRow, (n) => n.type === 'input' && n.props.id === 'soul-raw-search').length, 1)
+  const cleanup = findAll(topRow, (n) => n.type === 'button' && clsOf(n).indexOf('soul-raws-top-action') >= 0)[0]
+  assert.ok(cleanup, 'cleanup action lives beside the search box')
+  assert.equal(textOf(cleanup), t('raw_cleanup'), 'the visible label stays compact')
+  assert.equal(cleanup.props.title, t('raw_cleanup_action'))
+  assert.equal(cleanup.props['aria-label'], t('raw_cleanup_action'))
+  // Row 2: the three primary tabs stay untouched.
   const tabs = byClass(session.tree, 'soul-raws-tabs')
   assert.ok(tabs, 'raw role tabs use a dedicated compact container')
   assert.equal(tabs.props.role, 'tablist')
   const tabBtns = findAll(tabs, (n) => n.type === 'button' && n.props.role === 'tab')
-  assert.equal(tabBtns.length, 5, 'five compact role tabs')
+  assert.equal(tabBtns.length, 3, 'three primary role tabs')
   assert.ok(tabBtns.every((b) => String(b.props.className || '').indexOf('soul-raws-tab') >= 0))
   assert.equal(tabBtns.filter((b) => b.props['aria-selected'] === 'true').length, 1)
-  assert.equal(findAll(tabs, (n) => String(n.props.className || '').indexOf('soul-raws-action-btn') >= 0).length, 0, 'action button is not crowded into the tab row')
-  assert.equal(findAll(head, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-seg') >= 0).length, 0, 'no equal-width segmented control in raw head')
+  // Row 3: compact time dropdown + status toggle; no separate action button, no day-button group.
+  assert.equal(byClass(session.tree, 'soul-raws-status-tabs'), undefined, 'secondary status filters start collapsed')
   const subbar = byClass(session.tree, 'soul-raws-subbar')
-  assert.ok(subbar, 'days and cleanup live in a separate subbar')
-  assert.equal(findAll(subbar, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-raws-days') >= 0).length, 1)
-  const cleanup = findAll(subbar, (n) => n.type === 'button' && String(n.props.className || '').split(/\s+/).indexOf('soul-raws-action-btn') >= 0)
-  assert.equal(cleanup.length, 1)
-  assert.ok(textOf(cleanup[0]).indexOf(t('raw_cleanup')) >= 0)
+  assert.ok(subbar, 'filters live in the third row')
+  assert.equal(findAll(subbar, (n) => clsOf(n).indexOf('soul-raws-action-btn') >= 0).length, 0, 'no action button left in the filter row')
+  assert.equal(findAll(subbar, (n) => clsOf(n).indexOf('soul-raws-days') >= 0 || clsOf(n).indexOf('soul-raws-day-btn') >= 0).length, 0, 'the three-button day group is gone')
+  const timeTrigger = byClass(session.tree, 'raw-days-trigger')
+  assert.ok(timeTrigger, 'time window is a compact dropdown in row 3')
+  assert.equal(timeTrigger.props['aria-haspopup'], 'listbox')
+  assert.equal(timeTrigger.props['aria-expanded'], 'false')
+  assert.ok(findAll(subbar, (n) => clsOf(n).indexOf('raw-days-trigger') >= 0).length === 1, 'time dropdown sits inside the subbar')
+  assert.equal(textOf(timeTrigger), t('mind_raw_days_all'))
+  assert.equal(findAll(subbar, (n) => clsOf(n).indexOf('soul-raws-status-toggle') >= 0).length, 1, 'status toggle stays in the same row')
+  // Open the time dropdown and pick 7 days.
+  click(timeTrigger)
+  session.tree = await rerender(session)
+  const timeMenu = byClass(session.tree, 'soul-raws-dd-menu')
+  assert.ok(timeMenu, 'time options open in a popup listbox')
+  assert.equal(timeMenu.props.role, 'listbox')
+  const timeOpts = findAll(timeMenu, (n) => n.type === 'button' && n.props.role === 'option')
+  assert.deepEqual(timeOpts.map((o) => textOf(o)), [t('mind_raw_days_all'), t('mind_raw_days_7'), t('mind_raw_days_30')])
+  assert.equal(timeOpts[0].props['aria-selected'], 'true')
+  click(timeOpts[1])
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('raws=1') >= 0 && c.url.indexOf('days=7') >= 0), 'picking 7 days reloads with days=7')
+  assert.equal(byClass(session.tree, 'soul-raws-dd-menu'), undefined, 'the menu closes after picking')
+  assert.equal(textOf(byClass(session.tree, 'raw-days-trigger')), t('mind_raw_days_7'))
 
-  const trashTab = tabBtns.find((b) => textOf(b).indexOf(t('mind_raw_filter_trash')) >= 0)
+  // Status toggle still expands retired/trash tabs inside row 3.
+  const statusToggle = byClass(session.tree, 'soul-raws-status-toggle')
+  assert.ok(statusToggle, 'the secondary status filter toggle sits in the subbar')
+  assert.ok(textOf(statusToggle).indexOf(t('mind_raw_status_filter')) >= 0)
+  click(statusToggle)
+  session.tree = await rerender(session)
+  const statusTabs = byClass(session.tree, 'soul-raws-status-tabs')
+  assert.ok(statusTabs, 'retired and trash live in a compact secondary status switcher')
+  const statusBtns = findAll(statusTabs, (n) => n.type === 'button' && n.props.role === 'tab')
+  assert.equal(statusBtns.length, 2)
+  assert.equal(findAll(tabs, (n) => clsOf(n).indexOf('soul-raws-top-action') >= 0).length, 0, 'action button is not crowded into the tab row')
+  assert.equal(findAll(head, (n) => clsOf(n).indexOf('soul-seg') >= 0).length, 0, 'no equal-width segmented control in raw head')
+
+  // Trash view: the top-row action switches to the dangerous purge button; time dropdown disappears.
+  const trashTab = statusBtns.find((b) => textOf(b).indexOf(t('mind_raw_filter_trash')) >= 0)
   click(trashTab)
   session.tree = await rerender(session)
+  const trashTopRow = byClass(session.tree, 'soul-raws-top-row')
+  const purge = findAll(trashTopRow, (n) => n.type === 'button' && clsOf(n).indexOf('soul-raws-top-action') >= 0)[0]
+  assert.ok(purge, 'purge button takes the top-row action slot in trash view')
+  assert.ok(textOf(purge).indexOf(t('purge_trash')) >= 0)
+  assert.ok(clsOf(purge).indexOf('danger') >= 0, 'purge keeps its dangerous styling')
   const trashSubbar = byClass(session.tree, 'soul-raws-subbar')
   assert.ok(trashSubbar)
-  assert.equal(findAll(trashSubbar, (n) => String(n.props.className || '').split(/\s+/).indexOf('soul-raws-days') >= 0).length, 0, 'trash view hides the time window')
-  const purge = findAll(trashSubbar, (n) => n.type === 'button' && String(n.props.className || '').split(/\s+/).indexOf('soul-raws-action-btn') >= 0)[0]
-  assert.ok(purge, 'purge button is always present in the subbar')
-  assert.ok(textOf(purge).indexOf(t('purge_trash')) >= 0)
+  assert.equal(findAll(trashSubbar, (n) => clsOf(n).indexOf('raw-days-trigger') >= 0).length, 0, 'trash view hides the time window')
+  assert.equal(findAll(trashTopRow, (n) => clsOf(n).indexOf('soul-raws-top-action') >= 0).length, 1, 'only one action button in row 1')
 
+  // Digests view: project scope joins row 3 as a compact dropdown; the old separate scope bar is gone.
   const digestTab = findAll(byClass(session.tree, 'soul-raws-tabs'), (n) => n.type === 'button' && n.props.role === 'tab' && textOf(n).indexOf(t('mind_raw_filter_digests')) >= 0)[0]
   click(digestTab)
   session.tree = await rerender(session)
-  assert.ok(byClass(session.tree, 'soul-digest-scope'), 'digest scope bar renders on digests view')
+  assert.equal(byClass(session.tree, 'soul-digest-scope'), undefined, 'the standalone digest scope row is removed')
+  const digestSubbar = byClass(session.tree, 'soul-raws-subbar')
+  assert.ok(digestSubbar)
+  const scopeTrigger = byClass(session.tree, 'digest-scope-trigger')
+  assert.ok(scopeTrigger, 'digest project scope renders as a compact dropdown')
+  assert.equal(findAll(digestSubbar, (n) => clsOf(n).indexOf('digest-scope-trigger') >= 0).length, 1, 'scope dropdown sits inside row 3')
+  assert.equal(findAll(digestSubbar, (n) => clsOf(n).indexOf('raw-days-trigger') >= 0).length, 1, 'time dropdown stays in the same row for digests')
+  assert.equal(textOf(scopeTrigger), t('mind_digest_scope_all'))
+  const digestTopRow = byClass(session.tree, 'soul-raws-top-row')
+  assert.equal(findAll(digestTopRow, (n) => clsOf(n).indexOf('soul-raws-top-action') >= 0).length, 1, 'cleanup button stays in row 1 on digests view')
+  click(scopeTrigger)
+  session.tree = await rerender(session)
+  const scopeMenu = byClass(session.tree, 'soul-raws-dd-menu')
+  assert.ok(scopeMenu, 'scope options open in a popup listbox')
+  const scopeOpts = findAll(scopeMenu, (n) => n.type === 'button' && n.props.role === 'option')
+  assert.deepEqual(scopeOpts.map((o) => textOf(o)), [t('mind_digest_scope_all'), t('mind_digest_scope_current')])
+  assert.notEqual(scopeOpts[1].props.disabled, true, 'current project is selectable when a workspace is active')
+  click(scopeOpts[1])
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0), 'picking the current project reloads digests scoped to it')
   session.mini.unmount()
+})
+
+test('digests view: project scope dropdown lives in row 3 and disables the current-project option without an active workspace', async () => {
+  const state = fullState()
+  state.muse.workspaceMemory = null
+  const rows = [{ id: 'd_no_ws', ts: NOW - 1000, summary: '无工作区时的摘要', entities: [], meta: {} }]
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=digests') >= 0) return { ok: true, rows, total: 1, hasMore: false, revision: 'r1', detail: { id: rows[0].id, turnRaws: [] } }
+      if (url.indexOf('raws=1') >= 0) return rawPage()
+      return state
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  const clsOf = (n) => String(n.props.className || '').split(/\s+/)
+  assert.equal(byClass(session.tree, 'soul-digest-scope'), undefined, 'no standalone digest scope row')
+  const subbar = byClass(session.tree, 'soul-raws-subbar')
+  assert.ok(subbar, 'row 3 exists')
+  const trigger = findAll(subbar, (n) => n.type === 'button' && clsOf(n).indexOf('digest-scope-trigger') >= 0)[0]
+  assert.ok(trigger, 'project scope dropdown is rendered inside the row-3 subbar')
+  assert.equal(trigger.props['aria-haspopup'], 'listbox')
+  assert.equal(textOf(trigger), t('mind_digest_scope_all'))
+  const timeTrigger = findAll(subbar, (n) => n.type === 'button' && clsOf(n).indexOf('raw-days-trigger') >= 0)[0]
+  assert.ok(timeTrigger, 'time dropdown shares the same row')
+  const topRow = byClass(session.tree, 'soul-raws-top-row')
+  assert.ok(findAll(topRow, (n) => n.type === 'input' && n.props.id === 'soul-raw-search').length === 1, 'search stays in row 1')
+  assert.ok(findAll(topRow, (n) => n.type === 'button' && clsOf(n).indexOf('soul-raws-top-action') >= 0).length === 1, 'action button stays in row 1')
+  click(trigger)
+  session.tree = await rerender(session)
+  const menu = byClass(session.tree, 'soul-raws-dd-menu')
+  assert.ok(menu, 'scope listbox opens')
+  const opts = findAll(menu, (n) => n.type === 'button' && n.props.role === 'option')
+  assert.deepEqual(opts.map((o) => textOf(o)), [t('mind_digest_scope_all'), t('mind_digest_scope_current')])
+  assert.equal(opts[0].props['aria-selected'], 'true')
+  assert.equal(opts[1].props.disabled, true, 'current project is disabled without an active workspace')
+  const callsBefore = session.calls.length
+  // The disabled option cannot be clicked by the user; even a direct onClick is a guarded no-op.
+  opts[1].props.onClick({ preventDefault() {}, stopPropagation() {}, target: opts[1], currentTarget: opts[1] })
+  session.tree = await rerender(session)
+  assert.equal(session.calls.slice(callsBefore).some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0), false, 'a disabled option never triggers a scoped reload')
+  assert.equal(textOf(byClass(session.tree, 'digest-scope-trigger')), t('mind_digest_scope_all'), 'selection stays on all projects')
 })
 
 test('audit UI layout: timeline add button stays beside search in the top row; history and filtered empty states use distinct copy', async () => {
@@ -1659,12 +1736,11 @@ test('audit UI layout: timeline add button stays beside search in the top row; h
   const topRow = byClass(session.tree, 'soul-tl-top-row')
   assert.ok(topRow, 'timeline top row exists')
   assert.equal(findAll(topRow, (n) => n.type === 'input' && n.props.id === 'soul-tl-search').length, 1, 'search sits in top row')
-  assert.equal(findAll(topRow, (n) => n.type === 'button' && textOf(n).indexOf(t('mind_tl_new_btn')) >= 0).length, 1, 'add conclusion button pinned beside search')
+  assert.equal(findAll(topRow, (n) => n.type === 'button' && textOf(n).indexOf('记一条结论') >= 0).length, 0, 'add conclusion button is removed')
   const filterRow = byClass(session.tree, 'soul-tl-filter-row')
   assert.ok(filterRow, 'timeline filter row exists')
   assert.equal(findAll(filterRow, (n) => String(n.props.className || '').includes('soul-tl-scope-trigger')).length, 1)
   assert.equal(findAll(filterRow, (n) => String(n.props.className || '').includes('soul-tl-month-trigger')).length, 1)
-  assert.equal(findAll(filterRow, (n) => n.type === 'button' && textOf(n).indexOf(t('mind_tl_new_btn')) >= 0).length, 0, 'add button is not inside the filter row')
   assert.equal(findAll(session.tree, (n) => String(n.props.className || '').includes('soul-tl-scope-btn')).length, 0, 'scope options stay inside the closed dropdown instead of overflowing the pane')
 
   const statusTabs = findAll(byClass(session.tree, 'soul-tl-head'), (n) => n.type === 'button' && n.props.role === 'tab')

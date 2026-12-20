@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	deleteTopicMemory,
 	listTopicMemories,
 	listWorkspaceMemories,
 	readMuseFile,
@@ -625,14 +626,27 @@ export function deduplicateMarkdown(markdown, options = {}) {
 	}
 }
 
+const ARCHIVAL_SECTION_RE =
+	/^(?:历史|归档|已过时|已归档|历史状态|历史记录|历史版本|archive|archived|history|historical|deprecated|obsolete)(?:[\s·\-_:：/（(]|$)/i
+
+export function isArchivalSectionName(name) {
+	const text = typeof name === 'string' ? name.trim() : ''
+	return text !== '' && ARCHIVAL_SECTION_RE.test(text)
+}
+
 /**
  * Extract durable key-value facts from a Markdown document.
+ * Archival/history topic shards and headings are skipped by default so
+ * already-archived notes do not re-enter the active timeline.
  */
-export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏好') {
+export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏好', options = {}) {
+	const includeArchived = options?.includeArchived === true
+	if (!includeArchived && isArchivalSectionName(defaultSubject)) return []
 	const sections = splitIntoSections(markdown)
 	const facts = []
 	for (const sec of sections) {
 		const subject = sec.heading || defaultSubject
+		if (!includeArchived && isArchivalSectionName(subject)) continue
 		for (const line of sec.lines) {
 			const kv = parseKeyValueBullet(line)
 			if (!kv) continue
@@ -733,6 +747,75 @@ export function compareCold(a, b) {
 	return a.sectionIndex - b.sectionIndex
 }
 
+/**
+ * Build a short deterministic pointer summary from archived blocks by taking
+ * each bullet's leading key/title (dates and Markdown stripped), up to three.
+ *
+ * @param blocks - archived blocks with `parentLine` or `text`.
+ * @param maxChars - maximum summary length in Unicode code points (default 32).
+ * @returns concise summary such as `UI 门禁、打包基线`.
+ */
+export function buildTopicPointerSummary(blocks, maxChars = 32) {
+	const rawLimit = Number(maxChars)
+	const limit = Number.isFinite(rawLimit) && rawLimit >= 4 ? Math.floor(rawLimit) : 32
+	const candidates = []
+	const seen = new Set()
+	for (const block of Array.isArray(blocks) ? blocks : []) {
+		let raw = typeof block === 'string' ? block : (block?.parentLine ?? block?.text ?? '')
+		raw = String(raw ?? '')
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.find((line) => line !== '') ?? ''
+		if (raw === '') continue
+		raw = raw
+			.replace(/^(?:>\s*)?(?:[-*•+]|\d+[.)])\s+/, '')
+			.replace(/^\[[ xX]\]\s*/, '')
+			.replace(
+				/^[\[【(（]?\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?[\]】)）]?\s*(?:\d{1,2}:\d{2}(?::\d{2})?)?\s*(?:[·•\-—|]\s*)?/,
+				'',
+			)
+			.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+			.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+			.replace(/[*_~`]/g, '')
+			.replace(/<[^>]+>/g, '')
+			.replace(/^(?:\[pin\]|📌)\s*/i, '')
+			.trim()
+		let candidate = raw
+		const colon = raw.search(/[：:]/)
+		if (colon > 0) candidate = raw.slice(0, colon)
+		candidate = candidate
+			.replace(/^[#>\s]+/, '')
+			.replace(/\s+/g, ' ')
+			.replace(/[，,。.;；]+$/g, '')
+			.trim()
+		if (candidate === '') candidate = raw.replace(/\s+/g, ' ').trim()
+		if (candidate === '') continue
+		const key = candidate.toLowerCase()
+		if (seen.has(key)) continue
+		seen.add(key)
+		candidates.push(candidate)
+		if (candidates.length >= 3) break
+	}
+	if (candidates.length === 0) return ''
+	const sep = '、'
+	const sepChars = Array.from(sep).length
+	let chosen = candidates.slice(0, 3)
+	const totalChars = (items) =>
+		items.reduce((sum, item) => sum + Array.from(item).length, 0) + sepChars * Math.max(0, items.length - 1)
+	if (totalChars(chosen) > limit) {
+		const budget = Math.max(1, Math.floor((limit - sepChars * (chosen.length - 1)) / chosen.length))
+		chosen = chosen
+			.map((item) => {
+				const chars = Array.from(item)
+				return chars.length > budget ? chars.slice(0, budget).join('').trimEnd() : item
+			})
+			.filter((item) => item !== '')
+	}
+	let out = chosen.join(sep)
+	if (Array.from(out).length > limit) out = Array.from(out).slice(0, limit).join('').trimEnd()
+	return out
+}
+
 function buildShardedContent(sections, sectionPlans, movedBySection, nowMs) {
 	const nextSections = sections.map((sec, idx) => {
 		const moveSet = movedBySection.get(idx)
@@ -746,8 +829,10 @@ function buildShardedContent(sections, sectionPlans, movedBySection, nowMs) {
 		}
 		while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop()
 		const slug = sp.slug
+		const movedBlocks = sp.blocks.filter((block) => moveSet.has(block.index))
+		const summary = buildTopicPointerSummary(movedBlocks) || sp.topicTitle || slug
 		kept.push(
-			'- 详见专题分片：[topics/' + slug + '.md](topics/' + slug + '.md)（已于 ' + formatDate(nowMs) + ' 自动整理归档）',
+			'- 详见专题分片：[topics/' + slug + '.md](topics/' + slug + '.md)（含：' + summary + '；' + formatDate(nowMs) + ' 归档）',
 		)
 		return { ...sec, lines: kept }
 	})
@@ -766,7 +851,265 @@ function collectBlockTextsInContent(markdown) {
 	return out
 }
 
-function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeDisplayKey, maxChars, nowMs }) {
+function stripTrailingDateTag(text) {
+	let value = String(text ?? '').trim()
+	let previous
+	do {
+		previous = value
+		value = value
+			.replace(/\s*[（(\[]\s*\d{2,4}[-/年]\d{1,2}(?:[-/月]\d{1,2}日?)?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s*[）)\]]\s*$/, '')
+			.trim()
+	} while (value !== previous && value !== '')
+	return value
+}
+
+function stripLeadingDateTag(text) {
+	return String(text ?? '').replace(
+		/^\s*(?:[-*•]\s+)?(?:\[pin\]|📌)?\s*[\[【(（]?\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?[\]】)）]?\s*/,
+		'',
+	)
+}
+
+function comparableBlockText(blockText) {
+	const lines = String(blockText ?? '').split(/\r?\n/)
+	if (lines.length > 0) lines[0] = stripTrailingDateTag(stripLeadingDateTag(lines[0]))
+	return normalizeForChars(lines.join('\n'))
+}
+
+function collectComparableBlockTexts(markdown) {
+	const out = new Set()
+	for (const sec of splitIntoSections(markdown)) {
+		for (const block of parseSectionBlocks(sec.lines)) {
+			if (block.type !== 'bullet' || block.pointer) continue
+			const key = comparableBlockText(block.text)
+			if (key !== '') out.add(key)
+		}
+	}
+	return out
+}
+
+function tagPromotedBlockWithDate(blockText, nowMs) {
+	const date = formatDate(nowMs)
+	const lines = String(blockText ?? '').split(/\r?\n/)
+	if (lines.length === 0) return ''
+	const first = lines[0].replace(/\s+$/, '')
+	if (first.endsWith('（' + date + '）')) return lines.join('\n')
+	lines[0] = first + '（' + date + '）'
+	return lines.join('\n')
+}
+
+function analyzeTopicContent(content) {
+	const sections = splitIntoSections(content)
+	const bullets = []
+	let hasNonBulletContent = false
+	for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+		for (const block of parseSectionBlocks(sections[sectionIndex].lines)) {
+			if (block.type === 'bullet' && !block.pointer) {
+				bullets.push({ sectionIndex, blockIndex: block.index, block })
+			} else if (block.type === 'raw') {
+				const trimmed = block.text.trim()
+				if (trimmed !== '' && !/^#{1,6}\s+/.test(trimmed) && !/^<!--[\s\S]*-->$/.test(trimmed)) {
+					hasNonBulletContent = true
+				}
+			} else {
+				hasNonBulletContent = true
+			}
+		}
+	}
+	const totalChars = bullets.reduce((sum, item) => sum + charLen(item.block.text), 0)
+	return { bullets, totalChars, hasNonBulletContent }
+}
+
+function removeTopicBlocks(content, selectedKeys) {
+	const sections = splitIntoSections(content)
+	for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+		const kept = []
+		for (const block of parseSectionBlocks(sections[sectionIndex].lines)) {
+			if (selectedKeys.has(sectionIndex + ':' + block.index)) continue
+			kept.push(...block.lines)
+		}
+		sections[sectionIndex] = { ...sections[sectionIndex], lines: kept }
+	}
+	return joinSections(sections)
+}
+
+function insertBlocksAtTopicPointer(mainContent, slug, blockTexts, removePointer) {
+	const sections = splitIntoSections(mainContent)
+	const needle = 'topics/' + slug + '.md'
+	const blockLines = blockTexts.map((text) => String(text).split(/\r?\n/))
+	let inserted = false
+	let touched = false
+	for (const sec of sections) {
+		const next = []
+		for (const line of sec.lines) {
+			const isPointer = POINTER_RE.test(line) && line.includes(needle)
+			if (isPointer) {
+				if (!inserted && blockLines.length > 0) {
+					for (const block of blockLines) next.push(...block)
+					inserted = true
+				}
+				touched = true
+				if (removePointer) continue
+			}
+			next.push(line)
+		}
+		sec.lines = next
+	}
+	if (!inserted && blockLines.length > 0) {
+		let sec = sections[sections.length - 1]
+		if (!sec || !sec.headingLine) {
+			sections.push({ heading: '跨项目记忆', level: 2, headingLine: '## 跨项目记忆', lines: [] })
+			sec = sections[sections.length - 1]
+		}
+		while (sec.lines.length > 0 && sec.lines[sec.lines.length - 1].trim() === '') sec.lines.pop()
+		if (sec.lines.length > 0) sec.lines.push('')
+		for (const block of blockLines) sec.lines.push(...block)
+		touched = true
+	}
+	if (!touched) return { content: mainContent, inserted: false, removedPointer: false }
+	return { content: joinSections(sections), inserted, removedPointer: removePointer }
+}
+
+function topicHeatHitCount(store, target, slug, nowMs) {
+	if (!store || typeof store.getTopicHeat !== 'function') return 0
+	let heat
+	try {
+		heat = store.getTopicHeat({ windowMs: HOT_DATE_WINDOW_MS, now: nowMs })
+	} catch {
+		return 0
+	}
+	if (!heat || typeof heat !== 'object') return 0
+	const scopeKeys = target.scopeKind === SCOPE_PROJECT
+		? [target.storeScopeKey]
+		: ['person', '', 'global', target.storeScopeKey]
+	const cutoff = nowMs - HOT_DATE_WINDOW_MS
+	const hits = new Set()
+	for (const scopeKey of new Set(scopeKeys)) {
+		const key = scopeKey + ':' + slug
+		const value = typeof heat.get === 'function' ? heat.get(key) : heat[key]
+		if (!Array.isArray(value)) continue
+		for (const ts of value) {
+			const stamp = Number(ts)
+			if (Number.isFinite(stamp) && stamp >= cutoff) hits.add(stamp)
+		}
+	}
+	return hits.size
+}
+
+function promoteAndFoldTopics({ home, store, target, content, nowMs, existingTopicWrites = [] }) {
+	const result = {
+		content,
+		promotedTopics: [],
+		foldedTopics: [],
+		topicWrites: existingTopicWrites.map((write) => ({ ...write })),
+	}
+	const maxChars = Number(target.maxChars)
+	if (!(maxChars > 0) || charLen(content) / maxChars >= SHARD_TARGET_RATIO) return result
+	const triggerChars = Math.floor(maxChars * SHARD_TRIGGER_RATIO)
+	let mainContent = content
+	const writesByPath = new Map(result.topicWrites.map((write) => [write.path, write]))
+	let topics = []
+	try {
+		topics = target.scopeKind === SCOPE_PROJECT
+			? listTopicMemories(home, { scopeKey: target.storeScopeKey })
+			: listTopicMemories(home)
+	} catch {
+		topics = []
+	}
+	for (const topic of topics) {
+		if (!(charLen(mainContent) / maxChars < SHARD_TARGET_RATIO)) break
+		const slug = topicSlug(topic.topic) || topic.topic
+		if (!slug || typeof topic.content !== 'string') continue
+		const originalContent = topic.content
+		let topicContent = originalContent
+		let promoted = false
+		let folded = false
+		let analyzed = analyzeTopicContent(topicContent)
+		const hits = topicHeatHitCount(store, target, slug, nowMs)
+		if (hits >= 3 && analyzed.bullets.length > 0 && charLen(mainContent) / maxChars < SHARD_TARGET_RATIO) {
+			const ranked = analyzed.bullets.slice().sort((a, b) => {
+				const da = extractBlockDateMs(a.block)
+				const db = extractBlockDateMs(b.block)
+				const va = Number.isFinite(da) ? da : Number.NEGATIVE_INFINITY
+				const vb = Number.isFinite(db) ? db : Number.NEGATIVE_INFINITY
+				if (vb !== va) return vb - va
+				return b.sectionIndex - a.sectionIndex || b.blockIndex - a.blockIndex
+			})
+			const existing = collectComparableBlockTexts(mainContent)
+			const selected = []
+			let candidateMain = mainContent
+			for (const candidate of ranked) {
+				if (selected.length >= 2) break
+				const key = comparableBlockText(candidate.block.text)
+				if (key === '' || existing.has(key)) continue
+				const tagged = tagPromotedBlockWithDate(candidate.block.text, nowMs)
+				const nextMain = insertBlocksAtTopicPointer(candidateMain, slug, [tagged], false).content
+				if (charLen(nextMain) > triggerChars) continue
+				existing.add(key)
+				selected.push(candidate)
+				candidateMain = nextMain
+			}
+			if (selected.length > 0) {
+				mainContent = candidateMain
+				const selectedKeys = new Set(selected.map((candidate) => candidate.sectionIndex + ':' + candidate.blockIndex))
+				topicContent = removeTopicBlocks(topicContent, selectedKeys)
+				result.promotedTopics.push(slug)
+				promoted = true
+				analyzed = analyzeTopicContent(topicContent)
+			}
+		}
+		const tiny = analyzed.bullets.length === 0 || (analyzed.bullets.length <= 2 && analyzed.totalChars <= 300)
+		if (tiny && !analyzed.hasNonBulletContent) {
+			const empty = analyzed.bullets.length === 0
+			if (empty || charLen(mainContent) / maxChars < SHARD_TARGET_RATIO) {
+				const remaining = analyzed.bullets
+					.slice()
+					.sort((a, b) => a.sectionIndex - b.sectionIndex || a.blockIndex - b.blockIndex)
+				const existing = collectComparableBlockTexts(mainContent)
+				const foldedBlocks = []
+				for (const item of remaining) {
+					const key = comparableBlockText(item.block.text)
+					if (key !== '' && existing.has(key)) continue
+					if (key !== '') existing.add(key)
+					foldedBlocks.push(item.block.text)
+				}
+				const candidateMain = insertBlocksAtTopicPointer(mainContent, slug, foldedBlocks, true).content
+				if (empty || charLen(candidateMain) <= triggerChars) {
+					mainContent = candidateMain
+					result.foldedTopics.push(slug)
+					folded = true
+				}
+			}
+		}
+		if (promoted && !folded && topicContent !== originalContent) {
+			writesByPath.set(topic.path, {
+				path: topic.path,
+				existed: true,
+				originalContent,
+				content: topicContent,
+				changed: true,
+			})
+		} else if (folded) {
+			const deleteTarget = target.scopeKind === SCOPE_PROJECT
+				? { topic: slug, scopeKey: target.storeScopeKey }
+				: { topic: slug }
+			writesByPath.set(topic.path, {
+				path: topic.path,
+				existed: true,
+				originalContent,
+				content: '',
+				changed: true,
+				delete: true,
+				deleteTarget,
+			})
+		}
+	}
+	result.content = mainContent
+	result.topicWrites = [...writesByPath.values()]
+	return result
+}
+
+function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeDisplayKey, maxChars, nowMs, conflictLines = null }) {
 	const empty = {
 		content,
 		changed: false,
@@ -793,7 +1136,13 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 				: resolveTopicLocation(home, { topic: slug })
 		}
 		const movable = !isCore && topicLoc !== null
-			? blocks.filter((b) => b.type === 'bullet' && !b.pointer && !b.pinned && !b.protectedLabel)
+			? blocks.filter((b) =>
+					b.type === 'bullet' &&
+					!b.pointer &&
+					!b.pinned &&
+					!b.protectedLabel &&
+					!(conflictLines instanceof Set && conflictLines.has(b.parentLine.trim())),
+				)
 			: []
 		return { idx, sec, blocks, isCore, isSoftCore, slug, topicTitle, topicLoc, movable }
 	})
@@ -1016,6 +1365,8 @@ function emptyPlan(target, existing) {
 		protectedEntries: [],
 		protectedSkipped: 0,
 		shardedTopics: [],
+		promotedTopics: [],
+		foldedTopics: [],
 		shardPreviews: [],
 		moves: [],
 		movePreviews: [],
@@ -1032,7 +1383,7 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 	const dedup = deduplicateMarkdown(existing.content, {
 		scope: target.scope,
 		scopeKey: target.displayScopeKey,
-		selectedIds: options.selectedIds,
+		selectedIds: options.autoSafeOnly === true ? undefined : options.selectedIds,
 		vectorLookup,
 	})
 	const items = dedup.items.map((it) => ({
@@ -1053,6 +1404,9 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 		scopeKey: target.displayScopeKey,
 		label: target.label,
 	}))
+	const conflictLines = options.autoSafeOnly === true
+		? new Set(items.filter((it) => it.kind === 'conflict').flatMap((it) => [it.oldLine.trim(), it.keptLine.trim()]))
+		: null
 	const shard = planSharding({
 		home,
 		content: dedup.content,
@@ -1062,12 +1416,30 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 		scopeDisplayKey: target.displayScopeKey,
 		maxChars: target.maxChars,
 		nowMs,
+		conflictLines,
 	})
-	const finalContent = shard.content
+	let finalContent = shard.content
+	let promotedTopics = []
+	let foldedTopics = []
+	let topicWrites = shard.topicWrites
+	if (charLen(finalContent) / target.maxChars < SHARD_TARGET_RATIO) {
+		const flow = promoteAndFoldTopics({
+			home,
+			store: options.store,
+			target,
+			content: finalContent,
+			nowMs,
+			existingTopicWrites: topicWrites,
+		})
+		finalContent = flow.content
+		promotedTopics = flow.promotedTopics
+		foldedTopics = flow.foldedTopics
+		topicWrites = flow.topicWrites
+	}
 	const changed = finalContent !== existing.content
 	const plannedChangedFiles = []
 	if (changed) plannedChangedFiles.push(target.filePath)
-	for (const tw of shard.topicWrites) {
+	for (const tw of topicWrites) {
 		if (tw.changed && !plannedChangedFiles.includes(tw.path)) plannedChangedFiles.push(tw.path)
 	}
 	const conflicts = items.filter((it) => it.kind === 'conflict')
@@ -1088,10 +1460,12 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 		protectedEntries,
 		protectedSkipped: protectedEntries.length,
 		shardedTopics: shard.shardedTopics,
+		promotedTopics,
+		foldedTopics,
 		shardPreviews: shard.shardPreviews,
 		moves: shard.moves,
 		movePreviews: shard.moves,
-		topicWrites: shard.topicWrites,
+		topicWrites,
 		plannedChangedFiles,
 		factsSynced: 0,
 	}
@@ -1188,6 +1562,8 @@ function serializeDocReport(plan, changedFiles) {
 		changed: plan.changed,
 		deduplicated: plan.deduplicated,
 		shardedTopics: plan.shardedTopics,
+		promotedTopics: plan.promotedTopics ?? [],
+		foldedTopics: plan.foldedTopics ?? [],
 		retiredPreview: plan.retiredPreview,
 		shardPreviews: plan.shardPreviews,
 		factsSynced: plan.factsSynced ?? 0,
@@ -1313,8 +1689,10 @@ function runConsolidation(options = {}, targetLookups = null) {
 				const writtenTopics = []
 				for (const tw of plan.topicWrites) {
 					if (!tw.changed) continue
-					const res = writeMuseFile(tw.path, tw.content)
-					if (!res.ok) {
+					const res = tw.delete === true
+						? deleteTopicMemory(home, tw.deleteTarget)
+						: writeMuseFile(tw.path, tw.content)
+					if (!res || res.ok !== true) {
 						ok = false
 						break
 					}
@@ -1373,6 +1751,8 @@ function runConsolidation(options = {}, targetLookups = null) {
 
 	const deduplicated = plans.reduce((sum, p) => sum + p.deduplicated, 0)
 	const shardedTopics = plans.flatMap((p) => p.shardedTopics)
+	const promotedTopics = [...new Set(plans.flatMap((p) => p.promotedTopics ?? []))]
+	const foldedTopics = [...new Set(plans.flatMap((p) => p.foldedTopics ?? []))]
 	const factsSynced = plans.reduce((sum, p) => sum + (p.factsSynced ?? 0), 0)
 	const shardTargets = []
 	const shardTargetKeys = new Set()
@@ -1412,25 +1792,32 @@ function runConsolidation(options = {}, targetLookups = null) {
 		}]
 	})
 
-	const changedWorkspaces = workspaceReports.filter((r) => r.changed || (r.deduplicated ?? 0) > 0 || (r.shardedTopics ?? []).length > 0)
-	const globalUnchanged = !globalReport.changed && (globalReport.deduplicated ?? 0) === 0 && (globalReport.shardedTopics ?? []).length === 0
+	const changedWorkspaces = workspaceReports.filter((r) => r.changed || (r.deduplicated ?? 0) > 0 || (r.shardedTopics ?? []).length > 0 || (r.promotedTopics ?? []).length > 0 || (r.foldedTopics ?? []).length > 0)
+	const globalUnchanged = !globalReport.changed && (globalReport.deduplicated ?? 0) === 0 && (globalReport.shardedTopics ?? []).length === 0 && (globalReport.promotedTopics ?? []).length === 0 && (globalReport.foldedTopics ?? []).length === 0
 	const onlySingleWorkspace = workspaceReports.length === 1 && changedWorkspaces.length === 1 && globalUnchanged
 	const activityScopeKey = onlySingleWorkspace ? workspaceReports[0].scopeKey : ''
-	if (!dryRun && !aborted && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || factsSynced > 0)) {
+	if (!dryRun && !aborted && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || promotedTopics.length > 0 || foldedTopics.length > 0 || factsSynced > 0)) {
 		try {
+			let activitySubtitle = '去重 ' + deduplicated + ' 条 · 拆页 ' + shardedTopics.length + ' 个 · 事实 ' + factsSynced + ' 条'
+			if (promotedTopics.length > 0) activitySubtitle += ' · 回升 ' + promotedTopics.length + ' 个专题'
+			if (foldedTopics.length > 0) activitySubtitle += ' · 回并 ' + foldedTopics.length + ' 个专题'
 			store.recordActivity({
 				actor: 'system',
 				kind: 'consolidate',
 				title: '完成了记忆整理',
-				subtitle: '去重 ' + deduplicated + ' 条 · 拆页 ' + shardedTopics.length + ' 个 · 事实 ' + factsSynced + ' 条',
+				subtitle: activitySubtitle,
 				target: activityScopeKey !== '' ? 'ws:' + activityScopeKey : 'global-memory',
 				detail: {
 					deduplicated,
 					shardedTopics,
+					promotedTopics,
+					foldedTopics,
 					shardTargets,
 					factsSynced,
 					edgesRemoved: graphPruned.edgesRemoved,
 					scopeKey: activityScopeKey,
+					snapshotId,
+					auto: options.autoSafeOnly === true,
 				},
 			})
 		} catch {
@@ -1485,6 +1872,8 @@ function runConsolidation(options = {}, targetLookups = null) {
 		dryRun,
 		deduplicated,
 		shardedTopics,
+		promotedTopics,
+		foldedTopics,
 		shardTargets,
 		retiredPreview,
 		shardPreviews,
