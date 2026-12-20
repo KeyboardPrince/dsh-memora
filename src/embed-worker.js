@@ -1,38 +1,4 @@
-/**
- * The embedding worker: a separate process that turns text into vectors.
- *
- * Four facts shape this file.
- *
- * 1. It runs apart from the plugin on purpose. `@huggingface/transformers` loads
- *    an ONNX runtime and a tokenizer, and none of that belongs in the process
- *    that also assembles prompts: a native module that fails to load, a first
- *    run that downloads 23 MB, or a session that simply never needs a vector
- *    should cost the host nothing. Here they cost this process, which the host
- *    starts when it wants a vector and kills when it does not. `embed.js` is the
- *    other half of the conversation; `embed-protocol.js` is what they say.
- *
- * 2. Every failure is a message, not a crash. The package may be absent — it is
- *    an optional dependency — the weights may be unreachable, the load may
- *    throw. Each of those is reported as `unavailable` with the reason, because
- *    the host has to be able to tell the user *why* the vector leg is off; a
- *    worker that died silently would leave the plugin answering with half its
- *    retrieval and no way to know.
- *
- * 3. What model to run is decided here, from the environment. The host passes
- *    the choices through rather than naming them twice: a model named in two
- *    files is a model that will one day be two models, and the defaults below
- *    are the spec's verified pair (§12) — the mirror because a direct connection
- *    to huggingface.co stalls on this network, `q8` because 23 MB beats 90 for a
- *    sentence embedding.
- *
- * 4. Requests are answered one at a time. A turn's fragments and the next
- *    query can arrive together, and two ONNX sessions running at once on the
- *    same tensors cost more memory than either alone; the queue keeps the
- *    replies deterministic in order, and it lets a `query` — which a user is
- *    waiting on — go ahead of the background `passage` batches.
- *
- * @module @local/dsh-soul/embed-worker
- */
+/** The embedding worker: a separate process that turns text into vectors. */
 
 import { createInterface } from 'node:readline'
 
@@ -63,22 +29,14 @@ const DTYPE = process.env[EMBED_DTYPE_ENV] || 'q8'
 /** Where the downloaded weights are kept, when the host says where. */
 const CACHE_DIR = process.env[EMBED_CACHE_ENV] || ''
 
-/**
- * Asymmetric retrieval query instruction prefixes for BGE models.
- * BAAI's `bge-*-zh-v1.5` expects queries (not passages) to carry this prefix;
- * omitting it drops semantic recall by 15%–30% on short queries.
- */
+/** Asymmetric retrieval query instruction prefixes for BGE models. */
 const QUERY_PREFIX = /bge-.*-zh/i.test(MODEL)
 	? '为这个句子生成表示以用于检索相关文章：'
 	: /bge-.*-en/i.test(MODEL)
 		? 'Represent this sentence for searching relevant passages: '
 		: ''
 
-/**
- * Write one protocol message.
- *
- * @param message - the message.
- */
+/** Write one protocol message. */
 function send(message) {
 	process.stdout.write(JSON.stringify(message) + '\n')
 }
@@ -103,11 +61,7 @@ try {
 	// The host kills this process the moment it reads `unavailable`.
 }
 
-/**
- * Answer one request.
- *
- * @param line - one JSON request.
- */
+/** Answer one request. */
 async function handle(line) {
 	let request
 	try {
@@ -149,15 +103,7 @@ async function handle(line) {
 const inFlightIds = new Set()
 const cancelledIds = new Set()
 
-/**
- * Requests waiting for the model: foreground queries first, everything else
- * behind them.
- *
- * A background batch can take a quarter of a second a slice, and a user who
- * types while the backfill runs should not wait for all of it. Routing here is
- * on `mode` alone — a model without a query prefix still gets its queries
- * answered first.
- */
+/** Requests waiting for the model: foreground queries first, everything else behind them. */
 const highQueue = []
 const lowQueue = []
 let draining = false

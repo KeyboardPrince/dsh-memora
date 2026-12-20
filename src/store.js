@@ -1,12 +1,4 @@
-/**
- * Verbatim raw store backed by `mind.db` (`raw`, `raw_fts_seg`, `noise_token`).
- *
- * Opens the existing SQLite database non-destructively (preserving any legacy
- * tables in place so upgrades never lose files) while only exposing the active
- * verbatim raw operations needed by `dsh-mind`.
- *
- * @module @local/dsh-mind/store
- */
+/** Verbatim raw store backed by `mind.db` (`raw`, `raw_fts_seg`, `noise_token`). */
 
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -15,7 +7,7 @@ import { openDatabase } from './db.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { detectSecret } from './secrets.js'
 import { createRawMethods } from './store-raw.js'
-import { encodeVector, decodeVector } from './vector-codec.js'
+import { encodeVector, decodeVector } from './vec-index.js'
 import { createLegacyTableCleanup } from './legacy-tables.js'
 
 /** Speaker roles stored on verbatim raw rows. */
@@ -111,15 +103,7 @@ export function tierFilter(scope) {
 	return { sql: '', args: [] }
 }
 
-/**
- * Inclusive tier filter: when `scope.kind === 'project'`, matches both
- * project-scoped rows (`scope_kind = 'project' AND scope_key = ?`) AND
- * person-scoped global rows (`scope_kind = 'person'`), while strictly
- * isolating every other project.
- *
- * @param scope - `{ kind, key }` or undefined/null.
- * @returns `{ sql: string, args: unknown[] }`.
- */
+/** Inclusive tier filter: when `scope.kind === 'project'`, matches both project-scoped rows (`scope_kind = 'project' AND scope_key = ?`) AND person-scoped global rows (`scope_kind = 'person'`), while strictly isolating every other project. */
 export function tierFilterInclusive(scope) {
 	if (scope === undefined || scope === null) return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
@@ -166,12 +150,7 @@ function decodeForgetHandle(handle) {
 	}
 }
 
-/**
- * Open the verbatim raw store at `dbPath`.
- *
- * @param dbPath - path to `mind.db`.
- * @param options - `{ now?: () => number }`.
- */
+/** Open the verbatim raw store at `dbPath`. */
 export function openStore(dbPath, options = {}) {
 	const now = typeof options.now === 'function' ? options.now : () => Date.now()
 	const db = openDatabase(dbPath)
@@ -303,12 +282,7 @@ export function openStore(dbPath, options = {}) {
 		return { at: parsed.at, memoryId: null, restored, already, failed, complete: failed.length === 0 }
 	}
 
-	/**
-	 * Append one memory action and prune the stream back to its fixed size.
-	 *
-	 * @param entry - `{ ts?, actor, kind, title, subtitle, target, detail }`.
-	 * @returns the new row's id.
-	 */
+	/** Append one memory action and prune the stream back to its fixed size. */
 	function recordActivity(entry) {
 		const ts = Number.isFinite(entry?.ts) ? entry.ts : now()
 		const detail = entry?.detail
@@ -331,12 +305,7 @@ export function openStore(dbPath, options = {}) {
 		return Number(info.lastInsertRowid)
 	}
 
-	/**
-	 * Read the newest memory actions, newest first.
-	 *
-	 * @param options - `{ limit?: number }`.
-	 * @returns rows with `detail` already parsed.
-	 */
+	/** Read the newest memory actions, newest first. */
 	function listActivity(options = {}) {
 		const raw = Number(options?.limit)
 		const limit =

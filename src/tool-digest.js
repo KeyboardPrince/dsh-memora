@@ -1,24 +1,4 @@
-/**
- * Zero-LLM structured engineering fact extractor (`tool_digest`).
- *
- * Why this exists:
- * `ingest.js` deliberately omits raw tool-call JSON payloads from prose
- * fragments. Without a digest, a turn that edited 3 files, hit `SQLITE_BUSY`,
- * and passed `npm test` gets archived as just "已经修好了，测试通过" — losing
- * every concrete engineering anchor.
- *
- * This module observes tool calls & outcomes per turn with pure deterministic
- * rules (0 LLM calls, 0 token cost, < 0.2ms) and produces one compact,
- * secret-redacted summary + entity list per turn that actually performed
- * engineering actions (file edits, key commands, deliverables, resolved fixes,
- * or real errors).
- *
- * Supports BOTH real DeepSeek Harness PTC events (`tool/ptc-dispatch-start`,
- * `tool/ptc-dispatch`, `deliverables/presented`, `user/message`) AND direct
- * `tool/call` / `tool/result` / `tool/error` / `assistant/message` tool blocks.
- *
- * @module @local/dsh-mind/tool-digest
- */
+/** Zero-LLM structured engineering fact extractor (`tool_digest`). */
 
 import { basename } from 'node:path'
 
@@ -502,12 +482,7 @@ function extractUserPromptText(event) {
 const LOW_INFO_TASK_HINT_RE = /^(?:继续|好|好的|行|可以|嗯|执行|执行吧|开始|开始吧|动手|动手吧|按计划执行|照做|做吧|改吧|修吧|ok|okay|yes|go|continue|proceed|do it|run it|apply)[!！。.~～\s]*$/i
 const AT_PATH_RE = /@(?:"([^"]+)"|'([^']+)'|([A-Za-z]:[\\/][^\s]+|\/[^\s]+))/g
 
-/**
- * Turn a raw user prompt into a readable digest title.
- * Trivial continuations ("继续", "好的") borrow the edited files, first key command,
- * or first deliverable; bare @absolute-path execution prompts compact to the file name.
- * Descriptive prompts are preserved; when nothing else is known the trimmed prompt stays.
- */
+/** Turn a raw user prompt into a readable digest title. */
 export function resolveDigestTaskHint(rawHint, context = {}) {
 	const trimmed = String(rawHint ?? '').replace(/\s+/g, ' ').trim()
 	const ctx = context && typeof context === 'object' ? context : {}
@@ -596,18 +571,7 @@ function formatCommandDisplay(entry) {
 	return label + badge
 }
 
-/**
- * Identify legacy boilerplate-only digests (only `遇到错误:` with wrapper or
- * false-positive regex tokens >= 50%, zero real edits/commands/deliverables/taskHint/explanation)
- * so cleanup can purge them safely while preserving real error digests.
- *
- * @param summary - digest summary string.
- * @param entities - optional entity array.
- * @param taskHint - optional taskHint string.
- * @param options - optional `{ metaJson }`; when explicitly empty, legacy pre-meta
- *   shell-only error summaries (pure identifier lists) are still purged.
- * @returns true when the digest is purely legacy wrapper/false-positive noise.
- */
+/** Identify legacy boilerplate-only digests (only `遇到错误:` with wrapper or false-positive regex tokens >= 50%, zero real edits/commands/deliverables/taskHint/explanation) so cleanup can purge them safely while preserving real error digests. */
 export function isLegacyShellOnlyDigest(summary, entities = [], taskHint = null, options = null) {
 	if (typeof taskHint === 'string' && taskHint.trim() !== '') return false
 	if (typeof summary !== 'string') return false
@@ -999,10 +963,7 @@ export function createToolDigestBuffer() {
 		}
 	}
 
-	/**
-	 * Fold error -> edit -> passing check sequences into resolved experiences and
-	 * discard transient arg/syntax typos that immediately succeeded on retry.
-	 */
+	/** Fold error -> edit -> passing check sequences into resolved experiences and discard transient arg/syntax typos that immediately succeeded on retry. */
 	function resolveTimelineErrors(state) {
 		const unresolvedErrors = []
 		const fixedCauses = []
@@ -1045,10 +1006,7 @@ export function createToolDigestBuffer() {
 		return { unresolvedErrors: unresolvedErrors.slice(0, MAX_ERRORS), fixedCauses, fixedCommands }
 	}
 
-	/**
-	 * Drain accumulated engineering actions for one finished turn into a compact
-	 * digest object, or `null` when no meaningful engineering tool ran.
-	 */
+	/** Drain accumulated engineering actions for one finished turn into a compact digest object, or `null` when no meaningful engineering tool ran. */
 	function drain(sessionId) {
 		const state = sessions.get(sessionId)
 		if (state === undefined) return null

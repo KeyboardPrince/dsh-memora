@@ -1,19 +1,4 @@
-/**
- * Mind Markdown model tools:
- *
- * - `museGlobalMemoryTool` — read/write `~/.dsh/mind/MEMORY.md`
- * - `museWorkspaceMemoryTool` — read/write `~/.dsh/mind/workspaces/<slug>-<key>/MEMORY.md`
- * - `museIdentityWriteTool` — read/write `~/.dsh/mind/IDENTITY.md` (write requires `user_requested: true`)
- * - `museSoulWriteTool` — read/write `~/.dsh/mind/SOUL.md` (write requires `user_requested: true`)
- *
- * Three mutually exclusive write shapes exist on the two MEMORY.md tools:
- * `text` (whole document), `old_text` + `new_text` (exact single replacement)
- * and `append` (+ optional `section`, appended at a section's end).
- *
- * Every write enforces secret detection (`detectSecret`) and atomic write.
- *
- * @module @local/dsh-mind/muse-tools
- */
+/** Mind Markdown model tools: */
 
 import { extractFactsFromMarkdown } from './consolidate.js'
 import {
@@ -36,15 +21,7 @@ import { tokenizeForIndex } from './tokenize.js'
 
 const DEFAULT_FACT_COALESCE_WINDOW_MS = 10 * 60 * 1000
 
-/**
- * Extract structured facts from all Markdown documents in one scope (`MEMORY.md`
- * plus its `topics/*.md` shards) and atomically sync them to `mem_fact`.
- *
- * Guarded and non-throwing: doc writes must never fail because of fact sync.
- *
- * @param options - `{ home, store, scopeKind?, scopeKey?, workspaceName?, sourceRawIds?, eventTs?, coalesceWindowMs? }`.
- * @returns sync result from `store.syncDocumentFacts`, or `null` when skipped/unavailable.
- */
+/** Extract structured facts from all Markdown documents in one scope (`MEMORY.md` */
 export function syncMuseScopeFacts(options = {}) {
 	const store = options?.store
 	if (!store || typeof store.syncDocumentFacts !== 'function') return null
@@ -100,13 +77,7 @@ export function syncMuseScopeFacts(options = {}) {
 export const MUSE_MAINTAIN_NOTICE =
 	'【dsh-memora 维护】MEMORY.md 已注入；查原话调 mind_memory_search。代码改动、决策、踩坑结论或偏好回复前更新 MEMORY.md；召回结论与现状冲突时改文档或调 mind_memory_manage(retract_fact,conflict_verified:true)淘汰；用户要求过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
 
-/**
- * The one-line subtitle an activity row shows for a write mode.
- *
- * @param mode - `'replace' | 'append' | 'text'`.
- * @param section - the optional `section` argument of an append.
- * @returns the subtitle.
- */
+/** The one-line subtitle an activity row shows for a write mode. */
 export function writeModeSubtitle(mode, section) {
 	if (mode === 'replace') return '局部替换'
 	if (mode === 'append') {
@@ -117,17 +88,7 @@ export function writeModeSubtitle(mode, section) {
 	return '整篇覆写'
 }
 
-/**
- * Record one real document write in the activity stream.
- *
- * `detail` carries exactly what an in-place expand and a one-click revert need
- * — the arguments themselves, never the whole file — so the stream stays small
- * and a revert can match the exact bytes that were written.
- *
- * @param store - the opened store, or anything without `recordActivity`.
- * @param input - the write's shape and outcome.
- * @returns the new row's id, or null when nothing was recorded.
- */
+/** Record one real document write in the activity stream. */
 export function recordDocWrite(store, input = {}) {
 	if (!store || typeof store.recordActivity !== 'function') return null
 	try {
@@ -155,14 +116,7 @@ export function recordDocWrite(store, input = {}) {
 	}
 }
 
-/**
- * Record one guard refusal: the target and the rule label, never the match.
- *
- * @param store - the opened store, or anything without `recordActivity`.
- * @param target - the document / store the guard refused.
- * @param rule - the pattern family label from `detectSecret`.
- * @returns the new row's id, or null when nothing was recorded.
- */
+/** Record one guard refusal: the target and the rule label, never the match. */
 export function recordSecretBlocked(store, target, rule) {
 	if (!store || typeof store.recordActivity !== 'function') return null
 	const safeTarget = typeof target === 'string' ? target : ''
@@ -273,11 +227,7 @@ function replaceOnce(current, oldText, newText, label) {
 	return { ok: true, content: next }
 }
 
-/**
- * Decide what a call wants: a read, or one of the mutually exclusive writes.
- *
- * @returns `{ mode: 'read' }`, `{ ok: false, code, message }` or `{ ok: true, mode, content }`.
- */
+/** Decide what a call wants: a read, or one of the mutually exclusive writes. */
 function planWrite(args, current, label, options = {}) {
 	const allowAppend = options.allowAppend !== false
 	const modes = []
@@ -359,10 +309,7 @@ function wordTokenSet(text) {
 	return out
 }
 
-/**
- * Smart Upsert Gate: detect existing lines in `currentContent` that are highly
- * similar to newly appended text (possible duplicates or superseded facts).
- */
+/** Smart Upsert Gate: detect existing lines in `currentContent` that are highly similar to newly appended text (possible duplicates or superseded facts). */
 function findSimilarExistingEntries(currentContent, appendedText) {
 	if (typeof currentContent !== 'string' || currentContent.trim() === '') return []
 	if (typeof appendedText !== 'string' || appendedText.trim() === '') return []
@@ -506,10 +453,7 @@ export function museGlobalMemoryTool(home, args = {}, options = {}) {
 	})
 }
 
-/**
- * Read or update `~/.dsh/mind/workspaces/<slug>-<key>/MEMORY.md` (or a workspace
- * L1 topic shard `topics/<topic>.md`).
- */
+/** Read or update `~/.dsh/mind/workspaces/<slug>-<key>/MEMORY.md` (or a workspace L1 topic shard `topics/<topic>.md`). */
 export function museWorkspaceMemoryTool(home, target = {}, args = {}, options = {}) {
 	const loc = resolveWorkspaceMemoryLocation(home, target)
 	if (loc === null) {

@@ -1,12 +1,4 @@
-/**
- * Idle silent maintenance & gentle health reminders.
- *
- * Keeps derived ledgers/indexes fresh and runs low-risk autonomous housekeeping:
- * snapshot pruning, expired AI slimming, trash purge, and snapshot-backed safe
- * consolidation that never auto-applies conflicts, pins, or protected labels.
- *
- * @module @local/dsh-mind/maintenance
- */
+/** Idle silent maintenance & gentle health reminders. */
 
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -48,10 +40,7 @@ function safeCall(fn, fallback) {
 	}
 }
 
-/**
- * Sync the derived `mem_fact` ledger from the current Markdown documents
- * without modifying any document or fact that the user pinned / wrote manually.
- */
+/** Sync the derived `mem_fact` ledger from the current Markdown documents without modifying any document or fact that the user pinned / wrote manually. */
 export function syncDocumentLedger({ home, store, now = Date.now() }) {
 	if (!store || typeof store.syncDocumentFacts !== 'function') {
 		return { scopes: 0, upserted: 0, unchanged: 0, retired: 0, skipped: true }
@@ -100,12 +89,7 @@ export function syncDocumentLedger({ home, store, now = Date.now() }) {
 	return totals
 }
 
-/**
- * Run one silent maintenance pass with low-risk housekeeping.
- *
- * @param options - `{ home, store, now?, onResumeIndex?, aiSlimDays?, trashDays?,
- *   autoConsolidate?, snapshotMaxKeep?, snapshotMaxAgeDays? }`.
- */
+/** Run one silent maintenance pass with low-risk housekeeping. */
 export function runIdleMaintenance(options = {}) {
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
 	const store = options.store ?? null
@@ -241,11 +225,7 @@ export function shouldRunIdleMaintenance(input = {}) {
 	return true
 }
 
-/**
- * Gentle, read-only health reminders shown in the UI. Nothing here mutates.
- *
- * @returns { reminders: Array, health: Object }
- */
+/** Gentle, read-only health reminders shown in the UI. Nothing here mutates. */
 export function computeHealthReminders(options = {}) {
 	const home = options.home
 	const store = options.store ?? null

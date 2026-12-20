@@ -1,22 +1,4 @@
-/**
- * Markdown persona & memory files under `$DSH_HOME/mind/`:
- *
- * - `SOUL.md` — core principles, values, boundaries, communication rules
- * - `IDENTITY.md` — profile card (Name / CallUser / Character / Vibe)
- * - `MEMORY.md` — global long-term memory (top `## 关于你` + `## 跨项目记忆`)
- * - `workspaces/<slug>-<scopeKey>/MEMORY.md` — per-workspace memory
- *
- * Design contracts:
- * 1. All auto-managed files live inside `$DSH_HOME/mind/`; user Git repositories
- *    are never polluted with generated files.
- * 2. Every write goes through secret detection (`detectSecret`) and atomic write,
- *    with NO pre-write backup copies (clean direct editing).
- * 3. One-time lossless migration copies legacy `$DSH_HOME/soul/` into `$DSH_HOME/mind/`
- *    and converts legacy `IDENTITY.md`, `quick.json`, `personas.json`, `global-note.json`,
- *    SQLite portrait & `project_note` rows without deleting any legacy files.
- *
- * @module dsh-mind/muse-files
- */
+/** Markdown persona & memory files under `$DSH_HOME/mind/`: */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
@@ -90,12 +72,7 @@ export const DEFAULT_GLOBAL_MEMORY_TEMPLATE = [
 	'',
 ].join('\n')
 
-/**
- * Starter template for one workspace's `MEMORY.md`.
- *
- * @param workspaceName - display name of the workspace.
- * @returns markdown template.
- */
+/** Starter template for one workspace's `MEMORY.md`. */
 export function defaultWorkspaceMemoryTemplate(workspaceName = '') {
 	const title = typeof workspaceName === 'string' && workspaceName.trim() !== ''
 		? '# 本项目记忆 — ' + workspaceName.trim()
@@ -115,22 +92,12 @@ export function defaultWorkspaceMemoryTemplate(workspaceName = '') {
 	].join('\n')
 }
 
-/**
- * Resolve `$DSH_HOME/mind`.
- *
- * @param home - optional harness home override.
- * @returns absolute path to `mind/`.
- */
+/** Resolve `$DSH_HOME/mind`. */
 export function resolveMuseRoot(home) {
 	return resolveMindDir(home)
 }
 
-/**
- * Resolve the three core global Muse file paths.
- *
- * @param home - optional harness home override.
- * @returns `{ root, soul, identity, globalMemory, workspacesDir, marker }`.
- */
+/** Resolve the three core global Muse file paths. */
 export function resolveMusePaths(home) {
 	const root = resolveMuseRoot(home)
 	return {
@@ -143,12 +110,7 @@ export function resolveMusePaths(home) {
 	}
 }
 
-/**
- * Build a filesystem-safe slug from a workspace directory name.
- *
- * @param name - raw workspace name or basename.
- * @returns sanitized slug, or `'workspace'` when empty.
- */
+/** Build a filesystem-safe slug from a workspace directory name. */
 export function workspaceSlug(name) {
 	if (typeof name !== 'string') return 'workspace'
 	const cleaned = name
@@ -160,17 +122,7 @@ export function workspaceSlug(name) {
 	return cleaned === '' ? 'workspace' : cleaned
 }
 
-/**
- * Resolve the `MEMORY.md` path for a project/workspace under `~/.dsh/soul/workspaces/`.
- *
- * If a directory ending with `-<scopeKey>` (or equal to `<scopeKey>`) already
- * exists under `workspaces/`, reuse it so lookups by `scopeKey` and by
- * `projectRoot` always land on the exact same file.
- *
- * @param home - optional harness home override.
- * @param target - `{ projectRoot?, scopeKey?, workspaceName? }`.
- * @returns `{ path, dirName, scopeKey, workspaceName }` or `null` when no scope can be resolved.
- */
+/** Resolve the `MEMORY.md` path for a project/workspace under `~/.dsh/soul/workspaces/`. */
 const MUSE_FILE_CACHE_MAX = 128
 const museFileCache = new Map()
 const workspaceDirCache = new Map()
@@ -278,12 +230,7 @@ export function resolveWorkspaceMemoryLocation(home, target = {}) {
 	}
 }
 
-/**
- * Read one Muse Markdown file safely, with nanosecond `stat` caching.
- *
- * @param filePath - absolute path.
- * @returns `{ exists, path, content, updatedAt }`.
- */
+/** Read one Muse Markdown file safely, with nanosecond `stat` caching. */
 export function readMuseFile(filePath) {
 	if (typeof filePath !== 'string' || filePath === '') {
 		return { exists: false, path: '', content: '', updatedAt: null }
@@ -316,15 +263,7 @@ export function readMuseFile(filePath) {
 	}
 }
 
-/**
- * Write one Muse Markdown file atomically, enforcing secret screening and
- * creating no pre-write backup copy.
- *
- * @param filePath - absolute path.
- * @param content - markdown content.
- * @param options - `{ checkSecret?: boolean }`.
- * @returns `{ ok: true, path, content, updatedAt }` or `{ ok: false, code, message, secret? }`.
- */
+/** Write one Muse Markdown file atomically, enforcing secret screening and creating no pre-write backup copy. */
 export function writeMuseFile(filePath, content, options = {}) {
 	if (typeof filePath !== 'string' || filePath === '') {
 		return { ok: false, code: 'invalid_path', message: '文件路径无效。' }
@@ -362,13 +301,7 @@ export function writeMuseFile(filePath, content, options = {}) {
 	return { ok: true, path: filePath, content: body, updatedAt }
 }
 
-/**
- * Whether a Markdown string contains real user/model content beyond headings
- * and HTML comments (used so empty starter templates are not injected).
- *
- * @param text - markdown content.
- * @returns true when substantive text exists.
- */
+/** Whether a Markdown string contains real user/model content beyond headings and HTML comments (used so empty starter templates are not injected). */
 export function isSubstantiveMarkdown(text) {
 	if (typeof text !== 'string' || text.trim() === '') return false
 	const stripped = text
@@ -468,17 +401,7 @@ function clipSectionLines(sectionLines, budget) {
 	return out.join('\n')
 }
 
-/**
- * Clip Markdown text to a character budget for prompt injection.
- *
- * Recency-aware: preserves document/section headings, pinned lines, and the
- * newest appended entries at each section's tail, folding older middle entries
- * instead of blindly truncating the bottom of the file.
- *
- * @param text - markdown body.
- * @param maxChars - maximum character count.
- * @returns clipped text.
- */
+/** Clip Markdown text to a character budget for prompt injection. */
 export function clipMarkdownForPrompt(text, maxChars) {
 	const trimmed = typeof text === 'string' ? text.trim() : ''
 	if (trimmed === '') return ''
@@ -525,21 +448,8 @@ export function clipMarkdownForPrompt(text, maxChars) {
 	return sections.map((sec, idx) => clipSectionLines(sec, budgets[idx])).join('\n\n')
 }
 
-/**
- * Render the standing memory background block from global `MEMORY.md` and
- * current workspace `MEMORY.md`. Both are explicitly framed as background
- * context rather than instructions.
- *
- * @param input - `{ globalMemory?, workspaceMemory?, workspaceName?, globalMaxChars?, workspaceMaxChars? }`.
- * @returns rendered standing block string, or `''` when neither file has substantive content.
- */
-/**
- * Build a filesystem-safe slug for an L1 topic shard under `topics/<slug>.md`.
- * Rejects path traversal and empty strings.
- *
- * @param topic - raw topic name (e.g. `'database'`, `'部署踩坑'`).
- * @returns sanitized slug, or `''` when unusable.
- */
+/** Render the standing memory background block from global `MEMORY.md` and current workspace `MEMORY.md`. */
+/** Build a filesystem-safe slug for an L1 topic shard under `topics/<slug>.md`. */
 export function topicSlug(topic) {
 	if (typeof topic !== 'string') return ''
 	const cleaned = topic
@@ -553,13 +463,7 @@ export function topicSlug(topic) {
 	return cleaned
 }
 
-/**
- * Resolve one L1 topic Markdown path (global or workspace-scoped).
- *
- * @param home - optional harness home override.
- * @param target - `{ topic, projectRoot?, scopeKey?, workspaceName? }`.
- * @returns `{ path, dir, topic, scope, scopeKey?, workspaceName? }` or `null`.
- */
+/** Resolve one L1 topic Markdown path (global or workspace-scoped). */
 export function resolveTopicLocation(home, target = {}) {
 	const slug = topicSlug(target.topic)
 	if (slug === '') return null
@@ -588,14 +492,7 @@ export function resolveTopicLocation(home, target = {}) {
 	}
 }
 
-/**
- * Fast `mtimeNs`-cached listing of L1 topic names (no file reads).
- * Used on the prompt-assembly hot path to inject the compact topic index.
- *
- * @param home - optional harness home override.
- * @param target - optional `{ projectRoot?, scopeKey? }` for workspace topics.
- * @returns sorted array of topic names.
- */
+/** Fast `mtimeNs`-cached listing of L1 topic names (no file reads). */
 export function listTopicNames(home, target = {}) {
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
@@ -634,15 +531,7 @@ export function listTopicNames(home, target = {}) {
 	}
 }
 
-/**
- * Lightweight metadata listing of L1 topic shards: stats each file and never
- * reads its Markdown content. Health panels can show topic byte/character
- * estimates without pulling the whole directory into memory.
- *
- * @param home - optional harness home override.
- * @param target - optional `{ projectRoot?, scopeKey? }` for workspace topics.
- * @returns array of `{ topic, path, bytes, updatedAt }`, newest first.
- */
+/** Lightweight metadata listing of L1 topic shards: stats each file and never reads its Markdown content. */
 export function listTopicStats(home, target = {}) {
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
@@ -680,13 +569,7 @@ export function listTopicStats(home, target = {}) {
 	return rows
 }
 
-/**
- * List all L1 topic Markdown shards in either global `topics/` or one workspace's `topics/`.
- *
- * @param home - optional harness home override.
- * @param target - optional `{ projectRoot?, scopeKey? }` for workspace topics.
- * @returns array of `{ topic, path, content, updatedAt }`, newest first.
- */
+/** List all L1 topic Markdown shards in either global `topics/` or one workspace's `topics/`. */
 export function listTopicMemories(home, target = {}) {
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
@@ -761,19 +644,7 @@ function buildNoteSections(content) {
 	})
 }
 
-/**
- * The parsed sections of one document, from cache when the file has not moved.
- *
- * Splitting and tokenising a Markdown note is the same work on every search, and
- * the answer only changes when the file does — so the work is keyed by path and
- * fingerprinted by `stat`, the same fingerprint {@link readMuseFile} trusts. A
- * document assembled without a path (a workspace directory with no
- * `MEMORY.md`) is parsed directly rather than cached under a key that is not
- * its own.
- *
- * @param doc - a document from `docs`, carrying `content` and `path`.
- * @returns the document's parsed sections.
- */
+/** The parsed sections of one document, from cache when the file has not moved. */
 function noteSectionsFor(doc) {
 	const filePath = typeof doc.path === 'string' && doc.path !== '' ? doc.path : ''
 	if (filePath === '') {
@@ -817,20 +688,7 @@ function statStamp(target) {
 	}
 }
 
-/**
- * A fingerprint of the six inputs the standing memory block is rendered from.
- *
- * Assembling a prompt asks this first: when nothing has moved, the whole
- * standing block — reading `MEMORY.md`, listing both topic directories,
- * rendering — can be skipped, which is most of the cost of the prefix. The
- * topic directories are stat'ed rather than read because the block carries
- * topic *names*, and a name changes exactly when its directory does.
- *
- * @param home - optional harness home override.
- * @param projectRoot - the session's project root, when it has one.
- * @param workspacesJsonPath - override for the legacy workspace-name map.
- * @returns a string that changes whenever any of the six inputs changes.
- */
+/** A fingerprint of the six inputs the standing memory block is rendered from. */
 export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 	const paths = resolveMusePaths(home)
 	let workspacePath = null
@@ -857,15 +715,7 @@ export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 		.join('|')
 }
 
-/**
- * Search across Markdown long-term notes (`MEMORY.md` + L1 `topics/*.md`,
- * global and workspace) using CJK/code token matching so curated knowledge is
- * discoverable alongside verbatim raw history.
- *
- * @param home - optional harness home override.
- * @param options - `{ query, scopeKey?, allWorkspaces?, limit? }`.
- * @returns matching section excerpts sorted by relevance.
- */
+/** Search across Markdown long-term notes (`MEMORY.md` + L1 `topics/*.md`, global and workspace) using CJK/code token matching so curated knowledge is discoverable alongside verbatim raw history. */
 export function searchMuseNotes(home, options = {}) {
 	const query = typeof options.query === 'string' ? options.query.trim() : ''
 	if (query === '') return []
@@ -1049,14 +899,7 @@ export function renderMuseMemoryStanding(input = {}) {
 	return blocks.join('\n\n')
 }
 
-/**
- * Parse the companion profile card fields from `IDENTITY.md`.
- *
- * Tolerates `- **Name**: ...`, `- Name: ...`, `Name：...`, and Chinese labels.
- *
- * @param markdown - raw `IDENTITY.md` content.
- * @returns `{ name, callUser, character, vibe, emoji }`.
- */
+/** Parse the companion profile card fields from `IDENTITY.md`. */
 export function parseIdentityCard(markdown) {
 	const card = { name: '', callUser: '', character: '', vibe: '', emoji: '' }
 	if (typeof markdown !== 'string' || markdown.trim() === '') return card
@@ -1095,12 +938,7 @@ export function parseIdentityCard(markdown) {
 	return card
 }
 
-/**
- * Build an `IDENTITY.md` document from quick-settings / profile fields.
- *
- * @param fields - `{ name?, callUser?, character?, vibe?, emoji? }`.
- * @returns markdown text.
- */
+/** Build an `IDENTITY.md` document from quick-settings / profile fields. */
 export function buildIdentityMarkdown(fields = {}) {
 	const name = typeof fields.name === 'string' && fields.name.trim() !== '' ? fields.name.trim() : '伴侣'
 	const callUser = typeof fields.callUser === 'string' ? fields.callUser.trim() : ''
@@ -1123,27 +961,13 @@ export function buildIdentityMarkdown(fields = {}) {
 	].join('\n')
 }
 
-/**
- * Whether a given `IDENTITY.md` already looks like Muse's profile-card format.
- *
- * @param text - existing file content.
- * @returns true when it contains Muse profile keys.
- */
+/** Whether a given `IDENTITY.md` already looks like Muse's profile-card format. */
 function looksLikeMuseIdentity(text) {
 	const card = parseIdentityCard(text)
 	return card.name !== '' || card.character !== '' || card.vibe !== '' || card.emoji !== ''
 }
 
-/**
- * One-time lossless migration from legacy `dsh-soul` files & SQLite tables into
- * the Muse Markdown layout, plus starter template seeding for any missing files.
- *
- * Never deletes any legacy file. If legacy `IDENTITY.md` contained persona/rules
- * text, copies it to `IDENTITY.legacy.md` first and migrates its body to `SOUL.md`.
- *
- * @param options - `{ home?, store?, seedTemplates?: boolean }`.
- * @returns `{ migrated: boolean, seeded: string[], workspaceMigrated: number }`.
- */
+/** One-time lossless migration from legacy `dsh-soul` files & SQLite tables into the Muse Markdown layout, plus starter template seeding for any missing files. */
 export function ensureMuseFiles(options = {}) {
 	const home = options.home ?? resolveSoulHome()
 	const store = options.store ?? null
@@ -1306,12 +1130,7 @@ export function ensureMuseFiles(options = {}) {
 	return { migrated, seeded, workspaceMigrated }
 }
 
-/**
- * List all workspace `MEMORY.md` files under `~/.dsh/soul/workspaces/`.
- *
- * @param home - optional harness home override.
- * @returns array of `{ dirName, scopeKey, workspaceName, path, content, updatedAt }`.
- */
+/** List all workspace `MEMORY.md` files under `~/.dsh/soul/workspaces/`. */
 export function listWorkspaceMemories(home) {
 	const workspacesDir = join(resolveMuseRoot(home), MUSE_WORKSPACES_DIR)
 	if (!existsSync(workspacesDir)) return []
@@ -1345,28 +1164,12 @@ export function listWorkspaceMemories(home) {
 	return rows
 }
 
-/**
- * Whether a scope key is safe to build a directory name from.
- *
- * The one whitelist every workspace path is checked against, so a key coming
- * from an import file can never walk out of `workspaces/`.
- *
- * @param scopeKey - candidate key.
- * @returns true when the key matches the whitelist.
- */
+/** Whether a scope key is safe to build a directory name from. */
 export function isValidWorkspaceScopeKey(scopeKey) {
 	return typeof scopeKey === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(scopeKey)
 }
 
-/**
- * Permanently remove a workspace's `MEMORY.md` directory under `$DSH_HOME/mind/workspaces/`.
- *
- * Used to clean up project memory left behind by deleted or renamed workspaces.
- *
- * @param home - optional harness home override.
- * @param scopeKey - the workspace scope key.
- * @returns `{ ok: true, deleted, scopeKey }` or `{ ok: false, code, message }`.
- */
+/** Permanently remove a workspace's `MEMORY.md` directory under `$DSH_HOME/mind/workspaces/`. */
 export function deleteWorkspaceMemory(home, scopeKey) {
 	const key = typeof scopeKey === 'string' ? scopeKey.trim() : ''
 	if (!isValidWorkspaceScopeKey(key)) {
@@ -1393,16 +1196,7 @@ export function deleteWorkspaceMemory(home, scopeKey) {
 	return { ok: true, deleted, scopeKey: key }
 }
 
-/**
- * Permanently remove a single L1 topic Markdown shard (`topics/<slug>.md`).
- *
- * Validates both workspace scope key (if provided) and topic slug so callers
- * can never escape `topics/`.
- *
- * @param home - optional harness home override.
- * @param target - `{ topic, scopeKey?, projectRoot? }`.
- * @returns `{ ok: true, deleted, topic, path }` or `{ ok: false, code, message }`.
- */
+/** Permanently remove a single L1 topic Markdown shard (`topics/<slug>.md`). */
 export function deleteTopicMemory(home, target = {}) {
 	const loc = resolveTopicLocation(home, target)
 	if (loc === null) {

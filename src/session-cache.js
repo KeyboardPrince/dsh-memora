@@ -1,20 +1,4 @@
-/**
- * KV-Cache preserving standing-memory snapshots with dynamic `<memory-delta>` tail.
- *
- * Why this exists:
- * `STANDING_SECTION` sits in the system prompt prefix (`order: 128`). Updating
- * `MEMORY.md` mid-session previously mutated that prefix and invalidated the
- * LLM's Prefix KV-Cache for every subsequent token (up to a 10x input cost hit
- * on DeepSeek API).
- *
- * This module freezes each session's initial rendered standing block so the
- * prefix stays byte-for-byte identical for the whole session, and emits only a
- * compact line-level delta at the dynamic tail (`order: 10130`) whenever
- * `MEMORY.md` or topic shards change mid-session. On context compaction, the
- * snapshot unfreezes and merges cleanly into a fresh baseline.
- *
- * @module @local/dsh-mind/session-cache
- */
+/** KV-Cache preserving standing-memory snapshots with dynamic `<memory-delta>` tail. */
 
 /** Prompt section carrying mid-session memory deltas at the dynamic tail. */
 export const MEMORY_DELTA_SECTION = 'soul:memory-delta'
@@ -39,14 +23,7 @@ function substantiveLines(markdown) {
 		.filter((line) => line !== '' && !/^#{1,6}\s+/.test(line))
 }
 
-/**
- * Compute a compact, human-readable line diff between a frozen baseline and
- * the current document text.
- *
- * @param baseText - snapshot text captured when the session started.
- * @param nextText - current text on disk.
- * @returns `{ added: string[], removed: string[] }`.
- */
+/** Compute a compact, human-readable line diff between a frozen baseline and the current document text. */
 export function computeMarkdownDelta(baseText, nextText) {
 	if ((baseText ?? '') === (nextText ?? '')) return { added: [], removed: [] }
 	const baseLines = substantiveLines(baseText)
@@ -157,13 +134,7 @@ export function createStandingSnapshotCache(options = {}) {
 		}
 	}
 
-	/**
-	 * Resolve the frozen static standing block and any mid-session delta for `sessionId`.
-	 *
-	 * @param sessionId - active session id (when empty, bypasses freezing).
-	 * @param current - `{ standingText, globalMemory, workspaceMemory, workspaceName, globalTopics, workspaceTopics }`.
-	 * @returns `{ standing: string, delta: string, frozen: boolean, changed: boolean }`.
-	 */
+	/** Resolve the frozen static standing block and any mid-session delta for `sessionId`. */
 	function resolve(sessionId, current) {
 		const standingText = typeof current?.standingText === 'string' ? current.standingText : ''
 		if (typeof sessionId !== 'string' || sessionId === '') {

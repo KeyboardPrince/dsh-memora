@@ -1,37 +1,287 @@
-/**
- * High-speed in-memory contiguous flat vector index for `mind.db`.
- *
- * Why this exists:
- * 1. The legacy JS fallback capped vector search at `MAX_VECTOR_SCAN = 2000`,
- *    making every raw older than 2,000 rows completely invisible to semantic
- *    search, while copying and recomputing norms/sqrt on every single query.
- * 2. Even with `sqlite-vec`, scanning `raw` without a `vec0` index pulled full
- *    text + 2KB BLOB rows out of SQLite pages on every query.
- *
- * This module maintains a lazily-loaded, incrementally-updated Structure-of-Arrays
- * (SoA) flat index per open store, in one of two exact modes:
- * - `float-flat` (under 2,048 slots, or vectors narrower than 32 dims): a
- *   pre-normalized contiguous `Float32Array` arena answers every query with a
- *   pure dot-product scan — no per-query BLOB reads, no allocations, no
- *   `Math.sqrt`.
- * - `int8-flat` (2,048 slots and 32 dims or more): the float arena is released
- *   (a 512-dim corpus drops from 4 bytes to 1 byte per component), a single
- *   `Int8Array` mirror ranks the corpus, and the Top-48 candidates are re-ranked
- *   with their exact Float32 vectors read back from SQLite. The ranking is the
- *   same float math as before — the int8 mirror only chooses which rows are
- *   worth reading.
- *
- * Integer-interned `scopeId`, byte `roleId`, and `Float64Array` `ts` let scope,
- * time (`since` / `days`), and speaker pre-filtering execute as primitive CPU
- * comparisons inside the scan loop. Full corpus coverage (no 2,000-row cliff)
- * at < 3ms per 10,000–50,000 rows.
- *
- * @module @local/dsh-mind/vec-index
- */
+import { readFileSync } from 'node:fs'
+import { atomicProduce, atomicWriteFileStrict } from './atomic-write.js'
 
-import { normalizeVector } from './vector.js'
-import { decodeVector } from './vector-codec.js'
-import { readVecCache, writeVecCache } from './vec-cache-file.js'
+// --- vector math ---
+/** Vectors: what one is, and how similar two of them are. */
+
+/** Whether a value can be read as a vector. */
+export function isVector(value) {
+	return Array.isArray(value) || ArrayBuffer.isView(value)
+}
+
+/** The cosine of the angle between two vectors. */
+export function cosineSimilarity(left, right) {
+	if (!isVector(left) || !isVector(right)) return Number.NaN
+	if (left.length === 0 || left.length !== right.length) return Number.NaN
+	let dot = 0
+	let leftSquared = 0
+	let rightSquared = 0
+	for (let index = 0; index < left.length; index += 1) {
+		const a = left[index]
+		const b = right[index]
+		if (!Number.isFinite(a) || !Number.isFinite(b)) return Number.NaN
+		dot += a * b
+		leftSquared += a * a
+		rightSquared += b * b
+	}
+	if (leftSquared === 0 || rightSquared === 0) return Number.NaN
+	return dot / Math.sqrt(leftSquared * rightSquared)
+}
+
+/** L2-normalize a vector into a fresh Float32Array, or return null if invalid/zero. */
+export function normalizeVector(vector) {
+	if (!isVector(vector) || vector.length === 0) return null
+	const n = vector.length
+	let sumSq = 0
+	for (let i = 0; i < n; i += 1) {
+		const v = vector[i]
+		if (!Number.isFinite(v)) return null
+		sumSq += v * v
+	}
+	if (sumSq === 0) return null
+	const invNorm = 1 / Math.sqrt(sumSq)
+	const out = new Float32Array(n)
+	for (let i = 0; i < n; i += 1) {
+		out[i] = vector[i] * invNorm
+	}
+	return out
+}
+
+/** Fast dot product between a query vector and a slice inside a flat Float32Array arena. */
+
+
+// --- vector codec ---
+/** Compact vector codec for stored embeddings. */
+
+
+/** Magic in the compact header: bytes 4D 56 43 31 ("MVC1") little endian. */
+export const VECTOR_COMPACT_MAGIC = 0x3143564d
+
+/** Bytes before the Int8 payload: magic + float32 scale + uint16 dim. */
+export const VECTOR_COMPACT_HEADER_BYTES = 10
+
+/** Whether a blob carries the compact header. */
+export function isCompactVector(blob) {
+	if (!ArrayBuffer.isView(blob) || blob.byteLength < VECTOR_COMPACT_HEADER_BYTES) return false
+	return new DataView(blob.buffer, blob.byteOffset, blob.byteLength).getUint32(0, true) === VECTOR_COMPACT_MAGIC
+}
+
+/** Encode a vector as plain little-endian float32 bytes for `raw.embedding`. */
+export function encodeVector(vector) {
+	if (!ArrayBuffer.isView(vector) && !Array.isArray(vector)) return null
+	if (vector.length === 0) return null
+	const floats = vector instanceof Float32Array ? vector : Float32Array.from(vector)
+	return new Uint8Array(floats.buffer, floats.byteOffset, floats.byteLength)
+}
+
+/** Encode a vector as the compact normalized Int8 format. */
+export function encodeVectorCompact(vector) {
+	const unit = normalizeVector(vector)
+	if (unit === null) return null
+	const dim = unit.length
+	if (dim > 0xffff) return null
+	let maxAbs = 0
+	for (let i = 0; i < dim; i += 1) {
+		const abs = Math.abs(unit[i])
+		if (abs > maxAbs) maxAbs = abs
+	}
+	if (!(maxAbs > 0)) return null
+	const scale = maxAbs / 127
+	const bytes = new Uint8Array(VECTOR_COMPACT_HEADER_BYTES + dim)
+	const view = new DataView(bytes.buffer)
+	view.setUint32(0, VECTOR_COMPACT_MAGIC, true)
+	view.setFloat32(4, scale, true)
+	view.setUint16(8, dim, true)
+	const payload = new Int8Array(bytes.buffer, VECTOR_COMPACT_HEADER_BYTES, dim)
+	for (let i = 0; i < dim; i += 1) {
+		const q = Math.round(unit[i] / scale)
+		payload[i] = q > 127 ? 127 : q < -127 ? -127 : q
+	}
+	return bytes
+}
+
+/** Decode either a legacy float32 BLOB or a compact Int8 BLOB to Float32Array. */
+export function decodeVector(blob) {
+	if (!ArrayBuffer.isView(blob) || blob.byteLength === 0) return null
+	const byteLength = blob.byteLength
+	if (byteLength >= VECTOR_COMPACT_HEADER_BYTES && isCompactVector(blob)) {
+		const bytes = new Uint8Array(byteLength)
+		bytes.set(new Uint8Array(blob.buffer, blob.byteOffset, byteLength))
+		const view = new DataView(bytes.buffer)
+		const scale = view.getFloat32(4, true)
+		const dim = view.getUint16(8, true)
+		if (!Number.isFinite(scale) || !(scale > 0) || dim === 0) return null
+		if (byteLength !== VECTOR_COMPACT_HEADER_BYTES + dim) return null
+		const payload = new Int8Array(bytes.buffer, VECTOR_COMPACT_HEADER_BYTES, dim)
+		const out = new Float32Array(dim)
+		for (let i = 0; i < dim; i += 1) out[i] = payload[i] * scale
+		return out
+	}
+	if (byteLength % 4 !== 0) return null
+	const bytes = new Uint8Array(byteLength)
+	bytes.set(new Uint8Array(blob.buffer, blob.byteOffset, byteLength))
+	return new Float32Array(bytes.buffer)
+}
+
+
+// --- vec cache file ---
+/** The on-disk snapshot of the quantized vector index: `mind.vec.bin`. */
+
+/** `"MVEC"` — the first four bytes of every cache file. */
+export const VEC_CACHE_MAGIC = 0x4d564543
+
+/** Bumped whenever the layout changes; an older file is then simply rebuilt. */
+export const VEC_CACHE_VERSION = 1
+
+const HEADER_BYTES = 32
+
+const CRC_TABLE = (() => {
+	const table = new Uint32Array(256)
+	for (let i = 0; i < 256; i += 1) {
+		let value = i
+		for (let bit = 0; bit < 8; bit += 1) {
+			value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
+		}
+		table[i] = value >>> 0
+	}
+	return table
+})()
+
+/** CRC-32 of `bytes[start, end)`. */
+function crc32(bytes, start, end) {
+	let crc = 0xffffffff
+	for (let i = start; i < end; i += 1) {
+		crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8)
+	}
+	return (crc ^ 0xffffffff) >>> 0
+}
+
+/** The byte length one snapshot occupies. */
+function layoutLength(dim, count, metaLen) {
+	const padLen = (8 - (metaLen % 8)) % 8
+	return HEADER_BYTES + metaLen + padLen + count * 8 + count * 4 + count * 3 + count * dim
+}
+
+/** Copy the first `length` elements of a typed array into `target` at `offset`. */
+function copySection(target, offset, typed, length) {
+	const bytes = new Uint8Array(typed.buffer, typed.byteOffset, length * typed.BYTES_PER_ELEMENT)
+	target.set(bytes, offset)
+	return offset + bytes.byteLength
+}
+
+/** Write one index snapshot, replacing the previous file atomically. */
+export function writeVecCache(cachePath, snapshot) {
+	if (typeof cachePath !== 'string' || cachePath === '') return false
+	const dim = snapshot?.dim
+	const count = snapshot?.count
+	if (!Number.isInteger(dim) || dim <= 0 || !Number.isInteger(count) || count <= 0) return false
+	const source = snapshot
+	for (const [name, per] of [
+		['qArena', dim],
+		['ts', 1],
+		['scopeIds', 1],
+		['roleIds', 1],
+		['alive', 1],
+		['slotKinds', 1],
+	]) {
+		const typed = source[name]
+		if (!ArrayBuffer.isView(typed) || typed.length < count * per) return false
+	}
+	if (!Array.isArray(source.parentIds) || source.parentIds.length < count) return false
+	if (!Array.isArray(source.slotKeys) || source.slotKeys.length < count) return false
+
+	const metaBytes = Buffer.from(
+		JSON.stringify({
+			fingerprint: source.fingerprint,
+			scopeEntries: source.scopeEntries,
+			parentIds: source.parentIds.slice(0, count),
+			slotKeys: source.slotKeys.slice(0, count),
+		}),
+		'utf8',
+	)
+	const total = layoutLength(dim, count, metaBytes.byteLength)
+	const buffer = Buffer.alloc(total)
+	buffer.writeUInt32LE(VEC_CACHE_MAGIC, 0)
+	buffer.writeUInt32LE(VEC_CACHE_VERSION, 4)
+	buffer.writeUInt32LE(dim, 8)
+	buffer.writeUInt32LE(count, 12)
+	buffer.writeUInt32LE(metaBytes.byteLength, 16)
+	metaBytes.copy(buffer, HEADER_BYTES)
+
+	let offset = HEADER_BYTES + metaBytes.byteLength + ((8 - (metaBytes.byteLength % 8)) % 8)
+	offset = copySection(buffer, offset, source.ts, count)
+	offset = copySection(buffer, offset, source.scopeIds, count)
+	offset = copySection(buffer, offset, source.roleIds, count)
+	offset = copySection(buffer, offset, source.alive, count)
+	offset = copySection(buffer, offset, source.slotKinds, count)
+	copySection(buffer, offset, source.qArena, count * dim)
+
+	buffer.writeUInt32LE(crc32(buffer, HEADER_BYTES, total), 20)
+	// The bytes are produced into the sibling temporary `atomicProduce` owns, and
+	// the rename onto the real name is the single moment the file becomes visible.
+	return atomicProduce(cachePath, (temporary) => atomicWriteFileStrict(temporary, buffer))
+}
+
+/** Read one index snapshot, or answer `null` when it cannot be trusted. */
+export function readVecCache(cachePath, expectedFingerprint) {
+	try {
+		if (typeof cachePath !== 'string' || cachePath === '') return null
+		const file = readFileSync(cachePath)
+		if (file.byteLength < HEADER_BYTES) return null
+		if (file.readUInt32LE(0) !== VEC_CACHE_MAGIC) return null
+		if (file.readUInt32LE(4) !== VEC_CACHE_VERSION) return null
+		const dim = file.readUInt32LE(8)
+		const count = file.readUInt32LE(12)
+		const metaLen = file.readUInt32LE(16)
+		const checksum = file.readUInt32LE(20)
+		if (dim === 0 || count === 0) return null
+		const total = layoutLength(dim, count, metaLen)
+		if (file.byteLength !== total) return null
+		if (crc32(file, HEADER_BYTES, total) !== checksum) return null
+
+		const meta = JSON.parse(file.subarray(HEADER_BYTES, HEADER_BYTES + metaLen).toString('utf8'))
+		if (meta?.fingerprint !== expectedFingerprint) return null
+		if (!Array.isArray(meta.parentIds) || meta.parentIds.length !== count) return null
+		if (!Array.isArray(meta.slotKeys) || meta.slotKeys.length !== count) return null
+		if (!Array.isArray(meta.scopeEntries)) return null
+
+		// A Buffer handed out by readFileSync is a view into a shared pool, so its
+		const aligned = new ArrayBuffer(total)
+		new Uint8Array(aligned).set(file)
+		let offset = HEADER_BYTES + metaLen + ((8 - (metaLen % 8)) % 8)
+		if (offset % 8 !== 0) return null
+		const ts = new Float64Array(aligned, offset, count)
+		offset += count * 8
+		const scopeIds = new Int32Array(aligned, offset, count)
+		offset += count * 4
+		const roleIds = new Uint8Array(aligned, offset, count)
+		offset += count
+		const alive = new Uint8Array(aligned, offset, count)
+		offset += count
+		const slotKinds = new Uint8Array(aligned, offset, count)
+		offset += count
+		const qArena = new Int8Array(aligned, offset, count * dim)
+		return {
+			dim,
+			count,
+			qArena,
+			ts,
+			scopeIds,
+			roleIds,
+			alive,
+			slotKinds,
+			parentIds: meta.parentIds,
+			slotKeys: meta.slotKeys,
+			scopeEntries: meta.scopeEntries,
+		}
+	} catch {
+		return null
+	}
+}
+
+// --- flat vector index ---
+/** High-speed in-memory contiguous flat vector index for `mind.db`. */
+
 
 const INITIAL_CAPACITY = 256
 const QUANTIZE_MIN_DIM = 32
@@ -59,13 +309,7 @@ function decodeNormalized(blob) {
 	return floats === null ? null : normalizeVector(floats)
 }
 
-/**
- * Create a lazily-loaded contiguous vector index backed by one store's `raw` table.
- *
- * @param db - open `node:sqlite` handle.
- * @param options - `{ cachePath?: string }`; the `mind.vec.bin` snapshot path.
- * @returns flat vector index handle.
- */
+/** Create a lazily-loaded contiguous vector index backed by one store's `raw` table. */
 export function createFlatVectorIndex(db, options = {}) {
 	const cachePath = typeof options.cachePath === 'string' && options.cachePath !== '' ? options.cachePath : null
 	let loaded = false
@@ -133,8 +377,6 @@ export function createFlatVectorIndex(db, options = {}) {
 	const ensureCapacity = (needed, vectorDim) => {
 		if (dim === 0) dim = vectorDim
 		// Small databases (<2048 slots) and narrow vectors (<32 dims) keep only
-		// the Float32 arena. The Int8 mirror is allocated lazily only when the
-		// corpus actually reaches the quantized tier.
 		const wantQArena = dim >= QUANTIZE_MIN_DIM && (int8Only || qArena !== null || needed >= QUANTIZE_MIN_ROWS)
 		const ready = (int8Only || arena !== null) && (!wantQArena || qArena !== null)
 		if (needed <= capacity && ready) return
@@ -385,13 +627,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		return byKey
 	}
 
-	/**
-	 * Insert or update one live row's (or chunk's) embedding.
-	 *
-	 * @param row - `{ id, ts, scopeKind, scopeKey, role }`.
-	 * @param vector - numeric vector.
-	 * @param slotKey - optional chunk id; defaults to `row.id`.
-	 */
+	/** Insert or update one live row's (or chunk's) embedding. */
 	function upsert(row, vector, slotKey = row.id) {
 		if (!loaded) return
 		const unit = normalizeVector(vector)
@@ -442,11 +678,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		}
 	}
 
-	/**
-	 * Drop every slot belonging to one parent raw (used when chunks are purged).
-	 * The slot keys leave the maps, so a later restore forces a clean reload
-	 * instead of resurrecting slots whose database rows are gone.
-	 */
+	/** Drop every slot belonging to one parent raw (used when chunks are purged). */
 	function forgetParent(id) {
 		if (!loaded) return
 		const slots = parentToSlots.get(id)
@@ -466,8 +698,6 @@ export function createFlatVectorIndex(db, options = {}) {
 	/** Write the int8 mirror and its slot tables to `mind.vec.bin`. */
 	function flushCache() {
 		// loadFromDb only opens the file once the corpus reaches the quantized
-		// tier, so a mirror that stays float-flat would write a file nothing ever
-		// reads back — one dead snapshot beside every small database.
 		if (!int8Only) return false
 		if (cachePath === null || !loaded) return false
 		if (dim === 0 || count === 0 || qArena === null) return false
@@ -489,13 +719,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		})
 	}
 
-	/**
-	 * Search top-K matching parent raw ids using native pre-filtering + pure dot
-	 * product, aggregating multi-chunk hits via MaxSim + 0.12 * SecondMaxSim.
-	 *
-	 * @param options - `{ vector, scope?, since?, role?, topK, minSimilarity? }`.
-	 * @returns array of `{ id, similarity, ts }` sorted best-first, or `null` if dimension mismatch.
-	 */
+	/** Search top-K matching parent raw ids using native pre-filtering + pure dot product, aggregating multi-chunk hits via MaxSim + 0.12 * SecondMaxSim. */
 	function search(options = {}) {
 		if (!loaded) loadFromDb()
 		if (count === 0 || dim === 0) return []
@@ -652,19 +876,7 @@ export function createFlatVectorIndex(db, options = {}) {
 		return aggregated.slice(0, topK)
 	}
 
-	/**
-	 * Search using several query vectors at once, returning parent raws ranked by
-	 * their best similarity to ANY query. This is the "one pass" used by windowed
-	 * recall: a long message becomes N window vectors, but the corpus is scanned
-	 * once (max over queries per slot) instead of N times.
-	 *
-	 * In the float tier the scan is a genuine single pass. In the quantized int8
-	 * tier it is also a genuine single pass: one coarse scan keeps each slot's
-	 * best query, then exact-reranks only the surviving candidates.
-	 *
-	 * @param options - `{ vectors: [], scope?, since?, role?, topK, minSimilarity? }`.
-	 * @returns array of `{ id, similarity, ts }` best-first.
-	 */
+	/** Search using several query vectors at once, returning parent raws ranked by their best similarity to ANY query. */
 	function searchMulti(options = {}) {
 		if (!loaded) loadFromDb()
 		if (count === 0 || dim === 0) return []
@@ -692,9 +904,6 @@ export function createFlatVectorIndex(db, options = {}) {
 		const targetRoleId = typeof options.role === 'string' && options.role !== '' ? roleCodeOf(options.role) : 0
 
 		// Per parent, keep the BEST similarity over (slot, query). No cross-query
-		// "second chunk" bonus: combining chunk A under query1 with chunk B under
-		// query2 would inflate a memory that only each query partially matches, and
-		// break "max over queries" semantics.
 		const byParent = new Map()
 		const record = (slot, sim, queryVector) => {
 			if (sim < minSim) return
@@ -718,8 +927,6 @@ export function createFlatVectorIndex(db, options = {}) {
 		const useCoarse = qArena !== null && (int8Only || count >= QUANTIZE_MIN_ROWS)
 		if (useCoarse) {
 			// Quantized tier: scan the int8 mirror ONCE, tracking each slot's best
-			// dot across ALL query vectors; then exact-rerank the winners with the
-			// query that won for each slot. A true single pass.
 			const qInts = queries.map((u) => {
 				const a = new Int8Array(dim)
 				for (let d = 0; d < dim; d += 1) {

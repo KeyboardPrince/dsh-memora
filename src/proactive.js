@@ -1,25 +1,4 @@
-/**
- * Adaptive intent-gated proactive recall (`soul:recall` dynamic tail section
- * and DSH message-side recall injection).
- *
- * Why this exists:
- * Models frequently suffer from overconfidence in long sessions and forget to
- * call `mind_memory_search`, leaving curated L1 topics, engineering digests,
- * bi-temporal facts, and past decisions unused.
- *
- * Guardrails that prevent noise pollution:
- * 1. Adaptive intent gate (< 0.1ms): skips acknowledgements, greetings,
- *    ultra-short directives, and bare code dumps (0ms, 0 tokens).
- * 2. Unified relevance + margin gate: combines real semantic similarity
- *    (`aux_vec` + `raw` vectors), keyword coverage ratio, recency decay, and
- *    project-scope boost — eliminating weak 1-word OR hijacks and flat noise.
- * 3. Inclusive project + person visibility: global facts/topics/raws remain
- *    accessible inside project workspaces while other projects stay isolated.
- * 4. Chunk-accurate excerpts (`matchedExcerpt`) + session deduplication +
- *    compact framing (`systemPrompt` or `message` mode + obsolete notices).
- *
- * @module @local/dsh-mind/proactive
- */
+/** Adaptive intent-gated proactive recall (`soul:recall` dynamic tail section and DSH message-side recall injection). */
 
 import { stripInjectedBlocks } from './echo.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
@@ -110,13 +89,7 @@ function escapeReminder(text) {
 	return String(text ?? '').split(REMINDER_CLOSE).join(REMINDER_CLOSE_ESCAPED)
 }
 
-/**
- * Strip plumbing from a user prompt and collapse whitespace, WITHOUT clipping.
- * Code fences, URLs, injected recall/memory blocks and tags all become spaces.
- *
- * @param prompt - raw user prompt.
- * @returns the cleaned prompt text (may be longer than the embed budget).
- */
+/** Strip plumbing from a user prompt and collapse whitespace, WITHOUT clipping. */
 export function cleanPromptText(prompt) {
 	if (typeof prompt !== 'string') return ''
 	return stripInjectedBlocks(prompt)
@@ -128,20 +101,7 @@ export function cleanPromptText(prompt) {
 		.trim()
 }
 
-/**
- * Split a long prompt into overlapping character windows, so every part of the
- * message — including the middle — can be searched on its own.
- *
- * Why: a single pooled embedding holds only ~512 tokens, and padding it with
- * unrelated prose dilutes a question buried mid-message until it falls under
- * the relevance gate. Running recall per window (the best window wins) recovers
- * a question anywhere in the prompt — the same way long stored raws are chunked
- * before they are embedded. Short prompts yield a single window and behave
- * exactly as before.
- *
- * @param prompt - raw user prompt.
- * @returns array of non-empty window strings (empty when nothing is searchable).
- */
+/** Split a long prompt into overlapping character windows, so every part of the message — including the middle — can be searched on its own. */
 export function buildRecallQueryWindows(prompt) {
 	const cleaned = cleanPromptText(prompt)
 	if (cleaned === '') return []
@@ -155,8 +115,6 @@ export function buildRecallQueryWindows(prompt) {
 	}
 	if (windows.length <= MAX_RECALL_QUERY_WINDOWS) return windows.filter((w) => w !== '')
 	// Too many fine windows: produce EXACTLY MAX windows sampled evenly across the
-	// whole prompt (head .. tail, overlapping so a boundary never splits an ask).
-	// This is a HARD cap — a pathological paste can never spawn unbounded windows.
 	const K = MAX_RECALL_QUERY_WINDOWS
 	const size = Math.min(480, Math.ceil(len / (K * 0.85)))
 	const last = Math.max(0, len - size)
@@ -168,16 +126,7 @@ export function buildRecallQueryWindows(prompt) {
 	return tiled.filter((w) => w !== '')
 }
 
-/**
- * Order recall windows so a bounded budget spends its first slices on the
- * places most likely to contain the user's ask: the head and tail, a bounded
- * set of question-like windows, and an evenly spaced skeleton of the whole
- * prompt. Every original index is returned exactly once; the tail of the
- * list is the ordinary windows in their original order.
- *
- * @param windows - window strings from {@link buildRecallQueryWindows}.
- * @returns window indices in priority order.
- */
+/** Order recall windows so a bounded budget spends its first slices on the places most likely to contain the user's ask: the head and tail, a bounded set of question-like windows, and an evenly spaced skeleton of the whole prompt. */
 export function orderRecallWindows(windows) {
 	const list = Array.isArray(windows) ? windows : []
 	const n = list.length
@@ -238,17 +187,7 @@ export function orderRecallWindows(windows) {
 	return order
 }
 
-/**
- * Embed query windows under a wall-clock budget. Vectors are returned in the
- * original window order, with `null` for every window the budget did not
- * reach. A timed-out batch is not retried: the caller stops sending work so a
- * busy worker cannot accumulate stale jobs for the next turn.
- *
- * @param windows - window strings from {@link buildRecallQueryWindows}.
- * @param embed - `(texts, options) => Promise<Array<Float32Array|null>|null>`.
- * @param options - `{ budgetMs?, now? }`; `budgetMs: 0` disables the cap.
- * @returns `{ vectors, embedded, attempted, budgetExhausted }`.
- */
+/** Embed query windows under a wall-clock budget. */
 export async function embedRecallQueryWindows(windows, embed, options = {}) {
 	const list = Array.isArray(windows) ? windows : []
 	const vectors = new Array(list.length).fill(null)
@@ -306,17 +245,7 @@ export async function embedRecallQueryWindows(windows, embed, options = {}) {
 	}
 }
 
-/**
- * Clean a user prompt before sending it to the embedding model:
- * strips fenced code blocks, raw URLs, injected recall/memory blocks and tags,
- * collapses whitespace, and keeps the leading 320 characters.
- *
- * Long prompts are handled by {@link buildRecallQueryWindows}; this single-text
- * form is the short-prompt path and the keyword source for one window.
- *
- * @param prompt - raw user prompt.
- * @returns cleaned natural-language sentence for dense embedding.
- */
+/** Clean a user prompt before sending it to the embedding model: */
 export function cleanPromptForEmbedding(prompt) {
 	const cleaned = cleanPromptText(prompt)
 	if (cleaned === '') return ''
@@ -324,12 +253,7 @@ export function cleanPromptForEmbedding(prompt) {
 	return chars.length > MAX_EMBED_PROMPT_CHARS ? chars.slice(0, MAX_EMBED_PROMPT_CHARS).join('').trim() : cleaned
 }
 
-/**
- * Decide in < 0.1ms whether a user prompt warrants proactive memory recall.
- *
- * @param prompt - latest user prompt text (stripped of injected blocks).
- * @returns true when proactive recall should run.
- */
+/** Decide in < 0.1ms whether a user prompt warrants proactive memory recall. */
 export function shouldProactiveRecall(prompt) {
 	if (typeof prompt !== 'string') return false
 	const trimmed = prompt.trim()
@@ -348,14 +272,7 @@ export function shouldProactiveRecall(prompt) {
 	return true
 }
 
-/**
- * Extract concise, high-signal search keywords from a natural-language user prompt
- * using compound-preserving segmentation (`数据库`, `服务器`, `锁库`, `D盘`, `30天`)
- * and stop-word filtering.
- *
- * @param prompt - user prompt text.
- * @returns concise space-separated keyword query (<= 100 chars).
- */
+/** Extract concise, high-signal search keywords from a natural-language user prompt using compound-preserving segmentation (`数据库`, `服务器`, `锁库`, `D盘`, `30天`) and stop-word filtering. */
 export function extractRecallQuery(prompt) {
 	if (typeof prompt !== 'string') return ''
 	const prose = cleanPromptText(prompt)
@@ -429,15 +346,7 @@ function recallClauseScore(clause) {
 	return score
 }
 
-/**
- * Turn a long recall window into a smaller semantic query when the window
- * contains a recognizable question, requirement, or conclusion. Windows with
- * no such signal keep their full text so ordinary context is not discarded.
- *
- * @param window - one cleaned recall window.
- * @param options - `{ maxChars? }`; defaults to 220 characters.
- * @returns focused query text, or the original window when no cue exists.
- */
+/** Turn a long recall window into a smaller semantic query when the window contains a recognizable question, requirement, or conclusion. */
 export function buildRecallEmbeddingText(window, options = {}) {
 	if (typeof window !== 'string') return ''
 	const prose = cleanPromptText(window)
@@ -498,13 +407,7 @@ function computeKeywordCoverage(haystack, queryTerms) {
 	return { coverage, exactPhraseBonus }
 }
 
-/**
- * Format retrieved proactive recall items for either DSH message-side injection
- * (`mode: 'message'`) or legacy `systemPrompt` dynamic tail (`mode: 'systemPrompt'`).
- *
- * @param input - `{ items: Array<{ line?: string, text?: string }>, mode?: 'message' | 'systemPrompt' }`.
- * @returns formatted recall block string, or `''` when empty.
- */
+/** Format retrieved proactive recall items for either DSH message-side injection (`mode: 'message'`) or legacy `systemPrompt` dynamic tail (`mode: 'systemPrompt'`). */
 export function formatRecallInjection({ items = [], mode = 'systemPrompt' } = {}) {
 	const list = Array.isArray(items)
 		? items
@@ -529,13 +432,7 @@ export function formatRecallInjection({ items = [], mode = 'systemPrompt' } = {}
 	].join('\n')
 }
 
-/**
- * Format a one-shot AI correction notice listing memories recently marked
- * obsolete/retired so the model stops relying on outdated context.
- *
- * @param retiredItems - array of `{ id?, summary?, text?, line?, reason? }` or strings.
- * @returns formatted notice block, or `''` when empty.
- */
+/** Format a one-shot AI correction notice listing memories recently marked obsolete/retired so the model stops relying on outdated context. */
 export function formatObsoleteNotice(retiredItems = []) {
 	const list = Array.isArray(retiredItems) ? retiredItems : []
 	const lines = []
@@ -574,12 +471,7 @@ function parseTopicAuxRef(refId) {
 	return { scope: 'global', topic: clean }
 }
 
-/**
- * Build unified, relevance-gated proactive recall candidates and formatted block.
- *
- * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars?, preExtractedQuery?, keywordQuery?, keywordCache?, now?, mode? }`.
- * @returns `{ block, refs, clues, items }`.
- */
+/** Build unified, relevance-gated proactive recall candidates and formatted block. */
 export function buildProactiveRecall(options = {}) {
 	const prompt = typeof options.prompt === 'string' ? options.prompt : ''
 	const gateText = typeof options.gateText === 'string' && options.gateText !== '' ? options.gateText : prompt
@@ -996,12 +888,7 @@ export function buildProactiveRecall(options = {}) {
 	return { block, refs, clues, items: kept }
 }
 
-/**
- * Run high-confidence, deduplicated proactive recall for the current turn.
- *
- * @param options - `{ store, home, prompt, scope?, queryVector?, buffer?, sessionId?, turnId?, maxClues?, maxChars?, preExtractedQuery?, now?, mode? }`.
- * @returns `{ block: string, refs: string[], clues: Array<{ ref, text }> }`.
- */
+/** Run high-confidence, deduplicated proactive recall for the current turn. */
 export function runProactiveRecall(options = {}) {
 	const res = buildProactiveRecall(options)
 	return {

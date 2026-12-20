@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from '../src/embed-protocol.js'
-import { JsonLineWorker } from '../src/json-line-worker.js'
+import { JsonLineWorker } from '../src/embed.js'
 
 const worker = fileURLToPath(new URL('../src/embed-worker.js', import.meta.url))
 const poison = fileURLToPath(new URL('./fixtures/embed-poison.js', import.meta.url))

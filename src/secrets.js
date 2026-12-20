@@ -1,34 +1,6 @@
-/**
- * The write-time secret screen.
- *
- * Three facts shape this file.
- *
- * 1. The memory database is plain text on disk, in a file the user is invited
- *    to open. A credential written into it is a credential exposed for as long
- *    as the row lives, so the screen runs before the insert rather than after
- *    it.
- *
- * 2. The screen is a *pattern* check, not a classifier. It catches the shapes
- *    credentials actually have (a vendor prefix plus a long opaque tail) and
- *    deliberately leaves prose alone: `sk-` followed by eight or more
- *    identifier characters is a key, `sk-` in a sentence about keys is not.
- *    Over-blocking would train the user to route around the check.
- *
- * 3. A refusal never echoes the match. The reason names the pattern family —
- *    which is what tells the user what to remove — and nothing else, because
- *    repeating the secret into the command result, and from there into the
- *    session log, would undo the point of the refusal.
- *
- * @module @local/dsh-soul/secrets
- */
+/** The write-time secret screen. */
 
-/**
- * Credential shapes worth refusing, most specific first.
- *
- * Order matters only for the label a match reports: an Anthropic key also
- * matches the plain `sk-` rule, and naming the narrower family is more useful.
- * No pattern carries the `g` flag, so a shared regex has no lastIndex state.
- */
+/** Credential shapes worth refusing, most specific first. */
 export const SECRET_PATTERNS = [
 	{
 		label: 'Anthropic 风格的密钥（sk-ant-…）',
@@ -68,12 +40,7 @@ export const SECRET_PATTERNS = [
 	},
 ]
 
-/**
- * Find the first credential shape in a piece of text.
- *
- * @param text - the candidate memory text.
- * @returns the matched family's label, or null when nothing matched.
- */
+/** Find the first credential shape in a piece of text. */
 export function detectSecret(text) {
 	if (typeof text !== 'string' || text === '') return null
 	for (const entry of SECRET_PATTERNS) {
@@ -94,17 +61,7 @@ const REDACT_PATTERNS = SECRET_PATTERNS.map((entry) => ({
 		: new RegExp(entry.pattern.source, entry.pattern.flags + 'g'),
 }))
 
-/**
- * Redact every credential shape in `text` in-place without echoing any secret.
- *
- * Used by raw verbatim ingestion so a long, valuable engineering discussion
- * containing an accidental example token keeps 99% of its context safely
- * masked, while pure-credential snippets (`remainingMeaningfulChars < 16`)
- * are still dropped completely.
- *
- * @param text - candidate text.
- * @returns `{ text, redacted, rules, remainingMeaningfulChars }`.
- */
+/** Redact every credential shape in `text` in-place without echoing any secret. */
 export function redactSecrets(text) {
 	if (typeof text !== 'string' || text === '') {
 		return { text: '', redacted: false, rules: [], remainingMeaningfulChars: 0 }
@@ -131,12 +88,7 @@ export function redactSecrets(text) {
 	}
 }
 
-/**
- * The refusal the user reads when the screen fires.
- *
- * @param label - the family label from {@link detectSecret}.
- * @returns the explanation, which never contains the matched text.
- */
+/** The refusal the user reads when the screen fires. */
 export function secretRefusal(label) {
 	return [
 		'没记住：这段文本里有密钥（识别为「' + label + '」）。',

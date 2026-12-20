@@ -1,16 +1,4 @@
-/**
- * The one host coupling the model tools need: `defineTool`, the spec→JSON-Schema
- * converter the tool registry consumes.
- *
- * `@deepseek-ai/dsh-tools` is an optional peer — a desktop profile never
- * installs it — so a bare import at module scope could take the whole plugin
- * entry down. The resolution therefore degrades: try the host loader first,
- * fall back to the local converter below (the same minimal fallback
- * `dsh-neo4j-memory` ships and the registry accepts — the registry consumes
- * the *converted* form, which is exactly what the fallback produces).
- *
- * @module @local/dsh-soul/define-tool
- */
+/** The one host coupling the model tools need: `defineTool`, the spec→JSON-Schema converter the tool registry consumes. */
 
 const PARAMETER_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object'])
 
@@ -25,18 +13,7 @@ function parameterSchema(name, spec) {
 	return schema
 }
 
-/**
- * Project an author-side output schema onto the raw subset the registry enforces.
- *
- * The host's JSON Schema subset has no author-only `json` type: the official
- * `defineTool` compiles that node into an annotation-only schema before the
- * definition reaches `tools.register`. A profile-installed plugin cannot resolve
- * `@deepseek-ai/dsh-tools`, so this converter has to do the same projection —
- * otherwise `register` rejects every tool with `JsonSchemaError[UNSUPPORTED_SCHEMA]`.
- *
- * @param schema - the authored `output.schema`.
- * @returns the same schema with `type: 'json'` dropped, other shapes untouched.
- */
+/** Project an author-side output schema onto the raw subset the registry enforces. */
 function projectOutputSchema(schema) {
 	if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return schema
 	if (schema.type !== 'json') return schema
@@ -44,13 +21,7 @@ function projectOutputSchema(schema) {
 	return annotations
 }
 
-/**
- * The local converter: a spec with per-parameter `required` flags in, the
- * registry-ready JSON-Schema form out.
- *
- * @param options - `{ name, description, parameters, output, execute }`.
- * @returns the tool definition the registry consumes.
- */
+/** The local converter: a spec with per-parameter `required` flags in, the registry-ready JSON-Schema form out. */
 export function localDefineTool(options) {
 	if (!options || typeof options.name !== 'string' || !options.name) throw new Error('defineTool: name is required')
 	if (typeof options.execute !== 'function') throw new Error('defineTool(' + options.name + '): execute must be a function')
@@ -72,11 +43,7 @@ export function localDefineTool(options) {
 	return definition
 }
 
-/**
- * The model-only memory write boundary. Human commands and panel saves do not
- * pass through tool registration, so they keep their explicit-channel rules.
- * Read-only calls name their write shape at registration and stay available.
- */
+/** The model-only memory write boundary. */
 export function gateMemoryWrite(definition, memoryEnabled, isWrite = () => true) {
 	return {
 		...definition,
@@ -89,12 +56,7 @@ export function gateMemoryWrite(definition, memoryEnabled, isWrite = () => true)
 	}
 }
 
-/**
- * The converter to build tools with: the host one when it resolves, the local
- * one otherwise. Never throws.
- *
- * @returns a `defineTool` function.
- */
+/** The converter to build tools with: the host one when it resolves, the local one otherwise. */
 export async function resolveDefineTool() {
 	try {
 		const module = await import('@deepseek-ai/dsh-tools')

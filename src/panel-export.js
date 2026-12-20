@@ -1,14 +1,6 @@
-/**
- * Export and import of the Muse documents and the database.
- *
- * Split out of `panel.js`: the readable Markdown backup, the JSON export, the
- * hot `VACUUM INTO` snapshot and the atomic JSON import live here. `panel.js`
- * keeps the route and the HTTP envelope.
- *
- * @module @local/dsh-mind/panel-export
- */
+/** Export and import of the Muse documents and the database. */
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
@@ -144,14 +136,7 @@ export function backupFileName() {
 	return 'mind-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.db'
 }
 
-/**
- * A consistent `VACUUM INTO` copy of the database, as bytes.
- *
- * The copy is produced inside a throwaway temporary directory and read back
- * whole, so the caller streams it to wherever the person chose and nothing is
- * ever written under the plugin's own data directory. The directory is removed
- * whether the copy succeeded or not.
- */
+/** A consistent `VACUUM INTO` copy of the database, as bytes. */
 export function backupDatabase(store) {
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-backup-'))
 	try {
@@ -277,12 +262,7 @@ function buildArchiveRestorePlan(resolvedHome, paths, documents) {
 	return { ok: true, plan }
 }
 
-/**
- * Remove topic and workspace Markdown files that are not part of the archive's
- * restore plan, so restoring behaves as a clean mirror instead of a merge. Only
- * paths inside the memory root are touched, and only after the pre-restore
- * backup already exists.
- */
+/** Remove topic and workspace Markdown files that are not part of the archive's restore plan, so restoring behaves as a clean mirror instead of a merge. */
 function pruneOrphanRestoredFiles(paths, plannedSet) {
 	let pruned = 0
 	const dropOrphan = (targetPath) => {
@@ -326,15 +306,7 @@ function pruneOrphanRestoredFiles(paths, plannedSet) {
 	return pruned
 }
 
-/**
- * Validate and restore a `.memora.gz` archive.
- *
- * Every format, SQLite header, scope key, topic and path boundary check runs
- * before the current store is closed or any file is touched. A sibling
- * `mind-pre-restore-<ts>` copy is then made before documents and `mind.db` are
- * replaced atomically. Topic and workspace Markdown files absent from the
- * archive, plus stale `mind.vec.bin` vector caches, are pruned.
- */
+/** Validate and restore a `.memora.gz` archive. */
 export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 	const resolvedHome = home ?? resolveSoulHome()
 	let bytes
@@ -390,11 +362,13 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 		bump += 1
 		backupDir = join(dirname(paths.root), 'mind-pre-restore-' + (nowMs + bump))
 	}
+	const hadRootDir = existsSync(paths.root)
+	const legacyBackupPath = dbTargets.length > 1 ? backupDir + '.legacy-mind.db' : null
 	try {
-		if (existsSync(paths.root)) cpSync(paths.root, backupDir, { recursive: true, force: true })
+		if (hadRootDir) cpSync(paths.root, backupDir, { recursive: true, force: true })
 		else mkdirSync(backupDir, { recursive: true })
-		if (dbTargets.length > 1 && !existsSync(join(backupDir, 'mind.db'))) {
-			cpSync(legacyTopDbPath, join(backupDir, 'mind.db'), { force: true })
+		if (legacyBackupPath) {
+			cpSync(legacyTopDbPath, legacyBackupPath, { force: true })
 		}
 	} catch (error) {
 		return archiveFail('恢复前备份失败：' + String(error?.message ?? error), 'backup_failed')
@@ -411,6 +385,8 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 		const prunedFiles = pruneOrphanRestoredFiles(paths, plannedSet)
 		for (const item of planResult.plan) {
 			mkdirSync(dirname(item.filePath), { recursive: true })
+			// @internal test hook
+			options?._onBeforeWrite?.(item.filePath)
 			atomicWriteFileStrict(item.filePath, item.content, 'utf8')
 		}
 		for (const targetDb of dbTargets) {
@@ -428,6 +404,33 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 		}
 		return { ok: true, restoredDocs: planResult.plan.length, prunedFiles, backupDir, exportedAt }
 	} catch (error) {
+		try {
+			if (hadRootDir && existsSync(backupDir)) {
+				// Stage the failed directory aside via same-volume rename so a failed rollback copy (e.g. ENOSPC) never leaves paths.root wiped.
+				let failedStageDir = null
+				if (existsSync(paths.root)) {
+					failedStageDir = join(dirname(paths.root), '.mind-failed-restore-' + nowMs + '-' + bump)
+					rmSync(failedStageDir, { recursive: true, force: true })
+					renameSync(paths.root, failedStageDir)
+				}
+				try {
+					// @internal test hook
+					options?._onRollbackCopy?.(paths.root)
+					cpSync(backupDir, paths.root, { recursive: true, force: true })
+					if (failedStageDir) rmSync(failedStageDir, { recursive: true, force: true })
+				} catch {
+					rmSync(paths.root, { recursive: true, force: true })
+					if (failedStageDir && existsSync(failedStageDir)) renameSync(failedStageDir, paths.root)
+				}
+			} else if (!hadRootDir) {
+				rmSync(paths.root, { recursive: true, force: true })
+			}
+			if (legacyBackupPath && existsSync(legacyBackupPath)) {
+				cpSync(legacyBackupPath, legacyTopDbPath, { force: true })
+			}
+		} catch {
+			// Best-effort rollback; backupDir remains intact on disk.
+		}
 		resetMuseFileCache()
 		resetIdentityCache()
 		if (shouldReopen) {
@@ -446,17 +449,7 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 	}
 }
 
-/**
- * Restore one exported document set, atomically.
- *
- * Phase 1 validates the whole package and builds the write plan without
- * touching disk; phase 2 writes it and refreshes the identity caches in a
- * `finally`. The HTTP envelope stays with the caller, so this returns a plain
- * `{ status, body }`.
- *
- * @param options - `{ data, resolvedHome, store, onIdentitySaved, recordPanelActivity }`.
- * @returns `{ status, body }`; on success `body` is `{ ok: true, imported }`.
- */
+/** Restore one exported document set, atomically. */
 export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, recordPanelActivity }) {
 	const refuse = (error, code, document) => ({ status: 400, body: { ok: false, error, code, document } })
 	if (typeof data !== 'object' || data === null || Array.isArray(data)) {
@@ -557,8 +550,6 @@ export function handleImportJson({ data, resolvedHome, store, onIdentitySaved, r
 	}
 
 	// Phase 2: every item passed. Before touching any target file, snapshot the
-	// current pre-image of each file so an import can be undone verbatim. A
-	// snapshot failure aborts before a single write happens.
 	let snapshotId = null
 	if (plan.length > 0) {
 		const preimages = []

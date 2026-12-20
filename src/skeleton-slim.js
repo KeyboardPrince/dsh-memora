@@ -1,19 +1,4 @@
-/**
- * 30-day skeleton slimming for AI long replies.
- *
- * Within the window everything is preserved. After it:
- * - never touch non-assistant rows (user words are permanent);
- * - never touch raws cited by an active `mem_fact.source_raw_ids` or by an
- *   undeleted `tool_digest.source_raw_ids` (and never touch digests themselves);
- * - only unload expired, unreferenced assistant replies whose text length is at
- *   least `minChars` (default 420): soft-delete them into the recycle bin and
- *   clear their `raw_chunk` rows, vector slots and graph mentions.
- *
- * Unlike `cleanExpiredRaws` (the explicit raw-keep tier), this is role-aware
- * and citation-aware. Preview with `dryRun: true` writes nothing.
- *
- * @module @local/dsh-memora/skeleton-slim
- */
+/** 30-day skeleton slimming for AI long replies. */
 
 import { DAY_MS } from './raw-keep.js'
 
@@ -23,12 +8,7 @@ export const DEFAULT_SKELETON_DAYS = 30
 /** Default minimum text length (Unicode code points) for AI replies to qualify. */
 export const DEFAULT_SKELETON_MIN_CHARS = 420
 
-/**
- * Collect raw ids referenced by active facts or undeleted tool digests.
- *
- * @param db - open SQLite handle.
- * @returns Set of referenced raw ids.
- */
+/** Collect raw ids referenced by active facts or undeleted tool digests. */
 export function collectCitedRawIds(db) {
 	const cited = new Set()
 	if (!db || typeof db.prepare !== 'function') return cited
@@ -53,14 +33,7 @@ export function collectCitedRawIds(db) {
 	return cited
 }
 
-/**
- * Slim expired AI long replies into the recycle bin (or preview without writes).
- *
- * @param store - openStore handle.
- * @param options - `{ days = 30, now, minChars = 420, hard = false, dryRun = false }`.
- * @returns `{ mode, days, at, counts: { liveTotal, expiredAssistantLong,
- *   unloaded, keptUser, keptCited, keptFresh, shortKept }, unloadedIds, ... }`.
- */
+/** Slim expired AI long replies into the recycle bin (or preview without writes). */
 export function slimExpiredAiRaws(store, options = {}) {
 	const rawDays = options.days
 	const days = Number.isFinite(rawDays) && rawDays >= 1 ? Math.floor(rawDays) : DEFAULT_SKELETON_DAYS
@@ -172,13 +145,7 @@ export function slimExpiredAiRaws(store, options = {}) {
 	}
 }
 
-/**
- * Preview helper: identical report to `slimExpiredAiRaws` with no writes.
- *
- * @param store - openStore handle.
- * @param options - `{ days?, now?, minChars? }`.
- * @returns preview report.
- */
+/** Preview helper: identical report to `slimExpiredAiRaws` with no writes. */
 export function previewExpiredAiRaws(store, options = {}) {
 	return slimExpiredAiRaws(store, { ...options, dryRun: true })
 }

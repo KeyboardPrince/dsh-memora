@@ -27,7 +27,7 @@ import {
 } from '../src/embed-protocol.js'
 import { createEmbedder } from '../src/embed.js'
 import { resetIdentityCache } from '../src/identity.js'
-import { JsonLineWorker } from '../src/json-line-worker.js'
+import { JsonLineWorker } from '../src/embed.js'
 import {
 	getMuseSearchCacheStats,
 	getStandingSourceStamp,

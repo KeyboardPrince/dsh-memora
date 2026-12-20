@@ -1,11 +1,11 @@
 import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
 import { isAssistantNoise, isJunkRaw, normalizeAck } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
-import { cosineSimilarity, normalizeVector } from './vector.js'
+import { cosineSimilarity, normalizeVector } from './vec-index.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
 import { createFlatVectorIndex } from './vec-index.js'
 import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
-import { encodeVectorCompact } from './vector-codec.js'
+import { encodeVectorCompact } from './vec-index.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
 import { isLegacyShellOnlyDigest } from './tool-digest.js'
@@ -384,13 +384,7 @@ export function createRawMethods({
 		return chunks.length
 	}
 
-	/**
-	 * Rebuild legacy chunk rows that still carry a copied `text` (or lack offsets)
-	 * from their parent raw, writing offset-only slices and dropping stale
-	 * embeddings so the background backfill re-embeds the fresh chunks.
-	 *
-	 * @returns `{ raws: number, chunks: number }`.
-	 */
+	/** Rebuild legacy chunk rows that still carry a copied `text` (or lack offsets) */
 	function rechunkLegacyRawChunks() {
 		const rows = prepare(
 			'SELECT DISTINCT r.id AS id, r.text AS text FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
@@ -420,13 +414,7 @@ export function createRawMethods({
 		return { raws: rows.length, chunks }
 	}
 
-	/**
-	 * Query `mem_fact.source_raw_ids` for citations of the given raw IDs.
-	 *
-	 * @param ids - array of raw IDs.
-	 * @param options - `{ activeOnly?: boolean }` (defaults to true).
-	 * @returns `Map<string, { count: number, citingTexts: string[] }>`.
-	 */
+	/** Query `mem_fact.source_raw_ids` for citations of the given raw IDs. */
 	function citationsForRawIds(ids, options = {}) {
 		const map = new Map()
 		const clean = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
@@ -478,10 +466,7 @@ export function createRawMethods({
 		return 0
 	}
 
-	/**
-	 * Resolve `matchedExcerpt` (~200-380 chars) and `matchedChunkIdx` for raw rows
-	 * by scoring their `raw_chunk` slices against `vector` and/or `query`.
-	 */
+	/** Resolve `matchedExcerpt` (~200-380 chars) and `matchedChunkIdx` for raw rows by scoring their `raw_chunk` slices against `vector` and/or `query`. */
 	function resolveRawExcerpts(rows, options = {}) {
 		if (!Array.isArray(rows) || rows.length === 0) return rows
 		const fallbackVector = options.vector
@@ -633,10 +618,7 @@ export function createRawMethods({
 		return false
 	}
 
-	/**
-	 * Mark one raw fragment as retired/obsolete ("标为过时"): excludes it from
-	 * all live keyword/vector searches while preserving it for audit/unretire.
-	 */
+	/** Mark one raw fragment as retired/obsolete ("标为过时"): excludes it from all live keyword/vector searches while preserving it for audit/unretire. */
 	function retireRaw(id, at = now()) {
 		if (typeof id !== 'string' || id === '') return false
 		const row = prepare('SELECT rowid, text FROM raw WHERE id = ? AND ' + LIVE_FILTER).get(id)
@@ -661,10 +643,7 @@ export function createRawMethods({
 		return false
 	}
 
-	/**
-	 * Unretire an obsolete raw fragment: clears `retired_at`, re-indexes into
-	 * FTS5 and restores/re-upserts into `vecIndex`.
-	 */
+	/** Unretire an obsolete raw fragment: clears `retired_at`, re-indexes into FTS5 and restores/re-upserts into `vecIndex`. */
 	function unretireRaw(id) {
 		if (typeof id !== 'string' || id === '') return false
 		const row = prepare(
@@ -774,11 +753,7 @@ export function createRawMethods({
 		return false
 	}
 
-	/**
-	 * Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and
-	 * remove their chunk rows, vector-index slots and graph mentions. Used by the
-	 * 30-day skeleton slim; eligibility checks live in skeleton-slim.js.
-	 */
+	/** Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and remove their chunk rows, vector-index slots and graph mentions. */
 	function unloadRawsForSlim(ids, options = {}) {
 		const list = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
 		if (list.length === 0) return { unloadedIds: [], chunksRemoved: 0, mentionsRemoved: 0 }
@@ -979,10 +954,7 @@ export function createRawMethods({
 		return new Set(rows.map((row) => row.token))
 	}
 
-	/**
-	 * Soft-delete legacy empty-shell `tool_digest` rows whose summary only
-	 * contains `遇到错误:` with generic wrapper tokens.
-	 */
+	/** Soft-delete legacy empty-shell `tool_digest` rows whose summary only contains `遇到错误:` with generic wrapper tokens. */
 	function tidyLegacyDigests(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const dryRun = options.dryRun === true
@@ -1010,13 +982,7 @@ export function createRawMethods({
 		return cleanedIds
 	}
 
-	/**
-	 * Soft-delete user pure-acknowledgement fragments, assistant pure progress/courtesy
-	 * noise, and optionally legacy empty-shell `tool_digest` rows.
-	 *
-	 * Preserves array return shape (`result.length`, `assert.deepEqual(result, [...])`)
-	 * while exposing `{ cleaned, rawsCleaned, digestsCleaned }` as properties.
-	 */
+	/** Soft-delete user pure-acknowledgement fragments, assistant pure progress/courtesy noise, and optionally legacy empty-shell `tool_digest` rows. */
 	function tidyNoiseRaws(options = {}) {
 		const dryRun = options.dryRun === true
 		const explicitRole = typeof options.role === 'string' && options.role !== '' ? options.role : null
@@ -1270,11 +1236,7 @@ export function createRawMethods({
 		)
 	}
 
-	/**
-	 * Exact cursor page for literal quote search. It uses segmented FTS5 when
-	 * tokenization yields terms and a substring/LIKE fallback otherwise, but it
-	 * never invokes semantic vectors, entity graph expansion or fact downranking.
-	 */
+	/** Exact cursor page for literal quote search. */
 	function searchRawLiteralPage(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		if (query === '') return listRawBrowsePage(options)
@@ -1625,13 +1587,7 @@ export function createRawMethods({
 		return resolveRawExcerpts(trimmed, { vector })
 	}
 
-	/**
-	 * Vector search with several query vectors in one call (shared one-pass).
-	 * Returns parent raws ranked by best similarity to ANY of `vectors`, with the
-	 * same project/person merge + hydration as {@link searchRawByVector}.
-	 *
-	 * @param options - `{ vectors: [], scope?, includePerson?, since?, role?, topK?, minSimilarity?, query? }`.
-	 */
+	/** Vector search with several query vectors in one call (shared one-pass). */
 	function searchRawByVectorMulti(options = {}) {
 		const vectors = Array.isArray(options.vectors) ? options.vectors : []
 		if (vectors.length === 0) return []
@@ -1799,11 +1755,7 @@ export function createRawMethods({
 		}
 	}
 
-	/**
-	 * Drop derived vectors whose source row is no longer active. This is a
-	 * housekeeping operation, not a read-path mutation: search still filters
-	 * live status before ranking so stale rows can never occupy top-K slots.
-	 */
+	/** Drop derived vectors whose source row is no longer active. */
 	function pruneStaleAuxEmbeddings() {
 		const changes = prepare(
 			`DELETE FROM aux_vec
@@ -2046,10 +1998,7 @@ export function createRawMethods({
 		).all(JSON.stringify(clean), ...tier.args, ...extra.args)
 	}
 
-	/**
-	 * Resolve linked user+assistant raw rows for a `tool_digest` (either via
-	 * `sourceRawIds` or nearest `(session_id, seq)` turn pair).
-	 */
+	/** Resolve linked user+assistant raw rows for a `tool_digest` (either via `sourceRawIds` or nearest `(session_id, seq)` turn pair). */
 	function getDigestTurnRaws(digestOrId) {
 		let digest = digestOrId
 		if (typeof digestOrId === 'string') {

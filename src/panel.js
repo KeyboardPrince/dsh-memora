@@ -1,14 +1,4 @@
-/**
- * Host half of the `dsh-mind` workbench panel & sidebar inspector.
- *
- * Single authenticated route `/api/dsh-mind/memory` (GET / POST):
- * - GET: Markdown documents (`muse`), verbatim raw pages & trash (`raw`),
- *   settings, vector status, and recent activity.
- * - POST: save/delete Markdown docs, manage verbatim raws & trash, toggle
- *   settings, and export Markdown / JSON / SQLite backup snapshots.
- *
- * @module @local/dsh-mind/panel
- */
+/** Host half of the `dsh-mind` workbench panel & sidebar inspector. */
 
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -767,13 +757,7 @@ function rawPageOf(store, params) {
 	}
 }
 
-/**
- * The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional
- * vector RRF. Even when `embedQuery` is unavailable or returns `null`, runs
- * `searchRaws` (segmented FTS5 + 2-hop graph) instead of literal `LIKE`.
- * Returns `null` only when `rawPageOf` is the right answer (empty query,
- * recycle bin, retired list, or exact `id` lookup).
- */
+/** The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional vector RRF. */
 async function hybridRawPage(store, params, embedQuery) {
 	const { query, role, deleted, retired, id, limit, offset, since } = rawQueryOf(params)
 	if (query.trim() === '' || deleted || retired || id !== '') return null

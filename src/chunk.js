@@ -1,16 +1,4 @@
-/**
- * Structure-aware sliding-window semantic chunking for long raw fragments.
- *
- * Chunks carry exact Unicode code-point offsets into the source text so
- * `raw_chunk` never needs to keep a second copy of the text:
- * `Array.from(rawText).slice(start, end).join('') === chunk.text`.
- *
- * Short texts (<= 420 chars) stay untouched as a single unit (zero extra cost).
- * Pure code fences and Markdown tables are flagged `skipEmbed` so the local
- * embedding model is not spent on symbols it cannot read well.
- *
- * @module @local/dsh-mind/chunk
- */
+/** Structure-aware sliding-window semantic chunking for long raw fragments. */
 
 /** Minimum text length (in Unicode code points) before chunking triggers. */
 export const CHUNK_TRIGGER_CHARS = 420
@@ -55,15 +43,7 @@ function trimU16(text, start, end) {
 	return [s, e]
 }
 
-/**
- * Whether a chunk is dominated by a code fence or Markdown table, with almost
- * no natural-language explanation around it. Such chunks are still keyword
- * searchable through `raw.text`, so the embedding budget is better spent on
- * prose.
- *
- * @param text - chunk text.
- * @returns true when the chunk should skip semantic embedding.
- */
+/** Whether a chunk is dominated by a code fence or Markdown table, with almost no natural-language explanation around it. */
 export function isCodeOrTableHeavy(text) {
 	if (typeof text !== 'string') return false
 	const trimmed = text.trim()
@@ -117,8 +97,6 @@ export function isCodeOrTableHeavy(text) {
 	const structuralRatio = structuralNonspace / nonWhitespaceTotal
 	if (structuralRatio < 0.82) {
 		// A long fenced code block is often split across chunks; middle chunks
-		// carry no fence marker but are still code. Detect symbol-dense, low-CJK
-		// chunks as a conservative fallback.
 		let codePunct = 0
 		let cjk = 0
 		for (const ch of trimmed) {
@@ -239,15 +217,7 @@ function splitIntoUnitsWithOffsets(text, maxChars, overlapChars) {
 	return { index, units }
 }
 
-/**
- * Split `text` into chunks with exact Unicode code-point offsets and a
- * `skipEmbed` hint. Every returned chunk satisfies
- * `Array.from(text).slice(start, end).join('') === chunk.text`.
- *
- * @param text - source text.
- * @param options - `{ triggerChars?, maxChars?, overlapChars?, maxChunks? }`.
- * @returns array of `{ text, start, end, skipEmbed }`.
- */
+/** Split `text` into chunks with exact Unicode code-point offsets and a `skipEmbed` hint. */
 export function chunkTextWithOffsets(text, options = {}) {
 	if (typeof text !== 'string') return []
 	const trimmed = text.trim()
@@ -321,13 +291,7 @@ export function chunkTextWithOffsets(text, options = {}) {
 	})
 }
 
-/**
- * Split `text` into semantic overlapping chunk strings.
- *
- * @param text - source text.
- * @param options - `{ triggerChars?, maxChars?, overlapChars?, maxChunks? }`.
- * @returns array of chunk strings (never empty for non-empty input).
- */
+/** Split `text` into semantic overlapping chunk strings. */
 export function chunkText(text, options = {}) {
 	return chunkTextWithOffsets(text, options).map((chunk) => chunk.text)
 }

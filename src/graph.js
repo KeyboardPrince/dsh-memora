@@ -1,23 +1,4 @@
-/**
- * Bi-temporal structured fact ledger (`mem_fact`) + lightweight SQLite 2-Hop
- * entity knowledge graph (`mem_node` / `mem_edge`).
- *
- * Zero external graph database, zero LLM dependency:
- * 1. Deterministically extracts high-signal engineering entities (file paths,
- *    error codes, backtick code symbols, tech/package names, topic tags) from
- *    every raw turn, engineering digest, and structured fact.
- * 2. Stores the bipartite mention index (`mem_mention`): one row per
- *    (entity, document) with the relation the document expressed, instead of
- *    one row per entity pair.
- * 3. Expands queries via 1-hop & 2-hop degree-damped graph walks in < 1ms,
- *    surfacing connected memories that share zero literal keywords with the
- *    query (e.g. `SQLITE_BUSY -> src/db.js -> PRAGMA busy_timeout`).
- * 4. Versions evolving facts with `valid_from` / `valid_to` / `supersedes_id`
- *    so current truth never collides with superseded historical decisions while
- *    preserving full point-in-time auditability.
- *
- * @module @local/dsh-mind/graph
- */
+/** Bi-temporal structured fact ledger (`mem_fact`) + lightweight SQLite 2-Hop entity knowledge graph (`mem_node` / `mem_edge`). */
 
 import { randomBytes } from 'node:crypto'
 
@@ -94,13 +75,7 @@ function normEntityName(raw) {
 		.toLowerCase()
 }
 
-/**
- * Deterministically extract high-signal engineering entities from text.
- *
- * @param text - source text or query.
- * @param extraEntities - optional pre-extracted entity strings (e.g. from `tool_digest`).
- * @returns deduplicated array of `{ normName, displayName, kind }`.
- */
+/** Deterministically extract high-signal engineering entities from text. */
 export function extractEntities(text, extraEntities = []) {
 	const found = new Map()
 	const add = (display, kind) => {
@@ -164,19 +139,7 @@ export function extractEntities(text, extraEntities = []) {
 	return [...found.values()]
 }
 
-/**
- * The relation one document expresses about one entity.
- *
- * Decided per entity rather than per pair: a sentence that fixes an error says
- * so about every entity in it, and a sentence with a single entity is a plain
- * mention, not a co-occurrence of one thing with itself.
- *
- * @param entity - the entity being indexed.
- * @param hasAnyError - whether any entity in the text is an error.
- * @param entityCount - how many entities the text carries.
- * @param text - the source text.
- * @returns `{ relation, weight }`.
- */
+/** The relation one document expresses about one entity. */
 function relationForMention(entity, hasAnyError, entityCount, text) {
 	if (FIX_CUE_RE.test(text) && (hasAnyError || entity.kind === 'error' || entity.kind === 'file')) {
 		return { relation: 'fixes', weight: 1.35 }
@@ -230,9 +193,6 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	const hasOriginCol = factTableCols.has('origin')
 
 	// Node ids are stable for the life of a database, so the second mention of
-	// an entity only needs the cheap UPDATE. The cache is bounded, and a hit that
-	// updates nothing means the node is gone (pruned) — the key is dropped and
-	// the row rebuilt, so a mention can never point at a deleted node.
 	const nodeIdCache = new Map()
 
 	const upsertNodeStmt = () =>
@@ -268,13 +228,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				END`,
 		)
 
-	/**
-	 * The `mem_node` row for one entity, counting this mention.
-	 *
-	 * @param effectiveScope - the scope the entity belongs to.
-	 * @param entity - `{ normName, displayName, kind }`.
-	 * @returns the node id, or null when the row could not be written.
-	 */
+	/** The `mem_node` row for one entity, counting this mention. */
 	function resolveNodeId(effectiveScope, entity) {
 		const key = effectiveScope + '\0' + entity.normName
 		const cachedId = nodeIdCache.get(key)
@@ -314,15 +268,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return written
 	}
 
-	/**
-	 * 1-hop & 2-hop associative graph expansion starting from entities in `query`.
-	 *
-	 * Discovers linked `raw`, `fact`, and `digest` refs even when they share zero
-	 * literal words with the query (multi-hop causal/file/error chains).
-	 *
-	 * @param options - `{ query, scope?, since?, limit? }`.
-	 * @returns `{ seedEntities, neighborEntities, rawScores, factScores, digestScores }`.
-	 */
+	/** 1-hop & 2-hop associative graph expansion starting from entities in `query`. */
 	function expandGraph(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const rawScores = new Map()
@@ -397,8 +343,6 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 
 		// Bridge: the other entities that appear in those same documents. A seed
-		// is never its own neighbour, and the relation the document expressed is
-		// what ranks the candidates.
 		const topRefs = [...bridgeRefs.values()].sort((a, b) => b.score - a.score).slice(0, 32)
 		const refsByType = new Map()
 		for (const ref of topRefs) {
@@ -489,17 +433,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		)
 	}
 
-	/**
-	 * Insert or evolve a bi-temporal structured fact (`mem_fact`).
-	 *
-	 * If an active fact (`valid_to IS NULL`) exists for the same `(scope, subject, predicate)`:
-	 * - Same value -> idempotent refresh (merges `source_raw_ids`, zero duplication).
-	 * - Different value within `coalesceWindowMs` (when coalescing enabled) -> updates active row in-place.
-	 * - New value  -> stamps `valid_to = eventTs` on the old fact and links `supersedes_id`.
-	 *
-	 * @param input - `{ scopeKind?, scopeKey?, subject, predicate, object, summary?, eventTs?, sourceRawIds?, confidence?, pinned?, origin?, coalesce?, coalesceWindowMs?, forceVersion? }`.
-	 * @returns `{ id, supersededId, unchanged, coalesced? }`.
-	 */
+	/** Insert or evolve a bi-temporal structured fact (`mem_fact`). */
 	function upsertFact(input) {
 		const subject = typeof input?.subject === 'string' ? input.subject.trim() : ''
 		const predicate = typeof input?.predicate === 'string' ? input.predicate.trim() : ''
@@ -718,10 +652,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return row ? decodeFact(row) : null
 	}
 
-	/**
-	 * Restore a superseded fact (`valid_to = NULL`) if no other active row conflicts
-	 * on `(scope_kind, scope_key, lower(subject), lower(predicate))`.
-	 */
+	/** Restore a superseded fact (`valid_to = NULL`) if no other active row conflicts on `(scope_kind, scope_key, lower(subject), lower(predicate))`. */
 	function restoreFact(id) {
 		if (typeof id !== 'string' || id === '') return null
 		return inTransaction(() => {
@@ -739,14 +670,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		})
 	}
 
-	/**
-	 * Atomically synchronize a document's current extracted facts into `mem_fact`.
-	 *
-	 * - Upserts every fact currently in `facts` (with `origin: 'doc'`).
-	 * - Retires any previously active doc-origin fact in `(scopeKind, scopeKey)` (or
-	 *   matching `subjects` when provided) that is no longer in `facts`, NEVER retiring
-	 *   `pinned === 1` or `origin === 'manual'` facts.
-	 */
+	/** Atomically synchronize a document's current extracted facts into `mem_fact`. */
 	function syncDocumentFacts(options = {}) {
 		const scopeKind = options.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
 		const scopeKey = scopeKind === SCOPE_PROJECT ? String(options.scopeKey ?? '') : PERSON_SCOPE_KEY
@@ -831,11 +755,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		})
 	}
 
-	/**
-	 * Search bi-temporal facts. Defaults to active (`valid_to IS NULL`) facts;
-	 * pass `atTs` for point-in-time queries, `includeHistory: true` for audit chains,
-	 * or `includePerson: true` to include global `person` facts alongside project facts.
-	 */
+	/** Search bi-temporal facts. */
 	function searchFacts(options = {}) {
 		const parsed = buildSegmentedQuery(options.query)
 		if (parsed === null) return []
@@ -906,12 +826,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return prepare(sql).all(...args, ...tier.args).map(decodeFact)
 	}
 
-	/**
-	 * Paginate or search bi-temporal facts for the workbench Timeline view.
-	 *
-	 * @param options - `{ query?, status?: 'active'|'superseded'|'all', scope?, limit?, offset? }`.
-	 * @returns `{ rows, total, counts: { active, superseded, all } }`.
-	 */
+	/** Paginate or search bi-temporal facts for the workbench Timeline view. */
 	function listFacts(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const status = options.status === 'superseded' || options.status === 'all' ? options.status : 'active'
@@ -1038,11 +953,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return { rows: attachVersionCounts(rows), total, counts }
 	}
 
-	/**
-	 * Exact, snapshot-friendly Timeline page. Unlike `listFacts`, every filter
-	 * (query, status, changed-only and month) runs over the complete fact table
-	 * before grouping and before the cursor page is cut.
-	 */
+	/** Exact, snapshot-friendly Timeline page. */
 	function listFactsTimeline(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		const status = options.status === 'superseded' || options.status === 'all' ? options.status : 'active'
@@ -1399,12 +1310,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 	}
 
-	/**
-	 * Compact superseded fact history while keeping active and pinned rows intact.
-	 *
-	 * @param options - `{ maxPerKey?, maxAgeMs?, now? }`.
-	 * @returns `{ removed }`.
-	 */
+	/** Compact superseded fact history while keeping active and pinned rows intact. */
 	function pruneHistoricalFacts({ maxPerKey = 5, maxAgeMs = 90 * 86_400_000, now: nowMs = now() } = {}) {
 		const keepPerKey = Number.isFinite(maxPerKey) ? Math.max(0, Math.floor(maxPerKey)) : 5
 		const maxAge = Number.isFinite(maxAgeMs) ? Math.max(0, maxAgeMs) : 90 * 86_400_000
@@ -1451,11 +1357,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return { removed }
 	}
 
-	/**
-	 * Delete pre-existing wrapper/error/ref/hash/event noise nodes and their mentions.
-	 *
-	 * @returns `{ nodesRemoved, mentionsRemoved }`.
-	 */
+	/** Delete pre-existing wrapper/error/ref/hash/event noise nodes and their mentions. */
 	function pruneNoisyGraphNodes() {
 		const result = inTransaction(() => {
 			const rows = prepare('SELECT id, norm_name AS normName, kind FROM mem_node').all()
@@ -1476,12 +1378,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return result
 	}
 
-	/**
-	 * Remove mentions pointing to permanently deleted raws and prune isolated
-	 * nodes. Also enforces the two-stage island threshold: an entity that has
-	 * only ever appeared in a single place can never link two memories, so it is
-	 * not kept in the relationship graph (default minMentions = 2).
-	 */
+	/** Remove mentions pointing to permanently deleted raws and prune isolated nodes. */
 	function pruneOrphanGraphEdges(options = {}) {
 		const minMentions = Number.isInteger(options?.minMentions) && options.minMentions > 0 ? options.minMentions : 2
 		const result = inTransaction(() => {

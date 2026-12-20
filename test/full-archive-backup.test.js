@@ -155,3 +155,113 @@ test('restoreFullArchiveBuffer prunes post-backup orphan topics, orphan workspac
 		rmSync(dstHome, { recursive: true, force: true })
 	}
 })
+
+test('restoreFullArchiveBuffer rolls back pruned files from backupDir on mid-write failure', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-rb-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-rb-dst-'))
+	let srcStore = openStore(join(srcHome, 'mind.db'))
+	let dstStore = openStore(join(dstHome, 'mind.db'))
+	try {
+		const srcPaths = resolveMusePaths(srcHome)
+		mkdirSync(join(srcPaths.root, 'topics'), { recursive: true })
+		writeFileSync(srcPaths.globalMemory, '# 新记忆\n', 'utf8')
+		writeFileSync(join(srcPaths.root, 'topics', 'keep.md'), '# 新专题\n', 'utf8')
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+
+		const dstPaths = resolveMusePaths(dstHome)
+		mkdirSync(join(dstPaths.root, 'topics'), { recursive: true })
+		writeFileSync(dstPaths.globalMemory, '# 原始记忆\n', 'utf8')
+		writeFileSync(join(dstPaths.root, 'topics', 'keep.md'), '# 原始专题\n', 'utf8')
+		writeFileSync(join(dstPaths.root, 'topics', 'orphan.md'), '# 必须回滚保留\n', 'utf8')
+
+		let calls = 0
+		const res = restoreFullArchiveBuffer(dstHome, archive, {
+			closeStore: () => { dstStore.close(); dstStore = null },
+			reopenStore: () => { dstStore = openStore(join(dstHome, 'mind.db')) },
+			_onBeforeWrite: () => {
+				calls += 1
+				if (calls === 2) throw new Error('simulated disk full')
+			},
+		})
+		assert.equal(res.ok, false)
+		assert.equal(res.code, 'restore_failed')
+		assert.equal(readFileSync(dstPaths.globalMemory, 'utf8'), '# 原始记忆\n', 'globalMemory rolled back')
+		assert.equal(readFileSync(join(dstPaths.root, 'topics', 'keep.md'), 'utf8'), '# 原始专题\n', 'keep.md rolled back')
+		assert.equal(readFileSync(join(dstPaths.root, 'topics', 'orphan.md'), 'utf8'), '# 必须回滚保留\n', 'pruned orphan restored')
+	} finally {
+		srcStore?.close()
+		dstStore?.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer keeps legacy top-level mind.db and root mind.db isolated on rollback', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-dual-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-dual-dst-'))
+	let srcStore = openStore(join(srcHome, 'mind.db'))
+	try {
+		const srcPaths = resolveMusePaths(srcHome)
+		mkdirSync(srcPaths.root, { recursive: true })
+		writeFileSync(srcPaths.globalMemory, '# 新记忆\n', 'utf8')
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+
+		const dstPaths = resolveMusePaths(dstHome)
+		mkdirSync(dstPaths.root, { recursive: true })
+		writeFileSync(dstPaths.globalMemory, '# 原始记忆\n', 'utf8')
+		// Legacy top-level mind.db and nested mind/mind.db hold distinct bytes.
+		const legacyDbPath = join(dstHome, 'mind.db')
+		const nestedDbPath = join(dstPaths.root, 'mind.db')
+		writeFileSync(legacyDbPath, 'LEGACY-DB-BYTES', 'utf8')
+		writeFileSync(nestedDbPath, 'NESTED-DB-BYTES', 'utf8')
+
+		const res = restoreFullArchiveBuffer(dstHome, archive, {
+			_onBeforeWrite: () => { throw new Error('boom') },
+		})
+		assert.equal(res.ok, false)
+		assert.equal(readFileSync(legacyDbPath, 'utf8'), 'LEGACY-DB-BYTES', 'legacy top mind.db stays isolated')
+		assert.equal(readFileSync(nestedDbPath, 'utf8'), 'NESTED-DB-BYTES', 'nested mind.db stays isolated')
+
+		// When nested mind/mind.db did not exist originally, rollback must not fabricate it from legacy top mind.db.
+		rmSync(nestedDbPath, { force: true })
+		const res2 = restoreFullArchiveBuffer(dstHome, archive, {
+			_onBeforeWrite: () => { throw new Error('boom2') },
+		})
+		assert.equal(res2.ok, false)
+		assert.equal(readFileSync(legacyDbPath, 'utf8'), 'LEGACY-DB-BYTES', 'legacy top mind.db restored')
+		assert.equal(existsSync(nestedDbPath), false, 'nested mind.db is not fabricated on rollback')
+	} finally {
+		srcStore?.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer keeps paths.root intact instead of wiping it when rollback copy fails (e.g. ENOSPC)', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-enospc-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-enospc-dst-'))
+	let srcStore = openStore(join(srcHome, 'mind.db'))
+	try {
+		const srcPaths = resolveMusePaths(srcHome)
+		mkdirSync(srcPaths.root, { recursive: true })
+		writeFileSync(srcPaths.globalMemory, '# 新记忆\n', 'utf8')
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+
+		const dstPaths = resolveMusePaths(dstHome)
+		mkdirSync(dstPaths.root, { recursive: true })
+		writeFileSync(dstPaths.globalMemory, '# 原始记忆\n', 'utf8')
+
+		const res = restoreFullArchiveBuffer(dstHome, archive, {
+			_onBeforeWrite: () => { throw new Error('ENOSPC during write') },
+			_onRollbackCopy: () => { throw new Error('ENOSPC during rollback copy') },
+		})
+		assert.equal(res.ok, false)
+		assert.equal(existsSync(dstPaths.root), true, 'paths.root is preserved instead of wiped')
+		assert.equal(readFileSync(dstPaths.globalMemory, 'utf8'), '# 原始记忆\n', 'original content remains readable')
+		assert.equal(existsSync(res.backupDir), true, 'backupDir remains intact on disk')
+	} finally {
+		srcStore?.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})

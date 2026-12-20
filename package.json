@@ -46,8 +46,6 @@
     "test": "node scripts/run-tests.mjs",
     "lint": "node scripts/check-syntax.mjs",
     "eval": "node scripts/eval-memory.mjs",
-    "bench": "node scripts/bench-memory.mjs",
-    "profile": "node scripts/profile-local-mind.mjs",
     "sync-locale": "node scripts/sync-locale.mjs"
   },
   "dsh": {

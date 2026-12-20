@@ -1,48 +1,4 @@
-/**
- * The memory database file: schema creation for `~/.dsh/soul/soul.db`.
- *
- * Four facts shape this file.
- *
- * 1. Opening is idempotent and self-creating. Every statement is
- *    `IF NOT EXISTS`, so the first run builds the schema and every later run
- *    is a no-op — including the run after a version that did not have
- *    `scope_change`, which simply gains it.
- *
- *    Two shapes *did* change. `raw` gained `deleted_at` in M3, because §7.1
- *    says both tables are soft-deleted and must filter deleted rows out of
- *    retrieval, while its own `CREATE TABLE raw` lists no such column. It
- *    gained `role` — plus the two usage counters that ride with it — in M4,
- *    because the first real run retrieved whole assistant essays as if the
- *    person had written them, and nothing on the row said who was speaking.
- *    `memory` gained `embedding` in M5, because the near-duplicate gate has to
- *    compare a new summary against the existing ones by meaning, and the text
- *    column cannot answer that — two summaries that say one thing share few
- *    characters.
- *    A database written by an earlier version therefore needs the columns
- *    added, and {@link upgradeSchema} adds them: additive columns, guarded by
- *    a read of the table as it stands, so a row is never lost or
- *    reinterpreted. Nothing else is patched up — changing an existing column's
- *    meaning is still a schema change, not a silent repair.
- *
- * 2. The keyword leg is the segmented index `raw_fts_seg`, tokenized by
- *    `unicode61 remove_diacritics 2` over tokens this plugin builds itself
- *    (2-char Chinese words, Intl.Segmenter words, CJK bi-grams, split
- *    camelCase/snake_case code tokens). An older file also carries `raw_fts`,
- *    a `trigram` index kept in step with `raw` by three triggers; it is
- *    retired on the open path once the segmented index has caught up — see
- *    {@link tryRetireLegacyRawFts} — and a fresh file never creates it.
- *
- * 3. `raw_fts_seg` is contentless (`content=''`, `contentless_delete=1`), so
- *    the text is stored exactly once, in `raw`, and a row is removed from the
- *    index by rowid alone.
- *
- * 4. The file lives outside the session store. `ctx.storage.domain` is a
- *    JSON key-value backend with no FTS5, so a keyword leg is impossible over
- *    it; the built-in `node:sqlite` gives a real index and a real file the
- *    user can open with any SQLite client.
- *
- * @module @local/dsh-soul/db
- */
+/** The memory database file: schema creation for `~/.dsh/soul/soul.db`. */
 
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -51,10 +7,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { LEGACY_SOUL_DIR_NAME, MIND_DIR_NAME, resolveMindDir, resolveSoulHome } from './identity.js'
 import { atomicProduce } from './atomic-write.js'
 import { isCodeOrTableHeavy } from './chunk.js'
-import { decodeVector, encodeVectorCompact, isCompactVector } from './vector-codec.js'
+import { decodeVector, encodeVectorCompact, isCompactVector } from './vec-index.js'
 
 /** Directory holding everything this plugin owns, under the harness home. */
-export const SOUL_DIR_NAME = MIND_DIR_NAME
 
 /** The database file's name. */
 export const DB_FILE_NAME = 'mind.db'
@@ -79,17 +34,7 @@ const RAW_FTS_SEG_SQL = `CREATE VIRTUAL TABLE IF NOT EXISTS raw_fts_seg USING ft
 	tokenize='unicode61 remove_diacritics 2'
 )`
 
-/**
- * One-time lossless migration from legacy `<home>/soul/` to `<home>/mind/`.
- *
- * Runs only when `<home>/mind` does not exist yet and `<home>/soul` is a
- * directory. Copies everything recursively so `<home>/soul` stays untouched as
- * a backup, and renames `soul.db` (+ `-wal` / `-shm`) inside `<home>/mind` to
- * `mind.db`. Never throws.
- *
- * @param home - optional harness home override.
- * @returns `{ migrated: boolean, from: string, to: string }`.
- */
+/** One-time lossless migration from legacy `<home>/soul/` to `<home>/mind/`. */
 export function migrateLegacySoulDir(home) {
 	const base = resolve(home ?? resolveSoulHome())
 	const from = join(base, LEGACY_SOUL_DIR_NAME)
@@ -111,14 +56,7 @@ export function migrateLegacySoulDir(home) {
 	}
 }
 
-/**
- * The schema, one statement per entry.
- *
- * Only the tables the plugin still reads or writes are created. An older file
- * that already carries the retired tables keeps them: opening is additive, and
- * {@link upgradeSchema} still brings their columns up to date, so nothing an
- * earlier version wrote is dropped or reinterpreted.
- */
+/** The schema, one statement per entry. */
 export const SCHEMA_STATEMENTS = [
 	`CREATE TABLE IF NOT EXISTS raw (
 		id TEXT PRIMARY KEY,
@@ -143,18 +81,11 @@ export const SCHEMA_STATEMENTS = [
 	// here?" and answers with MAX(seq); this index is that query.
 	'CREATE INDEX IF NOT EXISTS raw_session_seq ON raw (session_id, seq)',
 	// Ticket 106: exact short turns the person has deleted, and how many times.
-	// A token joins the auto-tidy set only after more than one deletion of that
-	// *same* folded token, so learning is a repeated, exact signal, never one
-	// click and never a guess from a sentence's shape.
 	`CREATE TABLE IF NOT EXISTS noise_token (
 		token TEXT PRIMARY KEY,
 		deletes INTEGER NOT NULL DEFAULT 0
 	)`,
 	// The memory action stream the right-sidebar inspector renders: one row per
-	// real write / search / guard event, pruned to the newest 50 on every insert
-	// so the table never grows. `detail_json` carries only what an in-place
-	// expand and a one-click revert need; a guard refusal stores the rule label
-	// and the target, never the matched text.
 	`CREATE TABLE IF NOT EXISTS activity (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		ts INTEGER NOT NULL,
@@ -175,10 +106,6 @@ export const SCHEMA_STATEMENTS = [
 		updated_at INTEGER NOT NULL
 	)`,
 	// Segmented CJK + code-token FTS5 index over `raw` (contentless mirror keyed
-	// by raw.rowid). Indexes 2-char Chinese words, Intl.Segmenter words, CJK
-	// bi-grams, and split camelCase/snake_case code tokens so queries never fall
-	// back to full-table LIKE scans. `contentless_delete` is what lets a row be
-	// removed by rowid alone, which a plain contentless table refuses.
 	RAW_FTS_SEG_SQL,
 	// Sliding-window semantic chunks for long raw fragments (> 420 chars) so
 	// decisions buried past bge-small-zh-v1.5's 512-token window stay recallable.
@@ -284,23 +211,12 @@ export const SCHEMA_STATEMENTS = [
 	'CREATE INDEX IF NOT EXISTS idx_aux_vec_scope ON aux_vec (scope_kind, scope_key, ref_type)',
 ]
 
-/**
- * Every table {@link SCHEMA_STATEMENTS} creates, derived from the statements
- * themselves so the list cannot drift from the schema it describes.
- */
+/** Every table {@link SCHEMA_STATEMENTS} creates, derived from the statements themselves so the list cannot drift from the schema it describes. */
 export const ACTIVE_TABLES = SCHEMA_STATEMENTS.map((statement) =>
 	/CREATE\s+(?:VIRTUAL\s+)?TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z0-9_]+)/i.exec(statement)?.[1],
 ).filter((name) => typeof name === 'string')
 
-/**
- * Columns added to a table after that table shipped, keyed by table name.
- *
- * The lists are a migration rather than a schema, and they are deliberately
- * tiny: each entry only ever *adds* a column, so upgrading a file written by an
- * earlier version cannot lose a row or reinterpret one. `raw` grew its four in
- * M3 and M4; `memory` grew `embedding` in M5, where the near-duplicate gate
- * needs a summary's vector and the older file has none.
- */
+/** Columns added to a table after that table shipped, keyed by table name. */
 const COLUMN_ADDITIONS = {
 	raw: [
 		{ name: 'deleted_at', sql: 'ALTER TABLE raw ADD COLUMN deleted_at INTEGER' },
@@ -323,57 +239,28 @@ const COLUMN_ADDITIONS = {
 	memory: [
 		{ name: 'embedding', sql: 'ALTER TABLE memory ADD COLUMN embedding BLOB' },
 		// Ticket 85 follow-up: how many times a summary actually went into a prompt,
-		// and when last. Display-only — retrieval never reads these (the ranking's
-		// useCount stays the raw fragments'), so counting a summary here cannot move
-		// the benchmark baseline.
 		{ name: 'inject_count', sql: 'ALTER TABLE memory ADD COLUMN inject_count INTEGER' },
 		{ name: 'inject_last_at', sql: 'ALTER TABLE memory ADD COLUMN inject_last_at INTEGER' },
 		// Ticket 105: how often a summary was actually *retrieved for a real
-		// question* (chosen into the evidence block), and when last. This is the
-		// "真使用" signal — distinct from inject_count (any appearance, standing
-		// block included, so it grows every turn and is not a usefulness measure).
-		// Default ranking never reads it; only an opt-in learned ranking does, so
-		// counting a summary here cannot move the benchmark baseline.
 		{ name: 'hit_count', sql: 'ALTER TABLE memory ADD COLUMN hit_count INTEGER' },
 		{ name: 'hit_last_at', sql: 'ALTER TABLE memory ADD COLUMN hit_last_at INTEGER' },
 	],
 	project_note: [
 		// Ticket 113: whether the person wrote this note by hand. The automatic
-		// refresh may fill a note nobody has touched; it never replaces words the
-		// person saved. Rows from before this column existed count as automatic —
-		// every one of them was written by the pass.
 		{ name: 'edited', sql: 'ALTER TABLE project_note ADD COLUMN edited INTEGER' },
 		// Ticket 142: the note-freshness cursor. Two counters record what the note
-		// has caught up to — how many memory rows and how many raw rows existed at
-		// its last write — and the third stamps the last automatic refresh *call*,
-		// which is the throttle, not a schedule (nothing runs because time passed).
-		// Rows from before these columns existed carry NULL, which the readers treat
-		// as a zero cursor: a legacy note counts as behind exactly once, gets one
-		// refresh, and is current from then on.
 		{ name: 'cursor_memories', sql: 'ALTER TABLE project_note ADD COLUMN cursor_memories INTEGER' },
 		{ name: 'cursor_raws', sql: 'ALTER TABLE project_note ADD COLUMN cursor_raws INTEGER' },
 		{ name: 'refresh_call_at', sql: 'ALTER TABLE project_note ADD COLUMN refresh_call_at INTEGER' },
 	],
 	// Ticket 107 follow-up: the exact portrait the assembly injected, and which
-	// version it was — the preview must show what reached the model, never a
-	// recomputation of whichever portrait is live now. `portrait` is NULL when the
-	// row never recorded one (every row written before this column existed) and
-	// the empty string when the assembly genuinely carried no portrait; the panel
-	// keeps those two states apart, so nothing is ever back-filled or guessed.
 	injection: [
 		{ name: 'portrait', sql: 'ALTER TABLE injection ADD COLUMN portrait TEXT' },
 		{ name: 'portrait_id', sql: 'ALTER TABLE injection ADD COLUMN portrait_id TEXT' },
 		// Ticket 101/102's trajectory work: which turn the injected block belonged
-		// to. Additive and nullable, so a row written before this column existed
-		// keeps its shape and the panel can tell "no turn recorded" from a turn.
 		{ name: 'turn_id', sql: 'ALTER TABLE injection ADD COLUMN turn_id TEXT' },
 	],
 	// Borrowing 5 (ticket 146): the completion stamp for one extraction window.
-	// A cached answer is not a finished window — the answer still has to land as
-	// memory rows, and a crash between the two used to leave the watermark
-	// believing the window was done. NULL means "answer cached, landing not yet
-	// confirmed"; the watermark only counts completed windows, and a restart
-	// replays the cache to finish the landing without re-asking the model.
 	extract_cache: [
 		{ name: 'completed_at', sql: 'ALTER TABLE extract_cache ADD COLUMN completed_at INTEGER' },
 	],
@@ -384,12 +271,7 @@ const COLUMN_ADDITIONS = {
 	],
 }
 
-/**
- * Indexes an older file may be missing, each paired with the table it belongs
- * to. A retired table is only present in a file that predates its removal, so
- * the guard is what keeps a fresh database from being asked for an index on a
- * table that does not exist.
- */
+/** Indexes an older file may be missing, each paired with the table it belongs to. */
 const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_scope_live_ts ON raw (scope_kind, scope_key, deleted_at, ts DESC)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_ts ON raw (deleted_at, ts DESC)' },
@@ -397,25 +279,13 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_retired_at ON raw (retired_at)' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS raw_live_active_ts ON raw (deleted_at, retired_at, ts DESC)' },
 	// Counts live embedded fragments out of the index itself, so the health
-	// overview never walks the embedding BLOBs. It has to wait for the column
-	// upgrade: a raw table from before M3 has no deleted_at to index on.
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded_live ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL AND retired_at IS NULL' },
 	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_live ON tool_digest (deleted_at, retired_at, ts DESC)' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
 
-/**
- * Bring an existing database up to the current shape.
- *
- * `CREATE TABLE IF NOT EXISTS` leaves an older table exactly as it was, so a
- * file written before M3 has a `raw` with no `deleted_at` and a file written
- * before M5 has a `memory` with no `embedding`. Reading each table first is
- * what makes this safe to run on every open, new file or old.
- *
- * @param db - the open database.
- * @param existingTables - the table names the file held before this open.
- */
+/** Bring an existing database up to the current shape. */
 function upgradeSchema(db, existingTables) {
 	for (const [table, additions] of Object.entries(COLUMN_ADDITIONS)) {
 		if (!existingTables.has(table)) continue
@@ -446,17 +316,7 @@ function upgradeSchema(db, existingTables) {
 	}
 }
 
-/**
- * Bring the segmented index onto the contentless shape, and mark a trigram
- * index that is still in the file for retirement.
- *
- * A contentful `raw_fts_seg` cannot be switched in place: the shadow tables
- * hold a second copy of every token, and the whole point is to give that copy
- * back. Dropping it empties the index, so the catch-up watermark has to go back
- * to zero — otherwise the next search would believe the index was complete.
- *
- * @param db - the open database, inside the upgrade transaction.
- */
+/** Bring the segmented index onto the contentless shape, and mark a trigram index that is still in the file for retirement. */
 function upgradeSegmentedFts(db) {
 	const seg = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts_seg'`).get()
 	if (seg && typeof seg.sql === 'string' && !/contentless_delete/.test(seg.sql)) {
@@ -476,16 +336,7 @@ function upgradeSegmentedFts(db) {
 	}
 }
 
-/**
- * Drop the retired trigram index once the segmented index has caught up.
- *
- * Only the open path calls this; retrieval never runs DDL. Until the watermark
- * reaches `MAX(raw.rowid)` the trigram index is still the only one that answers
- * a query, so the marker stays and a later open finishes the job.
- *
- * @param db - the open database.
- * @returns whether the index was retired.
- */
+/** Drop the retired trigram index once the segmented index has caught up. */
 function tryRetireLegacyRawFts(db) {
 	const pending = db.prepare('SELECT value FROM meta WHERE key = ?').get(RAW_FTS_RETIRE_KEY)
 	if (!pending || pending.value !== '1') return false
@@ -504,18 +355,7 @@ function tryRetireLegacyRawFts(db) {
 	return true
 }
 
-/**
- * Copy the whole database beside itself before `mem_edge` is projected away.
- *
- * `VACUUM INTO` writes a transactionally consistent copy that already includes
- * every frame still sitting in the WAL, so a reader holding an old snapshot
- * cannot make the backup miss the newest rows. It cannot run inside a
- * transaction, which is why this happens before the upgrade begins.
- *
- * @param db - the open database.
- * @param dbPath - where the file lives.
- * @throws when the backup could not be produced; the migration must not start.
- */
+/** Copy the whole database beside itself before `mem_edge` is projected away. */
 function backupBeforeMemEdgeMigration(db, dbPath) {
 	if (dbPath === '' || dbPath === ':memory:') return
 	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
@@ -528,11 +368,7 @@ function backupBeforeMemEdgeMigration(db, dbPath) {
 	}
 }
 
-/**
- * Create a mandatory transactionally consistent `VACUUM INTO` backup before
- * running a schema v5->v6 (or earlier->v6) upgrade on an existing database.
- * Aborts migration if the backup cannot be created.
- */
+/** Create a mandatory transactionally consistent `VACUUM INTO` backup before running a schema v5->v6 (or earlier->v6) upgrade on an existing database. */
 function backupBeforeV6Migration(db, dbPath) {
 	if (dbPath === '' || dbPath === ':memory:') return
 	const hasTables = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1`).get()
@@ -546,10 +382,7 @@ function backupBeforeV6Migration(db, dbPath) {
 	}
 }
 
-/**
- * Create a mandatory transactionally consistent backup before a schema v7
- * upgrade on an existing database. A brand-new empty file needs no backup.
- */
+/** Create a mandatory transactionally consistent backup before a schema v7 */
 function backupBeforeV7Migration(db, dbPath) {
 	if (dbPath === '' || dbPath === ':memory:') return
 	const hasTables = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1`).get()
@@ -585,19 +418,7 @@ function findCodePointSubsequence(haystack, needle, from) {
 	return -1
 }
 
-/**
- * Schema v6 -> v7 data migration:
- * - rebuild `raw_chunk` when its legacy `text` column is NOT NULL so new
- *   offset-only rows can store NULL there;
- * - backfill `char_start`/`char_end` (Unicode code-point offsets) from the
- *   parent `raw.text` and clear `text` for located chunks;
- * - flag code/table-heavy chunks with `skip_embed = 1` and drop their
- *   embeddings immediately;
- * - convert `raw_chunk.embedding` and `aux_vec.embedding` from float32 BLOBs to
- *   the compact Int8 codec.
- *
- * Legacy rows whose text cannot be found contiguously keep their `text`.
- */
+/** Schema v6 -> v7 data migration: */
 function migrateSchemaToV7(db) {
 	const chunkColumns = db.prepare('PRAGMA table_info(raw_chunk)').all()
 	const textColumn = chunkColumns.find((column) => column.name === 'text')
@@ -702,16 +523,7 @@ function migrateSchemaToV7(db) {
 	}
 }
 
-/**
- * Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape.
- *
- * Every endpoint of every edge becomes one mention, so nothing an edge
- * connected is lost; only the duplicate `k²` rows a single document used to
- * cost are dropped. The heaviest weight, the newest stamp and the strongest
- * relation of each merged group survive.
- *
- * @param db - the open database, inside the upgrade transaction.
- */
+/** Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape. */
 function migrateMemEdgeToMention(db) {
 	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
 	db.exec(`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
@@ -732,33 +544,17 @@ function migrateMemEdgeToMention(db) {
 	db.exec('DROP TABLE IF EXISTS mem_edge')
 }
 
-/**
- * Resolve the plugin's own directory.
- *
- * @param home - overrides the harness home; defaults to {@link resolveSoulHome}.
- * @returns the absolute `<home>/soul` path.
- */
+/** Resolve the plugin's own directory. */
 export function resolveSoulDir(home) {
 	return resolveMindDir(home)
 }
 
-/**
- * Resolve the database path.
- *
- * @param home - overrides the harness home; defaults to {@link resolveSoulHome}.
- * @returns the absolute `<home>/soul/soul.db` path.
- */
+/** Resolve the database path. */
 export function resolveSoulDbPath(home) {
 	return join(resolveSoulDir(home), DB_FILE_NAME)
 }
 
-/**
- * Run synchronous writes in one immediate transaction.
- *
- * @param db - the open database.
- * @param work - the synchronous writes to run.
- * @returns whatever `work` returned.
- */
+/** Run synchronous writes in one immediate transaction. */
 export function withTransaction(db, work) {
 	db.exec('BEGIN IMMEDIATE')
 	try {
@@ -771,15 +567,7 @@ export function withTransaction(db, work) {
 	}
 }
 
-/**
- * Open the database, creating the file and its schema when they are missing.
- *
- * The parent directory is created first: SQLite creates the file but never the
- * directory, so a first run on a fresh machine would otherwise fail.
- *
- * @param dbPath - the absolute database path.
- * @returns the open handle, with the full schema in place.
- */
+/** Open the database, creating the file and its schema when they are missing. */
 export function openDatabase(dbPath) {
 	const parentDir = dirname(dbPath)
 	if (basename(dbPath) === DB_FILE_NAME && basename(parentDir) === MIND_DIR_NAME) {
@@ -787,12 +575,8 @@ export function openDatabase(dbPath) {
 	}
 	mkdirSync(parentDir, { recursive: true })
 	// The optional sqlite-vec extension is retired from the open path: the JS
-	// flat index is complete, and opening without extension permission removes
-	// a cross-platform load failure mode at startup.
 	const db = new DatabaseSync(dbPath)
 	// The busy wait comes first: switching to WAL takes the database lock, and a
-	// second process opening the same file must already be waiting rather than
-	// failing with "database is locked".
 	db.exec('PRAGMA busy_timeout = 5000')
 	// WAL keeps a reader (the user's own SQLite client) from blocking a writer
 	// (a command) and survives the abrupt exits an editor-spawned process has.
@@ -835,8 +619,6 @@ export function openDatabase(dbPath) {
 			// snapshot beside the database is no longer trustworthy.
 			rmSync(join(dirname(dbPath), 'mind.vec.bin'), { force: true })
 			// A v6 -> v7 migration rebuilds tables and rewrites many pages;
-			// compact the file right away and drop the WAL so the on-disk size
-			// does not grow after upgrade. Both are best-effort.
 			try {
 				db.exec('VACUUM')
 			} catch {

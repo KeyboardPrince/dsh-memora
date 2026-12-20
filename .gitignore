@@ -9,3 +9,4 @@ package-lock.json
 .scratch/curated-memory-*.json
 
 bench/logs/
+docs/plans/

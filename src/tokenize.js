@@ -1,20 +1,4 @@
-/**
- * Zero-dependency CJK + code-aware tokenizer for segmented FTS5 (`raw_fts_seg`).
- *
- * Why this exists:
- * SQLite's `trigram` tokenizer cannot index 1–2 character Chinese words
- * (「备份」「路径」「端口」「鉴权」), which previously forced an unconditional
- * O(N) full-table `LIKE '%...%'` scan on every search.
- *
- * Using Node 22's built-in `Intl.Segmenter('zh-CN', { granularity: 'word' })`
- * with compound-noun preservation, overlapping CJK bi-grams, and
- * camelCase/snake_case code splitting lets FTS5's `unicode61` inverted index
- * answer 2-char Chinese words, unspaced Chinese queries, alphanumeric+CJK
- * tokens (like 「D盘」「30天」), and code identifiers in sub-millisecond time
- * with zero external dependencies.
- *
- * @module @local/dsh-mind/tokenize
- */
+/** Zero-dependency CJK + code-aware tokenizer for segmented FTS5 (`raw_fts_seg`). */
 
 const MAX_INDEX_CHARS = 4000
 const MAX_QUERY_BIGRAMS = 8
@@ -27,10 +11,7 @@ const CJK_CHAR_RE = /^[\u3400-\u9fff\uf900-\ufaff]$/
 const HAS_CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/
 const ASCII_WORD_RE = /^[A-Za-z0-9_.-]+$/
 
-/**
- * Common Chinese technical and domain compounds that ICU's `Intl.Segmenter`
- * splits into separate morphemes (e.g. `数据库` -> `数据` + `库`).
- */
+/** Common Chinese technical and domain compounds that ICU's `Intl.Segmenter` */
 export const COMPOUND_NOUNS = new Set([
 	'数据库', '服务器', '客户端', '服务端', '中间件', '工作区', '知识库', '浏览器',
 	'文件夹', '目录树', '输入框', '下拉菜单', '代码块', '返回值', '错误码', '端口号',
@@ -121,12 +102,7 @@ function emitCjkRun(run, out) {
 	}
 }
 
-/**
- * Convert document text into a space-delimited token string for `raw_fts_seg`.
- *
- * @param text - raw fragment or Markdown chunk text.
- * @returns space-separated normalized tokens.
- */
+/** Convert document text into a space-delimited token string for `raw_fts_seg`. */
 export function tokenizeForIndex(text) {
 	if (typeof text !== 'string' || text === '') return ''
 	const bounded = text.length > MAX_INDEX_CHARS ? text.slice(0, MAX_INDEX_CHARS) : text
@@ -152,11 +128,7 @@ function quoteFtsToken(token) {
 	return '"' + token.replace(/"/g, '') + '"'
 }
 
-/**
- * Split one continuous mixed/CJK chunk into natural word segments while
- * preserving compound nouns (`数据库`, `服务器`, `锁库`, `下拉菜单`) and
- * alphanumeric+CJK unit anchors (`D盘`, `30天`).
- */
+/** Split one continuous mixed/CJK chunk into natural word segments while preserving compound nouns (`数据库`, `服务器`, `锁库`, `下拉菜单`) and alphanumeric+CJK unit anchors (`D盘`, `30天`). */
 function segmentChunkPreservingCompounds(chunk) {
 	const seg = getSegmenter()
 	const rawParts = []
@@ -219,14 +191,7 @@ function segmentChunkPreservingCompounds(chunk) {
 	return merged
 }
 
-/**
- * Segment a free-text query or natural-language prompt into deduplicated,
- * compound-preserving search terms with filler stop-words removed.
- *
- * @param text - query or cleaned prose string.
- * @param options - `{ dropStopWords?: boolean, dropLooseSingleCjk?: boolean }`.
- * @returns array of normalized query clauses in appearance order.
- */
+/** Segment a free-text query or natural-language prompt into deduplicated, compound-preserving search terms with filler stop-words removed. */
 export function extractSearchTerms(text, options = {}) {
 	if (typeof text !== 'string') return []
 	const cleaned = text.replace(/["'`()*:^~+-]/g, ' ').trim()
@@ -270,13 +235,7 @@ export function extractSearchTerms(text, options = {}) {
 	return out
 }
 
-/**
- * Turn one word/compound query clause into an FTS5 token conjunction.
- *
- * Because `extractSearchTerms` has already split continuous Chinese into
- * natural words (preserving compounds like `数据库`), this never generates
- * cross-word garbage bi-grams.
- */
+/** Turn one word/compound query clause into an FTS5 token conjunction. */
 function clauseToFtsExpr(clause) {
 	const parts = []
 	const seen = new Set()
@@ -333,15 +292,7 @@ function combinations(items, k) {
 	return out
 }
 
-/**
- * Build graded FTS5 MATCH expressions for `raw_fts_seg` from a free-text query:
- * - `andMatch`: strict conjunction of all core word clauses
- * - `quorumMatch`: relaxed conjunction requiring `ceil(0.6 * n)` core clauses (for `n >= 3`)
- * - `orMatch`: ranked OR fallback across clauses (for `n >= 2`)
- *
- * @param query - raw query string.
- * @returns `{ andMatch, quorumMatch, orMatch, clauseCount, clauses, hasSingleCjk }` or `null`.
- */
+/** Build graded FTS5 MATCH expressions for `raw_fts_seg` from a free-text query: */
 export function buildSegmentedQuery(query) {
 	const clauses = extractSearchTerms(query, { dropStopWords: true })
 	if (clauses.length === 0) return null

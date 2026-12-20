@@ -135,9 +135,6 @@ npm test              # 或 node scripts/run-tests.mjs
 
 # 运行中文长记忆 6 赛道回归评测
 npm run eval          # 或 node scripts/eval-memory.mjs
-
-# 运行 10k 规模检索性能基准测试
-npm run bench         # 或 node scripts/bench-memory.mjs
 ```
 
 ## License

@@ -1,52 +1,284 @@
-/**
- * The vector leg's model, run in a child process and asked for vectors.
- *
- * Six facts shape this file.
- *
- * 1. The model runs in a *separate process*. `@huggingface/transformers` pulls
- *    in an ONNX runtime, and this plugin is loaded into the process that
- *    assembles prompts: a native module that fails to load there, a first run
- *    that downloads 23 MB, or an ONNX session holding tensors would all land on
- *    the host's own process. Here they land on a child the host can kill.
- *    `embed-worker.js` is the other half; `embed-protocol.js` is what they say.
- *
- * 2. Nothing is required, so everything can be missing. The package is an
- *    optional dependency; a machine without it, without the weights, or
- *    without the network gets `unavailable` and a reason — never an exception
- *    on the path that assembles the prompt. The retrieval pipeline degrades to
- *    its keyword leg, which is a working plugin with half its recall (§7.3).
- *
- * 3. This is asynchronous and the retrieval it feeds is not. Prompt contexts
- *    resolve synchronously (`node:sqlite` is a synchronous binding and the
- *    callback cannot await), so a query is embedded *before* assembly and
- *    parked in the session buffer, and the vector leg finds a vector already
- *    there or finds nothing. That is why {@link embed} takes a `waitMs`: the
- *    assembly is willing to wait a bounded moment for the model, and never
- *    longer.
- *
- * 4. A wait that timed out is not repeated immediately. The child keeps
- *    loading on its own after the assembly has moved on, so paying the same
- *    two seconds again on the next step would buy nothing but latency. After
- *    one timeout the leg is skipped until the child reports ready.
- *
- * 5. Vectors come back parallel to the texts that went in, position for
- *    position, unusable entries included. The caller pairs a vector with its
- *    row by index, and a filter on this side would silently shift every pair
- *    after the first — a bug that shows up as fragments wearing each other's
- *    vectors, which looks like a bad model rather than a bad zip.
- *
- * 6. Text is truncated before it is sent. `bge-small-zh-v1.5` reads 512
- *    tokens, so a 5597-character essay would be tokenised in full and then cut
- *    anyway — the truncation here is about not paying for the part that will
- *    be thrown away.
- *
- * @module @local/dsh-soul/embed
- */
+import { spawn } from 'node:child_process'
+import { describeError } from './embed-protocol.js'
+
+// --- json-line worker supervisor ---
+/** The host side of a JSON-lines model worker. */
+
+
+
+export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000
+export const DEFAULT_MAX_RESTARTS = 2
+
+export class JsonLineWorker {
+	constructor(options) {
+		this.workerPath = options.workerPath
+		this.env = options.env
+		this.protocol = options.protocol
+		this.responseKey = options.responseKey
+		this.decodeResponse = typeof options.decodeResponse === 'function' ? options.decodeResponse : null
+		this.processName = options.processName
+		this.requestTimeoutMs = options.requestTimeoutMs
+		this.coldBackoffMs = options.coldBackoffMs
+		this.idleTimeoutMs = Number.isFinite(options.idleTimeoutMs) ? Math.max(0, options.idleTimeoutMs) : DEFAULT_IDLE_TIMEOUT_MS
+		this.maxRestarts = Number.isFinite(options.maxRestarts) ? Math.max(0, options.maxRestarts) : DEFAULT_MAX_RESTARTS
+		this.onReady = options.onReady
+		this.onUnavailable = options.onUnavailable
+		this.state = options.protocol.idle
+		this.reason = null
+		this.child = null
+		this.stdout = ''
+		this.stderr = ''
+		this.nextId = 1
+		this.waiting = []
+		this.inFlight = new Map()
+		this.lastTimeoutAt = 0
+		this.wasReady = false
+		this.restarts = 0
+		this.idleTimer = null
+	}
+
+	clearIdleTimer() {
+		if (this.idleTimer !== null) {
+			clearTimeout(this.idleTimer)
+			this.idleTimer = null
+		}
+	}
+
+	scheduleIdleUnload() {
+		this.clearIdleTimer()
+		if (!(this.idleTimeoutMs > 0)) return
+		if (this.state !== this.protocol.ready || this.inFlight.size > 0) return
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null
+			if (this.state !== this.protocol.ready || this.inFlight.size > 0) return
+			this.state = this.protocol.idle
+			this.wasReady = false
+			this.stdout = ''
+			this.stderr = ''
+			this.stopChild()
+		}, this.idleTimeoutMs)
+		this.idleTimer.unref?.()
+	}
+
+	/** Move to unavailable and release every caller. */
+	fail(why) {
+		this.clearIdleTimer()
+		if (this.state === this.protocol.closed) return
+		const first = this.state !== this.protocol.unavailable
+		this.state = this.protocol.unavailable
+		this.reason = why
+		for (const waiter of this.waiting.splice(0)) waiter(false)
+		for (const entry of this.inFlight.values()) {
+			clearTimeout(entry.timer)
+			entry.settle(null)
+		}
+		this.inFlight = new Map()
+		if (first) this.onUnavailable?.(why)
+	}
+
+	/** Kill the child without changing the public state. */
+	stopChild() {
+		const running = this.child
+		this.child = null
+		if (running === null) return
+		try {
+			running.kill()
+		} catch {
+			// Already gone; nothing to report.
+		}
+	}
+
+	/** Read one JSON protocol line. */
+	onMessage(line) {
+		// Closed is terminal: a stale line must not revive state or fire a callback.
+		if (this.state === this.protocol.closed) return
+		if (line.trim() === '') return
+		let message
+		try {
+			message = JSON.parse(line)
+		} catch {
+			return
+		}
+		if (message.type === this.protocol.ready) {
+			this.state = this.protocol.ready
+			this.wasReady = true
+			for (const waiter of this.waiting.splice(0)) waiter(true)
+			this.scheduleIdleUnload()
+			this.onReady?.()
+			return
+		}
+		if (message.type === this.protocol.unavailable) {
+			this.fail(typeof message.reason === 'string' ? message.reason : 'the worker reported no model')
+			this.stopChild()
+			return
+		}
+		if (message.type === this.protocol.loading) return
+		const entry = this.inFlight.get(message.id)
+		if (entry === undefined) return
+		this.inFlight.delete(message.id)
+		clearTimeout(entry.timer)
+		this.scheduleIdleUnload()
+		const decoded = this.decodeResponse
+			? this.decodeResponse(message)
+			: Array.isArray(message[this.responseKey])
+				? message[this.responseKey]
+				: null
+		// A decoded answer proves the worker is healthy again; a bare `ready` does
+		// not, or a worker that dies on every request would restart forever.
+		if (decoded !== null) {
+			this.restarts = 0
+		}
+		entry.settle(decoded)
+	}
+
+	/** Start the child, once. */
+	start() {
+		if (this.child !== null || this.state === this.protocol.closed || this.state === this.protocol.unavailable) return
+		this.state = this.protocol.loading
+		let spawned
+		try {
+			spawned = spawn(process.execPath, [this.workerPath], {
+				env: this.env,
+				stdio: ['pipe', 'pipe', 'pipe'],
+				windowsHide: true,
+			})
+		} catch (error) {
+			this.fail('could not start the ' + this.processName + ' process: ' + describeError(error))
+			return
+		}
+		this.child = spawned
+		spawned.stdin?.on('error', () => {})
+		spawned.stdout?.setEncoding('utf8')
+		spawned.stdout?.on('data', (chunk) => {
+			if (this.child !== spawned) return
+			this.stdout += chunk
+			let cut = this.stdout.indexOf('\n')
+			while (cut >= 0) {
+				this.onMessage(this.stdout.slice(0, cut))
+				this.stdout = this.stdout.slice(cut + 1)
+				cut = this.stdout.indexOf('\n')
+			}
+		})
+		spawned.stderr?.setEncoding('utf8')
+		spawned.stderr?.on('data', (chunk) => {
+			if (this.child !== spawned) return
+			this.stderr = (this.stderr + chunk).slice(-2000)
+		})
+		spawned.on('error', (error) => {
+			if (this.child !== spawned) return
+			this.fail('the ' + this.processName + ' process failed: ' + describeError(error))
+		})
+		spawned.on('exit', (code, signal) => {
+			if (this.child !== spawned) return
+			if (this.state === this.protocol.closed || this.state === this.protocol.unavailable) return
+			// Only recover if the worker previously reached `ready` (transient runtime crash)
+			// and still has restart budget left; startup crashes fail immediately.
+			if (this.wasReady && this.restarts < this.maxRestarts) {
+				this.clearIdleTimer()
+				this.restarts += 1
+				this.wasReady = false
+				this.child = null
+				this.stdout = ''
+				this.stderr = ''
+				this.state = this.protocol.idle
+				for (const waiter of this.waiting.splice(0)) waiter(false)
+				for (const entry of this.inFlight.values()) {
+					clearTimeout(entry.timer)
+					entry.settle(null)
+				}
+				this.inFlight = new Map()
+				return
+			}
+			const how = signal === null || signal === undefined ? 'code ' + code : 'signal ' + signal
+			this.fail('the ' + this.processName + ' process exited (' + how + ')' + (this.stderr === '' ? '' : ': ' + this.stderr.trim()))
+		})
+	}
+
+	/** Wait for readiness, with the existing cold-load backoff. */
+	awaitReady(limitMs) {
+		if (this.state === this.protocol.ready) return Promise.resolve(true)
+		if (this.state === this.protocol.unavailable || this.state === this.protocol.closed) return Promise.resolve(false)
+		if (!(limitMs > 0)) return Promise.resolve(false)
+		if (Date.now() - this.lastTimeoutAt < this.coldBackoffMs) return Promise.resolve(false)
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				this.waiting = this.waiting.filter((entry) => entry !== waiter)
+				this.lastTimeoutAt = Date.now()
+				resolve(false)
+			}, limitMs)
+			const waiter = (value) => {
+				clearTimeout(timer)
+				resolve(value)
+			}
+			this.waiting.push(waiter)
+		})
+	}
+
+	/** Send one payload with a fresh id and return its response array, or null. */
+	request(payload, timeoutMs = this.requestTimeoutMs) {
+		return new Promise((resolve) => {
+			if (this.child === null || this.state !== this.protocol.ready) {
+				resolve(null)
+				return
+			}
+			this.clearIdleTimer()
+			const id = this.nextId
+			this.nextId += 1
+			const timer = setTimeout(() => {
+				this.inFlight.delete(id)
+				this.cancel(id)
+				this.scheduleIdleUnload()
+				resolve(null)
+			}, timeoutMs)
+			this.inFlight.set(id, { timer, settle: resolve })
+			try {
+				this.child.stdin.write(JSON.stringify({ id, ...payload }) + '\n')
+			} catch {
+				clearTimeout(timer)
+				this.inFlight.delete(id)
+				this.scheduleIdleUnload()
+				resolve(null)
+			}
+		})
+	}
+
+	/** Ask the child to discard one request. */
+	cancel(id) {
+		if (this.child === null || this.state !== this.protocol.ready) return false
+		try {
+			this.child.stdin.write(JSON.stringify({ type: 'cancel', id }) + '\n')
+			return true
+		} catch {
+			return false
+		}
+	}
+
+	status() {
+		return { state: this.state, reason: this.reason }
+	}
+
+	/** Close is terminal and idempotent; all pending callers settle with null/false. */
+	close() {
+		this.clearIdleTimer()
+		if (this.state === this.protocol.closed) return
+		this.state = this.protocol.closed
+		for (const waiter of this.waiting.splice(0)) waiter(false)
+		for (const entry of this.inFlight.values()) {
+			clearTimeout(entry.timer)
+			entry.settle(null)
+		}
+		this.inFlight = new Map()
+		this.stopChild()
+	}
+}
+
+
+// --- embedder ---
+/** The vector leg's model, run in a child process and asked for vectors. */
 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { JsonLineWorker } from './json-line-worker.js'
 
 import { resolveSoulDir } from './db.js'
 import {
@@ -59,13 +291,7 @@ import {
 	EMBED_UNAVAILABLE,
 } from './embed-protocol.js'
 
-/**
- * How much of one fragment is embedded.
- *
- * The model reads 512 tokens and truncates the rest, so anything past this is
- * paid for in tokenisation and thrown away. Generous for the head of a
- * fragment — which is where the subject is — and cheap for an essay.
- */
+/** How much of one fragment is embedded. */
 export const EMBED_TEXT_CHARS = 2000
 
 /** How long an assembly will wait for the model before using keywords alone. */
@@ -74,13 +300,7 @@ export const DEFAULT_EMBED_WAIT_MS = 2000
 /** How long one batch may take before it is abandoned. */
 export const EMBED_REQUEST_TIMEOUT_MS = 60000
 
-/**
- * The least a request may be given once the model is ready.
- *
- * `waitMs` covers readiness *and* the answer. On a cold start the readiness
- * wait can eat nearly all of it, and handing the request the leftover two
- * milliseconds would time out a model that was going to answer in ten.
- */
+/** The least a request may be given once the model is ready. */
 const MIN_QUERY_REQUEST_MS = 40
 
 /** How long a timed-out wait suppresses the next one. */
@@ -118,38 +338,15 @@ function decodeEmbedResponse(message) {
 	return null
 }
 
-/**
- * The idle-unload timeout an environment string asks for.
- *
- * An unset or blank value must not read as `0` (`Number('')` is `0`), which
- * would silently disable idle unload; `NaN` makes the worker keep its default.
- *
- * @param raw - the raw `SOUL_WORKER_IDLE_MS` value.
- * @returns the timeout in ms, or `NaN` when the value says nothing.
- */
+/** The idle-unload timeout an environment string asks for. */
 export function idleTimeoutFromEnv(raw) {
 	const trimmed = typeof raw === 'string' ? raw.trim() : ''
 	return trimmed === '' ? Number.NaN : Number(trimmed)
 }
-/**
- * Open the embedder.
- *
- * Nothing is started here: the child is spawned on the first {@link embed} or
- * {@link warm}, because a plugin that loads without ever needing a vector
- * should cost nothing — the same reason the database opens on first use.
- *
- * @param options - `workerPath` (a test substitutes a worker of its own),
- *   `packageName` (a test points the real worker at a package that is not
- *   installed), `cacheDir` (where the weights go), `env` (extra environment
- *   for the child), and the two callbacks `onReady` and `onUnavailable`.
- * @returns the embedder handle.
- */
+/** Open the embedder. */
 export function createEmbedder(options = {}) {
 	const childEnv = { ...process.env, ...options.env }
 	// Only what the host was told, and only when it was told: the model, the
-	// mirror and the weight format are the worker's defaults, so that setting
-	// `SOUL_EMBED_MODEL` in the environment actually changes the model instead of
-	// being overwritten by a second copy of the same decision.
 	if (options.packageName !== undefined) childEnv[EMBED_PACKAGE_ENV] = options.packageName
 	childEnv[EMBED_CACHE_ENV] = options.cacheDir ?? join(resolveSoulDir(), 'models')
 
@@ -194,16 +391,7 @@ export function createEmbedder(options = {}) {
 	})
 
 	return {
-		/**
-		 * Embed a batch of texts, one vector each, position for position.
-		 *
-		 * @param texts - the texts.
-		 * @param embedOptions - `{ waitMs?: number, mode?: 'query' | 'passage',
-		 *   requestTimeoutMs?: number, minRequestMs?: number }`. `waitMs` is the
-		 *   whole budget: what readiness leaves of it is what the request gets,
-		 *   floored by `minRequestMs`.
-		 * @returns the vectors, or null when no vector could be had.
-		 */
+		/** Embed a batch of texts, one vector each, position for position. */
 		async embed(texts, embedOptions = {}) {
 			const t0 = Date.now()
 			const list = (Array.isArray(texts) ? texts : []).map((text) =>
@@ -233,14 +421,7 @@ export function createEmbedder(options = {}) {
 			}
 			return vectors
 		},
-		/**
-		 * Start loading the model, without waiting for it.
-		 *
-		 * `embed` starts it too, so this exists for the one caller that wants the
-		 * load under way without a vector to ask for yet: `/memory` asks what the
-		 * vector leg is, and "nobody has asked me for a vector yet" is not an
-		 * answer a user can act on.
-		 */
+		/** Start loading the model, without waiting for it. */
 		warm() {
 			worker.start()
 		},

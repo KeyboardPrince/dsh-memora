@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EMBED_TEXT_CHARS, createEmbedder, idleTimeoutFromEnv } from '../src/embed.js'
-import { DEFAULT_IDLE_TIMEOUT_MS, JsonLineWorker } from '../src/json-line-worker.js'
+import { DEFAULT_IDLE_TIMEOUT_MS, JsonLineWorker } from '../src/embed.js'
 import { useTemporaryDir } from './helpers.js'
 
 /** Where the fixture workers and the real one live. */
@@ -333,4 +333,13 @@ test('a blank SOUL_WORKER_IDLE_MS keeps the default idle timeout instead of disa
 		else process.env.SOUL_WORKER_IDLE_MS = previous
 	}
 })
+
+test('embed-worker.js stays isolated from embed.js, db.js, and node:sqlite', async () => {
+	const { readFileSync } = await import('node:fs')
+	const src = readFileSync(REAL_WORKER, 'utf8')
+	assert.doesNotMatch(src, /from\s+['"]\.\/embed\.js['"]/)
+	assert.doesNotMatch(src, /from\s+['"]\.\/db\.js['"]/)
+	assert.doesNotMatch(src, /from\s+['"]node:sqlite['"]/)
+})
+
 

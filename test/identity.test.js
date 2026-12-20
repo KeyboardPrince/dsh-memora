@@ -208,3 +208,8 @@ test('ticket 67: findProjectRootOrNull returns a directory only when a marker ex
 		rmSync(proj, { recursive: true, force: true })
 	}
 })
+
+test('readIdentitySections is no longer exported from src/identity.js', async () => {
+	const mod = await import('../src/identity.js')
+	assert.equal('readIdentitySections' in mod, false)
+})

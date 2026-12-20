@@ -1,11 +1,4 @@
-/**
- * Hybrid retrieval over verbatim raw fragments (segmented CJK FTS5 + trigram
- * companion + optional contiguous vector index + 2-hop graph expansion, fused
- * with balanced RRF, floored recency decay, project-scope boost, and
- * fact-conflict downranking).
- *
- * @module @local/dsh-mind/retrieve
- */
+/** Hybrid retrieval over verbatim raw fragments (segmented CJK FTS5 + trigram companion + optional contiguous vector index + 2-hop graph expansion, fused with balanced RRF, floored recency decay, project-scope boost, and fact-conflict downranking). */
 
 const RRF_K = 60
 const DEFAULT_LIMIT = 8
@@ -14,26 +7,12 @@ const DAY_MS = 86_400_000
 const RECENCY_HALF_LIFE_DAYS = 30
 const RECENCY_FLOOR = 0.5
 
-/**
- * Floored exponential recency decay with a 30-day half-life and a 0.5 floor
- * so timeless older facts/decisions are never crushed to zero.
- *
- * @param ageDays - age of the fragment in days.
- * @returns multiplier in `[0.5, 1.0]`.
- */
+/** Floored exponential recency decay with a 30-day half-life and a 0.5 floor so timeless older facts/decisions are never crushed to zero. */
 export function recencyMultiplier(ageDays) {
 	return Math.max(RECENCY_FLOOR, Math.pow(0.5, Math.max(0, Number(ageDays) || 0) / RECENCY_HALF_LIFE_DAYS))
 }
 
-/**
- * Downrank a verbatim raw row if an active bi-temporal fact (`mem_fact`)
- * supersedes its older value, while protecting raws cited by active facts.
- *
- * @param row - candidate raw row `{ id, text, ts }`.
- * @param activeFacts - active facts `{ id, subject, predicate, object, validFrom, supersedesId, sourceRawIds }`.
- * @param supersededFactRawIds - optional Set of raw IDs cited only by superseded facts.
- * @returns multiplier in `(0, 1.0]`.
- */
+/** Downrank a verbatim raw row if an active bi-temporal fact (`mem_fact`) */
 export function conflictDownrankMultiplier(row, activeFacts = [], supersededFactRawIds = null) {
 	if (!row || !row.id) return 1.0
 	const facts = Array.isArray(activeFacts) ? activeFacts : []
@@ -64,10 +43,7 @@ export function conflictDownrankMultiplier(row, activeFacts = [], supersededFact
 	return 1.0
 }
 
-/**
- * Build a safe FTS5 MATCH expression from a free-text query.
- * Returns null when no searchable tokens exist.
- */
+/** Build a safe FTS5 MATCH expression from a free-text query. */
 export function buildFtsMatch(query) {
 	if (typeof query !== 'string') return null
 	const cleaned = query.replace(/["'`()*:^~+-]/g, ' ').trim()
@@ -97,17 +73,7 @@ function rowMultiplier(row, nowMs, scope, activeFacts, supersededRawIds) {
 	return mult
 }
 
-/**
- * Search verbatim raw fragments by segmented CJK/code FTS5 and optional
- * vector similarity, fused with balanced Reciprocal Rank Fusion (RRF).
- *
- * Supports SQL/index-level pre-filtering via `scope`, `since` (epoch ms), `role`,
- * and `includePerson` (default true for project retrieval).
- *
- * @param store - opened mind store.
- * @param options - `{ query, scope?, includePerson?, since?, role?, queryVector?, limit?, now?, activeFacts?, semanticOnly? }`.
- * @returns `{ rows: Array<{ id, text, role, ts, sessionId, seq, scopeKind, scopeKey, matchedExcerpt?, matchedChunkIdx? }> }`.
- */
+/** Search verbatim raw fragments by segmented CJK/code FTS5 and optional vector similarity, fused with balanced Reciprocal Rank Fusion (RRF). */
 export function searchRaws(store, options = {}) {
 	const query = typeof options.query === 'string' ? options.query.trim() : ''
 	if (!query) return { rows: [] }

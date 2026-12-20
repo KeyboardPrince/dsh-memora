@@ -1,18 +1,4 @@
-/**
- * Zero-LLM deterministic Sleep-Time Consolidation engine (consolidateMemory).
- *
- * Runs cleanly on-demand (workbench button / API op consolidate) or during
- * idle windows without spending a single LLM token. This phase-2 rewrite adds:
- * 1. Zero-misdelete guards: protected labels, pin immunity, indented sub-list
- *    blocks as indivisible units.
- * 2. Local duplicate/conflict radar with optional injected local embeddings
- *    (consolidateMemoryWithSemantic or precomputed semanticVectors).
- * 3. Per-item cold/hot incremental topic sharding (never locks after one split;
- *    core sections, pins and protected labels never move).
- * 4. Pre-write snapshots for one-click undo (via slim-snapshots.js).
- *
- * @module @local/dsh-mind/consolidate
- */
+/** Zero-LLM deterministic Sleep-Time Consolidation engine (consolidateMemory). */
 
 import { createHash } from 'node:crypto'
 
@@ -215,11 +201,7 @@ function vectorForBlock(lookup, block) {
 	return lookup.get(block.text.trim()) ?? lookup.get(block.parentLine.trim()) ?? null
 }
 
-/**
- * Strip trailing date/time tags (e.g. （2026-12-14）, (2026-12-13),
- * （2026-12-13 22:39~23:42）) and pin markers from a bullet key when
- * deriving a stable fact predicate.
- */
+/** Strip trailing date/time tags (e.g. （2026-12-14）, (2026-12-13), （2026-12-13 22:39~23:42）) and pin markers from a bullet key when deriving a stable fact predicate. */
 export function normalizeFactPredicate(key) {
 	const trimmed = String(key ?? '').trim()
 	if (trimmed === '') return ''
@@ -238,13 +220,7 @@ export function normalizeFactPredicate(key) {
 	return cleaned !== '' ? cleaned : trimmed
 }
 
-/**
- * Parse a bullet line like - **数据库**: PostgreSQL or - 备份路径：D 盘
- * into { key, value }.
- *
- * Never splits on colons inside timestamps (22:39, 14:04:16), URLs
- * (https://...), backticks, or parentheses (...) / （...）.
- */
+/** Parse a bullet line like - **数据库**: PostgreSQL or - 备份路径：D 盘 into { key, value }. */
 export function parseKeyValueBullet(line) {
 	const trimmed = String(line ?? '').trim()
 	const bulletMatch = /^[-*•]\s+(.+)$/.exec(trimmed)
@@ -467,9 +443,6 @@ function classifyPair(oldBlock, newBlock, lookup) {
 	}
 	if (oldKv && newKv && oldKey !== newKey) {
 		// Two differently-keyed structured facts sharing a long template are not
-		// duplicates when their values differ; require the classic word-set
-		// Jaccard signal in that case so bigram overlap cannot mass-retire
-		// numbered/template bullets.
 		const valuesEqual = normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)
 		const lineSim = valuesEqual ? simLine : wordSim
 		if (lineSim >= SIMILARITY_THRESHOLD) {
@@ -502,19 +475,7 @@ function makeCandidateId(scope, scopeKey, section, kind, oldBlock, keptBlock) {
 	return 'c_' + createHash('sha1').update(seed).digest('hex').slice(0, 12)
 }
 
-/**
- * Deduplicate near-identical bullets inside each section, keeping the newest
- * (bottom-most) block and returning retired items.
- *
- * Safety contract:
- * - Pinned blocks ([pin] / 📌) and PROTECTED_LABELS entries are skipped.
- * - Indented sub-lists belong to their parent bullet block and move/retire as
- *   one indivisible unit.
- * - Same-key different-value pairs are conflict candidates (never retired
- *   unless explicitly selected via options.selectedIds).
- * - Obvious duplicates are retired by default unless options.selectedIds is
- *   provided, in which case only selected candidate ids are retired.
- */
+/** Deduplicate near-identical bullets inside each section, keeping the newest (bottom-most) block and returning retired items. */
 export function deduplicateMarkdown(markdown, options = {}) {
 	const sections = splitIntoSections(markdown)
 	const retired = []
@@ -634,11 +595,7 @@ export function isArchivalSectionName(name) {
 	return text !== '' && ARCHIVAL_SECTION_RE.test(text)
 }
 
-/**
- * Extract durable key-value facts from a Markdown document.
- * Archival/history topic shards and headings are skipped by default so
- * already-archived notes do not re-enter the active timeline.
- */
+/** Extract durable key-value facts from a Markdown document. */
 export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏好', options = {}) {
 	const includeArchived = options?.includeArchived === true
 	if (!includeArchived && isArchivalSectionName(defaultSubject)) return []
@@ -747,14 +704,7 @@ export function compareCold(a, b) {
 	return a.sectionIndex - b.sectionIndex
 }
 
-/**
- * Build a short deterministic pointer summary from archived blocks by taking
- * each bullet's leading key/title (dates and Markdown stripped), up to three.
- *
- * @param blocks - archived blocks with `parentLine` or `text`.
- * @param maxChars - maximum summary length in Unicode code points (default 32).
- * @returns concise summary such as `UI 门禁、打包基线`.
- */
+/** Build a short deterministic pointer summary from archived blocks by taking each bullet's leading key/title (dates and Markdown stripped), up to three. */
 export function buildTopicPointerSummary(blocks, maxChars = 32) {
 	const rawLimit = Number(maxChars)
 	const limit = Number.isFinite(rawLimit) && rawLimit >= 4 ? Math.floor(rawLimit) : 32
@@ -1897,22 +1847,12 @@ function runConsolidation(options = {}, targetLookups = null) {
 	return report
 }
 
-/**
- * Run a deterministic consolidation pass synchronously across global MEMORY.md,
- * selected workspace MEMORY.md(s), topics, facts and graph tables.
- *
- * @param options - { home, store?, projectRoot?, scopeKey?, allWorkspaces?, dryRun?, now?, selectedIds?, semanticVectors? }.
- * @returns structured consolidation report.
- */
+/** Run a deterministic consolidation pass synchronously across global MEMORY.md, selected workspace MEMORY.md(s), topics, facts and graph tables. */
 export function consolidateMemory(options = {}) {
 	return runConsolidation(options, null)
 }
 
-/**
- * Async semantic-enhanced consolidation entry. Uses options.embedPassages
- * (injected local embedding function) in one batch per scope; when missing,
- * rejected or malformed it falls back to heuristic dedup without throwing.
- */
+/** Async semantic-enhanced consolidation entry. */
 export async function consolidateMemoryWithSemantic(options = {}) {
 	const targets = resolveConsolidationTargets(options.home, options)
 	const embed = options.embedPassages

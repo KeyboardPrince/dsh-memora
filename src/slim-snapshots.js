@@ -1,15 +1,4 @@
-/**
- * One-click undo snapshots for memory consolidation.
- *
- * Before consolidation writes a single byte, it records the exact pre-image of
- * every file it is about to create or modify (global/workspace MEMORY.md and
- * topic shards) under `$DSH_HOME/mind/snapshots/consolidate-*.json`.
- * Snapshots are written atomically and can be restored verbatim via
- * `undoConsolidation`, bypassing secret screening only for the already-existing
- * pre-image content so a later rule change never blocks an honest restore.
- *
- * @module dsh-memora/slim-snapshots
- */
+/** One-click undo snapshots for memory consolidation. */
 
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -31,15 +20,7 @@ function isWithin(parent, candidate) {
 	return candidate === parent || candidate.startsWith(parent + sep)
 }
 
-/**
- * Create one atomic snapshot storing the original pre-image of every file that
- * the current consolidation pass is about to modify or create.
- *
- * @param home - harness home override.
- * @param files - array of `{ path, existed, content }` pre-images.
- * @param meta - optional extra metadata persisted alongside the pre-images.
- * @returns `{ snapshotId, path, createdAt, createdAtMs, count }`.
- */
+/** Create one atomic snapshot storing the original pre-image of every file that the current consolidation pass is about to modify or create. */
 export function createConsolidateSnapshot(home, files, meta = null, options = {}) {
 	if (!Array.isArray(files)) throw new TypeError('snapshot files must be an array')
 	const snapshotsDir = snapshotsDirFor(home)
@@ -144,16 +125,7 @@ export function inspectConsolidateSnapshot(home, snapshotId) {
 	}
 }
 
-/**
- * Restore every pre-image in a consolidation snapshot verbatim.
- *
- * Existing files are written back with secret screening disabled (the content
- * was already on disk before consolidation), while files that did not exist
- * before the consolidation (newly created topic shards) are removed.
- *
- * @param input - `{ home, snapshotId, backupCurrent? }`.
- * @returns `{ ok: true, restored, removed, snapshotId, backupSnapshotId? }` or `{ ok: false, error }`.
- */
+/** Restore every pre-image in a consolidation snapshot verbatim. */
 export function undoConsolidation(input = {}, snapshotIdArg = undefined) {
 	const positional = typeof input === 'string'
 	const home = positional ? input : input?.home
@@ -216,15 +188,7 @@ export function undoConsolidation(input = {}, snapshotIdArg = undefined) {
 	return { ok: true, restored, removed, snapshotId, ...(backupSnapshotId ? { backupSnapshotId } : {}) }
 }
 
-/**
- * List consolidation undo snapshots. Directory metadata is read for every
- * snapshot, then only the newest `limit` entries are opened for their compact
- * summary metadata.
- *
- * @param home - harness home override.
- * @param options - `{ limit? }`, default 20, newest first.
- * @returns array of `{ snapshotId, createdAt, createdAtMs, size, mtimeMs, path, summary }`.
- */
+/** List consolidation undo snapshots. */
 export function listConsolidateSnapshots(home, options = {}) {
 	const rawLimit = Number(options?.limit)
 	const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : DEFAULT_LIST_LIMIT
@@ -283,15 +247,7 @@ export function listConsolidateSnapshots(home, options = {}) {
 	return selected
 }
 
-/**
- * Prune old consolidation snapshots by age and count, newest first.
- * Only files directly inside the snapshots directory matching the snapshot
- * naming convention are eligible; at least one newest in-window snapshot is kept.
- *
- * @param home - harness home override.
- * @param options - `{ maxKeep?, maxAgeMs?, now? }`.
- * @returns `{ removed, kept }` counts.
- */
+/** Prune old consolidation snapshots by age and count, newest first. */
 export function pruneConsolidateSnapshots(home, options = {}) {
 	const rawMaxKeep = Number(options?.maxKeep)
 	const maxKeep = Number.isFinite(rawMaxKeep) ? Math.max(1, Math.floor(rawMaxKeep)) : 10

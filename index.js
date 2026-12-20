@@ -1,17 +1,4 @@
-/**
- * dsh-memora — host entry.
- *
- * Cross-session persona & memory plugin for DeepSeek Harness:
- * - Four transparent Markdown files under `~/.dsh/mind/`
- *   (`IDENTITY.md`, `SOUL.md`, `MEMORY.md`, `workspaces/<slug>-<key>/MEMORY.md`)
- * - Verbatim raw archive in `mind.db` with FTS5 + local vector hybrid search
- * - Secret-leak guardrail on every write
- * - Workbench panel & sidebar inspector over `/api/dsh-mind/memory`
- * - Five model tools (`mind_identity_write`, `mind_soul_write`,
- *   `mind_global_note_write`, `mind_project_note_write`, `mind_memory_search`)
- *
- * @module dsh-memora
- */
+/** dsh-memora — host entry. */
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -231,8 +218,6 @@ export function apply(ctx, config = {}) {
 	})
 
 	// One timeout-guarded query embedder for both the model tools and the
-	// workbench search; uses asymmetric BGE query mode + LRU cache and answers
-	// `null` whenever the vector leg is not ready.
 	const embedQuery = async (text) => {
 		try {
 			const vectors = await embedder.embed([text], { waitMs: 500, mode: 'query' })
@@ -621,8 +606,6 @@ export function apply(ctx, config = {}) {
 
 	const standingSnapshots = createStandingSnapshotCache()
 	// The last standing block per session, with the fingerprint of the six files
-	// it was rendered from. An unchanged fingerprint means the whole block —
-	// reading, listing, rendering, diffing — can be skipped.
 	const standingStampCache = new Map()
 	const STANDING_STAMP_CACHE_MAX = 256
 	const rememberStandingStamp = (sessionId, entry) => {
@@ -868,8 +851,6 @@ export function apply(ctx, config = {}) {
 		let toWrite = prepared
 		if (slim && prepared.length > 0) {
 			// First drop user acks/learned noise and pure assistant progress/courtesy noise,
-			// then collapse contiguous substantive assistant replies so a trailing closer
-			// never masks the real answer before it.
 			const filtered = []
 			for (const cur of prepared) {
 				if (cur.role === 'assistant' && isAssistantNoise(cur.text)) continue
@@ -982,9 +963,6 @@ export function apply(ctx, config = {}) {
 			const scope = root ? scopeForRoot(root) : undefined
 			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
 			// Long prompts are searched window by window so an ask buried in the
-			// middle is not lost to the ~512-token embedding cap or to dilution by
-			// unrelated prose. Short prompts yield one window and keep the original
-			// single-vector behaviour exactly.
 			const windows = buildRecallQueryWindows(prompt)
 			const sharedKeywordQuery = windows.length > 1 ? extractRecallQuery(prompt) : ''
 			const keywordCache = windows.length > 1 ? new Map() : null
@@ -995,9 +973,6 @@ export function apply(ctx, config = {}) {
 					if (Array.isArray(vecs)) windowVectors[0] = vecs[0] ?? null
 				} else {
 					// Spend a bounded share of the turn on embeddings. Head/tail, a
-					// limited number of question-like windows, and an evenly spaced
-					// skeleton go first; windows not reached keep `null` and still run
-					// the keyword recall legs below.
 					const embedded = await embedRecallQueryWindows(
 						windows,
 						(texts, options) => embedder.embed(texts, options),
@@ -1028,8 +1003,6 @@ export function apply(ctx, config = {}) {
 					const vectors = windowVectors.filter((v) => v !== null && v !== undefined)
 					if (vectors.length > 0) {
 						// Attempted once → the corpus is scanned once for all windows.
-						// buildProactiveRecall still applies its own 0.46 floor, so even a
-						// weak/empty result must not trigger a per-window re-scan.
 						useShared = true
 						try {
 							rawVectorHits = opened.searchRawByVectorMulti({
@@ -1050,9 +1023,6 @@ export function apply(ctx, config = {}) {
 					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
 					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
 					// Embedded windows already have a semantic vector; sharing one
-					// global keyword query avoids repeating FTS/note work 72 times.
-					// Windows that missed the embedding budget keep their own query
-					// for the keyword fallback.
 					const windowQuery = extractRecallQuery(windows[i])
 					const keywordQuery = hasWindowVector && sharedKeywordQuery !== '' ? sharedKeywordQuery : windowQuery
 					const recalled = buildProactiveRecall({
@@ -1082,8 +1052,6 @@ export function apply(ctx, config = {}) {
 					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
 					.slice(0, MAX_PROACTIVE_CLUES)
 				// Mark only the FINAL injected refs once — not each window's kept set,
-				// which may include refs the global top-3 dropped (that would silence
-				// them for later turns without ever having shown them).
 				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
 					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
 				}

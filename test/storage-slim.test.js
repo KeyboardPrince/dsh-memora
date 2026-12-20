@@ -1,17 +1,24 @@
-import test from 'node:test'
+/** Consolidated storage-slim, scale, extra, raw-slim, and skeleton-slim tests. */
+import { apply } from '../index.js'
+import { chunkText, chunkTextWithOffsets, isCodeOrTableHeavy } from '../src/chunk.js'
+import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
+import { resetIdentityCache } from '../src/identity.js'
+import { listTopicMemories, listTopicStats, resetMuseFileCache } from '../src/muse-files.js'
+import { hasAssistantSubstance, isAssistantNoise, isJunkRaw } from '../src/noise.js'
+import { PANEL_ROUTE, createPanelHandler, readPanelSettings, writePanelSettings } from '../src/panel.js'
+import { DAY_MS } from '../src/raw-keep.js'
+import { previewExpiredAiRaws, slimExpiredAiRaws } from '../src/skeleton-slim.js'
+import { ROLE_ASSISTANT, ROLE_USER, openStore } from '../src/store.js'
+import { VECTOR_COMPACT_HEADER_BYTES, cosineSimilarity, decodeVector, encodeVector, encodeVectorCompact, isCompactVector } from '../src/vec-index.js'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
 
-import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
-import { openStore, ROLE_ASSISTANT, ROLE_USER } from '../src/store.js'
-import { chunkText, chunkTextWithOffsets, isCodeOrTableHeavy } from '../src/chunk.js'
-import { encodeVector, encodeVectorCompact, decodeVector, isCompactVector, VECTOR_COMPACT_HEADER_BYTES } from '../src/vector-codec.js'
-import { cosineSimilarity } from '../src/vector.js'
-import { listTopicMemories, listTopicStats, resetMuseFileCache } from '../src/muse-files.js'
-
+// --- merged from test/storage-slim.test.js ---
 function tempDir(prefix) {
 	return mkdtempSync(join(tmpdir(), prefix))
 }
@@ -394,4 +401,616 @@ test('listTopicStats lists metadata without content and keeps topic cache APIs w
 	const full = listTopicMemories(home)
 	assert.equal(full.length, 2)
 	assert.ok(full.every((row) => typeof row.content === 'string' && row.content.length > 0))
+})
+// --- merged from test/storage-slim-scale.test.js ---
+test('50k synthetic raw scale: bulk insert, ms-level queries, and 30-day slim boundary stay bounded', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-storage-scale-'))
+	const now = 500 * DAY_MS
+	const oldTs = now - 60 * DAY_MS
+	const freshTs = now - 5 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const longText = '这是一段用于规模压测的自然语言说明文字，包含数据库备份、索引迁移与恢复步骤。'.repeat(12)
+		const shortText = '一条旧的短 AI 回复。'
+		const insertRaw = store.db.prepare(
+			'INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key, role, deleted_at, retired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)',
+		)
+		const insertChunk = store.db.prepare(
+			'INSERT INTO raw_chunk (id, raw_id, chunk_index, text, char_start, char_end, skip_embed, embedding) VALUES (?, ?, ?, NULL, 0, ?, 0, ?)',
+		)
+		const eligibleIds = []
+		const citedIds = []
+		const embed = encodeVectorCompact([1, 0, 0, 0])
+		const heapBefore = process.memoryUsage().heapUsed
+		const tInsert0 = performance.now()
+		store.db.exec('BEGIN IMMEDIATE')
+		let seq = 0
+		const add = (id, text, role, ts) => {
+			insertRaw.run(id, text, 's-scale', seq, ts, 'person', '', role)
+			seq += 1
+		}
+		for (let i = 0; i < 5_000; i += 1) add('r_user_' + i, longText, ROLE_USER, oldTs)
+		for (let i = 0; i < 1_000; i += 1) {
+			const id = 'r_ai_old_long_' + i
+			add(id, longText, ROLE_ASSISTANT, oldTs)
+			eligibleIds.push(id)
+		}
+		for (let i = 0; i < 39_000; i += 1) add('r_ai_old_short_' + i, shortText, ROLE_ASSISTANT, oldTs)
+		for (let i = 0; i < 4_000; i += 1) add('r_ai_fresh_short_' + i, shortText, ROLE_ASSISTANT, freshTs)
+		for (let i = 0; i < 1_000; i += 1) add('r_ai_fresh_long_' + i, longText, ROLE_ASSISTANT, freshTs)
+		for (let i = 0; i < 250; i += 1) {
+			const id = eligibleIds[i]
+			insertChunk.run(id + '_c0', id, 0, 200, embed)
+		}
+		store.db.exec('COMMIT')
+		const insertMs = performance.now() - tInsert0
+
+		// Cite the first 20 eligible rows via an active fact; they must survive slim.
+		const fact = store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: '',
+			subject: '压测',
+			predicate: '引用',
+			object: '保留',
+			eventTs: now - 100 * DAY_MS,
+			sourceRawIds: eligibleIds.slice(0, 20),
+		})
+		assert.ok(fact.id)
+		for (const id of eligibleIds.slice(0, 20)) citedIds.push(id)
+
+		const measure = (fn) => {
+			const t0 = performance.now()
+			const value = fn()
+			return { ms: performance.now() - t0, value }
+		}
+		const qCount = measure(() => store.countRaw({}))
+		const qGet = measure(() => store.getRaw(eligibleIds[500]))
+		const qList = measure(() => store.listRawPage({ limit: 20, offset: 1000 }))
+		const qFind = measure(() => store.findRaw({ query: '规模压测 数据库备份', limit: 10 }))
+		assert.equal(qCount.value, 50_000)
+		assert.ok(qGet.value)
+		assert.equal(qList.value.rows.length, 20)
+		assert.ok(qFind.value.length > 0)
+		const queryMs = {
+			countRaw: qCount.ms,
+			getRaw: qGet.ms,
+			listRawPage: qList.ms,
+			findRaw: qFind.ms,
+		}
+		for (const [name, ms] of Object.entries(queryMs)) {
+			assert.ok(ms < 2_000, name + ' query took ' + ms.toFixed(1) + 'ms (expected ms-level)')
+		}
+
+		const tSlim0 = performance.now()
+		const preview = slimExpiredAiRaws(store, { days: 30, now, dryRun: true })
+		const previewMs = performance.now() - tSlim0
+		assert.equal(preview.counts.liveTotal, 50_000)
+		assert.equal(preview.counts.expiredAssistantLong, 980)
+		assert.equal(preview.counts.keptUser, 5_000)
+		assert.equal(preview.counts.keptCited, 20)
+		assert.equal(preview.counts.keptFresh, 5_000)
+		assert.equal(preview.counts.shortKept, 39_000)
+		assert.equal(preview.wouldUnload, 980)
+
+		const tSlim1 = performance.now()
+		const slim = slimExpiredAiRaws(store, { days: 30, now })
+		const slimMs = performance.now() - tSlim1
+		assert.equal(slim.counts.unloaded, 980)
+		assert.equal(slim.unloadedIds.length, 980)
+		assert.ok(slim.unloadedIds.every((id) => !citedIds.includes(id)))
+		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk').get().n, 20, 'cited chunks remain; unloaded chunks removed')
+		assert.equal(store.getRaw(eligibleIds[500], { includeDeleted: true }).deletedAt, now)
+		assert.ok(store.getRaw(eligibleIds[0]))
+		assert.equal(store.countRaw({}), 49_020)
+		const heapAfter = process.memoryUsage().heapUsed
+		const report = {
+			insertMs: Number(insertMs.toFixed(1)),
+			previewMs: Number(previewMs.toFixed(1)),
+			slimMs: Number(slimMs.toFixed(1)),
+			queryMs: Object.fromEntries(Object.entries(queryMs).map(([k, v]) => [k, Number(v.toFixed(2))])),
+			heapDeltaBytes: heapAfter - heapBefore,
+		}
+		t.diagnostic(JSON.stringify(report))
+		assert.ok(insertMs < 15_000, 'bulk insert stays bounded: ' + insertMs.toFixed(1) + 'ms')
+		assert.ok(previewMs < 5_000 && slimMs < 10_000, 'slim stays bounded')
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+// --- merged from test/storage-extra.test.js ---
+function longText(tag, n = 30) {
+	return Array.from({ length: n }, (_, i) => '第' + i + '段' + tag + '：这是一段用于验收切块偏移量与存储压缩的中文说明，包含足够多的自然语言内容。').join('\n\n')
+}
+
+test('rechunkLegacyRawChunks rebuilds copied legacy chunk text into offset-only rows without embeddings', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-rechunk-'))
+	const store = openStore(join(dir, 'mind.db'))
+	try {
+		const id = store.insertRaw({ text: longText('原始'), role: ROLE_USER, ts: 1000 })
+		// Simulate a pre-v7 legacy chunk that still carries copied body text.
+		store.db.prepare('UPDATE raw_chunk SET text = ?, char_start = NULL, char_end = NULL WHERE raw_id = ?').run('旧版盗来的正文副本', id)
+		store.db.prepare('UPDATE raw_chunk SET embedding = ? WHERE raw_id = ?').run(new Uint8Array([1, 2, 3, 4]), id)
+		const res = store.rechunkLegacyRawChunks()
+		assert.equal(res.raws, 1)
+		assert.ok(res.chunks > 1)
+		const rows = store.db.prepare('SELECT text, char_start, char_end, embedding, skip_embed FROM raw_chunk WHERE raw_id = ? ORDER BY chunk_index').all(id)
+		assert.ok(rows.every((r) => r.text === null && Number.isInteger(r.char_start) && Number.isInteger(r.char_end)))
+		assert.ok(rows.every((r) => r.embedding === null))
+		const rawChars = Array.from(store.getRaw(id).text)
+		const listed = store.listRawChunks(id)
+		for (const chunk of listed) {
+			const row = rows.find((r) => r.char_start !== null)
+			assert.ok(row)
+		}
+		const first = rows[0]
+		assert.ok(rawChars.slice(first.char_start, first.char_end).join('').includes('第0段原始'))
+		// Idempotent: nothing legacy left.
+		assert.deepEqual(store.rechunkLegacyRawChunks(), { raws: 0, chunks: 0 })
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('raw embeddings are stored compact and still decode by cosine-ready Float32Array', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-rawcompact-'))
+	const store = openStore(join(dir, 'mind.db'))
+	try {
+		const id = store.insertRaw({ text: '紧凑向量测试', role: ROLE_ASSISTANT, ts: 2000 })
+		const vec = Array.from({ length: 512 }, (_, i) => Math.sin(i * 0.37))
+		assert.equal(store.setRawEmbedding(id, vec), true)
+		const blob = store.db.prepare('SELECT embedding FROM raw WHERE id = ?').get(id).embedding
+		assert.equal(isCompactVector(blob), true)
+		assert.equal(blob.byteLength, 512 + 10)
+		const decoded = decodeVector(blob)
+		assert.equal(decoded.length, 512)
+		const hit = store.searchRawByVector({ vector: vec, topK: 3 })
+		assert.equal(hit[0].id, id)
+		assert.ok(hit[0].similarity > 0.999)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('pruneOrphanGraphEdges enforces the two-mention island threshold', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-graphprune-'))
+	const store = openStore(join(dir, 'mind.db'))
+	try {
+		const a = store.insertRaw({ text: '排查 src/alpha.js 的 SQLITE_BUSY', role: ROLE_USER, ts: 1000 })
+		const b = store.insertRaw({ text: '给 src/alpha.js 加了 busy_timeout 后稳定', role: ROLE_ASSISTANT, ts: 2000 })
+		// A one-off island entity that appears in a single raw only.
+		store.insertRaw({ text: '今天顺手看了一下 src/oneoff.mjs 的注释', role: ROLE_USER, ts: 3000 })
+		const before = store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/oneoff.mjs'").get().n
+		assert.equal(before, 1)
+		const pruned = store.pruneOrphanGraphEdges()
+		assert.ok(pruned.weakEdgesRemoved >= 1)
+		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/oneoff.mjs'").get().n, 0, 'single-mention island removed')
+		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/alpha.js'").get().n, 1, 'entity appearing twice stays in graph')
+		const walk = store.expandGraph({ query: 'src/alpha.js' })
+		assert.ok(walk.rawScores.has(a) || walk.rawScores.has(b))
+		// pruneOrphanGraphEdges({minMentions:1}) keeps single-mention islands when explicitly asked.
+		const c = store.insertRaw({ text: '再用一次 src/single.mjs', role: ROLE_USER, ts: 4000 })
+		store.pruneOrphanGraphEdges({ minMentions: 1 })
+		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/single.mjs'").get().n, 1)
+		assert.ok(store.expandGraph({ query: 'src/single.mjs' }).rawScores.has(c))
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+// --- merged from test/raw-slim.test.js ---
+const origHome = process.env.DSH_HOME
+const origWorker = process.env.SOUL_EMBED_WORKER
+const tempDirs = []
+
+test.after(() => {
+	if (origHome === undefined) delete process.env.DSH_HOME
+	else process.env.DSH_HOME = origHome
+	if (origWorker === undefined) delete process.env.SOUL_EMBED_WORKER
+	else process.env.SOUL_EMBED_WORKER = origWorker
+	for (const d of tempDirs) rmSync(d, { recursive: true, force: true })
+})
+
+function makeHome() {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-raw-slim-'))
+	tempDirs.push(dir)
+	process.env.DSH_HOME = dir
+	process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-missing.js')
+	resetIdentityCache()
+	return dir
+}
+
+function makeFakeHost() {
+	const listeners = new Map()
+	const effects = []
+	const ctx = {
+		logger: { warn() {}, error() {} },
+		systemPrompt: { section: () => () => {} },
+		on(event, fn) {
+			const list = listeners.get(event) ?? []
+			list.push(fn)
+			listeners.set(event, list)
+			return () => {}
+		},
+		effect(fn) {
+			const dispose = fn()
+			effects.push(typeof dispose === 'function' ? dispose : () => {})
+			return dispose
+		},
+		inject() {},
+		get() { return undefined },
+	}
+	return {
+		ctx,
+		emit(session, events) {
+			for (const event of events) {
+				for (const fn of listeners.get('session/event') ?? []) fn({ session, event })
+			}
+		},
+		dispose() {
+			for (const d of effects) d()
+		},
+	}
+}
+
+test('isJunkRaw filters pure acknowledgements and keeps actionable short commands', () => {
+	for (const junk of ['好的', '改吧', '行了', '明白了', '嗯好', '算了']) {
+		assert.equal(isJunkRaw(junk), true, junk + ' should be junk')
+	}
+	for (const keep of ['做2', '动手吧', '开工', '没问题就修吧']) {
+		assert.equal(isJunkRaw(keep), false, keep + ' should be kept')
+	}
+})
+
+test('rawSlim drops junk user messages and collapses intermediate assistant chatter by default', () => {
+	const home = makeHome()
+	const host = makeFakeHost()
+	try {
+		apply(host.ctx)
+		const session = { id: 's-slim', header: {} }
+		host.emit(session, [
+			{ type: 'user/message', seq: 1, time: 1000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '改吧' }] } },
+			{ type: 'user/message', seq: 2, time: 1001, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '把四个默认预设去掉' }] } },
+			{ type: 'assistant/message', seq: 3, time: 1002, data: { message: { content: [{ type: 'text', text: '我先查一下配置文件。' }] } } },
+			{ type: 'assistant/message', seq: 4, time: 1003, data: { message: { content: [{ type: 'text', text: '已经把四个默认预设去掉了。' }] } } },
+			{ type: 'turn/end', seq: 5, time: 1004 },
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		store.close()
+		assert.deepEqual(
+			rows.sort((a, b) => a.role.localeCompare(b.role)),
+			[
+				{ role: 'assistant', text: '已经把四个默认预设去掉了。' },
+				{ role: 'user', text: '把四个默认预设去掉' },
+			],
+		)
+	} finally {
+		host.dispose()
+	}
+})
+
+test('panel set-raw-slim toggles rawSlim without disturbing other settings', async () => {
+	const home = makeHome()
+	writePanelSettings({ enabled: true, trashDays: 10 }, home)
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const handler = createPanelHandler({ getStore: () => store, home })
+		const res = await handler(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'set-raw-slim', rawSlim: false }),
+			}),
+		)
+		const body = await res.json()
+		assert.equal(body.ok, true)
+		assert.equal(readPanelSettings(home).rawSlim, false)
+		assert.equal(readPanelSettings(home).trashDays, 10)
+	} finally {
+		store.close()
+	}
+})
+
+test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and optional legacy empty-shell digests', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const uAck = store.insertRaw({ text: '好的', role: 'user', ts: 1000 })
+		const uKeep = store.insertRaw({ text: '数据库备份路径放在 D 盘', role: 'user', ts: 1001 })
+		const aProgress = store.insertRaw({ text: '找到两个相关仓库。读取它们的说明。', role: 'assistant', ts: 1002 })
+		const aCloser = store.insertRaw({ text: '好，那就等两个 PR 合并即可。有需要再叫我。', role: 'assistant', ts: 1003 })
+		const aKeep = store.insertRaw({ text: '已将 src/db.js 中的超时改成了 5000ms。', role: 'assistant', ts: 1004 })
+
+		const dShell = store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, ToolCallError, EXIT', ts: 1005 })
+		const dMixedShell = store.insertToolDigest({
+			summary: '遇到错误: NativeCommandError, TypeError, CodeRunFailedError, SyntaxError',
+			entities: ['NativeCommandError', 'TypeError', 'CodeRunFailedError', 'SyntaxError'],
+			ts: 1006,
+		})
+		const dRealErr = store.insertToolDigest({ summary: '遇到错误: SQLITE_BUSY', entities: ['SQLITE_BUSY'], meta: { errors: ['SQLITE_BUSY: database is locked'] }, ts: 1007 })
+		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1008 })
+
+		const res = store.tidyNoiseRaws({ includeDigests: true })
+		assert.equal(res.length, 3)
+		assert.equal(res.rawsCleaned, 3)
+		assert.equal(res.digestsCleaned, 2)
+		assert.equal(res.cleaned, 5)
+
+		assert.equal(store.getRaw(uAck), null)
+		assert.equal(store.getRaw(aProgress), null)
+		assert.equal(store.getRaw(aCloser), null)
+		assert.ok(store.getRaw(uKeep))
+		assert.ok(store.getRaw(aKeep))
+
+		const digests = store.listToolDigests({ limit: 20 }).rows.map((d) => d.id)
+		assert.equal(digests.includes(dShell), false)
+		assert.equal(digests.includes(dMixedShell), false)
+		assert.equal(digests.includes(dRealErr), true)
+		assert.equal(digests.includes(dKeep), true)
+	} finally {
+		store.close()
+	}
+})
+
+test('cleanup-raws dryRun returns exact counts for noise raws, legacy digests, and expired AI replies without mutating SQLite', async () => {
+	const home = makeHome()
+	writePanelSettings({ enabled: true, aiSlimDays: 14 }, home)
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const now = Date.now()
+		store.insertRaw({ text: '好的', role: 'user', ts: now - 1000 })
+		store.insertRaw({ text: '稍等，让我看看相关文件。', role: 'assistant', ts: now - 1000 })
+		store.insertRaw({ text: '关键说明。'.repeat(120), role: 'assistant', ts: now - 20 * 86_400_000 })
+		store.insertRaw({ text: '这条是正常保留的长期用户消息', role: 'user', ts: now - 300 * 86_400_000 })
+		store.insertToolDigest({ summary: '遇到错误: CodeRunFailedError, ToolCallError, EXIT', ts: now - 1000 })
+		const rawState = () => store.db.prepare('SELECT id, deleted_at, retired_at FROM raw ORDER BY id').all()
+		const digestState = () => store.db.prepare('SELECT id, deleted_at, retired_at FROM tool_digest ORDER BY id').all()
+		const rawsBefore = rawState()
+		const digestsBefore = digestState()
+		const handler = createPanelHandler({ getStore: () => store, home })
+		const post = async (body) => {
+			const res = await handler(new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body),
+			}))
+			return { status: res.status, body: await res.json() }
+		}
+
+		const dry = await post({ op: 'cleanup-raws', dryRun: true })
+		assert.equal(dry.status, 200)
+		assert.equal(dry.body.ok, true)
+		assert.equal(dry.body.dryRun, true)
+		assert.equal(dry.body.days, 14)
+		assert.ok(dry.body.rawsCleaned > 0, 'counts noise raws')
+		assert.ok(dry.body.digestsCleaned > 0, 'counts legacy digests')
+		assert.ok(dry.body.expiredRemoved > 0, 'counts expired uncited AI replies')
+		assert.equal(dry.body.total, dry.body.rawsCleaned + dry.body.digestsCleaned + dry.body.expiredRemoved)
+		assert.ok(Array.isArray(dry.body.samples), 'dryRun includes preview samples')
+		assert.ok(dry.body.samples.length >= 1 && dry.body.samples.length <= 5, 'caps preview samples to 5 items')
+		for (const sample of dry.body.samples) {
+			assert.ok(['noise', 'expired', 'digest'].includes(sample.kind))
+			assert.equal(typeof sample.text, 'string')
+			assert.ok(sample.text.length > 0)
+		}
+		assert.deepEqual(rawState(), rawsBefore, 'dry-run leaves every raw row and deleted_at untouched')
+		assert.deepEqual(digestState(), digestsBefore, 'dry-run leaves every digest row and deleted_at untouched')
+		assert.equal(store.listRaw({ limit: 50 }).length, rawsBefore.filter((row) => row.deleted_at === null).length)
+
+		const actual = await post({ op: 'cleanup-raws' })
+		assert.equal(actual.status, 200)
+		assert.equal(actual.body.ok, true)
+		assert.equal(actual.body.rawsCleaned, dry.body.rawsCleaned)
+		assert.equal(actual.body.digestsCleaned, dry.body.digestsCleaned)
+		assert.equal(actual.body.expiredRemoved, dry.body.expiredRemoved)
+		assert.equal(actual.body.cleaned, dry.body.total)
+	} finally {
+		store.close()
+	}
+})
+
+test('isAssistantNoise handles Chinese error-investigation progress and English chatter without false positives', () => {
+	const noiseCases = [
+		'我先排查一下这个报错。',
+		'我看看报错情况。',
+		'好的，我这就去查。',
+		'我先把测试跑一遍。',
+		'正在编译中。',
+		'Let me check the config file.',
+		'Checking the logs now.',
+		'Sure, let me know if you need anything else.',
+		'Hope this helps!',
+	]
+	for (const text of noiseCases) {
+		assert.equal(isAssistantNoise(text), true, text + ' should be assistant noise')
+	}
+
+	const keepCases = [
+		'报错原因：端口 3000 被占用了。',
+		'报错信息是 SQLITE_BUSY: database is locked。',
+		'已将 src/db.js 中的超时改成了 5000ms。',
+		'Let me check the config file; port 3000 is blocked.',
+		'另外重启一下就生效了。',
+	]
+	for (const text of keepCases) {
+		assert.equal(isAssistantNoise(text), false, text + ' should be kept')
+	}
+	assert.equal(hasAssistantSubstance('报错原因：端口 3000 被占用了。'), true)
+	assert.equal(hasAssistantSubstance('另外重启一下就生效了。'), false)
+})
+
+test('rawSlim preserves an earlier substantive assistant reply when followed by a short non-substantive follow-up', () => {
+	const home = makeHome()
+	const host = makeFakeHost()
+	try {
+		apply(host.ctx)
+		const session = { id: 's-keep-substantive', header: {} }
+		const mainAnswer = '原因是 src/panel.js 的游标参数在翻页时没有清空，修复方式是在切换筛选条件时重置 cursor 为 null。'
+		const followUp = '另外重启一下就生效了。'
+		host.emit(session, [
+			{ type: 'user/message', seq: 1, time: 2000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '翻页串数据怎么修' }] } },
+			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: '我先排查一下这个报错。' }] } } },
+			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: mainAnswer }] } } },
+			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: followUp }] } } },
+			{ type: 'turn/end', seq: 5, time: 2004 },
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		store.close()
+		assert.deepEqual(
+			rows.sort((a, b) => a.text.localeCompare(b.text)),
+			[
+				{ role: 'assistant', text: mainAnswer },
+				{ role: 'assistant', text: followUp },
+				{ role: 'user', text: '翻页串数据怎么修' },
+			].sort((a, b) => a.text.localeCompare(b.text)),
+		)
+	} finally {
+		host.dispose()
+	}
+})
+// --- merged from test/skeleton-slim.test.js ---
+function longProse(prefix) {
+	return prefix + '\n' + Array.from({ length: 32 }, (_, i) => '第 ' + i + ' 段：这是一段较长的自然语言回复，用来验证保骨瘦身的规则，包含足够的说明文字。').join('\n')
+}
+
+test('30-day skeleton slim protects user/cited/fresh/short rows, unloads only old uncited AI long replies, and restores/purges', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-skeleton-slim-'))
+	const now = 200 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const oldUserLong = store.insertRaw({ text: longProse('用户很早以前的长原话。'), role: ROLE_USER, ts: now - 90 * DAY_MS })
+		const oldNullRoleLong = store.insertRaw({ text: longProse('没有角色标记的老长文本。'), ts: now - 90 * DAY_MS })
+		const target = store.insertRaw({
+			text: longProse('已修改 src/db.js 中的备份逻辑并验证通过。'),
+			role: ROLE_ASSISTANT,
+			ts: now - 30 * DAY_MS,
+		})
+		const factCited = store.insertRaw({ text: longProse('被事实引用的 AI 长回复。'), role: ROLE_ASSISTANT, ts: now - 80 * DAY_MS })
+		const digestCited = store.insertRaw({ text: longProse('被工程摘要引用的 AI 长回复。'), role: ROLE_ASSISTANT, ts: now - 80 * DAY_MS })
+		const fresh = store.insertRaw({ text: longProse('三十天内刚生成的 AI 长回复。'), role: ROLE_ASSISTANT, ts: now - 10 * DAY_MS })
+		const shortOld = store.insertRaw({ text: '很短的一条旧 AI 回复。', role: ROLE_ASSISTANT, ts: now - 90 * DAY_MS })
+
+		const fact = store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: '',
+			subject: '备份',
+			predicate: '策略',
+			object: '冷备',
+			eventTs: now - 80 * DAY_MS,
+			sourceRawIds: [factCited],
+		})
+		assert.ok(fact.id)
+		const digest = store.insertToolDigest({
+			summary: '修改了 src/db.js 并运行测试',
+			sourceRawIds: [digestCited],
+			ts: now - 80 * DAY_MS,
+		})
+		assert.ok(digest)
+
+		// Give the target embeddings and a graph mention so cleanup is observable.
+		store.setRawEmbedding(target, [0, 0, 0, 1])
+		const targetChunks = store.listRawChunks(target)
+		assert.ok(targetChunks.length >= 2)
+		store.setRawChunkEmbeddingsBatch(targetChunks.map((c) => ({ id: c.id, vector: [0, 1, 0, 0] })))
+		const mentionCount = () => store.db.prepare("SELECT COUNT(*) AS n FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?").get(target).n
+		assert.ok(mentionCount() > 0, 'target raw has graph mentions')
+		assert.ok(store.searchRawByVector({ vector: [0, 1, 0, 0], topK: 10 }).some((hit) => hit.id === target))
+
+		const preview = previewExpiredAiRaws(store, { days: 30, now })
+		assert.equal(preview.mode, 'preview')
+		assert.equal(preview.counts.liveTotal, 7)
+		assert.equal(preview.counts.expiredAssistantLong, 1)
+		assert.equal(preview.counts.unloaded, 0)
+		assert.equal(preview.counts.keptUser, 2, 'user and role-less rows are permanent')
+		assert.equal(preview.counts.keptCited, 2)
+		assert.equal(preview.counts.keptFresh, 1)
+		assert.equal(preview.counts.shortKept, 1)
+		assert.equal(preview.wouldUnload, 1)
+		assert.deepEqual(preview.candidateIds, [target])
+		assert.deepEqual(preview.unloadedIds, [])
+		assert.ok(store.getRaw(target), 'preview performs no writes')
+		assert.equal(store.listRawChunks(target).length, targetChunks.length)
+
+		const report = slimExpiredAiRaws(store, { days: 30, now })
+		assert.equal(report.mode, 'slim')
+		assert.equal(report.days, 30)
+		assert.equal(report.counts.expiredAssistantLong, 1)
+		assert.equal(report.counts.unloaded, 1)
+		assert.deepEqual(report.unloadedIds, [target])
+
+		assert.ok(store.getRaw(oldUserLong), 'old user long raw is never touched')
+		assert.ok(store.getRaw(oldNullRoleLong), 'non-assistant role is never touched')
+		assert.ok(store.getRaw(factCited), 'fact-cited AI raw is never unloaded')
+		assert.ok(store.getRaw(digestCited), 'digest-cited AI raw is never unloaded')
+		assert.ok(store.getRaw(fresh), 'fresh AI raw stays intact')
+		assert.ok(store.getRaw(shortOld), 'short AI raw stays intact')
+		assert.ok(store.listToolDigests({ limit: 10 }).rows.some((row) => row.id === digest), 'digest itself is untouched')
+
+		assert.equal(store.getRaw(target), null, 'target is soft-deleted out of live raws')
+		const deleted = store.getRaw(target, { includeDeleted: true })
+		assert.ok(deleted && deleted.deletedAt === now, 'recoverable from recycle bin')
+		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk WHERE raw_id = ?').get(target).n, 0, 'chunks removed')
+		assert.equal(mentionCount(), 0, 'graph mentions removed')
+		assert.equal(store.searchRawByVector({ vector: [0, 1, 0, 0], topK: 10 }).some((hit) => hit.id === target), false)
+		assert.equal(store.searchRawByVector({ vector: [0, 0, 0, 1], topK: 10 }).some((hit) => hit.id === target), false)
+
+		// Restore brings the raw text back and rebuilds offset chunks (unembedded).
+		assert.equal(store.restoreRaw(target), true)
+		assert.ok(store.getRaw(target))
+		const restoredChunks = store.listRawChunks(target)
+		assert.ok(restoredChunks.length >= 2, 'restored raw gets its offset chunks back')
+		assert.ok(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk WHERE raw_id = ? AND text IS NULL').get(target).n >= 2)
+
+		// Slim again, then permanently purge from trash.
+		const second = slimExpiredAiRaws(store, { days: 30, now })
+		assert.deepEqual(second.unloadedIds, [target])
+		const purged = store.purgeDeletedRaws({ all: true, now })
+		assert.ok(purged >= 1)
+		assert.equal(store.getRaw(target, { includeDeleted: true }), null, 'trash purge reclaims the raw row')
+		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk WHERE raw_id = ?').get(target).n, 0)
+		assert.equal(mentionCount(), 0)
+
+		// hard: true deletes eligible rows immediately.
+		const hardTarget = store.insertRaw({ text: longProse('直接彻底卸载的 AI 长回复。'), role: ROLE_ASSISTANT, ts: now - 100 * DAY_MS })
+		const hardReport = slimExpiredAiRaws(store, { days: 30, now, hard: true })
+		assert.equal(hardReport.mode, 'slim-hard')
+		assert.deepEqual(hardReport.unloadedIds, [hardTarget])
+		assert.equal(store.getRaw(hardTarget, { includeDeleted: true }), null)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('slimExpiredAiRaws respects minChars and days boundaries and skips deleted/retired raws', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-skeleton-boundary-'))
+	const now = 500 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const exactlyExpired = store.insertRaw({ text: longProse('恰好在第 30 天到期。'), role: ROLE_ASSISTANT, ts: now - 30 * DAY_MS })
+		const justFresh = store.insertRaw({ text: longProse('差一毫秒不满 30 天。'), role: ROLE_ASSISTANT, ts: now - 30 * DAY_MS + 1 })
+		const minEdgeShort = store.insertRaw({ text: '字'.repeat(419), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		const minEdgeLong = store.insertRaw({ text: '字'.repeat(420), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		const deleted = store.insertRaw({ text: longProse('已经在回收站的回复。'), role: ROLE_ASSISTANT, ts: now - 90 * DAY_MS })
+		store.softDeleteRaw(deleted, now - DAY_MS)
+		const retired = store.insertRaw({ text: longProse('已标为过时的回复。'), role: ROLE_ASSISTANT, ts: now - 90 * DAY_MS })
+		store.retireRaw(retired, now - DAY_MS)
+
+		const report = slimExpiredAiRaws(store, { days: 30, now })
+		assert.deepEqual(report.unloadedIds.sort(), [exactlyExpired, minEdgeLong].sort())
+		assert.ok(store.getRaw(justFresh))
+		assert.ok(store.getRaw(minEdgeShort))
+		assert.ok(store.getRaw(minEdgeLong, { includeDeleted: true }))
+		assert.equal(report.counts.expiredAssistantLong, 2)
+		assert.equal(report.counts.shortKept, 1)
+		const custom = slimExpiredAiRaws(store, { days: 30, now, minChars: 600 })
+		assert.equal(custom.counts.unloaded, 0)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
 })

@@ -1,12 +1,4 @@
-/**
- * Panel settings: `$DSH_HOME/mind/panel-settings.json`.
- *
- * Split out of `panel.js` so the file format, the fail-closed read and the two
- * caches live in one module. `panel.js` re-exports every name, so importers keep
- * reading them from there.
- *
- * @module @local/dsh-mind/panel-settings
- */
+/** Panel settings: `$DSH_HOME/mind/panel-settings.json`. */
 
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -97,10 +89,7 @@ export function resetPanelSettingsCache() {
 	settingsGeneration += 1
 }
 
-/**
- * Read panel settings from `$DSH_HOME/mind/panel-settings.json`.
- * Uses nanosecond `stat` caching for valid files; corrupt files are never cached.
- */
+/** Read panel settings from `$DSH_HOME/mind/panel-settings.json`. */
 export function readPanelSettings(homeOrOptions) {
 	const home = resolveHomeArg(homeOrOptions)
 	const filePath = join(resolveMindDir(home), PANEL_SETTINGS_FILE)
@@ -124,11 +113,7 @@ export function readPanelSettings(homeOrOptions) {
 	return { ...settings }
 }
 
-/**
- * Hot-path cached settings reader for high-frequency hooks (`session/event`).
- * Avoids even `statSync` within `maxAgeMs`, while immediately invalidating on
- * any local `writePanelSettings` call.
- */
+/** Hot-path cached settings reader for high-frequency hooks (`session/event`). */
 export function readPanelSettingsCached(homeOrOptions, options = {}) {
 	const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : SETTINGS_CACHE_TTL_MS
 	const home = resolveHomeArg(homeOrOptions)

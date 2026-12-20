@@ -1,20 +1,4 @@
-/**
- * Host wiring for the 5 core model tools (`mind_*`):
- *
- * - `mind_project_note_write` — read/write workspace `MEMORY.md`
- * - `mind_global_note_write` — read/write global `MEMORY.md`
- * - `mind_identity_write` — read/write `IDENTITY.md` (write requires `user_requested: true`)
- * - `mind_soul_write` — read/write `SOUL.md` (write requires `user_requested: true`)
- * - `mind_memory_search` — hybrid keyword + vector search over verbatim raws
- *
- * The tools are built once (`createModelToolRegistrations`) and mounted
- * atomically into any scope that exposes `tools.register`
- * (`mountModelToolsInScope`). A live mount count per scope drives
- * `createToolStatusTracker`, so the prompt only advertises the maintenance
- * notice to an agent that really has every tool.
- *
- * @module @local/dsh-mind/host-tools
- */
+/** Host wiring for the 5 core model tools (`mind_*`): */
 
 import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
@@ -31,13 +15,7 @@ import {
 import { MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
 
-/**
- * Track which tools are mounted in which scope, and why a mount failed.
- *
- * @param expectedCount - how many tools a complete mount registers.
- * @returns the tracker: `markMounted` / `markUnmounted` / `markFailed` /
- *   `setGlobalError` / `isLiveFor(agent)` / `snapshot()`.
- */
+/** Track which tools are mounted in which scope, and why a mount failed. */
 export function createToolStatusTracker(expectedCount) {
 	const total = Number.isInteger(expectedCount) && expectedCount > 0 ? expectedCount : 0
 	const globalMounted = new Set()
@@ -87,11 +65,7 @@ export function createToolStatusTracker(expectedCount) {
 		setGlobalError(reason) {
 			globalError = reason === null || reason === undefined || reason === '' ? null : String(reason)
 		},
-		/**
-		 * A partial mount never counts as live: advertising the notice to an
-		 * agent that is missing one tool would send the model to a tool that
-		 * is not there.
-		 */
+		/** A partial mount never counts as live: advertising the notice to an agent that is missing one tool would send the model to a tool that is not there. */
 		isLiveFor(agent) {
 			if (total === 0) return false
 			if (globalMounted.size === total) return true
@@ -113,12 +87,7 @@ export function createToolStatusTracker(expectedCount) {
 	}
 }
 
-/**
- * Build the 5 `mind_*` tool registrations without touching any host scope.
- *
- * @param deps - `{ defineTool, memoryEnabled, projectRootForSession, getStore, embedQuery, onIdentitySaved }`.
- * @returns `[toolName, factory, label]` triples; `factory(tools)` registers one tool and returns its unregister.
- */
+/** Build the 5 `mind_*` tool registrations without touching any host scope. */
 export function createModelToolRegistrations(deps) {
 	const {
 		defineTool,
@@ -254,13 +223,7 @@ export function createModelToolRegistrations(deps) {
 		return chars.length > NEIGHBOR_MAX_CHARS ? chars.slice(0, NEIGHBOR_MAX_CHARS).join('') : chars.join('')
 	}
 
-	/**
-	 * Attach the turn before and after each hit, from the hit's own session.
-	 *
-	 * A quote read alone is a fragment of a conversation, so every kept hit
-	 * carries its neighbours — except the ones already among the hits, which the
-	 * model can read in the result itself.
-	 */
+	/** Attach the turn before and after each hit, from the hit's own session. */
 	const withNeighbors = (store, rows, anchors) => {
 		const keptIds = new Set(rows.map((row) => row.id))
 		return rows.map((row) => {
@@ -282,12 +245,7 @@ export function createModelToolRegistrations(deps) {
 	const REASON_DESCRIPTION =
 		'可选：用 6～12 字概括这次改了什么（例如「记住目标统一用中文」），会显示在右侧栏的近期动态里。'
 
-	/**
-	 * Record one document-tool call in the activity stream.
-	 *
-	 * Reads never reach this: a tool only reports `wrote: true` when it really
-	 * changed a file. A guard refusal records the rule label only.
-	 */
+	/** Record one document-tool call in the activity stream. */
 	const trackDocWrite = (result, args, target, fallbackTitle) => {
 		if (!result || typeof result !== 'object') return
 		const store = getStore()
@@ -1100,19 +1058,7 @@ export function createModelToolRegistrations(deps) {
 	return registrations
 }
 
-/**
- * Mount every registration into one scope, all or nothing.
- *
- * A tool that fails to register rolls the whole scope back, records why, and
- * never throws: one bad mount must not take the plugin (and with it raw
- * ingestion and standing injection) down.
- *
- * @param targetScope - a plugin context or an `agent.ctx`, exposing `effect` and `tools.register`.
- * @param registrations - triples from `createModelToolRegistrations`.
- * @param tracker - the status tracker from `createToolStatusTracker`.
- * @param options - `{ scopeKind, scopeKey, label, logger, logSafely, errorForWarning, getStore, onDispose }`.
- * @returns whatever `targetScope.effect` returns (the disposer).
- */
+/** Mount every registration into one scope, all or nothing. */
 export function mountModelToolsInScope(targetScope, registrations, tracker, options = {}) {
 	const {
 		scopeKind = 'global',
