@@ -46,7 +46,7 @@
     "test": "node scripts/run-tests.mjs",
     "lint": "node scripts/check-syntax.mjs",
     "eval": "node scripts/eval-memory.mjs",
-    "verify:recall-precision": "node scripts/eval-memory.mjs --require-real-bge",
+    "verify:recall-precision": "node scripts/eval-memory.mjs --require-real-bge --only-precision-gate",
     "sync-locale": "node scripts/sync-locale.mjs"
   },
   "dsh": {

@@ -4,7 +4,7 @@
     "name": "Xenova/bge-small-zh-v1.5",
     "dtype": "q8",
     "queryPrefix": "为这个句子生成表示以用于检索相关文章：",
-    "onnxSha256": null
+    "onnxSha256": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc"
   },
   "corpus": {
     "scope": { "kind": "project", "key": "eval_proj_v2" },
