@@ -153,7 +153,9 @@ function relationForMention(entity, hasAnyError, entityCount, text) {
 
 /** Inclusive fact scope helper: project scope can optionally include global `person` facts. */
 function inclusiveFactScope(scope, includePerson = false) {
-	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope === undefined || scope === null) {
+		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
+	}
 	if (scope.kind === SCOPE_PROJECT) {
 		if (includePerson) {
 			return {
@@ -166,7 +168,7 @@ function inclusiveFactScope(scope, includePerson = false) {
 	if (scope.kind === SCOPE_PERSON) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 	}
-	return { sql: '', args: [] }
+	return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 }
 
 function relationBoost(relation) {

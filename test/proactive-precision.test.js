@@ -482,6 +482,86 @@ describe('Task 4: file-scoped writtenFactIds and same-session semantic suppressi
 	})
 })
 
+describe('Scope isolation: omitted scope must stay person-only', () => {
+	it('never leaks project facts or topic vectors when scope is undefined', () => {
+		const env = createTempMindEnv('dsh-prec-scope-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const person = store.upsertFact({
+				scopeKind: 'person',
+				scopeKey: '',
+				subject: 'scopeleak person',
+				predicate: 'owner',
+				object: 'person only',
+			})
+			const projectA = store.upsertFact({
+				scopeKind: 'project',
+				scopeKey: 'proj_a',
+				subject: 'scopeleak project a',
+				predicate: 'owner',
+				object: 'project A only',
+			})
+			const projectB = store.upsertFact({
+				scopeKind: 'project',
+				scopeKey: 'proj_b',
+				subject: 'scopeleak project b',
+				predicate: 'owner',
+				object: 'project B only',
+			})
+			for (const [fact, scopeKind, scopeKey] of [
+				[person, 'person', ''],
+				[projectA, 'project', 'proj_a'],
+				[projectB, 'project', 'proj_b'],
+			]) {
+				store.upsertAuxEmbedding({
+					refType: 'fact',
+					refId: fact.id,
+					scopeKind,
+					scopeKey,
+					embedding: new Float32Array([1, 0, 0, 0]),
+					textHash: 'scopeleak-' + fact.id,
+				})
+			}
+
+			const keywordHits = store.searchFacts({ query: 'scopeleak', limit: 10 })
+			assert.deepEqual(keywordHits.map((hit) => hit.id), [person.id])
+			const unknownScopeHits = store.searchFacts({
+				query: 'scopeleak',
+				scope: { kind: 'unknown', key: 'bad' },
+				limit: 10,
+			})
+			assert.deepEqual(unknownScopeHits.map((hit) => hit.id), [person.id])
+
+			const vectorHits = store.searchAuxByVector({
+				vector: new Float32Array([1, 0, 0, 0]),
+				refTypes: ['fact'],
+				limit: 10,
+			})
+			assert.deepEqual(vectorHits.map((hit) => hit.refId), [person.id])
+			const unknownScopeVectors = store.searchAuxByVector({
+				vector: new Float32Array([1, 0, 0, 0]),
+				scope: { kind: 'unknown', key: 'bad' },
+				refTypes: ['fact'],
+				limit: 10,
+			})
+			assert.deepEqual(unknownScopeVectors.map((hit) => hit.refId), [person.id])
+
+			const recalled = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: '检查 scopeleak 配置参数',
+				queryVector: new Float32Array([1, 0, 0, 0]),
+				now: 1000,
+			})
+			assert.ok(recalled.refs.includes('fact:' + person.id))
+			assert.ok(!recalled.refs.includes('fact:' + projectA.id))
+			assert.ok(!recalled.refs.includes('fact:' + projectB.id))
+		} finally {
+			env.cleanup()
+		}
+	})
+})
+
 describe('Task 5: progressive-disclosure prompt and tool descriptions', () => {
 	it('aligns MUSE_MAINTAIN_NOTICE, mind_memory_search, and formatRecallInjection to semantic-only pre-recall', () => {
 		assert.ok(MUSE_MAINTAIN_NOTICE.includes('自动预召回仅含高置信度事实与专题'))

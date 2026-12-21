@@ -5,6 +5,7 @@ import { stripInjectedBlocks } from './echo.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import { isJunkRaw } from './noise.js'
 import { effectiveActivityTs, recencyMultiplier } from './retrieve.js'
+import { PERSON_SCOPE_KEY, SCOPE_PERSON } from './scope.js'
 import { extractSearchTerms } from './tokenize.js'
 
 /** Prompt section carrying compact proactive recall clues at the dynamic tail. */
@@ -755,7 +756,11 @@ export function buildProactiveRecall(options = {}) {
 
 	const store = options.store ?? null
 	const home = options.home
-	const scope = options.scope
+	const requestedScope = options.scope
+	const scope =
+		requestedScope?.kind === 'project' || requestedScope?.kind === 'person'
+			? requestedScope
+			: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 	const buffer = options.buffer ?? null
 	const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
 	const turnId = typeof options.turnId === 'string' ? options.turnId : ''

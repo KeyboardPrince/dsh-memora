@@ -1894,7 +1894,10 @@ export function createRawMethods({
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8
 		const minScore = Number.isFinite(options.minScore) ? options.minScore : -Infinity
 		const includePerson = options.includePerson !== false
-		const scope = options.scope
+		const scope =
+			options.scope?.kind === SCOPE_PROJECT || options.scope?.kind === SCOPE_PERSON
+				? options.scope
+				: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 		const refTypeSet = Array.isArray(options.refTypes) && options.refTypes.length > 0
 			? new Set(options.refTypes)
 			: options.refTypes instanceof Set && options.refTypes.size > 0

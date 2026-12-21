@@ -975,7 +975,7 @@ export function apply(ctx, config = {}) {
 			const turnId = buffer.beginTurn(sessionId, 't_' + turnCounter)
 			const home = resolveSoulHome()
 			const root = projectRootForSession(session)
-			const scope = root ? scopeForRoot(root) : undefined
+			const scope = root ? scopeForRoot(root) : { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
 			// Long prompts are searched window by window so an ask buried in the
 			const windows = buildRecallQueryWindows(prompt)
