@@ -1,5 +1,5 @@
 import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
-import { isJunkRaw, normalizeAck } from './noise.js'
+import { isEmbeddableRawText, isJunkRaw, normalizeAck, normalizeForDedup } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
 import { cosineSimilarity, normalizeVector } from './vec-index.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
@@ -12,6 +12,9 @@ import { isLegacyShellOnlyDigest } from './tool-digest.js'
 
 export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-digest.js'
 
+const DAY_MS = 86_400_000
+const DEDUP_WINDOW_MS = 7 * DAY_MS
+const DEDUP_CANDIDATE_LIMIT = 25
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const TOPIC_HEAT_META_KEY = 'topic_heat_v1'
@@ -541,6 +544,33 @@ export function createRawMethods({
 		}
 		assertNoSecret(text)
 		ensureWatermarkLoaded()
+		const sessionId = input.sessionId ?? null
+		const seq = input.seq ?? null
+		const ts = input.ts ?? now()
+		const scopeKind = input.scopeKind ?? SCOPE_PERSON
+		const scopeKey = input.scopeKey ?? PERSON_SCOPE_KEY
+		const role = input.role ?? null
+
+		if (input.dedup !== false && Number.isFinite(ts)) {
+			const norm = normalizeForDedup(text)
+			if (norm !== '') {
+				const candidates = prepare(
+					'SELECT id, text FROM raw WHERE ' +
+						LIVE_FILTER +
+						" AND scope_kind = ? AND scope_key = ? AND COALESCE(role, '') = ? AND COALESCE(session_id, '') = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC, rowid DESC LIMIT ?",
+				).all(scopeKind, scopeKey, role ?? '', sessionId ?? '', ts - DEDUP_WINDOW_MS, ts + DEDUP_WINDOW_MS, DEDUP_CANDIDATE_LIMIT)
+				for (const cand of candidates) {
+					if (normalizeForDedup(cand.text) === norm) {
+						prepare(
+							'UPDATE raw SET ts = MAX(ts, ?), seq = CASE WHEN ? IS NOT NULL THEN MAX(COALESCE(seq, -1), ?) ELSE seq END WHERE id = ? AND ' +
+								LIVE_FILTER,
+						).run(ts, seq, seq, cand.id)
+						return cand.id
+					}
+				}
+			}
+		}
+
 		const id = input.id ?? mintRawId()
 		const info = prepare(
 			`INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key, topic_key, embedding, role)
@@ -548,13 +578,13 @@ export function createRawMethods({
 		).run(
 			id,
 			text,
-			input.sessionId ?? null,
-			input.seq ?? null,
-			input.ts ?? now(),
-			input.scopeKind ?? SCOPE_PERSON,
-			input.scopeKey ?? PERSON_SCOPE_KEY,
+			sessionId,
+			seq,
+			ts,
+			scopeKind,
+			scopeKey,
 			input.topicKey ?? null,
-			input.role ?? null,
+			role,
 		)
 		const rowid = Number(info.lastInsertRowid)
 		const tokens = tokenizeForIndex(text)
@@ -568,8 +598,8 @@ export function createRawMethods({
 			refType: 'raw',
 			refId: id,
 			text,
-			scopeKey: input.scopeKey ?? PERSON_SCOPE_KEY,
-			ts: input.ts ?? now(),
+			scopeKey,
+			ts,
 		})
 		if (rowid === ftsSegSyncedRowid + 1) {
 			ftsSegSyncedRowid = rowid
@@ -1633,13 +1663,69 @@ export function createRawMethods({
 	}
 
 	function listRawWithoutEmbedding(options = {}) {
-		return prepare(
-				'SELECT ' + RAW_COLUMNS + ' FROM raw' +
-					' WHERE embedding IS NULL AND ' + LIVE_FILTER +
-					' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
-					' ORDER BY ts DESC, rowid DESC LIMIT ?',
-			)
-			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
+		const limit = Math.max(1, Number.isFinite(options.limit) ? Math.floor(options.limit) : DEFAULT_RAW_LIST_LIMIT)
+		const pageSize = Math.max(limit * 2, 50)
+		const out = []
+		let cursorTs = null
+		let cursorRowid = null
+		let scanningNullTs = false
+		for (;;) {
+			let rows
+			if (scanningNullTs) {
+				rows = cursorRowid === null
+					? prepare(
+						'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+							' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+							' AND ts IS NULL' +
+							' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+							' ORDER BY rowid DESC LIMIT ?',
+					).all(pageSize)
+					: prepare(
+						'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+							' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+							' AND ts IS NULL AND rowid < ?' +
+							' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+							' ORDER BY rowid DESC LIMIT ?',
+					).all(cursorRowid, pageSize)
+			} else if (cursorTs === null) {
+				rows = prepare(
+					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+						' AND ts IS NOT NULL' +
+						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+						' ORDER BY ts DESC, rowid DESC LIMIT ?',
+				).all(pageSize)
+			} else {
+				rows = prepare(
+					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+						' AND ts IS NOT NULL AND (ts < ? OR (ts = ? AND rowid < ?))' +
+						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+						' ORDER BY ts DESC, rowid DESC LIMIT ?',
+				).all(cursorTs, cursorTs, cursorRowid, pageSize)
+			}
+			for (const row of rows) {
+				const { _rowid, ...clean } = row
+				if (isEmbeddableRawText(clean.text)) {
+					out.push(clean)
+					if (out.length >= limit) return out
+				}
+			}
+			if (rows.length < pageSize) {
+				if (scanningNullTs) break
+				scanningNullTs = true
+				cursorRowid = null
+				continue
+			}
+			const last = rows[rows.length - 1]
+			if (scanningNullTs) {
+				cursorRowid = Number(last._rowid)
+			} else {
+				cursorTs = Number(last.ts)
+				cursorRowid = Number(last._rowid)
+			}
+		}
+		return out
 	}
 
 	function listRawChunksWithoutEmbedding(options = {}) {

@@ -900,6 +900,7 @@ export function apply(ctx, config = {}) {
 				scopeKind: scope.kind,
 				scopeKey: scope.key,
 				role: frag.role ?? null,
+				dedup: slim,
 			})
 		}
 

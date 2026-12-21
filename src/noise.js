@@ -43,3 +43,24 @@ export function isJunkRaw(text) {
 	if (folded === '') return false
 	return ACK_WORDS.has(folded) || GREETING_WORDS.has(folded)
 }
+
+/** Minimum Unicode code-point count for plain-text raw rows to be embedded. */
+export const EMBED_MIN_PLAIN_CHARS = 12
+
+const EMBED_TECH_SIGNAL_RE =
+	/`[^`\n]+`|[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+|\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|json|md|yml|yaml|sql|db|css|html|sh|ps1)\b|https?:\/\/|[A-Za-z]:\\|\b(?:SQLITE_[A-Z_]+|ERR_[A-Z0-9_]+|HTTP\s+[45]\d\d|v\d+(?:\.\d+)+)\b/i
+
+/** Normalize text for exact write-time duplicate detection (trim, collapse whitespace, lowercase). */
+export function normalizeForDedup(text) {
+	if (typeof text !== 'string') return ''
+	return text.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/** Whether a raw text row should be queued for local vector embedding (skips <=12-char plain text without technical signals). */
+export function isEmbeddableRawText(text, minChars = EMBED_MIN_PLAIN_CHARS) {
+	if (typeof text !== 'string') return false
+	const trimmed = text.trim()
+	if (trimmed === '') return false
+	if (Array.from(trimmed).length > minChars) return true
+	return EMBED_TECH_SIGNAL_RE.test(trimmed)
+}

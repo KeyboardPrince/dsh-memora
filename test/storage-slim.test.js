@@ -5,7 +5,7 @@ import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
 import { resetIdentityCache } from '../src/identity.js'
 import { listTopicMemories, listTopicStats, resetMuseFileCache } from '../src/muse-files.js'
 import { fragmentOf } from '../src/ingest.js'
-import { isJunkRaw } from '../src/noise.js'
+import { isEmbeddableRawText, isJunkRaw, normalizeForDedup } from '../src/noise.js'
 import { PANEL_ROUTE, createPanelHandler, readPanelSettings, writePanelSettings } from '../src/panel.js'
 import { DAY_MS } from '../src/raw-keep.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from '../src/skeleton-slim.js'
@@ -891,6 +891,66 @@ test('rawSlim unconditionally skips tool-calling assistant messages (even on mid
 		host.dispose()
 	}
 })
+test('isEmbeddableRawText skips <=12 char plain text, keeps 15-30 char preferences and <=12 char technical tokens', () => {
+	assert.equal(isEmbeddableRawText('有问题随时叫我。'), false)
+	assert.equal(isEmbeddableRawText('好的谢谢你'), false)
+	assert.equal(isEmbeddableRawText('以后回复先给结论再解释，不要堆术语'), true)
+	assert.equal(isEmbeddableRawText('SQLITE_BUSY'), true)
+	assert.equal(isEmbeddableRawText('src/a.js'), true)
+	assert.equal(normalizeForDedup('  Hello   World \n '), 'hello world')
+})
+
+test('insertRawBatch merges only same-session exact normalized duplicates within bilateral ±7d window, preserves differing numbers/quarters, advances seq, and leaves last_used_at NULL', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const t0 = 100 * DAY_MS
+		const id1 = store.insertRaw({ text: 'Config lives in   src/config.json', role: ROLE_USER, sessionId: 's1', seq: 1, ts: t0 })
+		const idDup = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 4, ts: t0 + DAY_MS })
+		assert.equal(idDup, id1)
+		const merged = store.getRaw(id1)
+		assert.equal(merged.ts, t0 + DAY_MS)
+		assert.equal(merged.seq, 4)
+		const meta = store.db.prepare('SELECT last_used_at, use_count FROM raw WHERE id = ?').get(id1)
+		assert.equal(meta.last_used_at, null)
+		assert.equal(meta.use_count ?? 0, 0)
+
+		const q3 = store.insertRaw({ text: '第三季度的数据库备份路径统一放到 D 盘冷备目录。', role: ROLE_USER, sessionId: 's1', seq: 5, ts: t0 })
+		const q4 = store.insertRaw({ text: '第四季度的数据库备份路径统一放到 D 盘冷备目录。', role: ROLE_USER, sessionId: 's1', seq: 6, ts: t0 })
+		assert.notEqual(q3, q4)
+
+		const newest = store.insertRaw({ text: 'Repeated note across weeks.', role: ROLE_USER, sessionId: 's2', seq: 2, ts: t0 + 20 * DAY_MS })
+		const older = store.insertRaw({ text: 'Repeated note across weeks.', role: ROLE_USER, sessionId: 's2', seq: 1, ts: t0 })
+		assert.notEqual(newest, older)
+
+		const diffSession = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's-other', seq: 1, ts: t0 })
+		const diffRole = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_ASSISTANT, sessionId: 's1', seq: 7, ts: t0 })
+		const diffScope = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 8, ts: t0, scopeKind: 'project', scopeKey: 'proj-a' })
+		assert.notEqual(diffSession, id1)
+		assert.notEqual(diffRole, id1)
+		assert.notEqual(diffScope, id1)
+
+		const noDedup = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 9, ts: t0, dedup: false })
+		assert.notEqual(noDedup, id1)
+	} finally {
+		store.close()
+	}
+})
+
+test('listRawWithoutEmbedding uses keyset pagination and excludes <=12 char plain text while retaining 20-char plain text', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const now = Date.now()
+		store.insertRaw({ text: '有问题随时叫我。', role: ROLE_ASSISTANT, ts: now - 1000 })
+		const keepId = store.insertRaw({ text: '短原话：这一条只有几十个字，不会被切片。', role: ROLE_USER, ts: now - 2000 })
+		const rows = store.listRawWithoutEmbedding({ limit: 10 })
+		assert.deepEqual(rows.map((r) => r.id), [keepId])
+	} finally {
+		store.close()
+	}
+})
+
 // --- merged from test/skeleton-slim.test.js ---
 function longProse(prefix) {
 	return prefix + '\n' + Array.from({ length: 32 }, (_, i) => '第 ' + i + ' 段：这是一段较长的自然语言回复，用来验证保骨瘦身的规则，包含足够的说明文字。').join('\n')
