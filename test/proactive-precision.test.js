@@ -2,8 +2,14 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createTempMindEnv } from './helpers.js'
 import { openStore } from '../src/store.js'
+import { writeMuseFile, resolveTopicLocation } from '../src/muse-files.js'
+import { createStandingSnapshotCache } from '../src/session-cache.js'
 import {
+	buildProactiveRecall,
+	buildStandingFactKeys,
+	canonicalFactKey,
 	clipOneLine,
+	deduplicateSemanticItems,
 	focusExcerptOneLine,
 	shouldProactiveRecall,
 } from '../src/proactive.js'
@@ -149,5 +155,232 @@ describe('Task 2: code-stripped gating and solvable excerpt clipping', () => {
 		assert.ok(out.includes('[代码片段略]'), `expected placeholder in: ${out}`)
 		assert.equal((out.match(/`/g) ?? []).length % 2, 0, `unbalanced backticks in: ${out}`)
 		assert.ok(Array.from(out).length <= 40, `length ${Array.from(out).length} > 40: ${out}`)
+	})
+})
+
+describe('Task 3: semantic-only proactive recall, cross-corpus scoring, L1 & L0/delta dedup', () => {
+	it('never invokes any episodic search method across normal and explicit recall prompts', () => {
+		const env = createTempMindEnv('dsh-prec-t3-ep-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		const calls = { rawVec: 0, rawMulti: 0, rawSeg: 0, digest: 0 }
+		const wrapped = Object.create(store)
+		wrapped.searchRawByVector = () => { calls.rawVec += 1; return [] }
+		wrapped.searchRawByVectorMulti = () => { calls.rawMulti += 1; return [] }
+		wrapped.searchRawSegmented = () => { calls.rawSeg += 1; return { andHits: [], quorumHits: [], orHits: [] } }
+		wrapped.searchToolDigests = () => { calls.digest += 1; return [] }
+		try {
+			buildProactiveRecall({
+				store: wrapped,
+				home: env.home,
+				prompt: 'SQLite WAL busy_timeout 设置是多少',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+			})
+			buildProactiveRecall({
+				store: wrapped,
+				home: env.home,
+				prompt: '上次那个锁库问题怎么修的',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+			})
+			assert.deepEqual(calls, { rawVec: 0, rawMulti: 0, rawSeg: 0, digest: 0 })
+		} finally {
+			env.cleanup()
+		}
+	})
+
+	it('unified evidence gate rejects low-zScore clusters even on explicit recall prompts', () => {
+		const env = createTempMindEnv('dsh-prec-t3-gate-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			for (let i = 0; i < 15; i += 1) {
+				const f = store.upsertFact({
+					scopeKind: 'project',
+					scopeKey: 'proj_a',
+					subject: '无关主题' + i,
+					predicate: '属性' + i,
+					object: '数值' + i,
+					summary: '无关主题' + i + ' · 属性' + i + '：数值' + i,
+				})
+				store.upsertAuxEmbedding({
+					refType: 'fact',
+					refId: f.id,
+					scopeKind: 'project',
+					scopeKey: 'proj_a',
+					embedding: new Float32Array([0.60, 0.80, 0, 0]),
+					textHash: 'h_' + i,
+				})
+			}
+			const res = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: '上次提到的配置是什么',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+			})
+			assert.equal(res.items.length, 0)
+		} finally {
+			env.cleanup()
+		}
+	})
+
+	it('tiny-corpus BM25 (~2.7e-6) does not block a 100% specific-term match', () => {
+		const env = createTempMindEnv('dsh-prec-t3-bm25-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const f1 = store.upsertFact({
+				scopeKind: 'project',
+				scopeKey: 'proj_a',
+				subject: 'SQLite WAL',
+				predicate: 'busy_timeout',
+				object: '5000ms',
+				summary: 'SQLite WAL · busy_timeout：5000ms',
+			})
+			const wrapped = Object.create(store)
+			wrapped.searchFacts = () => [{
+				id: f1.id,
+				scopeKind: 'project',
+				scopeKey: 'proj_a',
+				subject: 'SQLite WAL',
+				predicate: 'busy_timeout',
+				object: '5000ms',
+				summary: 'SQLite WAL · busy_timeout：5000ms',
+				validFrom: Date.now(),
+				bm25Score: 2.7e-6,
+			}]
+			const res = buildProactiveRecall({
+				store: wrapped,
+				home: env.home,
+				prompt: 'SQLite WAL 多少',
+				scope: { kind: 'project', key: 'proj_a' },
+			})
+			assert.equal(res.items.length, 1)
+			assert.equal(res.items[0].ref, 'fact:' + f1.id)
+			assert.ok(res.items[0].lexScore >= 0.85, `expected lexScore >= 0.85, got ${res.items[0].lexScore}`)
+		} finally {
+			env.cleanup()
+		}
+	})
+
+	it('topic generic-term immunity rejects topics matching only generic words', () => {
+		const env = createTempMindEnv('dsh-prec-t3-gen-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const loc = resolveTopicLocation(env.home, { scopeKey: 'proj_a', topic: 'generic-doc' })
+			writeMuseFile(loc.path, '## 审查\n- 版本：文件调整检查')
+			const res = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: '审查 SQLite 锁库 版本 文件',
+				scope: { kind: 'project', key: 'proj_a' },
+			})
+			assert.equal(res.items.length, 0)
+		} finally {
+			env.cleanup()
+		}
+	})
+
+	it('deduplicateSemanticItems enforces output-grounded L1 clustering and truncation boundary', () => {
+		const keyA = canonicalFactKey({ subject: 'sqlite-wal', predicate: 'busy_timeout', object: '5000ms' })
+		const keyB = canonicalFactKey({ subject: 'sqlite-wal', predicate: 'wal_autocheckpoint', object: '1000' })
+		const singleRes = deduplicateSemanticItems([
+			{ ref: 'fact:1', kind: 'fact', factKey: keyA, evidenceScore: 0.88, finalScore: 0.90, line: '[事实 1] sqlite-wal · busy_timeout：5000ms' },
+			{ ref: 'topic:workspace:sqlite-wal', kind: 'topic', topic: 'sqlite-wal', rawText: '## sqlite-wal\n- busy_timeout：5000ms', line: '[专题:sqlite-wal] busy_timeout：5000ms', evidenceScore: 0.84, finalScore: 0.86 },
+		])
+		assert.equal(singleRes.length, 1)
+		assert.equal(singleRes[0].ref, 'fact:1')
+
+		const multiRes = deduplicateSemanticItems([
+			{ ref: 'fact:1', kind: 'fact', factKey: keyA, evidenceScore: 0.88, finalScore: 0.90, line: '[事实 1] sqlite-wal · busy_timeout：5000ms' },
+			{ ref: 'topic:workspace:sqlite-wal', kind: 'topic', topic: 'sqlite-wal', rawText: '## sqlite-wal\n- busy_timeout：5000ms\n- wal_autocheckpoint：1000', line: '[专题:sqlite-wal] busy_timeout：5000ms wal_autocheckpoint：1000', evidenceScore: 0.85, finalScore: 0.86 },
+		])
+		assert.equal(multiRes.length, 1)
+		assert.equal(multiRes[0].ref, 'topic:workspace:sqlite-wal')
+		assert.ok(multiRes[0].line.includes('wal_autocheckpoint') && multiRes[0].line.includes('1000'))
+
+		const truncRes = deduplicateSemanticItems([
+			{ ref: 'fact:1', kind: 'fact', factKey: keyA, evidenceScore: 0.88, finalScore: 0.90, line: '[事实 1] sqlite-wal · busy_timeout：5000ms' },
+			{ ref: 'fact:2', kind: 'fact', factKey: keyB, evidenceScore: 0.80, finalScore: 0.81, line: '[事实 2] sqlite-wal · wal_autocheckpoint：1000' },
+			{ ref: 'topic:workspace:sqlite-wal', kind: 'topic', topic: 'sqlite-wal', rawText: '## sqlite-wal\n- busy_timeout：5000ms\n- wal_autocheckpoint：1000', line: '[专题:sqlite-wal] busy_timeout：5000ms wal_autocheckpoint：…', evidenceScore: 0.85, finalScore: 0.86 },
+		])
+		assert.deepEqual(truncRes.map((i) => i.ref), ['fact:1', 'fact:2'])
+	})
+
+	it('pure-evidence margin abstention rejects flat clusters regardless of recency/scope multipliers', () => {
+		const env = createTempMindEnv('dsh-prec-t3-margin-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const nowMs = Date.now()
+			const rows = []
+			for (let i = 0; i < 4; i += 1) {
+				rows.push({
+					id: 'fm_' + i,
+					scopeKind: i === 0 ? 'project' : 'person',
+					scopeKey: i === 0 ? 'proj_a' : 'person',
+					subject: '缓存策略' + i,
+					predicate: '阈值',
+					object: String(100 + i),
+					summary: '缓存策略' + i + ' · 阈值：' + (100 + i),
+					validFrom: i === 0 ? nowMs : nowMs - 90 * 86_400_000,
+				})
+			}
+			const wrapped = Object.create(store)
+			wrapped.searchFacts = () => []
+			wrapped.searchAuxByVector = () => rows.map((r, i) => ({
+				refType: 'fact',
+				refId: r.id,
+				scopeKind: r.scopeKind,
+				scopeKey: r.scopeKey,
+				similarity: 0.65 - i * 0.01,
+				corpusSize: 20,
+				zScore: 2.0,
+				ts: r.validFrom,
+			}))
+			for (const r of rows) {
+				store.db.prepare(
+					'INSERT INTO mem_fact (id, scope_kind, scope_key, subject, predicate, object, summary, event_ts, valid_from, valid_to, confidence, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1.0, 0)',
+				).run(r.id, r.scopeKind, r.scopeKey, r.subject, r.predicate, r.object, r.summary, r.validFrom, r.validFrom)
+			}
+			const res = buildProactiveRecall({
+				store: wrapped,
+				home: env.home,
+				prompt: '排查一下部署异常原因',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+				now: nowMs,
+			})
+			assert.equal(res.items.length, 0)
+		} finally {
+			env.cleanup()
+		}
+	})
+
+	it('standingSnapshots.resolve emits structured visibleDeltaFacts honoring MAX_DELTA_CHARS clipping', () => {
+		const cache = createStandingSnapshotCache()
+		const snap1 = cache.resolve('s1', {
+			standingText: '## 服务配置\n- 地址：localhost',
+			globalMemory: '## 服务配置\n- 地址：localhost',
+			workspaceMemory: '',
+		})
+		assert.equal(snap1.changed, false)
+		const snap2 = cache.resolve('s1', {
+			standingText: '## 服务配置\n- 地址：localhost\n- 端口：8080',
+			globalMemory: '## 服务配置\n- 地址：localhost\n- 端口：8080',
+			workspaceMemory: '',
+		})
+		assert.equal(snap2.changed, true)
+		assert.ok(Array.isArray(snap2.visibleDeltaFacts))
+		assert.ok(snap2.visibleDeltaFacts.some((f) => f.subject === '服务配置' && f.predicate === '端口' && f.object === '8080'))
+		const keys = buildStandingFactKeys(snap2.standing, snap2.visibleDeltaFacts)
+		assert.ok(keys.has(canonicalFactKey({ subject: '服务配置', predicate: '端口', object: '8080' })))
+		assert.ok(keys.has(canonicalFactKey({ subject: '服务配置', predicate: '地址', object: 'localhost' })))
+
+		const bigPad = '说明'.repeat(550)
+		const snap3 = cache.resolve('s1', {
+			standingText: '## 服务配置\n- 地址：localhost\n- 早期项：old_val\n- 说明：' + bigPad,
+			globalMemory: '## 服务配置\n- 地址：localhost\n- 早期项：old_val\n- 说明：' + bigPad,
+			workspaceMemory: '',
+		})
+		assert.ok(!snap3.visibleDeltaFacts.some((f) => f.predicate === '早期项'))
 	})
 })

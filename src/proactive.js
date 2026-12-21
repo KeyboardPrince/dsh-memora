@@ -1,16 +1,23 @@
 /** Adaptive intent-gated proactive recall (`soul:recall` dynamic tail section and DSH message-side recall injection). */
 
+import { extractFactsFromMarkdown } from './consolidate.js'
 import { stripInjectedBlocks } from './echo.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import { isJunkRaw } from './noise.js'
-import { MIN_VECTOR_SIMILARITY, effectiveActivityTs, recencyMultiplier } from './retrieve.js'
+import { effectiveActivityTs, recencyMultiplier } from './retrieve.js'
 import { extractSearchTerms } from './tokenize.js'
 
 /** Prompt section carrying compact proactive recall clues at the dynamic tail. */
 export const RECALL_SECTION = 'soul:recall'
 export const RECALL_SECTION_ORDER = 10135
 
-export const MIN_PROACTIVE_VECTOR_SIM = 0.58
+export const MIN_PROACTIVE_VECTOR_SIM = 0.62
+export const MIN_PROACTIVE_COLD_VECTOR_SIM = 0.70
+export const MIN_PROACTIVE_ZSCORE = 1.6
+export const ZSCORE_MIN_CORPUS = 12
+export const MIN_PROACTIVE_LEX_SCORE = 0.60
+export const MIN_PROACTIVE_EVIDENCE = 0.60
+export const MIN_PROACTIVE_MARGIN = 0.06
 export const MAX_PROACTIVE_CLUES = 3
 export const MAX_PROACTIVE_CHARS = 420
 const MAX_EMBED_PROMPT_CHARS = 320
@@ -23,7 +30,7 @@ export const PROACTIVE_GENERIC_TERMS = new Set([
 	'约定', '偏好', '习惯', '历史', '专题', '踩坑', '方案', '情况', '问题',
 	'审查', '审阅', '检查', '看看', '看一下', '查看', '修改', '改一下', '改下', '调整', '处理', '继续', '帮我', '帮忙',
 	'版本', '文件', '文档', '代码', '计划', '内容', '东西', '地方', '部分', '这里', '那里', '上面', '下面',
-	'这个', '那个', '测试', '失败', '为什么', 'v1', 'v2', 'v3',
+	'这个', '那个', '测试', '失败', '为什么', '多少', '什么', '怎么', '如何', '哪个', '哪些', 'v1', 'v2', 'v3',
 ])
 const PROACTIVE_FILLER_WORDS = PROACTIVE_GENERIC_TERMS
 const FENCED_CODE_RE = /```[\s\S]*?```/g
@@ -630,7 +637,110 @@ function parseTopicAuxRef(refId) {
 	return { scope: 'global', topic: clean }
 }
 
-/** Build unified, relevance-gated proactive recall candidates and formatted block. */
+function normalizeFactText(value) {
+	return String(value ?? '').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Build a canonical structural dedup key for a fact (`subject\0predicate\0object`). */
+export function canonicalFactKey(fact) {
+	if (!fact || typeof fact !== 'object') return ''
+	const s = normalizeFactText(fact.subject)
+	const p = normalizeFactText(fact.predicate)
+	const o = normalizeFactText(fact.object)
+	if (!s || !p || !o) return ''
+	return s + '\0' + p + '\0' + o
+}
+
+/** Build canonical fact keys from rendered standing memory plus structured mid-session visible delta facts. */
+export function buildStandingFactKeys(renderedStanding, visibleDeltaFacts = []) {
+	const keys = new Set()
+	if (typeof renderedStanding === 'string' && renderedStanding.trim() !== '') {
+		const cleaned = renderedStanding
+			.split(/\r?\n/)
+			.filter((line) => !/^(?:┌─|└─|…（已略)/.test(line.trim()))
+			.join('\n')
+		for (const f of extractFactsFromMarkdown(cleaned, '全局偏好')) {
+			const k = canonicalFactKey(f)
+			if (k) keys.add(k)
+		}
+	}
+	if (Array.isArray(visibleDeltaFacts)) {
+		for (const f of visibleDeltaFacts) {
+			const k = canonicalFactKey(f)
+			if (k) keys.add(k)
+		}
+	}
+	return keys
+}
+
+/**
+ * Output-grounded L1 clustering deduplication (`topic` <-> `fact`).
+ * Runs purely on each topic candidate's rendered `rawText` and `line`:
+ * a topic only covers a fact when the fact's complete normalized `predicate` AND `object`
+ * (and `subject` when distinct from `topic`) survive intact inside `item.line`.
+ */
+export function deduplicateSemanticItems(items) {
+	const list = Array.isArray(items) ? items.slice() : []
+	if (list.length <= 1) return list
+	const byEvidenceDesc = (a, b) =>
+		(b.evidenceScore ?? 0) - (a.evidenceScore ?? 0) ||
+		(b.finalScore ?? 0) - (a.finalScore ?? 0) ||
+		(b.ts ?? 0) - (a.ts ?? 0)
+	list.sort(byEvidenceDesc)
+
+	const kept = []
+	const coveredFactKeys = new Set()
+	for (const item of list) {
+		if (!item || typeof item !== 'object') continue
+		if (item.kind === 'fact') {
+			const fk = item.factKey || canonicalFactKey(item)
+			if (fk && coveredFactKeys.has(fk)) continue
+			kept.push(item)
+			if (fk) coveredFactKeys.add(fk)
+			continue
+		}
+		if (item.kind === 'topic') {
+			const rawText = typeof item.rawText === 'string' ? item.rawText : ''
+			const normLine = normalizeFactText(String(item.line ?? '').replace(/…+$/, ''))
+			const topicName = typeof item.topic === 'string' ? item.topic : ''
+			const normTopic = normalizeFactText(topicName)
+			const topicFacts = rawText !== '' ? extractFactsFromMarkdown(rawText, topicName) : []
+			const visibleKeys = new Set()
+			for (const f of topicFacts) {
+				const fk = canonicalFactKey(f)
+				if (!fk) continue
+				const np = normalizeFactText(f.predicate)
+				const no = normalizeFactText(f.object)
+				const ns = normalizeFactText(f.subject)
+				if (!np || !no) continue
+				if (!normLine.includes(np) || !normLine.includes(no)) continue
+				if (ns && ns !== normTopic && !normLine.includes(ns)) continue
+				visibleKeys.add(fk)
+			}
+			if (visibleKeys.size === 0) {
+				kept.push(item)
+				continue
+			}
+			const uncovered = [...visibleKeys].filter((k) => !coveredFactKeys.has(k))
+			if (uncovered.length === 0) continue
+			for (let i = kept.length - 1; i >= 0; i -= 1) {
+				const existing = kept[i]
+				if (existing.kind === 'fact') {
+					const ek = existing.factKey || canonicalFactKey(existing)
+					if (ek && visibleKeys.has(ek)) kept.splice(i, 1)
+				}
+			}
+			kept.push(item)
+			for (const k of visibleKeys) coveredFactKeys.add(k)
+			continue
+		}
+		kept.push(item)
+	}
+	kept.sort(byEvidenceDesc)
+	return kept
+}
+
+/** Build semantic-only (`fact` + `topic`), calibrated-evidence proactive recall candidates and formatted block. */
 export function buildProactiveRecall(options = {}) {
 	const prompt = typeof options.prompt === 'string' ? options.prompt : ''
 	const gateText = typeof options.gateText === 'string' && options.gateText !== '' ? options.gateText : prompt
@@ -653,17 +763,18 @@ export function buildProactiveRecall(options = {}) {
 	const maxClues = Number.isInteger(options.maxClues) && options.maxClues > 0 ? options.maxClues : MAX_PROACTIVE_CLUES
 	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 60 ? options.maxChars : MAX_PROACTIVE_CHARS
 	const mode = options.mode === 'message' ? 'message' : 'systemPrompt'
-	const explicitRecall = EXPLICIT_RECALL_RE.test(gateText)
+	const standingFactKeys = options.standingFactKeys instanceof Set ? options.standingFactKeys : null
 
-	const queryTerms = extractSearchTerms(query, { dropStopWords: false })
+	const specificTerms = extractSpecificQueryTerms(query)
+	const topicQuery = specificTerms.length > 0 ? specificTerms.join(' ') : keywordQuery
 	const queryVector = options.queryVector
 	const hasQueryVector = ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)
 	const keywordCache = options.keywordCache instanceof Map ? options.keywordCache : null
 	const scopeKeyOf = (value) =>
 		value?.kind === 'project' ? 'project:' + value.key : value?.kind === 'person' ? 'person' : ''
-	const cachedKeyword = (key, compute) => {
+	const cachedKeyword = (key, q, compute) => {
 		if (keywordCache === null) return compute()
-		const fullKey = key + '\0' + keywordQuery
+		const fullKey = key + '\0' + q
 		if (keywordCache.has(fullKey)) return keywordCache.get(fullKey)
 		const value = compute()
 		keywordCache.set(fullKey, value)
@@ -675,10 +786,10 @@ export function buildProactiveRecall(options = {}) {
 		return buffer.hasInjectedAllRefs(sessionId, [refKey], turnId)
 	}
 
-	// Map ref -> candidate object so lexical + auxVec hits on the same item combine!
 	const byRef = new Map()
 	const mergeCandidate = (cand) => {
 		if (!cand || !cand.ref || alreadyInjected(cand.ref)) return
+		if (cand.kind === 'fact' && standingFactKeys && cand.factKey && standingFactKeys.has(cand.factKey)) return
 		const prev = byRef.get(cand.ref)
 		if (!prev) {
 			byRef.set(cand.ref, cand)
@@ -686,12 +797,20 @@ export function buildProactiveRecall(options = {}) {
 		}
 		if (Number.isFinite(cand.vectorSim) && (!Number.isFinite(prev.vectorSim) || cand.vectorSim > prev.vectorSim)) {
 			prev.vectorSim = cand.vectorSim
+			if (Number.isFinite(cand.zScore)) prev.zScore = cand.zScore
+			if (Number.isFinite(cand.corpusSize)) prev.corpusSize = cand.corpusSize
 		}
-		if (cand.matchedExcerpt && !prev.matchedExcerpt) {
-			prev.matchedExcerpt = cand.matchedExcerpt
+		if (Number.isFinite(cand.bm25Score) && (!Number.isFinite(prev.bm25Score) || cand.bm25Score > prev.bm25Score)) {
+			prev.bm25Score = cand.bm25Score
 		}
 		if (cand.haystack && cand.haystack.length > (prev.haystack?.length ?? 0)) {
 			prev.haystack = cand.haystack
+		}
+		if (cand.rawText && !prev.rawText) {
+			prev.rawText = cand.rawText
+		}
+		if (cand.fieldText && !prev.fieldText) {
+			prev.fieldText = cand.fieldText
 		}
 	}
 
@@ -701,6 +820,7 @@ export function buildProactiveRecall(options = {}) {
 			const loadFacts = (scopeValue, limit) =>
 				cachedKeyword(
 					'facts|' + scopeKeyOf(scopeValue) + '|' + limit,
+					keywordQuery,
 					() => store.searchFacts({ query: keywordQuery, scope: scopeValue, limit }),
 				)
 			const factHits = loadFacts(scope, 5).slice()
@@ -718,11 +838,16 @@ export function buildProactiveRecall(options = {}) {
 				mergeCandidate({
 					ref: 'fact:' + f.id,
 					kind: 'fact',
+					factKey: canonicalFactKey(f),
 					scopeKind: f.scopeKind ?? 'person',
 					ts: fTs,
 					line: fPrefix + clipOneLine(f.summary, 150),
 					haystack: [f.subject, f.predicate, f.object, f.summary].filter(Boolean).join(' '),
+					fieldText: [f.subject, f.predicate].filter(Boolean).join(' '),
+					bm25Score: Number.isFinite(f.bm25Score) ? f.bm25Score : null,
 					vectorSim: null,
+					zScore: null,
+					corpusSize: 0,
 				})
 			}
 		} catch {
@@ -733,9 +858,9 @@ export function buildProactiveRecall(options = {}) {
 	// 1. L1 Topic Markdown shards (global + current project; never root MEMORY.md)
 	if (home) {
 		try {
-			const noteHits = cachedKeyword('notes|' + scopeKeyOf(scope) + '|6', () =>
+			const noteHits = cachedKeyword('notes|' + scopeKeyOf(scope) + '|6', topicQuery, () =>
 				searchMuseNotes(home, {
-					query: keywordQuery,
+					query: topicQuery,
 					scopeKey: scope?.kind === 'project' ? scope.key : undefined,
 					allWorkspaces: false,
 					limit: 6,
@@ -745,6 +870,7 @@ export function buildProactiveRecall(options = {}) {
 				if (!hit.topic) continue
 				const ref = 'topic:' + (hit.scope ?? 'global') + ':' + hit.topic
 				const prefix = '[专题:' + hit.topic + '] '
+				const rawText = [hit.heading ? '## ' + hit.heading : '', hit.text].filter(Boolean).join('\n')
 				mergeCandidate({
 					ref,
 					kind: 'topic',
@@ -753,9 +879,13 @@ export function buildProactiveRecall(options = {}) {
 					topicScopeKey: hit.scope === 'workspace' ? (hit.scopeKey ?? scope?.key ?? '') : 'person',
 					scopeKind: hit.scope === 'workspace' ? 'project' : 'person',
 					ts: hit.updatedAt ?? nowMs,
+					rawText,
 					line: prefix + clipOneLine(hit.text, 150),
 					haystack: [hit.topic, hit.heading, hit.text].filter(Boolean).join(' '),
+					fieldText: [hit.topic, hit.heading].filter(Boolean).join(' '),
 					vectorSim: null,
+					zScore: null,
+					corpusSize: 0,
 				})
 			}
 		} catch {
@@ -763,46 +893,27 @@ export function buildProactiveRecall(options = {}) {
 		}
 	}
 
-	// 2. Zero-LLM engineering action digests (`tool_digest`) — inclusive project + person
-	if (store && typeof store.searchToolDigests === 'function') {
-		try {
-			const digests = cachedKeyword('digests|' + scopeKeyOf(scope) + '|5', () =>
-				store.searchToolDigests({ query: keywordQuery, scope, includePerson: true, limit: 5 }),
-			)
-			for (const d of digests) {
-				const date = formatDateShort(d.ts)
-				const prefix = date ? '[工程记录 ' + date + '] ' : '[工程记录] '
-				mergeCandidate({
-					ref: 'digest:' + d.id,
-					kind: 'digest',
-					scopeKind: d.scopeKind ?? 'person',
-					ts: d.ts ?? nowMs,
-					line: prefix + clipOneLine(d.summary, 150),
-					haystack: [d.summary, ...(Array.isArray(d.entities) ? d.entities : []), d.taskHint].filter(Boolean).join(' '),
-					vectorSim: null,
-				})
-			}
-		} catch {
-			// Best-effort digest search.
-		}
-	}
-
-	// 3. Aux vector semantic search across facts, digests, and topics (`aux_vec`)
+	// 2. Aux vector semantic search strictly over facts and topics (`aux_vec`)
 	if (store && hasQueryVector && typeof store.searchAuxByVector === 'function') {
 		try {
 			const auxHits = store.searchAuxByVector({
 				vector: queryVector,
 				scope,
-				refTypes: ['fact', 'digest', 'topic'],
+				refTypes: ['fact', 'topic'],
 				limit: 10,
-				minScore: MIN_VECTOR_SIMILARITY,
+				minScore: MIN_PROACTIVE_VECTOR_SIM,
 				includePerson: true,
 			})
 			for (const hit of auxHits) {
 				if (hit.refType === 'fact') {
 					const ref = 'fact:' + hit.refId
 					if (byRef.has(ref)) {
-						mergeCandidate({ ref, vectorSim: hit.similarity })
+						mergeCandidate({
+							ref,
+							vectorSim: hit.similarity,
+							zScore: hit.zScore,
+							corpusSize: hit.corpusSize,
+						})
 					} else if (store.db) {
 						const row = store.db
 							.prepare('SELECT id, scope_kind AS scopeKind, subject, predicate, object, summary, valid_from AS validFrom, event_ts AS eventTs FROM mem_fact WHERE id = ? AND valid_to IS NULL')
@@ -814,33 +925,15 @@ export function buildProactiveRecall(options = {}) {
 							mergeCandidate({
 								ref,
 								kind: 'fact',
+								factKey: canonicalFactKey(row),
 								scopeKind: row.scopeKind ?? 'person',
 								ts: rTs,
 								line: rPrefix + clipOneLine(row.summary, 150),
 								haystack: [row.subject, row.predicate, row.object, row.summary].filter(Boolean).join(' '),
+								fieldText: [row.subject, row.predicate].filter(Boolean).join(' '),
 								vectorSim: hit.similarity,
-							})
-						}
-					}
-				} else if (hit.refType === 'digest') {
-					const ref = 'digest:' + hit.refId
-					if (byRef.has(ref)) {
-						mergeCandidate({ ref, vectorSim: hit.similarity })
-					} else if (store.db) {
-						const row = store.db
-							.prepare('SELECT id, scope_kind AS scopeKind, summary, entities, task_hint AS taskHint, ts FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL')
-							.get(hit.refId)
-						if (row) {
-							const date = formatDateShort(row.ts)
-							const prefix = date ? '[工程记录 ' + date + '] ' : '[工程记录] '
-							mergeCandidate({
-								ref,
-								kind: 'digest',
-								scopeKind: row.scopeKind ?? 'person',
-								ts: row.ts ?? hit.ts ?? nowMs,
-								line: prefix + clipOneLine(row.summary, 150),
-								haystack: [row.summary, row.entities, row.taskHint].filter(Boolean).join(' '),
-								vectorSim: hit.similarity,
+								zScore: hit.zScore,
+								corpusSize: hit.corpusSize,
 							})
 						}
 					}
@@ -849,7 +942,12 @@ export function buildProactiveRecall(options = {}) {
 					if (!parsed) continue
 					const ref = 'topic:' + parsed.scope + ':' + parsed.topic
 					if (byRef.has(ref)) {
-						mergeCandidate({ ref, vectorSim: hit.similarity })
+						mergeCandidate({
+							ref,
+							vectorSim: hit.similarity,
+							zScore: hit.zScore,
+							corpusSize: hit.corpusSize,
+						})
 					} else if (home) {
 						const loc = resolveTopicLocation(
 							home,
@@ -865,9 +963,13 @@ export function buildProactiveRecall(options = {}) {
 								topicScopeKey: parsed.scope === 'workspace' ? parsed.scopeKey : 'person',
 								scopeKind: parsed.scope === 'workspace' ? 'project' : 'person',
 								ts: file.updatedAt ?? hit.ts ?? nowMs,
+								rawText: file.content,
 								line: '[专题:' + parsed.topic + '] ' + clipOneLine(file.content, 150),
 								haystack: parsed.topic + ' ' + file.content,
+								fieldText: parsed.topic,
 								vectorSim: hit.similarity,
+								zScore: hit.zScore,
+								corpusSize: hit.corpusSize,
 							})
 						}
 					}
@@ -878,148 +980,103 @@ export function buildProactiveRecall(options = {}) {
 		}
 	}
 
-	// 4. Verbatim raw hits (vector + segmented FTS with chunk excerpt delivery)
-	if (store) {
-		let vecHits = null
-		if (options.skipRawVectorSearch === true && Array.isArray(options.rawVectorHits)) {
-			// Shared one-pass result: the caller already searched the raw vectors
-			// for every window vector, so do not scan again per window.
-			vecHits = options.rawVectorHits
-		} else if (hasQueryVector && typeof store.searchRawByVector === 'function') {
-			try {
-				vecHits = store.searchRawByVector({
-					vector: queryVector,
-					scope,
-					includePerson: true,
-					topK: 6,
-					minSimilarity: MIN_VECTOR_SIMILARITY,
-				})
-			} catch {
-				vecHits = null
-			}
-		}
-		if (Array.isArray(vecHits)) {
-			for (const row of vecHits) {
-				if (!Number.isFinite(row.similarity) || row.similarity < MIN_VECTOR_SIMILARITY) continue
-				const excerpt = row.matchedExcerpt || row.text
-				const date = formatDateShort(row.ts)
-				const speaker = row.role === 'assistant' ? '助手' : '用户'
-				const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
-				mergeCandidate({
-					id: row.id,
-					ref: 'raw:' + row.id,
-					kind: 'raw',
-					scopeKind: row.scopeKind ?? 'person',
-					ts: row.ts ?? nowMs,
-					lastUsedAt: row.lastUsedAt ?? null,
-					useCount: row.useCount ?? 0,
-					line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
-					haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
-					matchedExcerpt: excerpt,
-					vectorSim: row.similarity,
-				})
-			}
-		}
-
-		if (typeof store.searchRawSegmented === 'function') {
-			try {
-				const seg = cachedKeyword('rawseg|' + scopeKeyOf(scope) + '|6', () =>
-					store.searchRawSegmented({ query: keywordQuery, scope, includePerson: true, limit: 6 }),
-				)
-				const lexRows = [
-					...(Array.isArray(seg.andHits) ? seg.andHits : []),
-					...(Array.isArray(seg.quorumHits) ? seg.quorumHits : []),
-					...(Array.isArray(seg.orOnlyHits) ? seg.orOnlyHits : (Array.isArray(seg.orHits) ? seg.orHits : [])),
-				]
-				const enriched = typeof store.resolveRawExcerpts === 'function'
-					? store.resolveRawExcerpts(lexRows, { query, vector: hasQueryVector ? queryVector : null })
-					: lexRows
-				for (const row of enriched) {
-					const excerpt = row.matchedExcerpt || row.text
-					const date = formatDateShort(row.ts)
-					const speaker = row.role === 'assistant' ? '助手' : '用户'
-					const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
-					mergeCandidate({
-						id: row.id,
-						ref: 'raw:' + row.id,
-						kind: 'raw',
-						scopeKind: row.scopeKind ?? 'person',
-						ts: row.ts ?? nowMs,
-						lastUsedAt: row.lastUsedAt ?? null,
-						useCount: row.useCount ?? 0,
-						line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
-						haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
-						matchedExcerpt: excerpt,
-						vectorSim: null,
-					})
-				}
-			} catch {
-				// Best-effort lexical recall.
-			}
-		}
-	}
-
 	if (byRef.size === 0) return { block: '', refs: [], clues: [], items: [] }
 
-	// Unified scoring & strict gating across all candidate types
-	const minRelevance = explicitRecall ? 0.45 : 0.55
-	const minPureVectorSim = explicitRecall ? 0.50 : MIN_PROACTIVE_VECTOR_SIM
-	const singleShortLexOnly =
-		queryTerms.length === 1 && Array.from(queryTerms[0]).length < 2
+	// Assign ordinal BM25 rank bonuses strictly within this query's lexical fact hits.
+	const bm25RankBonusByRef = new Map()
+	const rankedBm25Facts = [...byRef.values()]
+		.filter((c) => c.kind === 'fact' && Number.isFinite(c.bm25Score) && c.bm25Score > 0)
+		.sort((a, b) => b.bm25Score - a.bm25Score)
+	if (rankedBm25Facts[0]) bm25RankBonusByRef.set(rankedBm25Facts[0].ref, 0.06)
+	if (rankedBm25Facts[1]) bm25RankBonusByRef.set(rankedBm25Facts[1].ref, 0.03)
 
+	// Unified cross-corpus scoring & calibrated evidence gate (identical for normal & explicit recall).
 	const scored = []
 	for (const cand of byRef.values()) {
-		const { coverage, exactPhraseBonus } = computeKeywordCoverage(cand.haystack, queryTerms)
-		const lexScore = Math.min(1.0, coverage + exactPhraseBonus)
-		const semSim = Number.isFinite(cand.vectorSim) && cand.vectorSim >= MIN_VECTOR_SIMILARITY ? cand.vectorSim : 0
+		const haystackLower = String(cand.haystack ?? '').toLowerCase()
+		const fieldLower = String(cand.fieldText ?? '').toLowerCase()
 
-		if (coverage === 0 && semSim < minPureVectorSim) continue
-		if (semSim === 0 && singleShortLexOnly) continue
+		let specificHits = 0
+		if (specificTerms.length > 0) {
+			for (const term of specificTerms) {
+				if (haystackLower.includes(term.toLowerCase())) specificHits += 1
+			}
+		}
 
-		const baseRelevance =
-			semSim > 0 && lexScore > 0
-				? Math.min(1.0, 0.65 * Math.max(semSim, lexScore) + 0.35 * Math.min(semSim, lexScore) + 0.12)
-				: Math.max(semSim, lexScore)
-		if (baseRelevance < minRelevance) continue
+		let lexScore = 0
+		if (specificHits > 0 && specificTerms.length > 0) {
+			const specificCoverage = specificHits / specificTerms.length
+			let exactPhraseBonus = 0
+			if (specificTerms.length >= 2) {
+				const compact = specificTerms.join('').toLowerCase()
+				const spaced = specificTerms.join(' ').toLowerCase()
+				if (haystackLower.includes(compact) || haystackLower.includes(spaced)) exactPhraseBonus = 0.12
+			}
+			const fieldBonus = specificTerms.some((t) => fieldLower.includes(t.toLowerCase())) ? 0.10 : 0
+			const bm25Bonus = cand.kind === 'fact' ? (bm25RankBonusByRef.get(cand.ref) ?? 0) : 0
+			lexScore = Math.min(1.0, 0.72 * specificCoverage + fieldBonus + exactPhraseBonus + bm25Bonus)
+		}
+
+		const semSim = Number.isFinite(cand.vectorSim) ? cand.vectorSim : 0
+		const corpusSize = Number.isFinite(cand.corpusSize) ? cand.corpusSize : 0
+		const zScore = Number.isFinite(cand.zScore) ? cand.zScore : 0
+		const semPassed =
+			semSim > 0 &&
+			(corpusSize >= ZSCORE_MIN_CORPUS
+				? semSim >= MIN_PROACTIVE_VECTOR_SIM && zScore >= MIN_PROACTIVE_ZSCORE
+				: semSim >= MIN_PROACTIVE_COLD_VECTOR_SIM)
+		const lexPassed = specificHits >= 1 && lexScore >= MIN_PROACTIVE_LEX_SCORE
+
+		if (!semPassed && !lexPassed) continue
+
+		const evidenceScore =
+			semPassed && lexPassed
+				? Math.min(1.0, 0.60 * semSim + 0.40 * lexScore + 0.08)
+				: semPassed
+					? Math.min(1.0, semSim + 0.04 * lexScore)
+					: lexScore
+		if (evidenceScore < MIN_PROACTIVE_EVIDENCE) continue
 
 		const activeTs = effectiveActivityTs(cand.ts, cand.lastUsedAt)
 		const ageDays = activeTs > 0 && nowMs > activeTs ? (nowMs - activeTs) / DAY_MS : 0
 		const recency = recencyMultiplier(ageDays, cand.useCount ?? 0)
 		const scopeMult = scope?.kind === 'project' && cand.scopeKind === 'project' ? 1.12 : 1.0
-		const kindTieBonus = cand.kind === 'fact' ? 0.05 : cand.kind === 'topic' ? 0.035 : cand.kind === 'digest' ? 0.015 : 0
-		const finalScore = (baseRelevance + kindTieBonus) * recency * scopeMult
+		const kindTieBonus = cand.kind === 'fact' ? 0.04 : cand.kind === 'topic' ? 0.02 : 0
+		const finalScore = (evidenceScore + kindTieBonus) * recency * scopeMult
 
 		scored.push({
 			...cand,
-			kwCoverage: coverage,
+			specificHits,
+			lexScore,
 			semSim,
-			baseRelevance,
+			evidenceScore,
 			finalScore,
 		})
 	}
 
 	if (scored.length === 0) return { block: '', refs: [], clues: [], items: [] }
 
-	scored.sort((a, b) => b.finalScore - a.finalScore || (b.ts ?? 0) - (a.ts ?? 0))
-	const best = scored[0]
+	// Pre-margin output-grounded L1 clustering dedup.
+	const deduped = deduplicateSemanticItems(scored)
+	if (deduped.length === 0) return { block: '', refs: [], clues: [], items: [] }
 
-	// Reject flat noise clusters where multiple unrelated candidates score near the floor with 0 keyword hits.
-	if (
-		best.kwCoverage === 0 &&
-		best.semSim < 0.62 &&
-		scored.length >= 3 &&
-		best.finalScore - scored[2].finalScore < 0.025 &&
-		!(explicitRecall && best.semSim >= 0.56)
-	) {
+	// Pure-evidence margin abstention before recency/scope/kind multipliers.
+	deduped.sort((a, b) => b.evidenceScore - a.evidenceScore || b.finalScore - a.finalScore)
+	const bestEvidence = deduped[0].evidenceScore
+	const medianEvidence = deduped[Math.floor(deduped.length / 2)].evidenceScore
+	const strongLexBypass = deduped[0].specificHits >= 2 && deduped[0].lexScore >= 0.75
+	if (!strongLexBypass && deduped.length >= 3 && bestEvidence - medianEvidence < MIN_PROACTIVE_MARGIN && bestEvidence < 0.80) {
 		return { block: '', refs: [], clues: [], items: [] }
 	}
 
-	const marginRatio = explicitRecall ? 0.52 : 0.65
+	deduped.sort((a, b) => b.finalScore - a.finalScore || (b.ts ?? 0) - (a.ts ?? 0))
+	const best = deduped[0]
+	const marginRatio = 0.70
 	const kept = []
 	let usedChars = 0
-	for (let i = 0; i < scored.length; i += 1) {
+	for (let i = 0; i < deduped.length; i += 1) {
 		if (kept.length >= maxClues) break
-		const item = scored[i]
+		const item = deduped[i]
 		if (i > 0 && item.finalScore < best.finalScore * marginRatio) break
 		const bullet = '- ' + item.line
 		const len = Array.from(bullet).length + 1
