@@ -2424,9 +2424,31 @@ export function createRawMethods({
 		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
 	}
 
+	function touchRawUsage(ids, options = {}) {
+		const list = Array.isArray(ids)
+			? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))]
+			: []
+		if (list.length === 0) return 0
+		const at = Number.isFinite(options.now) ? options.now : now()
+		const throttleMs = Number.isFinite(options.throttleMs) && options.throttleMs >= 0 ? options.throttleMs : DAY_MS
+		const stmt = prepare(
+			'UPDATE raw SET use_count = COALESCE(use_count, 0) + 1, last_used_at = ?' +
+				' WHERE id = ? AND ' + LIVE_FILTER +
+				' AND (last_used_at IS NULL OR (? - last_used_at) >= ?)',
+		)
+		let touched = 0
+		inTransaction(() => {
+			for (const id of list) {
+				touched += Number(stmt.run(at, id, at, throttleMs).changes ?? 0)
+			}
+		})
+		return touched
+	}
+
 	return {
 		insertRaw,
 		insertRawBatch,
+		touchRawUsage,
 		getRaw,
 		getRawsByIds,
 		softDeleteRaw,

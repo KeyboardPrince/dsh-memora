@@ -1,7 +1,7 @@
 import { extractFactsFromMarkdown, normalizeFactPredicate, parseKeyValueBullet } from '../src/consolidate.js'
 import { resolveTopicLocation, searchMuseNotes, writeMuseFile } from '../src/muse-files.js'
 import { buildProactiveRecall, cleanPromptForEmbedding, formatObsoleteNotice, runProactiveRecall } from '../src/proactive.js'
-import { MIN_VECTOR_SIMILARITY, buildFtsMatch, conflictDownrankMultiplier, recencyMultiplier, searchRaws } from '../src/retrieve.js'
+import { MIN_VECTOR_SIMILARITY, buildFtsMatch, conflictDownrankMultiplier, effectiveActivityTs, recencyMultiplier, searchRaws } from '../src/retrieve.js'
 import { SCOPE_PERSON, SCOPE_PROJECT, scopeKeyForPath } from '../src/scope.js'
 import { ROLE_ASSISTANT, ROLE_USER, openStore } from '../src/store.js'
 import { createToolDigestBuffer, isLegacyShellOnlyDigest } from '../src/tool-digest.js'
@@ -99,6 +99,12 @@ test('MIN_VECTOR_SIMILARITY (0.46), recencyMultiplier floor (0.5), inclusive pro
 	assert.equal(recencyMultiplier(0), 1)
 	assert.ok(Math.abs(recencyMultiplier(30) - 0.5) < 1e-9)
 	assert.equal(recencyMultiplier(365), 0.5, 'recency decay floors at 0.5')
+	assert.equal(effectiveActivityTs(1000, null), 1000)
+	assert.equal(effectiveActivityTs(1000, 5000), 5000)
+	assert.equal(effectiveActivityTs(5000, 1000), 5000)
+	assert.ok(recencyMultiplier(30, 0) < recencyMultiplier(30, 2))
+	assert.ok(recencyMultiplier(30, 2) < recencyMultiplier(30, 50))
+	assert.equal(recencyMultiplier(30, 50), recencyMultiplier(30, 1000))
 
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-retrieve-p1-'))
 	const now = 100 * 86_400_000

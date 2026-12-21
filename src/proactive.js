@@ -3,7 +3,7 @@
 import { stripInjectedBlocks } from './echo.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import { isJunkRaw } from './noise.js'
-import { MIN_VECTOR_SIMILARITY, recencyMultiplier } from './retrieve.js'
+import { MIN_VECTOR_SIMILARITY, effectiveActivityTs, recencyMultiplier } from './retrieve.js'
 import { extractSearchTerms } from './tokenize.js'
 
 /** Prompt section carrying compact proactive recall clues at the dynamic tail. */
@@ -747,10 +747,13 @@ export function buildProactiveRecall(options = {}) {
 				const speaker = row.role === 'assistant' ? '助手' : '用户'
 				const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
 				mergeCandidate({
+					id: row.id,
 					ref: 'raw:' + row.id,
 					kind: 'raw',
 					scopeKind: row.scopeKind ?? 'person',
 					ts: row.ts ?? nowMs,
+					lastUsedAt: row.lastUsedAt ?? null,
+					useCount: row.useCount ?? 0,
 					line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
 					haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
 					matchedExcerpt: excerpt,
@@ -778,10 +781,13 @@ export function buildProactiveRecall(options = {}) {
 					const speaker = row.role === 'assistant' ? '助手' : '用户'
 					const prefix = date ? '[原话 ' + date + ' ' + speaker + '] ' : '[原话 ' + speaker + '] '
 					mergeCandidate({
+						id: row.id,
 						ref: 'raw:' + row.id,
 						kind: 'raw',
 						scopeKind: row.scopeKind ?? 'person',
 						ts: row.ts ?? nowMs,
+						lastUsedAt: row.lastUsedAt ?? null,
+						useCount: row.useCount ?? 0,
 						line: prefix + focusExcerptOneLine(excerpt, queryTerms, 160),
 						haystack: excerpt + (excerpt !== row.text ? ' ' + row.text : ''),
 						matchedExcerpt: excerpt,
@@ -817,8 +823,9 @@ export function buildProactiveRecall(options = {}) {
 				: Math.max(semSim, lexScore)
 		if (baseRelevance < minRelevance) continue
 
-		const ageDays = Number.isFinite(cand.ts) && nowMs > cand.ts ? (nowMs - cand.ts) / DAY_MS : 0
-		const recency = recencyMultiplier(ageDays)
+		const activeTs = effectiveActivityTs(cand.ts, cand.lastUsedAt)
+		const ageDays = activeTs > 0 && nowMs > activeTs ? (nowMs - activeTs) / DAY_MS : 0
+		const recency = recencyMultiplier(ageDays, cand.useCount ?? 0)
 		const scopeMult = scope?.kind === 'project' && cand.scopeKind === 'project' ? 1.12 : 1.0
 		const kindTieBonus = cand.kind === 'fact' ? 0.05 : cand.kind === 'topic' ? 0.035 : cand.kind === 'digest' ? 0.015 : 0
 		const finalScore = (baseRelevance + kindTieBonus) * recency * scopeMult

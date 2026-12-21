@@ -1058,9 +1058,15 @@ export function apply(ctx, config = {}) {
 		const mergedItems = items.length > 0 ? items : (cached?.prompt === prompt ? cached.items : [])
 		const recallMsgBody = formatRecallInjection({ items: mergedItems, mode: 'message' })
 		const recallSysBody = formatRecallInjection({ items: mergedItems, mode: 'systemPrompt' })
+		const rawIds = mergedItems
+			.filter((it) => it?.kind === 'raw')
+			.map((it) => (typeof it.id === 'string' && it.id !== '' ? it.id : (typeof it.ref === 'string' && it.ref.startsWith('raw:') ? it.ref.slice(4) : '')))
+			.filter(Boolean)
 		const entry = {
 			prompt,
 			items: mergedItems,
+			rawIds,
+			usageTouched: false,
 			recallMsgText: [obsoleteBlock, recallMsgBody].filter(Boolean).join('\n\n'),
 			recallSysText: [obsoleteBlock, recallSysBody].filter(Boolean).join('\n\n'),
 			preStepInjected: hasPendingObsolete ? false : (cached?.preStepInjected ?? false),
@@ -1068,6 +1074,16 @@ export function apply(ctx, config = {}) {
 		}
 		setBoundedSessionMap(turnRecallBySession, sessionId, entry)
 		return entry
+	}
+
+	const touchInjectedRaws = (entry) => {
+		if (!entry || entry.usageTouched || !Array.isArray(entry.rawIds) || entry.rawIds.length === 0) return
+		entry.usageTouched = true
+		try {
+			getStore().touchRawUsage?.(entry.rawIds)
+		} catch {
+			// Best-effort usage renewal.
+		}
 	}
 
 	const promptTextFromMessages = (messages) => {
@@ -1127,6 +1143,7 @@ export function apply(ctx, config = {}) {
 									}
 									if (injectFn !== null) injectFn(recallMsg)
 									else messagesArr.push(recallMsg)
+									touchInjectedRaws(entry)
 								}
 								entry.preStepInjected = true
 								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
@@ -1395,7 +1412,10 @@ export function apply(ctx, config = {}) {
 					if (assembled === undefined || assembled.recall === null) return ''
 					const body = assembled.recall
 					assembled.recall = null
-					if (turnRecall && body !== '') turnRecall.sectionConsumed = true
+					if (turnRecall && body !== '') {
+						turnRecall.sectionConsumed = true
+						touchInjectedRaws(turnRecall)
+					}
 					return body
 				},
 			}),

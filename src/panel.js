@@ -902,12 +902,16 @@ async function pagedRawPage(store, params, embedQuery) {
 			return compactRow
 		})
 		let detail = null
+		let touchDetailId = ''
 		if (includeDetail && compactRows.length > 0) {
 			const target =
 				(detailId !== '' && compactRows.find((row) => row.id === detailId)) || compactRows[0]
 			if (target && typeof store.getRaw === 'function') {
 				const full = store.getRaw(target.id, { includeDeleted: true })
 				if (full) {
+					if (detailId !== '' && target.id === detailId && full.deletedAt == null && full.retiredAt == null) {
+						touchDetailId = full.id
+					}
 					detail = rawRowOf(full, terms, { compact: false })
 					detail.refCount =
 						typeof store.countRawCitations === 'function'
@@ -922,11 +926,17 @@ async function pagedRawPage(store, params, embedQuery) {
 			page,
 			rows: compactRows,
 			detail,
+			touchDetailId,
 			counts: rawCountsOf(store),
 		}
 	}
 	const snapshot = typeof store.readSnapshot === 'function' ? store.readSnapshot(work) : work()
 	if (snapshot.stale) return snapshot
+	if (snapshot.touchDetailId && typeof store.touchRawUsage === 'function') {
+		try {
+			store.touchRawUsage([snapshot.touchDetailId])
+		} catch {}
+	}
 	const page = snapshot.page
 	return {
 		rows: snapshot.rows,
@@ -1240,6 +1250,11 @@ export function createPanelHandler(options = {}) {
 				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
 				const row = typeof store.getRaw === 'function' ? store.getRaw(id, { includeDeleted: true }) : null
 				if (row === null) return json({ ok: false, error: '找不到原话' }, 404)
+				if (row.deletedAt == null && row.retiredAt == null) {
+					try {
+						if (typeof store.touchRawUsage === 'function') store.touchRawUsage([row.id])
+					} catch {}
+				}
 				const q = params.get('q') ?? ''
 				const terms = q.trim() === '' ? [] : extractSearchTerms(q, { dropStopWords: true })
 				const detail = rawRowOf(row, terms, { compact: false })

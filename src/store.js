@@ -36,10 +36,10 @@ const ACTIVITY_COLUMNS =
 	'id, ts, actor, kind, title, subtitle, target, detail_json AS detailJson, reverted'
 
 const RAW_COLUMNS =
-	'id, text, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, topic_key AS topicKey, role, deleted_at AS deletedAt, retired_at AS retiredAt'
+	'id, text, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, topic_key AS topicKey, role, deleted_at AS deletedAt, retired_at AS retiredAt, last_used_at AS lastUsedAt, COALESCE(use_count, 0) AS useCount'
 
 const RAW_COLUMNS_QUALIFIED =
-	'raw.id AS id, raw.text AS text, raw.session_id AS sessionId, raw.seq AS seq, raw.ts AS ts, raw.scope_kind AS scopeKind, raw.scope_key AS scopeKey, raw.topic_key AS topicKey, raw.role AS role, raw.deleted_at AS deletedAt, raw.retired_at AS retiredAt'
+	'raw.id AS id, raw.text AS text, raw.session_id AS sessionId, raw.seq AS seq, raw.ts AS ts, raw.scope_kind AS scopeKind, raw.scope_key AS scopeKey, raw.topic_key AS topicKey, raw.role AS role, raw.deleted_at AS deletedAt, raw.retired_at AS retiredAt, raw.last_used_at AS lastUsedAt, COALESCE(raw.use_count, 0) AS useCount'
 
 const MAX_VECTOR_SCAN = 2000
 

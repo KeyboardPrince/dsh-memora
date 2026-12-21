@@ -7,9 +7,17 @@ const DAY_MS = 86_400_000
 const RECENCY_HALF_LIFE_DAYS = 30
 const RECENCY_FLOOR = 0.5
 
-/** Floored exponential recency decay with a 30-day half-life and a 0.5 floor so timeless older facts/decisions are never crushed to zero. */
-export function recencyMultiplier(ageDays) {
-	return Math.max(RECENCY_FLOOR, Math.pow(0.5, Math.max(0, Number(ageDays) || 0) / RECENCY_HALF_LIFE_DAYS))
+/** Effective activity timestamp combining creation/update ts and last usage timestamp. */
+export function effectiveActivityTs(ts, lastUsedAt) {
+	const base = Number.isFinite(ts) ? ts : 0
+	return Number.isFinite(lastUsedAt) ? Math.max(base, lastUsedAt) : base
+}
+
+/** Floored exponential recency decay with a 30-day base half-life extended logarithmically by useCount (capped at 50) and a 0.5 floor. */
+export function recencyMultiplier(ageDays, useCount = 0) {
+	const cappedUses = Math.min(50, Math.max(0, Number(useCount) || 0))
+	const effectiveHalfLife = RECENCY_HALF_LIFE_DAYS * (1 + 0.35 * Math.log1p(cappedUses))
+	return Math.max(RECENCY_FLOOR, Math.pow(0.5, Math.max(0, Number(ageDays) || 0) / effectiveHalfLife))
 }
 
 /** Downrank a verbatim raw row if an active bi-temporal fact (`mem_fact`) */
@@ -58,9 +66,10 @@ export function buildFtsMatch(query) {
 
 function rowMultiplier(row, nowMs, scope, activeFacts, supersededRawIds) {
 	let mult = 1.0
-	if (Number.isFinite(row?.ts) && nowMs > row.ts) {
-		const ageDays = (nowMs - row.ts) / DAY_MS
-		mult *= recencyMultiplier(ageDays)
+	const activeTs = effectiveActivityTs(row?.ts, row?.lastUsedAt)
+	if (activeTs > 0 && nowMs > activeTs) {
+		const ageDays = (nowMs - activeTs) / DAY_MS
+		mult *= recencyMultiplier(ageDays, row?.useCount ?? 0)
 	}
 	if (row?.role === 'user') mult *= 1.04
 	else if (row?.role === 'assistant') mult *= 0.96

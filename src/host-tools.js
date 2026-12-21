@@ -667,6 +667,13 @@ export function createModelToolRegistrations(deps) {
 						}
 
 						const totalHits = kept.length + notes.length + digests.length + facts.length
+						if (kept.length > 0 && typeof store.touchRawUsage === 'function') {
+							try {
+								store.touchRawUsage(kept.map((r) => r.id))
+							} catch {
+								// Best-effort usage renewal.
+							}
+						}
 
 						// A search is a real memory action, so the stream records it —
 						// the query and a bounded hit preview, never the whole answer.

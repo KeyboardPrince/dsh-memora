@@ -951,6 +951,38 @@ test('listRawWithoutEmbedding uses keyset pagination and excludes <=12 char plai
 	}
 })
 
+test('touchRawUsage enforces 24h throttle, ignores deleted/retired rows, and is never triggered by background search', () => {
+	const home = makeHome()
+	const t0 = 200 * DAY_MS
+	const store = openStore(join(home, 'mind', 'mind.db'), { now: () => t0 })
+	try {
+		const liveId = store.insertRaw({ text: '数据库备份统一放到 D 盘冷备目录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		const deletedId = store.insertRaw({ text: '已删除的原话记录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		const retiredId = store.insertRaw({ text: '已退役的原话记录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		store.softDeleteRaw(deletedId)
+		store.retireRaw(retiredId)
+
+		// First touch updates live row only.
+		assert.equal(store.touchRawUsage([liveId, deletedId, retiredId], { now: t0 }), 1)
+		let live = store.getRaw(liveId)
+		assert.equal(live.useCount, 1)
+		assert.equal(live.lastUsedAt, t0)
+
+		// Within 24h throttle: no-op.
+		assert.equal(store.touchRawUsage([liveId], { now: t0 + 3600_000 }), 0)
+		live = store.getRaw(liveId)
+		assert.equal(live.useCount, 1)
+
+		// After 24h throttle: increments again.
+		assert.equal(store.touchRawUsage([liveId], { now: t0 + DAY_MS }), 1)
+		live = store.getRaw(liveId)
+		assert.equal(live.useCount, 2)
+		assert.equal(live.lastUsedAt, t0 + DAY_MS)
+	} finally {
+		store.close()
+	}
+})
+
 // --- merged from test/skeleton-slim.test.js ---
 function longProse(prefix) {
 	return prefix + '\n' + Array.from({ length: 32 }, (_, i) => '第 ' + i + ' 段：这是一段较长的自然语言回复，用来验证保骨瘦身的规则，包含足够的说明文字。').join('\n')

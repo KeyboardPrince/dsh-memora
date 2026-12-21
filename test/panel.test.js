@@ -934,6 +934,31 @@ test('op cleanup-raws removes user acks and legacy empty-shell digests while lea
 	}
 })
 
+test('panel raw-detail and includeDetail touch raw usage only on exact detailId match, never on fallback row 0', async () => {
+	const env = makeEnv()
+	try {
+		const r1 = env.store.insertRaw({ text: '第一条需要保留的长原话记录说明。', role: ROLE_USER, ts: 1000 })
+		const r2 = env.store.insertRaw({ text: '第二条需要保留的长原话记录说明。', role: ROLE_USER, ts: 2000 })
+
+		// Fallback to compactRows[0] when detailId is missing or mismatched must NOT touch row 0.
+		await env.get('raws=1&paged=1&includeDetail=1&limit=10')
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+		await env.get('raws=1&paged=1&includeDetail=1&detailId=non-existent&limit=10')
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+
+		// Exact detailId match touches only that row.
+		await env.get('raws=1&paged=1&includeDetail=1&detailId=' + encodeURIComponent(r1) + '&limit=10')
+		assert.equal(env.store.getRaw(r1).useCount, 1)
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+
+		// Explicit raw-detail view touches live row.
+		await env.get('view=raw-detail&id=' + encodeURIComponent(r2))
+		assert.equal(env.store.getRaw(r2).useCount, 1)
+	} finally {
+		env.cleanup()
+	}
+})
+
 test('workbench Quotes Search without embedder uses segmented FTS + graph instead of LIKE', async () => {
 	const env = makeEnv({ embedQuery: async () => null })
 	try {
