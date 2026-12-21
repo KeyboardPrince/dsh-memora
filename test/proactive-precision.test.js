@@ -4,6 +4,9 @@ import { createTempMindEnv } from './helpers.js'
 import { openStore } from '../src/store.js'
 import { writeMuseFile, resolveTopicLocation } from '../src/muse-files.js'
 import { createStandingSnapshotCache } from '../src/session-cache.js'
+import { museWorkspaceMemoryTool } from '../src/muse-tools.js'
+import { createModelToolRegistrations } from '../src/host-tools.js'
+import { createSessionBuffer } from '../src/ingest.js'
 import {
 	buildProactiveRecall,
 	buildStandingFactKeys,
@@ -382,5 +385,98 @@ describe('Task 3: semantic-only proactive recall, cross-corpus scoring, L1 & L0/
 			workspaceMemory: '',
 		})
 		assert.ok(!snap3.visibleDeltaFacts.some((f) => f.predicate === '早期项'))
+	})
+})
+
+describe('Task 4: file-scoped writtenFactIds and same-session semantic suppression', () => {
+	it('runMemoryFileTool returns only written file fact IDs even when sibling topic has unsynced edits on disk', () => {
+		const env = createTempMindEnv('dsh-prec-t4-ws-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const scopeKey = 'proj_t4'
+			const locA = resolveTopicLocation(env.home, { scopeKey, topic: 'sqlite-wal' })
+			const locB = resolveTopicLocation(env.home, { scopeKey, topic: 'deploy-steps' })
+			writeMuseFile(locA.path, '## sqlite-wal\n- busy_timeout：3000ms')
+			writeMuseFile(locB.path, '## deploy-steps\n- 部署策略：手动发布')
+			// Simulate unsynced external edit in sibling topic B.
+			writeMuseFile(locB.path, '## deploy-steps\n- 部署策略：蓝绿发布\n- 回滚窗口：15分钟')
+
+			const buffer = createSessionBuffer()
+			const sessionId = 'session_1'
+			const turnId = buffer.beginTurn(sessionId, 't_1')
+			const regs = createModelToolRegistrations({
+				defineTool: (def) => def,
+				memoryEnabled: () => true,
+				projectRootForSession: () => env.workspaceRoot,
+				getStore: () => store,
+				onSemanticWrite: (sid, refs) => {
+					buffer.markInjectedRefs(sid, refs, buffer.turnId(sid) || 'write_fallback')
+				},
+			})
+			const wsWriteTool = regs.find(([name]) => name === 'mind_project_note_write')[1]({
+				register: (def) => def,
+			})
+			// Ensure we use the same scopeKey helper as host-tools by testing museWorkspaceMemoryTool directly too:
+			const res = museWorkspaceMemoryTool(
+				env.home,
+				{ projectRoot: env.workspaceRoot, scopeKey },
+				{ topic: 'sqlite-wal', text: '## sqlite-wal\n- busy_timeout：5000ms' },
+				{ store },
+			)
+			assert.equal(res.ok, true)
+			assert.equal(res.wrote, true)
+			assert.ok(Array.isArray(res.writtenFactIds) && res.writtenFactIds.length === 1)
+
+			const allFacts = store.db
+				.prepare('SELECT id, subject, predicate, object FROM mem_fact WHERE scope_kind = ? AND scope_key = ? AND valid_to IS NULL')
+				.all('project', scopeKey)
+			const factA = allFacts.find((f) => f.predicate === 'busy_timeout' && f.object === '5000ms')
+			const factB = allFacts.find((f) => f.predicate === '回滚窗口' && f.object === '15分钟')
+			assert.ok(factA, 'expected updated fact A in DB')
+			assert.ok(factB, 'expected synced sibling fact B in DB')
+			assert.deepEqual(res.writtenFactIds, [factA.id])
+			assert.ok(!res.writtenFactIds.includes(factB.id))
+
+			// Simulate host-tools onSemanticWrite suppression for topic A + factA.
+			buffer.markInjectedRefs(sessionId, ['topic:workspace:sqlite-wal', 'fact:' + factA.id], turnId)
+
+			const nextTurnSameSession = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'SQLite WAL busy_timeout 设置是多少',
+				scope: { kind: 'project', key: scopeKey },
+				buffer,
+				sessionId,
+				turnId: buffer.beginTurn(sessionId, 't_2'),
+			})
+			assert.equal(nextTurnSameSession.items.length, 0)
+
+			const siblingSameSession = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'deploy-steps 回滚窗口 多久',
+				scope: { kind: 'project', key: scopeKey },
+				buffer,
+				sessionId,
+				turnId: buffer.turnId(sessionId),
+			})
+			assert.ok(siblingSameSession.items.length >= 1)
+			assert.ok(siblingSameSession.refs.some((r) => r === 'topic:workspace:deploy-steps' || r === 'fact:' + factB.id))
+
+			const freshSession = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'SQLite WAL busy_timeout 设置是多少',
+				scope: { kind: 'project', key: scopeKey },
+				buffer,
+				sessionId: 'session_2',
+				turnId: buffer.beginTurn('session_2', 't_1'),
+			})
+			assert.ok(freshSession.items.length >= 1)
+			assert.ok(freshSession.refs.some((r) => r === 'topic:workspace:sqlite-wal' || r === 'fact:' + factA.id))
+			assert.ok(wsWriteTool)
+		} finally {
+			env.cleanup()
+		}
 	})
 })

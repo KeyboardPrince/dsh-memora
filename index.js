@@ -51,6 +51,8 @@ import {
 	DEFAULT_RECALL_BUDGET_MS,
 	buildProactiveRecall,
 	buildRecallQueryWindows,
+	buildStandingFactKeys,
+	deduplicateSemanticItems,
 	embedRecallQueryWindows,
 	extractRecallQuery,
 	formatObsoleteNotice,
@@ -699,12 +701,16 @@ export function apply(ctx, config = {}) {
 				globalTopics,
 				workspaceTopics,
 			})
-			const answer = { standing: resolved.standing, delta: resolved.delta }
+			const answer = {
+				standing: resolved.standing,
+				delta: resolved.delta,
+				visibleDeltaFacts: Array.isArray(resolved.visibleDeltaFacts) ? resolved.visibleDeltaFacts : [],
+			}
 			if (sessionId !== '') rememberStandingStamp(sessionId, { stamp, ...answer })
 			return answer
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: standing memory block failed: ' + errorForWarning(error))
-			return { standing: '', delta: '' }
+			return { standing: '', delta: '', visibleDeltaFacts: [] }
 		}
 	}
 
@@ -990,6 +996,8 @@ export function apply(ctx, config = {}) {
 					for (let i = 0; i < windows.length; i += 1) windowVectors[i] = embedded.vectors[i] ?? null
 				}
 			}
+			const snap = standingSnapshotFor({ session })
+			const standingFactKeys = buildStandingFactKeys(snap.standing, snap.visibleDeltaFacts)
 			if (windows.length <= 1) {
 				const recalled = buildProactiveRecall({
 					store: opened,
@@ -998,40 +1006,17 @@ export function apply(ctx, config = {}) {
 					scope,
 					queryVector: windowVectors[0] ?? null,
 					preExtractedQuery: extractRecallQuery(windows[0] ?? prompt),
+					standingFactKeys,
 					buffer,
 					sessionId,
 					turnId,
 				})
 				items = recalled.items
 			} else {
-				// One shared raw-vector pass for ALL window vectors: the corpus is
-				// scanned once (max similarity across windows), not once per window.
-				let rawVectorHits = []
-				let useShared = false
-				if (opened !== null && typeof opened.searchRawByVectorMulti === 'function') {
-					const vectors = windowVectors.filter((v) => v !== null && v !== undefined)
-					if (vectors.length > 0) {
-						// Attempted once → the corpus is scanned once for all windows.
-						useShared = true
-						try {
-							rawVectorHits = opened.searchRawByVectorMulti({
-								vectors,
-								scope,
-								includePerson: true,
-								topK: 12,
-								query: sharedKeywordQuery || extractRecallQuery(prompt),
-							})
-						} catch {
-							rawVectorHits = []
-						}
-					}
-				}
 				const byRef = new Map()
 				for (let i = 0; i < windows.length; i += 1) {
-					// Yield periodically so a very long message never freezes the host.
 					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
 					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
-					// Embedded windows already have a semantic vector; sharing one
 					const windowQuery = extractRecallQuery(windows[i])
 					const keywordQuery = hasWindowVector && sharedKeywordQuery !== '' ? sharedKeywordQuery : windowQuery
 					const recalled = buildProactiveRecall({
@@ -1041,11 +1026,10 @@ export function apply(ctx, config = {}) {
 						gateText: windows[i],
 						scope,
 						queryVector: windowVectors[i] ?? null,
-						rawVectorHits: useShared && hasWindowVector ? rawVectorHits : [],
-						skipRawVectorSearch: useShared,
 						preExtractedQuery: windowQuery,
 						keywordQuery,
 						keywordCache,
+						standingFactKeys,
 						buffer,
 						sessionId,
 						turnId,
@@ -1057,10 +1041,9 @@ export function apply(ctx, config = {}) {
 						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) byRef.set(key, item)
 					}
 				}
-				items = [...byRef.values()]
+				items = deduplicateSemanticItems([...byRef.values()])
 					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
 					.slice(0, MAX_PROACTIVE_CLUES)
-				// Mark only the FINAL injected refs once — not each window's kept set,
 				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
 					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
 				}
@@ -1071,15 +1054,9 @@ export function apply(ctx, config = {}) {
 		const mergedItems = items.length > 0 ? items : (cached?.prompt === prompt ? cached.items : [])
 		const recallMsgBody = formatRecallInjection({ items: mergedItems, mode: 'message' })
 		const recallSysBody = formatRecallInjection({ items: mergedItems, mode: 'systemPrompt' })
-		const rawIds = mergedItems
-			.filter((it) => it?.kind === 'raw')
-			.map((it) => (typeof it.id === 'string' && it.id !== '' ? it.id : (typeof it.ref === 'string' && it.ref.startsWith('raw:') ? it.ref.slice(4) : '')))
-			.filter(Boolean)
 		const entry = {
 			prompt,
 			items: mergedItems,
-			rawIds,
-			usageTouched: false,
 			recallMsgText: [obsoleteBlock, recallMsgBody].filter(Boolean).join('\n\n'),
 			recallSysText: [obsoleteBlock, recallSysBody].filter(Boolean).join('\n\n'),
 			preStepInjected: hasPendingObsolete ? false : (cached?.preStepInjected ?? false),
@@ -1087,16 +1064,6 @@ export function apply(ctx, config = {}) {
 		}
 		setBoundedSessionMap(turnRecallBySession, sessionId, entry)
 		return entry
-	}
-
-	const touchInjectedRaws = (entry) => {
-		if (!entry || entry.usageTouched || !Array.isArray(entry.rawIds) || entry.rawIds.length === 0) return
-		entry.usageTouched = true
-		try {
-			getStore().touchRawUsage?.(entry.rawIds)
-		} catch {
-			// Best-effort usage renewal.
-		}
 	}
 
 	const promptTextFromMessages = (messages) => {
@@ -1156,7 +1123,6 @@ export function apply(ctx, config = {}) {
 									}
 									if (injectFn !== null) injectFn(recallMsg)
 									else messagesArr.push(recallMsg)
-									touchInjectedRaws(entry)
 								}
 								entry.preStepInjected = true
 								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
@@ -1344,6 +1310,11 @@ export function apply(ctx, config = {}) {
 		embedQuery,
 		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
 		onMemoryRetired,
+		onSemanticWrite: (sid, refs) => {
+			if (!sid || !Array.isArray(refs) || refs.length === 0) return
+			const tid = buffer.turnId(sid) || ('write_' + Date.now())
+			buffer.markInjectedRefs(sid, refs, tid)
+		},
 		onIdentitySaved: () => {
 			resetIdentityCache()
 			refreshIdentity()
@@ -1427,7 +1398,6 @@ export function apply(ctx, config = {}) {
 					assembled.recall = null
 					if (turnRecall && body !== '') {
 						turnRecall.sectionConsumed = true
-						touchInjectedRaws(turnRecall)
 					}
 					return body
 				},

@@ -98,6 +98,7 @@ export function createModelToolRegistrations(deps) {
 		onIdentitySaved,
 		recentTurnRawIdsForSession,
 		onMemoryRetired,
+		onSemanticWrite,
 	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
@@ -303,6 +304,16 @@ export function createModelToolRegistrations(deps) {
 			notifyRetiredScopeFacts(store, beforeFacts, isProject ? '项目记忆已更新' : '全局记忆已更新')
 		}
 		const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
+		if (writing && result?.ok && result?.wrote && session?.id && typeof onSemanticWrite === 'function') {
+			const writtenRefs = []
+			if (topic !== '') {
+				writtenRefs.push(isProject ? 'topic:workspace:' + topic : 'topic:global:' + topic)
+			}
+			for (const fid of Array.isArray(result.writtenFactIds) ? result.writtenFactIds : []) {
+				if (typeof fid === 'string' && fid !== '') writtenRefs.push('fact:' + fid)
+			}
+			if (writtenRefs.length > 0) onSemanticWrite(session.id, writtenRefs)
+		}
 		const target = isProject
 			? (topic ? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic : 'ws:' + (projectScope?.key ?? ''))
 			: (topic ? 'topic:global:' + topic : 'global-memory')

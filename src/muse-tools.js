@@ -379,7 +379,17 @@ function runMemoryFileTool({
 	const prevCharCount = charCountOf(existing.content)
 	const saved = writeMuseFile(filePath, plan.content)
 	if (!saved.ok) return saved
-	syncMuseScopeFacts({
+	const docSubject =
+		extraFields?.topic ||
+		(scopeKind === SCOPE_PROJECT ? workspaceName || '项目记忆' : '全局偏好')
+	const normKey = (s) =>
+		String(s ?? '').replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32))
+	const beforeMap = new Map()
+	for (const f of extractFactsFromMarkdown(existing.content, docSubject)) {
+		const k = normKey(f.subject) + '\0' + normKey(f.predicate)
+		beforeMap.set(k, f.object)
+	}
+	const syncRes = syncMuseScopeFacts({
 		home,
 		store: options?.store,
 		scopeKind,
@@ -389,6 +399,19 @@ function runMemoryFileTool({
 		eventTs: options?.eventTs,
 		coalesceWindowMs: options?.coalesceWindowMs,
 	})
+	const writtenFactIds = []
+	if (syncRes?.idByKey) {
+		const seenIds = new Set()
+		for (const f of extractFactsFromMarkdown(saved.content, docSubject)) {
+			const k = normKey(f.subject) + '\0' + normKey(f.predicate)
+			if (beforeMap.get(k) === f.object) continue
+			const fid = syncRes.idByKey[k]
+			if (typeof fid === 'string' && fid !== '' && !seenIds.has(fid)) {
+				seenIds.add(fid)
+				writtenFactIds.push(fid)
+			}
+		}
+	}
 	const sizeFields = budgetLimit
 		? budgetFields(saved.content, budgetLimit)
 		: { charCount: charCountOf(saved.content), truncatedInPrompt: false }
@@ -401,6 +424,7 @@ function runMemoryFileTool({
 		path: saved.path,
 		note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
 		prevCharCount,
+		writtenFactIds,
 		...sizeFields,
 		...conflictFields(plan.mode, existing.content, args?.append),
 	}
