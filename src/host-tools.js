@@ -477,7 +477,9 @@ export function createModelToolRegistrations(deps) {
 						const root = projectRootForSession(session)
 						const projectScope = root ? scopeForRoot(root) : null
 						const wantAll = args?.scope === 'all'
-						const primaryScope = wantAll || !projectScope ? undefined : projectScope
+						const primaryScope = wantAll
+							? ALL_SCOPE
+							: (projectScope ?? { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY })
 						const queryVector = typeof embedQuery === 'function' ? await embedQuery(query).catch(() => null) : null
 						// `since` is pushed straight into SQL/index queries so `days` never
 						// gets crowded out by older matches.
@@ -500,7 +502,7 @@ export function createModelToolRegistrations(deps) {
 						}
 						result.rows.forEach(pushRow)
 						let fallbackScope = null
-						if (primaryScope && rows.length === 0) {
+						if (!wantAll && projectScope && rows.length === 0) {
 							const globalRes = searchRaws(store, {
 								query,
 								scope: undefined,

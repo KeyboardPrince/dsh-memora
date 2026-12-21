@@ -1558,6 +1558,31 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 			predicate: 'scope_all_probe',
 			object: '项目 facts 必须参与全库搜索',
 		})
+		seedStore.upsertFact({
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			subject: '无项目隔离探针',
+			predicate: 'auto_scope_probe',
+			object: '无项目会话不得自动跨项目搜索',
+		})
+		seedStore.insertRaw({
+			text: '无项目隔离探针：项目原话不得进入 person auto scope',
+			role: 'user',
+			ts: Date.now(),
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			sessionId: 'other-session',
+		})
+		seedStore.insertToolDigest({
+			sessionId: 'other-session',
+			seq: 1,
+			ts: Date.now(),
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			summary: '无项目隔离探针：项目工程摘要不得进入 person auto scope',
+			entities: [],
+			taskHint: '无项目隔离探针',
+		})
 		seedStore.close()
 
 		emitEvents(listeners, session, [
@@ -1579,6 +1604,9 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 			allFactHit.facts.some((fact) => fact.object.includes('项目 facts 必须参与全库搜索')),
 			'scope=all must include project-scoped facts',
 		)
+		const autoScopeHit = await searchTool.execute({ query: '无项目隔离探针' }, { agent: { session } })
+		assert.equal(autoScopeHit.ok, true)
+		assert.equal(autoScopeHit.hits, 0, 'no-project auto scope must stay person-only across all memory legs')
 	} finally {
 		disposeAll()
 	}
