@@ -118,7 +118,7 @@ test('ensureMuseFiles performs one-time lossless migration from legacy files and
 		const globalMem = readMuseFile(paths.globalMemory).content
 		assert.match(globalMem, /## 关于你/)
 		assert.match(globalMem, /偏好结论先行/)
-		assert.match(globalMem, /## 跨项目记忆/)
+		assert.match(globalMem, /## 跨项目规则/)
 		assert.match(globalMem, /跨项目都在推进 dsh 插件/)
 
 		// Workspace MEMORY.md created under ~/.dsh/soul/workspaces/

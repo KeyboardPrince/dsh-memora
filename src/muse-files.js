@@ -67,8 +67,8 @@ export const DEFAULT_GLOBAL_MEMORY_TEMPLATE = [
 	'## 关于你',
 	'<!-- 长期有效的个人偏好、表达习惯、常用工具与工作背景；单条精简，过时即替换 -->',
 	'',
-	'## 跨项目记忆',
-	'<!-- 跨工作区成立的重要决定、长期目标与通用避坑；项目专属细节请写进对应项目的 MEMORY.md -->',
+	'## 跨项目规则',
+	'<!-- 跨工作区成立的重要决定、长期目标与通用规则；长细节请写入 topics/<topic>.md 并注明 > 适用范围：... -->',
 	'',
 ].join('\n')
 
@@ -80,14 +80,14 @@ export function defaultWorkspaceMemoryTemplate(workspaceName = '') {
 	return [
 		title,
 		'',
-		'## 这是什么',
+		'## 项目定位',
 		'<!-- 项目目标、技术栈、关键入口 -->',
 		'',
-		'## 当前状态',
-		'<!-- 做到哪了、下一步、阻塞点 -->',
+		'## 当前高层状态',
+		'<!-- 当前阶段、关键里程碑、阻塞点；勿写 commit hash、测试通过数等瞬时流水 -->',
 		'',
-		'## 关键约定与踩坑',
-		'<!-- 常用命令、架构约束、踩过的坑 -->',
+		'## 核心边界',
+		'<!-- 不可违反的架构边界、兼容性约束与安全规则；长细节请写入 topics/<topic>.md 并注明 > 适用范围：... -->',
 		'',
 	].join('\n')
 }
@@ -1262,7 +1262,7 @@ export function ensureMuseFiles(options = {}) {
 				sections.push('## 关于你')
 				sections.push(portraitText !== '' ? portraitText : '<!-- 长期偏好、沟通习惯与个人背景 -->')
 				sections.push('')
-				sections.push('## 跨项目记忆')
+				sections.push('## 跨项目规则')
 				sections.push(globalNoteText !== '' ? globalNoteText : '<!-- 跨工作区的重要结论、长期安排与约定 -->')
 				sections.push('')
 				atomicWriteFileStrict(paths.globalMemory, sections.join('\n'), 'utf8')

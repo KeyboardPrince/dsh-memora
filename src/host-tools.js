@@ -332,15 +332,17 @@ export function createModelToolRegistrations(deps) {
 					{
 						name: 'mind_project_note_write',
 						description:
-							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的长期记忆（这是什么 / 当前状态 / 关键约定与踩坑）。' +
+							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的 L0 常驻记忆（项目定位 / 当前高层状态 / 核心边界）。' +
 							'对话里出现值得长期记住的项目进展、结论或约定时，主动调用更新；也可以不带任何写入参数只读。' +
+							'L0/L1 分层：长细节、操作步骤或历史复盘写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
+							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新当前状态时请优先用 old_text + new_text 原地替换旧状态行。' +
 							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '本项目 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
 							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
-							section: { type: 'string', description: '可选小节标题（如「## 当前状态」）：追加到该小节末尾，不存在则新建该小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							section: { type: 'string', description: '可选小节标题（如「## 当前高层状态」）：追加到该小节末尾，不存在则新建该小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
 						},
 						output,
@@ -362,15 +364,17 @@ export function createModelToolRegistrations(deps) {
 					{
 						name: 'mind_global_note_write',
 						description:
-							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目记忆」放跨工作区的重要结论与长期安排。' +
+							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目规则」放跨工作区的重要结论与长期安排。' +
 							'单个工作区的细节写「本项目记忆」。不带任何写入参数 = 读取当前全体记忆与各工作区记忆摘要。' +
-							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目记忆」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+							'L0/L1 分层：长细节、操作步骤或专题规范写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
+							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新状态或偏好时请优先用 old_text + new_text 原地替换旧条目。' +
+							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目规则」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '全体 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
 							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
-							section: { type: 'string', description: '可选小节标题（如「## 关于你」）：追加到该小节末尾，不存在则新建该小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							section: { type: 'string', description: '可选小节标题（如「## 关于你」「## 跨项目规则」）：追加到该小节末尾，不存在则新建该小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
 						},
 						output,

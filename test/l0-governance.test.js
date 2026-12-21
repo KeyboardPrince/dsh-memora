@@ -4,16 +4,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import {
+	CORE_SECTIONS,
+	SOFT_CORE_SECTIONS,
+} from '../src/consolidate.js'
+import { createModelToolRegistrations } from '../src/host-tools.js'
 import { BUDGET_REMINDER_RATIO } from '../src/maintenance.js'
 import {
+	DEFAULT_GLOBAL_MEMORY_TEMPLATE,
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	clipMarkdownForPrompt,
+	defaultWorkspaceMemoryTemplate,
 	effectiveCharCount,
 	isSubstantiveMarkdown,
 	stripHtmlComments,
 } from '../src/muse-files.js'
-import { WRITE_NEAR_BUDGET_RATIO, museGlobalMemoryTool } from '../src/muse-tools.js'
+import {
+	MUSE_MAINTAIN_NOTICE,
+	WRITE_NEAR_BUDGET_RATIO,
+	museGlobalMemoryTool,
+} from '../src/muse-tools.js'
 import { computeMarkdownDelta } from '../src/session-cache.js'
 
 function makeTempHome() {
@@ -135,4 +146,57 @@ test('budgetFields warns accurately for overflow, nearBudget at 0.75, and ignore
 	} finally {
 		rmSync(home, { recursive: true, force: true })
 	}
+})
+
+test('default templates, consolidation core/soft-core sets, notice, and tool descriptions match Task 3 spec', () => {
+	assert.match(DEFAULT_GLOBAL_MEMORY_TEMPLATE, /## 关于你/)
+	assert.match(DEFAULT_GLOBAL_MEMORY_TEMPLATE, /## 跨项目规则/)
+	assert.doesNotMatch(DEFAULT_GLOBAL_MEMORY_TEMPLATE, /## 跨项目记忆/)
+
+	const wsTemplate = defaultWorkspaceMemoryTemplate('demo')
+	assert.match(wsTemplate, /## 项目定位/)
+	assert.match(wsTemplate, /## 当前高层状态/)
+	assert.match(wsTemplate, /## 核心边界/)
+	assert.match(wsTemplate, /topics\/<topic>\.md/)
+	assert.match(wsTemplate, /> 适用范围：/)
+	assert.doesNotMatch(wsTemplate, /## 关键约定与踩坑/)
+
+	for (const h of ['关于你', '这是什么', '项目定位', '核心边界']) {
+		assert.equal(CORE_SECTIONS.has(h), true, `CORE_SECTIONS should include ${h}`)
+	}
+	for (const h of ['当前状态', '当前高层状态']) {
+		assert.equal(SOFT_CORE_SECTIONS.has(h), true, `SOFT_CORE_SECTIONS should include ${h}`)
+	}
+
+	assert.ok(Array.from(MUSE_MAINTAIN_NOTICE).length <= 280)
+	const cjkCount = (MUSE_MAINTAIN_NOTICE.match(/[\u4e00-\u9fff]/g) ?? []).length
+	assert.ok(cjkCount >= 60 && cjkCount <= 135, `unexpected CJK count: ${cjkCount}`)
+	assert.doesNotMatch(MUSE_MAINTAIN_NOTICE, /\n/)
+	assert.doesNotMatch(MUSE_MAINTAIN_NOTICE, /old_text|new_text|append|section|mind_identity_write|mind_soul_write/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /专题/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /瞬时流水/)
+
+	const registered = new Map()
+	const regs = createModelToolRegistrations({
+		defineTool: (spec) => spec,
+		getStore: () => null,
+		projectRootForSession: () => '',
+		scopeForRoot: () => null,
+		memoryEnabled: () => true,
+		embedQuery: async () => null,
+		onIdentitySaved: () => {},
+	})
+	const fakeTools = { register(spec) { registered.set(spec.name, spec); return () => {} } }
+	for (const [, factory] of regs) factory(fakeTools)
+
+	const projDesc = registered.get('mind_project_note_write')?.description ?? ''
+	const globDesc = registered.get('mind_global_note_write')?.description ?? ''
+	for (const desc of [projDesc, globDesc]) {
+		assert.match(desc, /commit hash/i)
+		assert.match(desc, /未 push/)
+		assert.match(desc, /工作区干净/)
+		assert.match(desc, /old_text \+ new_text/)
+		assert.match(desc, /> 适用范围：/)
+	}
+	assert.match(globDesc, /## 跨项目规则/)
 })

@@ -21,8 +21,8 @@ import { detectSecret } from './secrets.js'
 import { createConsolidateSnapshot } from './slim-snapshots.js'
 import { tokenizeForIndex } from './tokenize.js'
 
-const CORE_SECTIONS = new Set(['关于你', '这是什么'])
-const SOFT_CORE_SECTIONS = new Set(['当前状态'])
+export const CORE_SECTIONS = new Set(['关于你', '这是什么', '项目定位', '核心边界'])
+export const SOFT_CORE_SECTIONS = new Set(['当前状态', '当前高层状态'])
 const SHARD_TRIGGER_RATIO = 0.85
 const SHARD_TARGET_RATIO = 0.75
 const HOT_DATE_WINDOW_MS = 7 * 86_400_000
@@ -909,7 +909,7 @@ function insertBlocksAtTopicPointer(mainContent, slug, blockTexts, removePointer
 	if (!inserted && blockLines.length > 0) {
 		let sec = sections[sections.length - 1]
 		if (!sec || !sec.headingLine) {
-			sections.push({ heading: '跨项目记忆', level: 2, headingLine: '## 跨项目记忆', lines: [] })
+			sections.push({ heading: '跨项目规则', level: 2, headingLine: '## 跨项目规则', lines: [] })
 			sec = sections[sections.length - 1]
 		}
 		while (sec.lines.length > 0 && sec.lines[sec.lines.length - 1].trim() === '') sec.lines.pop()
@@ -1078,8 +1078,8 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 		const blocks = parseSectionBlocks(sec.lines)
 		const isCore = CORE_SECTIONS.has(sec.heading)
 		const isSoftCore = SOFT_CORE_SECTIONS.has(sec.heading)
-		const slug = sec.heading === '当前状态' ? '历史状态' : topicSlug(sec.heading)
-		const topicTitle = sec.heading === '当前状态' ? '历史状态' : sec.heading
+		const slug = isSoftCore ? '历史状态' : topicSlug(sec.heading)
+		const topicTitle = isSoftCore ? '历史状态' : sec.heading
 		let topicLoc = null
 		if (!isCore && sec.heading.trim() !== '' && slug !== '') {
 			topicLoc = scopeKind === SCOPE_PROJECT

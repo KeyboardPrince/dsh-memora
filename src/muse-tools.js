@@ -76,7 +76,7 @@ export function syncMuseScopeFacts(options = {}) {
 
 /** Prompt guidance telling the conversation model how to maintain Mind Markdown files. */
 export const MUSE_MAINTAIN_NOTICE =
-	'【dsh-memora 维护】MEMORY.md 已注入；自动预召回仅含高置信度事实与专题（默认静默、不含对话原话与工程流水）；查历史原话或操作记录请主动调 mind_memory_search。代码改动、决策、踩坑结论或偏好回复前更新 MEMORY.md；召回结论与现状冲突时改文档或调 mind_memory_manage(retract_fact,conflict_verified:true)淘汰；用户要求过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
+	'【dsh-memora 维护】MEMORY.md 已注入；自动预召回仅含高置信度事实与专题（默认静默、不含对话原话与工程流水）；查历史原话请调 mind_memory_search。代码改动、决策、踩坑结论或偏好回复前更新 MEMORY.md（长细节入专题、勿记瞬时流水）；冲突时改文档或调 mind_memory_manage(retract_fact,conflict_verified:true)；过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
 
 /** The one-line subtitle an activity row shows for a write mode. */
 export function writeModeSubtitle(mode, section) {
