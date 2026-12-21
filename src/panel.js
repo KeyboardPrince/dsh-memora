@@ -2464,7 +2464,7 @@ export function createPanelHandler(options = {}) {
 			if (entry.reverted) return json({ ok: false, error: '这条动态已经撤回过了' }, 400)
 			const detail = entry.detail ?? {}
 			const mode = entry.kind === 'quick_note' ? 'append' : detail.mode
-			if (mode !== 'replace' && mode !== 'append') {
+			if (mode !== 'replace' && mode !== 'append' && mode !== 'upsert') {
 				return json({ ok: false, error: '这条动态不支持撤回' }, 400)
 			}
 			const resolvedHome = home ?? resolveSoulHome()
@@ -2473,7 +2473,7 @@ export function createPanelHandler(options = {}) {
 			const current = readMuseFile(targetPath)
 			if (!current.exists) return json({ ok: false, error: '目标文档已不存在，没有撤回' }, 400)
 
-			const isReplace = mode === 'replace'
+			const isReplace = mode === 'replace' || (mode === 'upsert' && typeof detail.oldText === 'string' && detail.oldText !== '')
 			const needle = isReplace ? detail.newText : detail.appendText
 			if (typeof needle !== 'string' || (isReplace ? needle === '' || typeof detail.oldText !== 'string' : needle.trim() === '')) {
 				return fail(isReplace ? '这条动态缺少可定位的改动内容，无法安全撤回' : '这条动态缺少可定位的追加内容，无法安全撤回')

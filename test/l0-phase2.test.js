@@ -8,7 +8,8 @@ import { resolveMemoryBudget, validateConfig } from '../src/config.js'
 import { consolidateMemory } from '../src/consolidate.js'
 import { computeHealthReminders, runIdleMaintenance } from '../src/maintenance.js'
 import { resolveMusePaths, resolveWorkspaceMemoryLocation } from '../src/muse-files.js'
-import { museWorkspaceMemoryTool } from '../src/muse-tools.js'
+import { createModelToolRegistrations } from '../src/host-tools.js'
+import { museGlobalMemoryTool, museWorkspaceMemoryTool, recordDocWrite, writeModeSubtitle } from '../src/muse-tools.js'
 import { createPanelHandler } from '../src/panel.js'
 import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 import { openStore } from '../src/store.js'
@@ -111,6 +112,145 @@ test('budgetConfig is honored across museWorkspaceMemoryTool, maintenance, conso
 			store.close()
 		}
 	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('strict (section, key) upsert replaces in place, inserts when missing, rejects invalid/ambiguous/multiline, gates writes, and supports undo', async () => {
+	const home = makeTempHome()
+	const repoDir = join(home, 'upsert-proj')
+	mkdirSync(repoDir, { recursive: true })
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	const store = openStore(join(paths.root, 'mind.db'))
+	try {
+		const seed = [
+			'# 全体记忆',
+			'',
+			'## 当前高层状态',
+			'- **当前版本**：1.0.5',
+			'- **当前版本号**：99',
+			'- **当前版本（2026-12-01）**：old',
+			'- 其他条目：保持不变',
+			'',
+			'## 跨项目规则',
+			'- **当前版本**：other-section',
+			'',
+		].join('\n')
+		writeFileSync(paths.globalMemory, seed, 'utf8')
+
+		// Exact replace in target section only
+		const rep = museGlobalMemoryTool(home, {
+			section: '## 当前高层状态',
+			upsert_key: '当前版本',
+			value: '1.0.6',
+		}, { store })
+		assert.equal(rep.ok, true)
+		assert.equal(rep.mode, 'upsert')
+		assert.equal(rep.replacedLine, '- **当前版本**：1.0.5')
+		assert.equal(rep.writtenLine, '- **当前版本**：1.0.6')
+		assert.match(rep.note.text, /- \*\*当前版本\*\*：1\.0\.6/)
+		assert.match(rep.note.text, /- \*\*当前版本号\*\*：99/)
+		assert.match(rep.note.text, /- \*\*当前版本（2026-12-01）\*\*：old/)
+		assert.match(rep.note.text, /- \*\*当前版本\*\*：other-section/)
+
+		// Missing key appends in section
+		const ins = museGlobalMemoryTool(home, {
+			section: '## 当前高层状态',
+			upsert_key: '下一步',
+			value: '完成盲评',
+		}, { store })
+		assert.equal(ins.ok, true)
+		assert.equal(ins.replacedLine, null)
+		assert.equal(ins.writtenLine, '- **下一步**：完成盲评')
+		assert.match(ins.note.text, /- \*\*下一步\*\*：完成盲评/)
+
+		// Validation rejections
+		assert.equal(museGlobalMemoryTool(home, { upsert_key: 'a', value: 'b' }).code, 'invalid_args')
+		assert.equal(museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: 'a:b', value: 'b' }).code, 'invalid_args')
+		assert.equal(museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: '**a**', value: 'b' }).code, 'invalid_args')
+		assert.equal(museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: 'a', value: 'line1\nline2' }).code, 'multiline_value_not_supported')
+		assert.equal(museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: 'a', value: 'b', append: '- x' }).code, 'invalid_args')
+
+		// Ambiguous duplicate key rejection
+		const dupDoc = '# 全体记忆\n\n## 当前高层状态\n- **重复键**：1\n- **重复键**：2\n'
+		writeFileSync(paths.globalMemory, dupDoc, 'utf8')
+		const dupRes = museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: '重复键', value: '3' })
+		assert.equal(dupRes.ok, false)
+		assert.equal(dupRes.code, 'ambiguous_match')
+
+		// Multiline indented continuation rejection
+		const multiDoc = '# 全体记忆\n\n## 当前高层状态\n- **多行键**：首行\n  - 子行\n'
+		writeFileSync(paths.globalMemory, multiDoc, 'utf8')
+		const multiRes = museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: '多行键', value: '覆盖' })
+		assert.equal(multiRes.ok, false)
+		assert.equal(multiRes.code, 'multiline_value_not_supported')
+
+		// writeModeSubtitle
+		assert.equal(writeModeSubtitle('upsert', '## 当前高层状态', '当前版本'), '按键更新「当前版本」')
+
+		// Memory-off gating via host-tools isWrite
+		const registered = new Map()
+		const regs = createModelToolRegistrations({
+			defineTool: (spec) => spec,
+			getStore: () => store,
+			projectRootForSession: () => repoDir,
+			scopeForRoot: () => null,
+			memoryEnabled: () => false,
+			embedQuery: async () => null,
+			onIdentitySaved: () => {},
+		})
+		const fakeTools = { register(spec) { registered.set(spec.name, spec); return () => {} } }
+		for (const [, factory] of regs) factory(fakeTools)
+		const gated = await registered.get('mind_global_note_write').execute(
+			{ section: '## 当前高层状态', upsert_key: '当前版本', value: '2.0.0' },
+			{},
+		)
+		assert.equal(gated.ok, false)
+
+		// Panel revert-activity supports both replace-upsert and insert-upsert
+		writeFileSync(paths.globalMemory, seed, 'utf8')
+		const handler = createPanelHandler({ home, getStore: () => store, resolveSessionCwd: () => repoDir })
+		const rep2 = museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: '当前版本', value: '1.0.6' }, { store })
+		const repAct = recordDocWrite(store, {
+			actor: 'model',
+			kind: 'doc_write',
+			target: 'global-memory',
+			title: '更新版本',
+			subtitle: writeModeSubtitle('upsert', '## 当前高层状态', '当前版本'),
+			mode: 'upsert',
+			file: 'MEMORY.md',
+			oldText: rep2.replacedLine,
+			newText: rep2.writtenLine,
+		})
+		const revRep = await handler(new Request('http://local/api/dsh-mind/memory', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ op: 'revert-activity', id: repAct }),
+		}))
+		assert.equal(revRep.status, 200)
+		assert.match(museGlobalMemoryTool(home, {}).note.text, /- \*\*当前版本\*\*：1\.0\.5/)
+
+		const ins2 = museGlobalMemoryTool(home, { section: '## 当前高层状态', upsert_key: '临时槽', value: 'abc' }, { store })
+		const insAct = recordDocWrite(store, {
+			actor: 'model',
+			kind: 'doc_write',
+			target: 'global-memory',
+			title: '新增槽',
+			subtitle: writeModeSubtitle('upsert', '## 当前高层状态', '临时槽'),
+			mode: 'upsert',
+			file: 'MEMORY.md',
+			appendText: ins2.writtenLine,
+		})
+		const revIns = await handler(new Request('http://local/api/dsh-mind/memory', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ op: 'revert-activity', id: insAct }),
+		}))
+		assert.equal(revIns.status, 200)
+		assert.doesNotMatch(museGlobalMemoryTool(home, {}).note.text, /临时槽/)
+	} finally {
+		store.close()
 		rmSync(home, { recursive: true, force: true })
 	}
 })
