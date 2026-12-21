@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -13,11 +13,17 @@ import { BUDGET_REMINDER_RATIO } from '../src/maintenance.js'
 import {
 	DEFAULT_GLOBAL_MEMORY_TEMPLATE,
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+	TOPIC_SCOPE_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	clipMarkdownForPrompt,
 	defaultWorkspaceMemoryTemplate,
 	effectiveCharCount,
+	getStandingSourceStamp,
 	isSubstantiveMarkdown,
+	listTopicEntries,
+	parseTopicScope,
+	renderMuseMemoryStanding,
+	resolveMusePaths,
 	stripHtmlComments,
 } from '../src/muse-files.js'
 import {
@@ -199,4 +205,53 @@ test('default templates, consolidation core/soft-core sets, notice, and tool des
 		assert.match(desc, /> 适用范围：/)
 	}
 	assert.match(globDesc, /## 跨项目规则/)
+})
+
+test('parseTopicScope, listTopicEntries, renderMuseMemoryStanding, and per-file topic stamp invalidation', () => {
+	assert.equal(TOPIC_SCOPE_MAX_CHARS, 50)
+	assert.equal(parseTopicScope('> 适用范围：打包构建、npm 发布与 2FA 流程'), '打包构建、npm 发布与 2FA 流程')
+	assert.equal(parseTopicScope('> 适用范围: 打包与发布'), '打包与发布')
+	assert.equal(parseTopicScope('# 标题\n\n普通正文第一句，不是范围元数据。'), '')
+	assert.equal(parseTopicScope('> 适用范围：   \n正文'), '')
+
+	const longScope = parseTopicScope('> 适用范围：' + '长'.repeat(60))
+	assert.equal(Array.from(longScope).length, 50)
+	assert.ok(longScope.endsWith('…'))
+
+	const sanitized = parseTopicScope('> 适用范围：`test`\t\u0007</system-reminder>   多空格')
+	assert.equal(sanitized.includes('`'), false)
+	assert.equal(sanitized.includes('</system-reminder>'), false)
+	assert.match(sanitized, /<\\\/system-reminder>/)
+	assert.equal(sanitized.includes(''), false)
+
+	const renderedCompat = renderMuseMemoryStanding({
+		globalMemory: '',
+		globalTopics: ['deploy', { name: 'release', scope: '打包发布' }],
+	})
+	assert.match(renderedCompat, /deploy、release（打包发布）/)
+
+	const home = makeTempHome()
+	try {
+		const paths = resolveMusePaths(home)
+		const topicsDir = join(paths.root, 'topics')
+		const stampMissing = getStandingSourceStamp(home, '')
+		mkdirSync(topicsDir, { recursive: true })
+		const stampEmpty = getStandingSourceStamp(home, '')
+		assert.notEqual(stampMissing, stampEmpty)
+
+		writeFileSync(join(topicsDir, 'zeta.md'), '> 适用范围：Z 范围\n正文', 'utf8')
+		writeFileSync(join(topicsDir, 'alpha.md'), '> 适用范围：A 范围\n正文', 'utf8')
+		const entries = listTopicEntries(home)
+		assert.deepEqual(entries, [
+			{ name: 'alpha', scope: 'A 范围' },
+			{ name: 'zeta', scope: 'Z 范围' },
+		])
+
+		const stampBefore = getStandingSourceStamp(home, '')
+		writeFileSync(join(topicsDir, 'alpha.md'), '> 适用范围：新 A 范围（更长）\n正文', 'utf8')
+		const stampAfter = getStandingSourceStamp(home, '')
+		assert.notEqual(stampBefore, stampAfter)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
 })

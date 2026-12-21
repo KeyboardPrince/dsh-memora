@@ -721,6 +721,77 @@ export function listTopicNames(home, target = {}) {
 	}
 }
 
+export const TOPIC_SCOPE_MAX_CHARS = 50
+
+/** Extract an explicit one-line `> 适用范围：...` metadata header from a topic Markdown file. */
+export function parseTopicScope(content) {
+	if (typeof content !== 'string' || content.trim() === '') return ''
+	const stripped = stripHtmlComments(content)
+	const lines = stripped.split(/\r?\n/)
+	let fence = null
+	let nonEmptySeen = 0
+	for (const line of lines) {
+		if (fence) {
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+		const open = matchFenceOpen(line)
+		if (open) {
+			fence = open
+			continue
+		}
+		const trimmed = line.trim()
+		if (trimmed === '') continue
+		nonEmptySeen += 1
+		const match = /^>\s*适用范围\s*[:：]\s*(.*)$/.exec(trimmed)
+		if (match) {
+			let value = match[1]
+				.split(REMINDER_CLOSE).join(REMINDER_CLOSE_ESCAPED)
+				.replace(/[`\u0000-\u001f\u007f]/g, ' ')
+				.replace(/\s+/g, ' ')
+				.trim()
+			if (value === '') return ''
+			const chars = Array.from(value)
+			if (chars.length > TOPIC_SCOPE_MAX_CHARS) {
+				value = chars.slice(0, TOPIC_SCOPE_MAX_CHARS - 1).join('').trimEnd() + '…'
+			}
+			return value
+		}
+		if (nonEmptySeen >= 8) break
+	}
+	return ''
+}
+
+/** List L1 topic shards sorted lexicographically with optional explicit `scope` metadata. */
+export function listTopicEntries(home, target = {}) {
+	const hasWorkspace =
+		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
+		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
+	let dir
+	if (hasWorkspace) {
+		const wsLoc = resolveWorkspaceMemoryLocation(home, target)
+		if (wsLoc === null) return []
+		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
+	} else {
+		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+	}
+	let files
+	try {
+		files = readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.map((entry) => entry.name)
+	} catch {
+		return []
+	}
+	const entries = files.map((fileName) => {
+		const name = fileName.slice(0, -3)
+		const doc = readMuseFile(join(dir, fileName))
+		return { name, scope: doc.exists ? parseTopicScope(doc.content) : '' }
+	})
+	entries.sort((a, b) => a.name.localeCompare(b.name))
+	return entries
+}
+
 /** Lightweight metadata listing of L1 topic shards: stats each file and never reads its Markdown content. */
 export function listTopicStats(home, target = {}) {
 	const hasWorkspace =
@@ -878,6 +949,22 @@ function statStamp(target) {
 	}
 }
 
+function dirMarkdownStamp(dirPath) {
+	const dirStat = statStamp(dirPath)
+	if (dirStat === '0') return '0'
+	let files = []
+	try {
+		files = readdirSync(dirPath, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.map((entry) => entry.name)
+			.sort()
+	} catch {
+		return dirStat
+	}
+	if (files.length === 0) return dirStat
+	return dirStat + ':' + files.map((f) => f + '=' + statStamp(join(dirPath, f))).join(',')
+}
+
 /** A fingerprint of the six inputs the standing memory block is rendered from. */
 export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 	const paths = resolveMusePaths(home)
@@ -894,15 +981,13 @@ export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 			? workspacesJsonPath
 			: join(paths.root, WORKSPACES_FILE)
 	return [
-		paths.globalMemory,
-		join(paths.root, MUSE_TOPICS_DIR),
-		workspacePath,
-		workspacePath === null ? null : join(dirname(workspacePath), MUSE_TOPICS_DIR),
-		jsonPath,
-		paths.workspacesDir,
-	]
-		.map(statStamp)
-		.join('|')
+		statStamp(paths.globalMemory),
+		dirMarkdownStamp(join(paths.root, MUSE_TOPICS_DIR)),
+		statStamp(workspacePath),
+		workspacePath === null ? '0' : dirMarkdownStamp(join(dirname(workspacePath), MUSE_TOPICS_DIR)),
+		statStamp(jsonPath),
+		statStamp(paths.workspacesDir),
+	].join('|')
 }
 
 /** Search across Markdown long-term notes (`MEMORY.md` + L1 `topics/*.md`, global and workspace) using CJK/code token matching so curated knowledge is discoverable alongside verbatim raw history. */
@@ -1051,8 +1136,22 @@ export function renderMuseMemoryStanding(input = {}) {
 	const workspaceMax = Number.isFinite(input.workspaceMaxChars) ? input.workspaceMaxChars : WORKSPACE_MEMORY_PROMPT_MAX_CHARS
 	const escape = (s) => s.split(REMINDER_CLOSE).join(REMINDER_CLOSE_ESCAPED)
 
-	const globalTopics = Array.isArray(input.globalTopics) ? input.globalTopics.filter((t) => typeof t === 'string' && t !== '') : []
-	const workspaceTopics = Array.isArray(input.workspaceTopics) ? input.workspaceTopics.filter((t) => typeof t === 'string' && t !== '') : []
+	const formatTopicEntries = (items) => {
+		if (!Array.isArray(items)) return []
+		const out = []
+		for (const item of items) {
+			if (typeof item === 'string' && item !== '') {
+				out.push(escape(item))
+			} else if (item && typeof item === 'object' && typeof item.name === 'string' && item.name !== '') {
+				const safeName = escape(item.name)
+				const safeScope = typeof item.scope === 'string' ? escape(item.scope.trim()) : ''
+				out.push(safeScope !== '' ? safeName + '（' + safeScope + '）' : safeName)
+			}
+		}
+		return out
+	}
+	const globalTopics = formatTopicEntries(input.globalTopics)
+	const workspaceTopics = formatTopicEntries(input.workspaceTopics)
 
 	const blocks = []
 	if (isSubstantiveMarkdown(input.globalMemory) || globalTopics.length > 0) {

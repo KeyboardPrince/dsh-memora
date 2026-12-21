@@ -33,8 +33,8 @@ import { createSessionBuffer, isInheritedForkEvent, isSubagentSession } from './
 import {
 	ensureMuseFiles,
 	getStandingSourceStamp,
+	listTopicEntries,
 	listTopicMemories,
-	listTopicNames,
 	listWorkspaceMemories,
 	readMuseFile,
 	renderMuseMemoryStanding,
@@ -681,10 +681,10 @@ export function apply(ctx, config = {}) {
 						workspaceMemory = wsFile.content
 						workspaceName = loc.workspaceName
 					}
-					workspaceTopics = listTopicNames(home, { scopeKey: loc.scopeKey })
+					workspaceTopics = listTopicEntries(home, { scopeKey: loc.scopeKey })
 				}
 			}
-			const globalTopics = listTopicNames(home)
+			const globalTopics = listTopicEntries(home)
 			const globalMemory = globalFile.exists ? globalFile.content : ''
 			const rendered = renderMuseMemoryStanding({
 				globalMemory,
@@ -698,8 +698,8 @@ export function apply(ctx, config = {}) {
 				globalMemory,
 				workspaceMemory,
 				workspaceName,
-				globalTopics,
-				workspaceTopics,
+				globalTopics: globalTopics.map((e) => e.name),
+				workspaceTopics: workspaceTopics.map((e) => e.name),
 			})
 			const answer = {
 				standing: resolved.standing,
