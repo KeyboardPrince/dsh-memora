@@ -632,6 +632,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			confidence: row.confidence,
 			pinned: row.pinned === 1,
 			origin: typeof row.origin === 'string' && row.origin !== '' ? row.origin : 'doc',
+			bm25Score: Number.isFinite(row.score) ? Math.max(0, Number(row.score)) : null,
 		}
 	}
 
@@ -711,8 +712,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			let coalesced = 0
 			let retired = 0
 			const ids = []
+			const idByKey = Object.create(null)
 
-			for (const fact of deduped.values()) {
+			for (const [key, fact] of deduped.entries()) {
 				const res = upsertFact({
 					scopeKind,
 					scopeKey,
@@ -727,6 +729,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					coalesceWindowMs,
 				})
 				ids.push(res.id)
+				idByKey[key] = res.id
 				if (res.unchanged) unchanged += 1
 				else if (res.coalesced) coalesced += 1
 				else upserted += 1
@@ -751,7 +754,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			}
 
 			if (retired > 0) bumpFactRevision()
-			return { upserted, unchanged, coalesced, retired, ids }
+			return { upserted, unchanged, coalesced, retired, ids, idByKey }
 		})
 	}
 

@@ -1915,6 +1915,9 @@ export function createRawMethods({
 							.map((row) => row.id),
 					)
 				: null
+		let count = 0
+		let sum = 0
+		let sumSq = 0
 		for (const entry of auxMap.values()) {
 			if (refTypeSet !== null && !refTypeSet.has(entry.refType)) continue
 			if (entry.refType === 'fact' && inactiveFacts !== null && inactiveFacts.has(entry.refId)) continue
@@ -1931,7 +1934,11 @@ export function createRawMethods({
 			let dot = 0
 			const v = entry.unitVec
 			for (let d = 0; d < dim; d += 1) dot += qUnit[d] * v[d]
-			if (!Number.isFinite(dot) || dot < minScore) continue
+			if (!Number.isFinite(dot)) continue
+			count += 1
+			sum += dot
+			sumSq += dot * dot
+			if (dot < minScore) continue
 			const sortScore = scope?.kind === SCOPE_PROJECT && entry.scopeKind === SCOPE_PROJECT ? dot * 1.06 : dot
 			hits.push({
 				refType: entry.refType,
@@ -1945,8 +1952,17 @@ export function createRawMethods({
 			})
 		}
 
+		const bgMean = count > 0 ? sum / count : 0
+		const bgStd = count > 1 ? Math.sqrt(Math.max(0, sumSq / count - bgMean * bgMean)) : 0
+		const denom = Math.max(bgStd, 0.03)
 		hits.sort((a, b) => b._sort - a._sort || b.ts - a.ts)
-		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => item)
+		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => ({
+			...item,
+			corpusSize: count,
+			bgMean,
+			bgStd,
+			zScore: (item.similarity - bgMean) / denom,
+		}))
 	}
 
 	const DIGEST_REVISION_KEY = 'tool_digest_revision'
