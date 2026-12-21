@@ -909,7 +909,7 @@ test('a host without ctx.tools still starts the plugin and never advertises the 
 	}
 })
 
-test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) and drops assistant chatter/closers', () => {
+test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) and collapses consecutive assistant messages to the final reply', () => {
 	const home = temporaryHome()
 	const { ctx, listeners, disposeAll } = fakeContext()
 	try {
@@ -932,7 +932,7 @@ test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) a
 		const store = openStore(join(home, 'mind', 'mind.db'))
 		const texts = store.listRaw({ limit: 20 }).map((r) => r.text)
 		store.close()
-		assert.deepEqual(texts.sort(), ['已将日志级别改成 warn。', '把日志级别改成 warn'])
+		assert.deepEqual(texts.sort(), ['好的，有需要随时告诉我。', '把日志级别改成 warn'])
 	} finally {
 		disposeAll()
 	}

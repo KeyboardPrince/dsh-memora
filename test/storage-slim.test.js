@@ -4,7 +4,8 @@ import { chunkText, chunkTextWithOffsets, isCodeOrTableHeavy } from '../src/chun
 import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
 import { resetIdentityCache } from '../src/identity.js'
 import { listTopicMemories, listTopicStats, resetMuseFileCache } from '../src/muse-files.js'
-import { hasAssistantSubstance, isAssistantNoise, isJunkRaw } from '../src/noise.js'
+import { fragmentOf } from '../src/ingest.js'
+import { isJunkRaw } from '../src/noise.js'
 import { PANEL_ROUTE, createPanelHandler, readPanelSettings, writePanelSettings } from '../src/panel.js'
 import { DAY_MS } from '../src/raw-keep.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from '../src/skeleton-slim.js'
@@ -714,7 +715,7 @@ test('panel set-raw-slim toggles rawSlim without disturbing other settings', asy
 	}
 })
 
-test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and optional legacy empty-shell digests', () => {
+test('tidyNoiseRaws cleans user acks and optional legacy empty-shell digests while leaving assistant rows untouched', () => {
 	const home = makeHome()
 	const store = openStore(join(home, 'mind', 'mind.db'))
 	try {
@@ -734,14 +735,14 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1008 })
 
 		const res = store.tidyNoiseRaws({ includeDigests: true })
-		assert.equal(res.length, 3)
-		assert.equal(res.rawsCleaned, 3)
+		assert.equal(res.length, 1)
+		assert.equal(res.rawsCleaned, 1)
 		assert.equal(res.digestsCleaned, 2)
-		assert.equal(res.cleaned, 5)
+		assert.equal(res.cleaned, 3)
 
 		assert.equal(store.getRaw(uAck), null)
-		assert.equal(store.getRaw(aProgress), null)
-		assert.equal(store.getRaw(aCloser), null)
+		assert.ok(store.getRaw(aProgress))
+		assert.ok(store.getRaw(aCloser))
 		assert.ok(store.getRaw(uKeep))
 		assert.ok(store.getRaw(aKeep))
 
@@ -812,62 +813,80 @@ test('cleanup-raws dryRun returns exact counts for noise raws, legacy digests, a
 	}
 })
 
-test('isAssistantNoise handles Chinese error-investigation progress and English chatter without false positives', () => {
-	const noiseCases = [
-		'我先排查一下这个报错。',
-		'我看看报错情况。',
-		'好的，我这就去查。',
-		'我先把测试跑一遍。',
-		'正在编译中。',
-		'Let me check the config file.',
-		'Checking the logs now.',
-		'Sure, let me know if you need anything else.',
-		'Hope this helps!',
-	]
-	for (const text of noiseCases) {
-		assert.equal(isAssistantNoise(text), true, text + ' should be assistant noise')
+test('fragmentOf sets hasToolCall=true for tool-call/tool_use blocks and false for plain assistant/user events', () => {
+	const toolEv = {
+		type: 'assistant/message',
+		seq: 2,
+		time: 1000,
+		data: {
+			message: {
+				content: [
+					{ type: 'text', text: 'A long 300-char preliminary guess before reading files...'.repeat(8) },
+					{ type: 'tool_use', id: 'tc1', name: 'read_file', input: { path: 'a.js' } },
+				],
+			},
+		},
 	}
-
-	const keepCases = [
-		'报错原因：端口 3000 被占用了。',
-		'报错信息是 SQLITE_BUSY: database is locked。',
-		'已将 src/db.js 中的超时改成了 5000ms。',
-		'Let me check the config file; port 3000 is blocked.',
-		'另外重启一下就生效了。',
-	]
-	for (const text of keepCases) {
-		assert.equal(isAssistantNoise(text), false, text + ' should be kept')
+	const toolCallEv = {
+		type: 'assistant/message',
+		seq: 3,
+		time: 1001,
+		data: {
+			message: {
+				content: [
+					{ type: 'text', text: 'Let me run a check.' },
+					{ type: 'tool-call', id: 'tc2', name: 'bash', arguments: '{}' },
+				],
+			},
+		},
 	}
-	assert.equal(hasAssistantSubstance('报错原因：端口 3000 被占用了。'), true)
-	assert.equal(hasAssistantSubstance('另外重启一下就生效了。'), false)
+	const finalEv = {
+		type: 'assistant/message',
+		seq: 4,
+		time: 1002,
+		data: { message: { content: [{ type: 'text', text: 'Fixed the port conflict in config.json.' }] } },
+	}
+	assert.equal(fragmentOf(toolEv).hasToolCall, true)
+	assert.equal(fragmentOf(toolCallEv).hasToolCall, true)
+	assert.equal(fragmentOf(finalEv).hasToolCall, false)
 })
 
-test('rawSlim preserves an earlier substantive assistant reply when followed by a short non-substantive follow-up', () => {
+test('rawSlim unconditionally skips tool-calling assistant messages (even on mid-tool interruption) and keeps only final assistant reply in multi-step turns', () => {
 	const home = makeHome()
 	const host = makeFakeHost()
 	try {
 		apply(host.ctx)
-		const session = { id: 's-keep-substantive', header: {} }
-		const mainAnswer = '原因是 src/panel.js 的游标参数在翻页时没有清空，修复方式是在切换筛选条件时重置 cursor 为 null。'
-		const followUp = '另外重启一下就生效了。'
-		host.emit(session, [
+		const sessionA = { id: 's-multi-step', header: {} }
+		const longToolText = '先猜测一下可能的问题所在：'.repeat(20)
+		const progressText = '另外我继续核对一下边界条件。'
+		const finalReply = 'Fixed the port conflict in config.json.'
+		host.emit(sessionA, [
 			{ type: 'user/message', seq: 1, time: 2000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '翻页串数据怎么修' }] } },
-			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: '我先排查一下这个报错。' }] } } },
-			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: mainAnswer }] } } },
-			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: followUp }] } } },
+			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: longToolText }, { type: 'tool_use', id: 't1', name: 'read', input: {} }] } } },
+			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: progressText }] } } },
+			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: finalReply }] } } },
 			{ type: 'turn/end', seq: 5, time: 2004 },
 		])
+
+		const sessionB = { id: 's-mid-tool-abort', header: {} }
+		host.emit(sessionB, [
+			{ type: 'user/message', seq: 1, time: 3000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我查一下数据库错误' }] } },
+			{ type: 'assistant/message', seq: 2, time: 3001, data: { message: { content: [{ type: 'text', text: longToolText }, { type: 'tool-call', id: 't2', name: 'bash', arguments: '{}' }] } } },
+			{ type: 'turn/end', seq: 3, time: 3002 },
+		])
+
 		const store = openStore(join(home, 'mind', 'mind.db'))
-		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		const rowsA = store.listRaw({ limit: 20 }).filter((r) => r.sessionId === 's-multi-step').map((r) => ({ role: r.role, text: r.text }))
+		const rowsB = store.listRaw({ limit: 20 }).filter((r) => r.sessionId === 's-mid-tool-abort').map((r) => ({ role: r.role, text: r.text }))
 		store.close()
 		assert.deepEqual(
-			rows.sort((a, b) => a.text.localeCompare(b.text)),
+			rowsA.sort((a, b) => a.text.localeCompare(b.text)),
 			[
-				{ role: 'assistant', text: mainAnswer },
-				{ role: 'assistant', text: followUp },
+				{ role: 'assistant', text: finalReply },
 				{ role: 'user', text: '翻页串数据怎么修' },
 			].sort((a, b) => a.text.localeCompare(b.text)),
 		)
+		assert.deepEqual(rowsB, [{ role: 'user', text: '帮我查一下数据库错误' }])
 	} finally {
 		host.dispose()
 	}

@@ -900,7 +900,7 @@ test('op consolidate respects explicit scopeKey for a non-active workspace (Scre
 	}
 })
 
-test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy empty-shell digests (Screenshot #3 fix)', async () => {
+test('op cleanup-raws removes user acks and legacy empty-shell digests while leaving assistant rows untouched', async () => {
 	const env = makeEnv()
 	try {
 		const uAck = env.store.insertRaw({ text: '收到！', role: ROLE_USER })
@@ -915,14 +915,14 @@ test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy e
 		const res = await env.post({ op: 'cleanup-raws' })
 		assert.equal(res.status, 200)
 		assert.equal(res.body.ok, true)
-		assert.equal(res.body.rawsCleaned, 3)
+		assert.equal(res.body.rawsCleaned, 1)
 		assert.equal(res.body.digestsCleaned, 1)
-		assert.equal(res.body.cleaned, 4)
-		assert.equal(res.body.removed, 4)
+		assert.equal(res.body.cleaned, 2)
+		assert.equal(res.body.removed, 2)
 
 		assert.equal(env.store.getRaw(uAck), null)
-		assert.equal(env.store.getRaw(aProgress), null)
-		assert.equal(env.store.getRaw(aCloser), null)
+		assert.ok(env.store.getRaw(aProgress))
+		assert.ok(env.store.getRaw(aCloser))
 		assert.ok(env.store.getRaw(uKeep))
 		assert.ok(env.store.getRaw(aKeep))
 

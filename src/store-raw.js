@@ -1,5 +1,5 @@
 import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
-import { isAssistantNoise, isJunkRaw, normalizeAck } from './noise.js'
+import { isJunkRaw, normalizeAck } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
 import { cosineSimilarity, normalizeVector } from './vec-index.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
@@ -1006,8 +1006,6 @@ export function createRawMethods({
 			if (explicitRole !== null && row.role !== explicitRole) continue
 			if (row.role === 'user') {
 				if (isUserNoise(row.text)) candidateIds.push(row.id)
-			} else if (row.role === 'assistant') {
-				if (isAssistantNoise(row.text)) candidateIds.push(row.id)
 			}
 		}
 

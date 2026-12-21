@@ -42,7 +42,7 @@ import {
 	resolveWorkspaceMemoryLocation,
 } from './src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
-import { hasAssistantSubstance, isAssistantNoise, isJunkRaw, normalizeAck } from './src/noise.js'
+import { isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
 	RECALL_SECTION,
@@ -850,25 +850,20 @@ export function apply(ctx, config = {}) {
 
 		let toWrite = prepared
 		if (slim && prepared.length > 0) {
-			// First drop user acks/learned noise and pure assistant progress/courtesy noise,
+			// Drop tool-calling assistant fragments unconditionally and user acks/learned noise.
 			const filtered = []
 			for (const cur of prepared) {
-				if (cur.role === 'assistant' && isAssistantNoise(cur.text)) continue
+				if (cur.role === 'assistant' && cur.hasToolCall === true) continue
 				if (cur.role === 'user' && (isJunkRaw(cur.text) || (learned && learned.has(normalizeAck(cur.text))))) {
 					continue
 				}
 				filtered.push(cur)
 			}
+			// Collapse consecutive remaining assistant fragments to the final reply.
 			const collapsed = []
 			for (let i = 0; i < filtered.length; i += 1) {
 				const cur = filtered[i]
 				if (cur.role === 'assistant' && i + 1 < filtered.length && filtered[i + 1].role === 'assistant') {
-					const next = filtered[i + 1]
-					// Never let a short follow-up or second part overwrite an earlier substantive reply.
-					if (hasAssistantSubstance(cur.text) && (!hasAssistantSubstance(next.text) || Array.from(cur.text.trim()).length >= 80)) {
-						collapsed.push(cur)
-						continue
-					}
 					continue
 				}
 				collapsed.push(cur)

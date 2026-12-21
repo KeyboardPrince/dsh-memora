@@ -121,9 +121,9 @@ test('a turn becomes one fragment per message, both speakers, in order', () => {
 		{ type: 'turn/end', seq: 6, time: 0, data: { turn: 1, reason: { kind: 'completed' } } },
 	])
 	assert.deepEqual(buffer.pending('session-1'), [
-		{ role: ROLE_USER, text: '这个仓库用 pnpm', seq: 1, ts: 1_001 },
-		{ role: ROLE_ASSISTANT, text: '好，以后都用 pnpm。', seq: 3, ts: 2_003 },
-		{ role: ROLE_ASSISTANT, text: '跑完了，全绿。', seq: 5, ts: 2_005 },
+		{ role: ROLE_USER, text: '这个仓库用 pnpm', seq: 1, ts: 1_001, hasToolCall: false },
+		{ role: ROLE_ASSISTANT, text: '好，以后都用 pnpm。', seq: 3, ts: 2_003, hasToolCall: false },
+		{ role: ROLE_ASSISTANT, text: '跑完了，全绿。', seq: 5, ts: 2_005, hasToolCall: false },
 	])
 	assert.deepEqual(
 		buffer.pending('session-1', { afterSeq: 3 }).map((fragment) => fragment.seq),
