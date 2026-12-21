@@ -366,6 +366,7 @@ export function apply(ctx, config = {}) {
 			try {
 				opened.withTransaction?.(() => {
 					opened.db.exec('UPDATE raw SET embedding = NULL; UPDATE raw_chunk SET embedding = NULL; DELETE FROM aux_vec')
+					opened.setFullEmbedRebuildPending?.(true)
 				})
 				opened.setModelFingerprint(currentFp)
 				modelFingerprintChecked = true
@@ -525,14 +526,20 @@ export function apply(ctx, config = {}) {
 							}
 						}
 
+						const fullRebuild = store.isFullEmbedRebuildPending?.() === true
+						const backfillOpts = {
+							limit: EMBED_BACKFILL_LIMIT,
+							...(fullRebuild ? { coldDays: 0 } : {}),
+						}
+
 						await backfillRows(
-							store.listRawWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+							store.listRawWithoutEmbedding(backfillOpts),
 							(pairs) => store.setRawEmbeddingsBatch(pairs),
 							true,
 						)
 						if (accepting && store !== null && typeof store.listRawChunksWithoutEmbedding === 'function') {
 							await backfillRows(
-								store.listRawChunksWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+								store.listRawChunksWithoutEmbedding(backfillOpts),
 								(pairs) => store.setRawChunkEmbeddingsBatch(pairs),
 								false,
 							)
@@ -543,6 +550,12 @@ export function apply(ctx, config = {}) {
 						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
 						if (hitLimit && embeddedThisPass > 0 && accepting) {
 							embedBackfillPending = true
+						} else if (fullRebuild && !hitLimit && accepting) {
+							try {
+								store.setFullEmbedRebuildPending?.(false)
+							} catch {
+								// Best-effort clear of rebuild flag.
+							}
 						}
 					} while (embedBackfillPending && accepting)
 				} catch (error) {

@@ -1045,13 +1045,13 @@ test('listRawWithoutEmbedding skips long raws (>420 chars) that already have raw
 		const chunks = store.listRawChunks(longId)
 		assert.ok(chunks.length > 1, 'the long fragment was sliced into several chunks')
 
-		const pending = store.listRawWithoutEmbedding({ limit: 50 })
+		const pending = store.listRawWithoutEmbedding({ limit: 50, coldDays: 0 })
 		assert.deepEqual(
 			pending.map((row) => row.id),
 			[shortId],
 			'only the un-chunked short fragment still waits for a whole-text vector',
 		)
-		const pendingChunks = store.listRawChunksWithoutEmbedding({ limit: 50 })
+		const pendingChunks = store.listRawChunksWithoutEmbedding({ limit: 50, coldDays: 0 })
 		assert.equal(pendingChunks.length, chunks.length, 'every chunk waits for a vector of its own')
 		assert.ok(pendingChunks.every((row) => row.rawId === longId), 'and they all belong to the long fragment')
 
@@ -1061,7 +1061,7 @@ test('listRawWithoutEmbedding skips long raws (>420 chars) that already have raw
 		const hits = store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 })
 		assert.ok(hits.some((hit) => hit.id === longId), 'a chunk vector still recalls the parent fragment')
 		assert.deepEqual(
-			store.listRawWithoutEmbedding({ limit: 50 }).map((row) => row.id),
+			store.listRawWithoutEmbedding({ limit: 50, coldDays: 0 }).map((row) => row.id),
 			[shortId],
 			'embedding the chunks does not put the long fragment back in the whole-text queue',
 		)

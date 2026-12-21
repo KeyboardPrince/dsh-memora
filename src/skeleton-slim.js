@@ -1,6 +1,7 @@
 /** 30-day skeleton slimming for AI long replies. */
 
 import { DAY_MS } from './raw-keep.js'
+import { effectiveActivityTs } from './retrieve.js'
 
 /** Default window in days before an unreferenced AI long reply may be unloaded. */
 export const DEFAULT_SKELETON_DAYS = 30
@@ -59,10 +60,10 @@ export function slimExpiredAiRaws(store, options = {}) {
 	let statement
 	try {
 		statement = db.prepare(
-			'SELECT id, role, ts, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
+			'SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
 		)
 	} catch {
-		statement = db.prepare('SELECT id, role, ts, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
+		statement = db.prepare('SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
 	}
 	for (const row of statement.iterate()) {
 		liveTotal += 1
@@ -74,7 +75,7 @@ export function slimExpiredAiRaws(store, options = {}) {
 			keptCited += 1
 			continue
 		}
-		const expired = Number.isFinite(row.ts) && nowMs - row.ts >= days * DAY_MS
+		const expired = Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS
 		if (!expired) {
 			keptFresh += 1
 			continue

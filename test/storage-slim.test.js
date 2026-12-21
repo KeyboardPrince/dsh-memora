@@ -128,7 +128,7 @@ test('store writes offset-only raw_chunk rows, skips code-heavy chunks, and uses
 		assert.ok(codeChunks.length >= 1)
 		assert.ok(store.db.prepare('SELECT skip_embed AS s FROM raw_chunk WHERE raw_id = ?').all(codeId).every((r) => r.s === 1))
 
-		const pending = store.listRawChunksWithoutEmbedding({ limit: 100 })
+		const pending = store.listRawChunksWithoutEmbedding({ limit: 100, coldDays: 0 })
 		assert.ok(pending.some((row) => row.rawId === proseId))
 		assert.equal(pending.some((row) => row.rawId === codeId), false, 'code-heavy chunks are excluded from embedding queue')
 
@@ -163,7 +163,7 @@ test('store writes offset-only raw_chunk rows, skips code-heavy chunks, and uses
 			legacyRaw + '_c0', legacyRaw, 0, '遗留文本切片',
 		)
 		assert.equal(store.listRawChunks(legacyRaw)[0].text, '遗留文本切片')
-		assert.ok(store.listRawChunksWithoutEmbedding({ limit: 50 }).some((row) => row.id === legacyRaw + '_c0'))
+		assert.ok(store.listRawChunksWithoutEmbedding({ limit: 50, coldDays: 0 }).some((row) => row.id === legacyRaw + '_c0'))
 	} finally {
 		store.close()
 	}
@@ -1120,6 +1120,95 @@ test('slimExpiredAiRaws respects minChars and days boundaries and skips deleted/
 		assert.equal(report.counts.shortKept, 1)
 		const custom = slimExpiredAiRaws(store, { days: 30, now, minChars: 600 })
 		assert.equal(custom.counts.unloaded, 0)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('cleanExpiredRaws and slimExpiredAiRaws keep old rows renewed by recent last_used_at', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-activity-expiry-'))
+	const now = 500 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const renewedShort = store.insertRaw({ text: '十天前写入但两天前刚用过的原话。', role: ROLE_USER, ts: now - 10 * DAY_MS })
+		const expiredShort = store.insertRaw({ text: '十天前写入且从未用过的原话。', role: ROLE_USER, ts: now - 10 * DAY_MS })
+		store.touchRawUsage([renewedShort], { now: now - 2 * DAY_MS })
+
+		const renewedAiLong = store.insertRaw({ text: longProse('四十天前的 AI 回复但五天前刚用过。'), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		const expiredAiLong = store.insertRaw({ text: longProse('四十天前的 AI 回复且从未用过。'), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		store.touchRawUsage([renewedAiLong], { now: now - 5 * DAY_MS })
+
+		const aiReport = slimExpiredAiRaws(store, { days: 30, now })
+		assert.deepEqual(aiReport.unloadedIds, [expiredAiLong])
+		assert.ok(store.getRaw(renewedAiLong))
+
+		const expired = store.softDeleteExpiredRaws({ cutoff: now - 7 * DAY_MS, now })
+		assert.deepEqual(expired, [expiredShort])
+		assert.ok(store.getRaw(renewedShort))
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('unloadColdRawVectors clears short raw and raw_chunk embeddings, protects citations, avoids backfill oscillation, and allows full rebuild', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-cold-unload-'))
+	const now = 600 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const coldShort = store.insertRaw({ text: '超过十四天未使用的短原话记录，用于测试冷向量卸载。', role: ROLE_USER, ts: now - 20 * DAY_MS })
+		store.setRawEmbedding(coldShort, [1, 0, 0, 0])
+
+		const coldLong = store.insertRaw({ text: longProse('超过十四天未使用的长原话记录。'), role: ROLE_USER, ts: now - 20 * DAY_MS })
+		const coldLongChunks = store.listRawChunks(coldLong)
+		assert.ok(coldLongChunks.length >= 2)
+		store.setRawChunkEmbeddingsBatch(coldLongChunks.map((c) => ({ id: c.id, vector: [0, 1, 0, 0] })))
+
+		const citedLong = store.insertRaw({ text: longProse('被事实引用的冷长原话记录。'), role: ROLE_USER, ts: now - 20 * DAY_MS })
+		const citedChunks = store.listRawChunks(citedLong)
+		store.setRawChunkEmbeddingsBatch(citedChunks.map((c) => ({ id: c.id, vector: [0, 0, 1, 0] })))
+		store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: '',
+			subject: '冷向量',
+			predicate: '引用保护',
+			object: '保留',
+			eventTs: now - 20 * DAY_MS,
+			sourceRawIds: [citedLong],
+		})
+
+		const res = store.unloadColdRawVectors({ coldDays: 14, now })
+		assert.equal(res.unloaded, 2)
+		assert.equal(res.chunksCleared, coldLongChunks.length)
+		assert.deepEqual(res.ids.sort(), [coldLong, coldShort].sort())
+
+		// Cited chunk embeddings preserved.
+		assert.ok(store.listRawChunks(citedLong).every((c) => c.hasEmbedding === 1))
+		// Unloaded rows preserved for lexical search and do not re-enter active-window backfill.
+		assert.ok(store.getRaw(coldShort))
+		assert.ok(store.getRaw(coldLong))
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, now }), [])
+		assert.deepEqual(store.listRawChunksWithoutEmbedding({ limit: 20, now }), [])
+
+		// Full rebuild bypasses the cold window (coldDays: 0) and sees unloaded cold rows.
+		store.setFullEmbedRebuildPending(true)
+		assert.equal(store.isFullEmbedRebuildPending(), true)
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, coldDays: 0, now }).map((r) => r.id), [coldShort])
+		assert.equal(store.listRawChunksWithoutEmbedding({ limit: 20, coldDays: 0, now }).length, coldLongChunks.length)
+		store.setFullEmbedRebuildPending(false)
+		assert.equal(store.isFullEmbedRebuildPending(), false)
+
+		// After touchRawUsage refreshes the cold row, it re-enters active-window backfill.
+		store.touchRawUsage([coldShort], { now })
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, now }).map((r) => r.id), [coldShort])
+
+		// Restore/unretire on NULL-embedding rows succeeds cleanly without restoring stale vectors.
+		store.softDeleteRaw(coldShort, now)
+		assert.equal(store.restoreRaw(coldShort), true)
+		store.retireRaw(coldShort, now)
+		assert.equal(store.unretireRaw(coldShort), true)
+		assert.equal(store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 }).some((h) => h.id === coldShort), false)
 	} finally {
 		store.close()
 		rmSync(dir, { recursive: true, force: true })

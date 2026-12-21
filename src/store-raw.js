@@ -15,6 +15,8 @@ export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-dige
 const DAY_MS = 86_400_000
 const DEDUP_WINDOW_MS = 7 * DAY_MS
 const DEDUP_CANDIDATE_LIMIT = 25
+export const DEFAULT_COLD_VECTOR_DAYS = 14
+export const EMBED_FULL_REBUILD_META_KEY = 'embed_full_rebuild'
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const TOPIC_HEAT_META_KEY = 'topic_heat_v1'
@@ -694,7 +696,10 @@ export function createRawMethods({
 			return true
 		})
 		if (changed) {
-			vecIndex.restore(id)
+			const hasEmbedding = prepare(
+				'SELECT 1 FROM raw WHERE id = ? AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))',
+			).get(id)
+			if (hasEmbedding) vecIndex.restore(id)
 			if (vecIndex.stats().loaded) {
 				if (row.embedding) {
 					const vec = decodeVector(row.embedding)
@@ -740,12 +745,12 @@ export function createRawMethods({
 			return prepare(
 				'UPDATE raw SET deleted_at = ? WHERE ' +
 					LIVE_FILTER +
-					' AND ts IS NOT NULL AND ts <= ? AND id NOT IN (' +
+					' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?) AND id NOT IN (' +
 					FACT_CITED_RAW_SUBQUERY +
 					') AND id NOT IN (' +
 					DIGEST_CITED_RAW_SUBQUERY +
 					') RETURNING id',
-			).all(at, cutoff)
+			).all(at, cutoff, cutoff)
 		})
 		const ids = rows.map((row) => row.id)
 		if (ids.length > 0) vecIndex.markDeletedMany(ids)
@@ -758,7 +763,10 @@ export function createRawMethods({
 			? prepare('UPDATE raw SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(id)
 			: prepare('UPDATE raw SET deleted_at = NULL WHERE id = ? AND deleted_at = ?').run(id, at)
 		if (result.changes > 0) {
-			vecIndex.restore(id)
+			const hasEmbedding = prepare(
+				'SELECT 1 FROM raw WHERE id = ? AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))',
+			).get(id)
+			if (hasEmbedding) vecIndex.restore(id)
 			// A skeleton-unloaded long reply had its chunk rows removed; rebuild
 			// the offset rows from the preserved raw text so it is fully usable.
 			const row = prepare('SELECT id, text, ts, scope_key AS scopeKey FROM raw WHERE id = ?').get(id)
@@ -1664,6 +1672,12 @@ export function createRawMethods({
 
 	function listRawWithoutEmbedding(options = {}) {
 		const limit = Math.max(1, Number.isFinite(options.limit) ? Math.floor(options.limit) : DEFAULT_RAW_LIST_LIMIT)
+		const coldDays = Number.isFinite(options.coldDays) ? options.coldDays : DEFAULT_COLD_VECTOR_DAYS
+		const useWindow = Number.isFinite(coldDays) && coldDays > 0
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = useWindow ? nowMs - Math.floor(coldDays) * DAY_MS : null
+		const windowSql = useWindow ? ' AND (ts > ? OR (last_used_at IS NOT NULL AND last_used_at > ?))' : ''
+		const windowArgs = useWindow ? [cutoff, cutoff] : []
 		const pageSize = Math.max(limit * 2, 50)
 		const out = []
 		let cursorTs = null
@@ -1672,6 +1686,7 @@ export function createRawMethods({
 		for (;;) {
 			let rows
 			if (scanningNullTs) {
+				if (useWindow) break
 				rows = cursorRowid === null
 					? prepare(
 						'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
@@ -1691,18 +1706,19 @@ export function createRawMethods({
 				rows = prepare(
 					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
 						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
-						' AND ts IS NOT NULL' +
+						' AND ts IS NOT NULL' + windowSql +
 						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
 						' ORDER BY ts DESC, rowid DESC LIMIT ?',
-				).all(pageSize)
+				).all(...windowArgs, pageSize)
 			} else {
 				rows = prepare(
 					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
 						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
-						' AND ts IS NOT NULL AND (ts < ? OR (ts = ? AND rowid < ?))' +
+						' AND ts IS NOT NULL' + windowSql +
+						' AND (ts < ? OR (ts = ? AND rowid < ?))' +
 						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
 						' ORDER BY ts DESC, rowid DESC LIMIT ?',
-				).all(cursorTs, cursorTs, cursorRowid, pageSize)
+				).all(...windowArgs, cursorTs, cursorTs, cursorRowid, pageSize)
 			}
 			for (const row of rows) {
 				const { _rowid, ...clean } = row
@@ -1712,7 +1728,7 @@ export function createRawMethods({
 				}
 			}
 			if (rows.length < pageSize) {
-				if (scanningNullTs) break
+				if (scanningNullTs || useWindow) break
 				scanningNullTs = true
 				cursorRowid = null
 				continue
@@ -1729,13 +1745,21 @@ export function createRawMethods({
 	}
 
 	function listRawChunksWithoutEmbedding(options = {}) {
+		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
+		const coldDays = Number.isFinite(options.coldDays) ? options.coldDays : DEFAULT_COLD_VECTOR_DAYS
+		const useWindow = Number.isFinite(coldDays) && coldDays > 0
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = useWindow ? nowMs - Math.floor(coldDays) * DAY_MS : null
+		const windowSql = useWindow ? ' AND (r.ts > ? OR (r.last_used_at IS NOT NULL AND r.last_used_at > ?))' : ''
+		const args = useWindow ? [cutoff, cutoff, limit] : [limit]
 		return prepare(
 				'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, ' + CHUNK_READ_TEXT_SQL + ' AS text' +
 					' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
 					' WHERE rc.embedding IS NULL AND rc.skip_embed = 0 AND r.' + LIVE_FILTER +
+					windowSql +
 					' ORDER BY r.ts DESC, rc.chunk_index ASC LIMIT ?',
 			)
-			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
+			.all(...args)
 	}
 
 	function setRawChunkEmbeddingsBatch(entries) {
@@ -2445,10 +2469,52 @@ export function createRawMethods({
 		return touched
 	}
 
+	function isFullEmbedRebuildPending() {
+		return getMetaInt(EMBED_FULL_REBUILD_META_KEY) === 1
+	}
+
+	function setFullEmbedRebuildPending(flag) {
+		setMetaInt(EMBED_FULL_REBUILD_META_KEY, flag ? 1 : 0)
+	}
+
+	function unloadColdRawVectors(options = {}) {
+		const coldDays = Number.isFinite(options.coldDays) && options.coldDays >= 1 ? Math.floor(options.coldDays) : DEFAULT_COLD_VECTOR_DAYS
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = nowMs - coldDays * DAY_MS
+		let chunksCleared = 0
+		const ids = inTransaction(() => {
+			const rows = prepare(
+				'SELECT id FROM raw WHERE ' +
+					LIVE_FILTER +
+					' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?)' +
+					' AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))' +
+					' AND id NOT IN (' +
+					FACT_CITED_RAW_SUBQUERY +
+					') AND id NOT IN (' +
+					DIGEST_CITED_RAW_SUBQUERY +
+					')',
+			).all(cutoff, cutoff)
+			const clearRaw = prepare('UPDATE raw SET embedding = NULL WHERE id = ? AND embedding IS NOT NULL')
+			const clearChunks = prepare('UPDATE raw_chunk SET embedding = NULL WHERE raw_id = ? AND embedding IS NOT NULL')
+			const matched = []
+			for (const row of rows) {
+				clearRaw.run(row.id)
+				chunksCleared += Number(clearChunks.run(row.id).changes ?? 0)
+				matched.push(row.id)
+			}
+			return matched
+		})
+		if (ids.length > 0) vecIndex.markDeletedMany(ids)
+		return { unloaded: ids.length, chunksCleared, ids }
+	}
+
 	return {
 		insertRaw,
 		insertRawBatch,
 		touchRawUsage,
+		isFullEmbedRebuildPending,
+		setFullEmbedRebuildPending,
+		unloadColdRawVectors,
 		getRaw,
 		getRawsByIds,
 		softDeleteRaw,

@@ -107,6 +107,7 @@ export function runIdleMaintenance(options = {}) {
 		documentsTouched: 0,
 		snapshotsPruned: { removed: 0, kept: 0 },
 		aiSlimmed: null,
+		coldVectorsUnloaded: null,
 		trashPurged: 0,
 		autoConsolidated: null,
 		echo: null,
@@ -129,6 +130,9 @@ export function runIdleMaintenance(options = {}) {
 	if (store) {
 		if (aiSlimDays > 0 && typeof store.db?.prepare === 'function') {
 			report.aiSlimmed = safeCall(() => slimExpiredAiRaws(store, { days: aiSlimDays, now: nowMs }), null)
+		}
+		if (typeof store.unloadColdRawVectors === 'function') {
+			report.coldVectorsUnloaded = safeCall(() => store.unloadColdRawVectors({ coldDays: 14, now: nowMs }), null)
 		}
 		if (trashDays > 0 && typeof store.purgeDeletedRaws === 'function') {
 			report.trashPurged = Number(
