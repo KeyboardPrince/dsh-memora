@@ -1301,6 +1301,194 @@ function resolveConsolidationTargets(home, options = {}) {
 	return targets
 }
 
+function mergeTopicWrites(baseWrites = [], extraWrites = []) {
+	const byPath = new Map()
+	const order = []
+	for (const tw of baseWrites) {
+		if (!tw || typeof tw.path !== 'string') continue
+		byPath.set(tw.path, { ...tw })
+		order.push(tw.path)
+	}
+	for (const tw of extraWrites) {
+		if (!tw || typeof tw.path !== 'string') continue
+		const prev = byPath.get(tw.path)
+		if (!prev) {
+			byPath.set(tw.path, { ...tw })
+			order.push(tw.path)
+			continue
+		}
+		if (tw.delete === true) {
+			byPath.set(tw.path, {
+				...tw,
+				existed: prev.existed,
+				originalContent: prev.originalContent,
+			})
+			continue
+		}
+		// Merge extra appended blocks onto base write's content without duplicating or losing preimage.
+		const existingTexts = collectBlockTextsInContent(prev.content ?? '')
+		const baseOriginal = typeof tw.originalContent === 'string' ? tw.originalContent : ''
+		const extraRaw = typeof tw.content === 'string' ? tw.content : ''
+		const extraSuffix = extraRaw.startsWith(baseOriginal)
+			? extraRaw.slice(baseOriginal.length)
+			: extraRaw
+		const extraBlocks = []
+		for (const sec of splitIntoSections(extraSuffix)) {
+			for (const block of parseSectionBlocks(sec.lines)) {
+				if (block.type !== 'bullet') continue
+				const key = block.text.trim()
+				if (key === '' || existingTexts.has(key)) continue
+				existingTexts.add(key)
+				extraBlocks.push(block.text)
+			}
+		}
+		let mergedContent = prev.content ?? ''
+		if (extraBlocks.length > 0) {
+			const head = mergedContent.replace(/\s+$/, '')
+			mergedContent = (head ? head + '\n\n' : '') + extraBlocks.join('\n\n') + '\n'
+		}
+		byPath.set(tw.path, {
+			...prev,
+			content: mergedContent,
+			changed: mergedContent !== prev.originalContent,
+		})
+	}
+	return order.map((p) => byPath.get(p))
+}
+
+/** Deterministically archive dated stale bullets in soft-core status sections into `topics/历史状态.md`. */
+export function archiveStaleStateEntries({
+	home,
+	content,
+	scopeKind,
+	scopeKey,
+	scopeDisplay = '',
+	scopeDisplayKey = '',
+	archiveStaleDays = 0,
+	nowMs = Date.now(),
+	conflictLines = null,
+}) {
+	const days = Number.isInteger(archiveStaleDays) && archiveStaleDays > 0 ? archiveStaleDays : 0
+	const empty = {
+		content,
+		changed: false,
+		archivedCount: 0,
+		moves: [],
+		topicWrites: [],
+		shardedTopics: [],
+		archivePreview: [],
+	}
+	if (days <= 0 || typeof content !== 'string' || content.trim() === '') return empty
+
+	const cutoffMs = nowMs - days * 86_400_000
+	const dateLabel = formatDate(nowMs)
+	const sections = splitIntoSections(content)
+	const staleBlocks = []
+	const movedBySection = new Map()
+
+	for (let sIdx = 0; sIdx < sections.length; sIdx += 1) {
+		const sec = sections[sIdx]
+		if (!SOFT_CORE_SECTIONS.has(sec.heading)) continue
+		const blocks = parseSectionBlocks(sec.lines)
+		for (const block of blocks) {
+			if (block.type !== 'bullet' || block.pointer || block.pinned || block.protectedLabel) continue
+			if (conflictLines instanceof Set && conflictLines.has(block.parentLine.trim())) continue
+			const blockMs = extractBlockDateMs(block)
+			if (blockMs === null || !(blockMs < cutoffMs)) continue
+			let set = movedBySection.get(sIdx)
+			if (!set) {
+				set = new Set()
+				movedBySection.set(sIdx, set)
+			}
+			set.add(block.index)
+			staleBlocks.push({ sIdx, heading: sec.heading, block })
+		}
+	}
+
+	if (staleBlocks.length === 0) return empty
+
+	const topicLoc = scopeKind === SCOPE_PROJECT
+		? resolveTopicLocation(home, { scopeKey, topic: '历史状态' })
+		: resolveTopicLocation(home, { topic: '历史状态' })
+	if (topicLoc === null) return empty
+
+	const prev = readMuseFile(topicLoc.path)
+	const existed = prev.exists
+	const originalContent = prev.content
+	const existingTexts = collectBlockTextsInContent(prev.content)
+	const appendBlocks = []
+	for (const item of staleBlocks) {
+		const key = item.block.text.trim()
+		if (existingTexts.has(key)) continue
+		existingTexts.add(key)
+		appendBlocks.push(item.block.text)
+	}
+	let finalTopic = prev.content
+	if (appendBlocks.length > 0) {
+		if (prev.exists && prev.content.trim() !== '') {
+			finalTopic = prev.content.replace(/\s+$/, '') + '\n\n' + appendBlocks.join('\n\n') + '\n'
+		} else {
+			finalTopic = '# 历史状态\n\n' + appendBlocks.join('\n\n') + '\n'
+		}
+	}
+	if (finalTopic !== prev.content && detectSecret(finalTopic) !== null) {
+		return empty
+	}
+
+	const pointerLine = '- 详见专题分片：[topics/历史状态.md](topics/历史状态.md)（' + dateLabel + ' 归档）'
+	for (const [sIdx, set] of movedBySection.entries()) {
+		const sec = sections[sIdx]
+		const blocks = parseSectionBlocks(sec.lines)
+		const keptLines = []
+		let hasHistoryPointer = false
+		for (const block of blocks) {
+			if (set.has(block.index)) continue
+			if (/topics\/历史状态\.md/.test(block.text)) hasHistoryPointer = true
+			keptLines.push(...block.lines)
+		}
+		if (!hasHistoryPointer) {
+			while (keptLines.length > 0 && keptLines[keptLines.length - 1].trim() === '') keptLines.pop()
+			if (keptLines.length > 0) keptLines.push('')
+			keptLines.push(pointerLine)
+		}
+		sec.lines = keptLines
+	}
+
+	const nextContent = joinSections(sections)
+	const moves = staleBlocks.map(({ heading, block }) => {
+		const chars = charLen(block.text)
+		return {
+			scope: scopeDisplay,
+			scopeKey: scopeDisplayKey,
+			slug: '历史状态',
+			heading,
+			lines: block.lines.slice(),
+			text: block.text.trim(),
+			chars,
+			reason: 'stale_state',
+		}
+	})
+	const topicWrites = finalTopic !== prev.content
+		? [{
+				path: topicLoc.path,
+				existed,
+				originalContent,
+				content: finalTopic,
+				changed: true,
+			}]
+		: []
+
+	return {
+		content: nextContent,
+		changed: nextContent !== content,
+		archivedCount: staleBlocks.length,
+		moves,
+		topicWrites,
+		shardedTopics: ['历史状态'],
+		archivePreview: moves.slice(0, 20),
+	}
+}
+
 function emptyPlan(target, existing) {
 	return {
 		target,
@@ -1322,6 +1510,8 @@ function emptyPlan(target, existing) {
 		promotedTopics: [],
 		foldedTopics: [],
 		shardPreviews: [],
+		archivedStaleCount: 0,
+		archivePreview: [],
 		moves: [],
 		movePreviews: [],
 		topicWrites: [],
@@ -1361,9 +1551,20 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 	const conflictLines = options.autoSafeOnly === true
 		? new Set(items.filter((it) => it.kind === 'conflict').flatMap((it) => [it.oldLine.trim(), it.keptLine.trim()]))
 		: null
-	const shard = planSharding({
+	const archive = archiveStaleStateEntries({
 		home,
 		content: dedup.content,
+		scopeKind: target.scopeKind,
+		scopeKey: target.storeScopeKey,
+		scopeDisplay: target.scope,
+		scopeDisplayKey: target.displayScopeKey,
+		archiveStaleDays: options.archiveStaleDays,
+		nowMs,
+		conflictLines,
+	})
+	const shard = planSharding({
+		home,
+		content: archive.content,
 		scopeKind: target.scopeKind,
 		scopeKey: target.storeScopeKey,
 		scopeDisplay: target.scope,
@@ -1375,7 +1576,9 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 	let finalContent = shard.content
 	let promotedTopics = []
 	let foldedTopics = []
-	let topicWrites = shard.topicWrites
+	let topicWrites = mergeTopicWrites(archive.topicWrites, shard.topicWrites)
+	const combinedShardedTopics = [...new Set([...archive.shardedTopics, ...shard.shardedTopics])]
+	const combinedMoves = [...archive.moves, ...shard.moves]
 	if (charLen(finalContent) / target.maxChars < SHARD_TARGET_RATIO) {
 		const flow = promoteAndFoldTopics({
 			home,
@@ -1413,12 +1616,14 @@ function planDocument({ home, target, options, nowMs, vectorLookup }) {
 		conflicts,
 		protectedEntries,
 		protectedSkipped: protectedEntries.length,
-		shardedTopics: shard.shardedTopics,
+		shardedTopics: combinedShardedTopics,
 		promotedTopics,
 		foldedTopics,
 		shardPreviews: shard.shardPreviews,
-		moves: shard.moves,
-		movePreviews: shard.moves,
+		archivedStaleCount: archive.archivedCount,
+		archivePreview: archive.archivePreview,
+		moves: combinedMoves,
+		movePreviews: combinedMoves,
 		topicWrites,
 		plannedChangedFiles,
 		factsSynced: 0,
@@ -1520,6 +1725,8 @@ function serializeDocReport(plan, changedFiles) {
 		foldedTopics: plan.foldedTopics ?? [],
 		retiredPreview: plan.retiredPreview,
 		shardPreviews: plan.shardPreviews,
+		archivedStaleCount: plan.archivedStaleCount ?? 0,
+		archivePreview: plan.archivePreview ?? [],
 		factsSynced: plan.factsSynced ?? 0,
 		charsBefore: plan.charsBefore,
 		charsAfter: charLen(plan.finalContent),
@@ -1677,6 +1884,34 @@ function runConsolidation(options = {}, targetLookups = null) {
 			for (const plan of plans) {
 				if (plan.committed === false) continue
 				plan.factsSynced = syncPlanFacts({ home, store, plan, target: plan.target, nowMs })
+				if ((plan.archivedStaleCount ?? 0) > 0 && store && typeof store.syncDocumentFacts === 'function') {
+					try {
+						const scopeKind = plan.target.scopeKind
+						const scopeKey = plan.target.storeScopeKey
+						const subjectBase = plan.target.workspaceName || '全局偏好'
+						const activeFacts = []
+						const mainDoc = readMuseFile(plan.filePath)
+						if (mainDoc.exists && mainDoc.content.trim() !== '') {
+							activeFacts.push(...extractFactsFromMarkdown(mainDoc.content, subjectBase))
+						}
+						const topics = listTopicMemories(
+							home,
+							scopeKind === SCOPE_PROJECT ? { scopeKey } : {},
+						)
+						for (const topic of topics) {
+							if (!topic || isArchivalSectionName(topic.topic)) continue
+							activeFacts.push(...extractFactsFromMarkdown(topic.content, topic.topic))
+						}
+						store.syncDocumentFacts({
+							scopeKind,
+							scopeKey,
+							facts: activeFacts,
+							eventTs: nowMs,
+						})
+					} catch {
+						// Best-effort retirement of archived status facts.
+					}
+				}
 			}
 		}
 	}
@@ -1822,12 +2057,16 @@ function runConsolidation(options = {}, targetLookups = null) {
 	const protectedSkipped = globalReport.protectedSkipped + workspaceReports.reduce((sum, r) => sum + r.protectedSkipped, 0)
 	const changedFiles = dryRun ? plannedFiles.slice() : (aborted ? [] : actualChangedFiles.slice())
 
+	const archivedStaleCount = plans.reduce((sum, p) => sum + (p.archivedStaleCount ?? 0), 0)
+	const archivePreview = plans.flatMap((p) => p.archivePreview ?? []).slice(0, 20)
 	const report = {
 		dryRun,
 		deduplicated,
 		shardedTopics,
 		promotedTopics,
 		foldedTopics,
+		archivedStaleCount,
+		archivePreview,
 		shardTargets,
 		retiredPreview,
 		shardPreviews,

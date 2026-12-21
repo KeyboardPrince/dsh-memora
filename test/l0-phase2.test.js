@@ -6,6 +6,7 @@ import test from 'node:test'
 
 import { resolveMemoryBudget, validateConfig } from '../src/config.js'
 import { consolidateMemory } from '../src/consolidate.js'
+import { undoConsolidation } from '../src/slim-snapshots.js'
 import { computeHealthReminders, runIdleMaintenance } from '../src/maintenance.js'
 import { resolveMusePaths, resolveWorkspaceMemoryLocation } from '../src/muse-files.js'
 import { createModelToolRegistrations } from '../src/host-tools.js'
@@ -249,6 +250,86 @@ test('strict (section, key) upsert replaces in place, inserts when missing, reje
 		}))
 		assert.equal(revIns.status, 200)
 		assert.doesNotMatch(museGlobalMemoryTool(home, {}).note.text, /临时槽/)
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('archiveStaleDays previews in dryRun, archives stale dated soft-core bullets, preserves pins/protected/undated/core, merges with sharding, rolls back, and retires facts', () => {
+	const home = makeTempHome()
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	const store = openStore(join(paths.root, 'mind.db'))
+	try {
+		const nowMs = Date.parse('2026-12-22T00:00:00Z')
+		const original = [
+			'# 全体记忆',
+			'',
+			'## 关于你',
+			'- 偏好（2026-01-01）：核心区永不归档',
+			'',
+			'## 当前高层状态',
+			'- 过期状态（2026-10-01）：需要归档的老状态',
+			'- [pin] 置顶状态（2026-01-01）：永远保留',
+			'- 注意（2026-01-01）：受保护标签永远保留',
+			'- 无日期状态：未带日期不会被 archiveStaleDays 归档',
+			'- 近期状态（2026-12-20）：保留在 L0',
+			'',
+		].join('\n')
+		writeFileSync(paths.globalMemory, original, 'utf8')
+
+		store.syncDocumentFacts({
+			scopeKind: SCOPE_PERSON,
+			scopeKey: 'person',
+			facts: [
+				{ subject: '全局偏好', predicate: '过期状态', object: '需要归档的老状态' },
+				{ subject: '全局偏好', predicate: '近期状态', object: '保留在 L0' },
+			],
+			eventTs: nowMs - 86_400_000,
+		})
+
+		const preview = consolidateMemory({ home, store, dryRun: true, archiveStaleDays: 30, now: nowMs })
+		assert.equal(preview.archivedStaleCount, 1)
+		assert.equal(preview.archivePreview.length, 1)
+		assert.match(preview.archivePreview[0].text, /过期状态/)
+		assert.equal(museGlobalMemoryTool(home, {}).note.text, original)
+
+		const applied = consolidateMemory({ home, store, dryRun: false, archiveStaleDays: 30, now: nowMs })
+		assert.equal(applied.archivedStaleCount, 1)
+		assert.ok(applied.snapshotId)
+		assert.ok(applied.changedFiles.length >= 2)
+
+		const updatedGlobal = museGlobalMemoryTool(home, {}).note.text
+		assert.doesNotMatch(updatedGlobal, /过期状态（2026-10-01）/)
+		assert.match(updatedGlobal, /topics\/历史状态\.md/)
+		assert.match(updatedGlobal, /核心区永不归档/)
+		assert.match(updatedGlobal, /置顶状态/)
+		assert.match(updatedGlobal, /受保护标签永远保留/)
+		assert.match(updatedGlobal, /无日期状态/)
+		assert.match(updatedGlobal, /近期状态/)
+
+		const activeRows = store.db.prepare('SELECT predicate FROM mem_fact WHERE valid_to IS NULL').all()
+		assert.equal(activeRows.some((r) => r.predicate === '过期状态'), false)
+
+		const undone = undoConsolidation(home, applied.snapshotId)
+		assert.equal(undone.ok, true)
+		assert.equal(museGlobalMemoryTool(home, {}).note.text, original)
+
+		const bigFresh = Array.from({ length: 45 }, (_, i) => `- 状态${i}（2026-12-20）：` + '内'.repeat(55)).join('\n')
+		const overDoc = [
+			'# 全体记忆',
+			'',
+			'## 当前高层状态',
+			'- 陈旧条目（2026-09-01）：应当先归档',
+			bigFresh,
+			'',
+		].join('\n')
+		writeFileSync(paths.globalMemory, overDoc, 'utf8')
+		const mergedRes = consolidateMemory({ home, store, dryRun: false, archiveStaleDays: 30, now: nowMs })
+		assert.equal(mergedRes.archivedStaleCount, 1)
+		const historyTopic = museGlobalMemoryTool(home, { topic: '历史状态' }).note.text
+		assert.match(historyTopic, /陈旧条目（2026-09-01）/)
 	} finally {
 		store.close()
 		rmSync(home, { recursive: true, force: true })
