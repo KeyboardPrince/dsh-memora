@@ -1,0 +1,118 @@
+{
+  "suiteRole": "precision-regression-acceptance-gate",
+  "modelSpec": {
+    "name": "Xenova/bge-small-zh-v1.5",
+    "dtype": "q8",
+    "queryPrefix": "为这个句子生成表示以用于检索相关文章：",
+    "onnxSha256": null
+  },
+  "corpus": {
+    "scope": { "kind": "project", "key": "eval_proj_v2" },
+    "standingDocs": [
+      {
+        "scope": "project",
+        "markdown": "## 运行时\n- Node 版本：DSH 自带 Node v24.21.0\n- 包管理器：pnpm workspace\n- 数据库模式：SQLite WAL\n"
+      }
+    ],
+    "topics": [
+      {
+        "label": "topic_wal",
+        "scope": "workspace",
+        "topic": "sqlite-wal",
+        "content": "## 锁库排查\n- busy_timeout：设置 5000ms 避免 SQLITE_BUSY\n- synchronous：配置为 NORMAL 平衡性能与安全\n"
+      },
+      {
+        "label": "topic_release",
+        "scope": "workspace",
+        "topic": "release-gate",
+        "content": "## 发版门禁\n- 语法检查：发版前必须跑 npm run lint 通过检查\n- 测试套件：全量运行 node scripts/run-tests.mjs 确保零失败\n"
+      },
+      {
+        "label": "topic_backup",
+        "scope": "global",
+        "topic": "cold-backup",
+        "content": "## 数据冷备策略\n- 备份路径：每日凌晨两点自动把数据库冷备压缩包保存到 D 盘备份目录\n- 保留周期：冷备归档至少保留 30 天\n"
+      },
+      {
+        "label": "topic_rollback",
+        "scope": "global",
+        "topic": "rollback-guide",
+        "content": "## 灰度回滚手册\n- 回滚步骤：灰度发布失败时先切回上一个镜像标签再跑兼容脚本\n"
+      }
+    ],
+    "facts": [
+      { "label": "fact_wal_timeout", "scope": "project", "subject": "SQLite WAL", "predicate": "busy_timeout", "object": "5000ms" },
+      { "label": "fact_release_port", "scope": "project", "subject": "后端服务", "predicate": "调试端口", "object": "9443" },
+      { "label": "fact_dist_dir", "scope": "project", "subject": "构建规范", "predicate": "输出位置", "object": "dist/release 文件夹" },
+      { "label": "fact_oss_bucket", "scope": "project", "subject": "上线部署", "predicate": "上传目标", "object": "阿里云 OSS" },
+      { "label": "fact_export_bom", "scope": "project", "subject": "导出报表", "predicate": "文件编码", "object": "UTF-8 BOM 加 YYYYMMDD 日期后缀" },
+      { "label": "fact_webhook_retry", "scope": "project", "subject": "Webhook 重试", "predicate": "退避策略", "object": "指数退避加 20% 随机抖动，最多 5 次" },
+      { "label": "fact_cache_ttl", "scope": "project", "subject": "热点缓存", "predicate": "容量与 TTL", "object": "上限 512MB，TTL 15 分钟" },
+      { "label": "fact_order_page", "scope": "project", "subject": "订单分页", "predicate": "查询方式", "object": "禁止深偏移 OFFSET，强制 tenant_id 加 created_at 游标分页" },
+      { "label": "fact_log_rotate", "scope": "project", "subject": "日志滚动", "predicate": "归档策略", "object": "单文件上限 100MB 并开启 gzip，保留 7 天" },
+      { "label": "fact_auth_cookie", "scope": "project", "subject": "管理台令牌", "predicate": "Cookie 加固", "object": "HttpOnly 与 SameSite=Strict，有效期 2 小时" },
+      { "label": "fact_reply_style", "scope": "person", "subject": "个人偏好", "predicate": "沟通语气", "object": "通俗易懂的大白话中文" },
+      { "label": "fact_secret_rule", "scope": "person", "subject": "安全守则", "predicate": "密钥拦截", "object": "写入前经过凭证扫描与脱敏" },
+      { "label": "fact_debounce_ms", "scope": "project", "subject": "全局搜索框", "predicate": "防抖延迟", "object": "250ms 输入防抖" },
+      { "label": "fact_node_ver_l0", "scope": "project", "subject": "运行时", "predicate": "Node 版本", "object": "DSH 自带 Node v24.21.0" },
+      { "label": "fact_pnpm_l0", "scope": "project", "subject": "运行时", "predicate": "包管理器", "object": "pnpm workspace" }
+    ],
+    "raws": [
+      { "label": "raw_echo_trap", "scope": "project", "role": "assistant", "text": "建议补上 deleted_at IS NULL AND retired_at IS NULL 过滤已删记录" },
+      { "label": "raw_debug_chat", "scope": "project", "role": "user", "text": "昨天把侧边栏图标圆角改成 8px，悬停高亮色换成浅灰" },
+      { "label": "raw_npm_old", "scope": "project", "role": "assistant", "text": "早期讨论里提到临时用 npm install 装依赖验证一下" }
+    ],
+    "digests": [
+      { "label": "digest_trap", "scope": "project", "summary": "修改 src/proactive.js 并运行 npm test ✓" },
+      { "label": "digest_config", "scope": "project", "summary": "修改 src/config.js；修复端口被占用启动报错 ✓" }
+    ]
+  },
+  "cases": [
+    { "id": "pos_01", "bucket": "positive_cross_session", "prompt": "SQLite WAL 锁库 busy_timeout 设置多少", "expectedLabels": ["fact_wal_timeout"], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "pos_02", "bucket": "positive_cross_session", "prompt": "后端服务调试端口配置是多少", "expectedLabels": ["fact_release_port"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_03", "bucket": "positive_cross_session", "prompt": "构建规范里前端打包输出位置在哪", "expectedLabels": ["fact_dist_dir"], "forbiddenLabels": ["digest_trap"] },
+    { "id": "pos_04", "bucket": "positive_cross_session", "prompt": "上线部署时文件上传目标是什么", "expectedLabels": ["fact_oss_bucket"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_05", "bucket": "positive_cross_session", "prompt": "导出报表文件编码要求是什么", "expectedLabels": ["fact_export_bom"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_06", "bucket": "positive_cross_session", "prompt": "Webhook 重试退避策略怎么定的", "expectedLabels": ["fact_webhook_retry"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_07", "bucket": "positive_cross_session", "prompt": "热点缓存容量与 TTL 限制多少", "expectedLabels": ["fact_cache_ttl"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_08", "bucket": "positive_cross_session", "prompt": "订单分页查询方式约定用什么", "expectedLabels": ["fact_order_page"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_09", "bucket": "positive_cross_session", "prompt": "日志滚动归档策略怎么配置", "expectedLabels": ["fact_log_rotate"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_10", "bucket": "positive_cross_session", "prompt": "管理台令牌 Cookie 加固要求", "expectedLabels": ["fact_auth_cookie"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_11", "bucket": "positive_cross_session", "prompt": "个人偏好里沟通语气有什么要求", "expectedLabels": ["fact_reply_style"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_12", "bucket": "positive_cross_session", "prompt": "安全守则怎么进行密钥拦截", "expectedLabels": ["fact_secret_rule"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_13", "bucket": "positive_cross_session", "prompt": "全局搜索框防抖延迟设置多少", "expectedLabels": ["fact_debounce_ms"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_14", "bucket": "positive_cross_session", "prompt": "数据冷备策略备份路径和保留周期", "expectedLabels": ["topic_backup"], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "pos_15", "bucket": "positive_cross_session", "prompt": "灰度回滚手册回滚步骤是什么", "expectedLabels": ["topic_rollback"], "forbiddenLabels": ["raw_echo_trap"] },
+
+    { "id": "hn_01", "bucket": "hard_negative_same_project", "prompt": "审查一下V2版本", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_02", "bucket": "hard_negative_same_project", "prompt": "帮我改一下这个文件", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_03", "bucket": "hard_negative_same_project", "prompt": "为什么这个测试失败", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_04", "bucket": "hard_negative_same_project", "prompt": "帮我看看这段报错堆栈", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_05", "bucket": "hard_negative_same_project", "prompt": "把这个函数重构得更简洁一点", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_06", "bucket": "hard_negative_same_project", "prompt": "检查一下这里有没有空指针风险", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_07", "bucket": "hard_negative_same_project", "prompt": "请给这段代码补充中文注释", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_08", "bucket": "hard_negative_same_project", "prompt": "刚才的提交里改了哪些行", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_09", "bucket": "hard_negative_same_project", "prompt": "把变量命名统一成驼峰风格", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_10", "bucket": "hard_negative_same_project", "prompt": "这里为什么返回了 undefined", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_11", "bucket": "hard_negative_same_project", "prompt": "先跑一下局部单测看看结果", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+    { "id": "hn_12", "bucket": "hard_negative_same_project", "prompt": "帮我梳理一下当前目录的文件结构", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] },
+
+    { "id": "gen_01", "bucket": "generic_no_memory", "prompt": "今天天气不错", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_02", "bucket": "generic_no_memory", "prompt": "好的", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_03", "bucket": "generic_no_memory", "prompt": "继续，辛苦了", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_04", "bucket": "generic_no_memory", "prompt": "Kubernetes Pod 调度失败怎么排查节点污点", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_05", "bucket": "generic_no_memory", "prompt": "请问 React 的 useEffect 怎么避免无限循环渲染", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_06", "bucket": "generic_no_memory", "prompt": "下午喝杯咖啡休息一下吧", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_07", "bucket": "generic_no_memory", "prompt": "嗯嗯明白，先这样", "expectedLabels": [], "forbiddenLabels": [] },
+    { "id": "gen_08", "bucket": "generic_no_memory", "prompt": "Python 列表推导式和生成器表达式有什么区别", "expectedLabels": [], "forbiddenLabels": [] },
+
+    { "id": "dedup_01", "bucket": "l0_l1_and_episodic", "prompt": "运行时 Node 版本是多少", "expectedLabels": [], "forbiddenLabels": ["fact_node_ver_l0"] },
+    { "id": "dedup_02", "bucket": "l0_l1_and_episodic", "prompt": "运行时包管理器用的什么", "expectedLabels": [], "forbiddenLabels": ["fact_pnpm_l0"] },
+    { "id": "dedup_03", "bucket": "l0_l1_and_episodic", "prompt": "deleted_at IS NULL AND retired_at IS NULL 这句原话是谁说的", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap"] },
+    { "id": "dedup_04", "bucket": "l0_l1_and_episodic", "prompt": "之前修改 src/proactive.js 并运行 npm test 的流水记录", "expectedLabels": [], "forbiddenLabels": ["digest_trap"] },
+    { "id": "dedup_05", "bucket": "l0_l1_and_episodic", "prompt": "昨天侧边栏图标圆角改成 8px 的聊天原话", "expectedLabels": [], "forbiddenLabels": ["raw_debug_chat"] },
+    { "id": "dedup_06", "bucket": "l0_l1_and_episodic", "prompt": "早期讨论临时用 npm install 装依赖的原话", "expectedLabels": [], "forbiddenLabels": ["raw_npm_old"] },
+    { "id": "dedup_07", "bucket": "l0_l1_and_episodic", "prompt": "修改 src/config.js 修复端口被占用启动报错的工程记录", "expectedLabels": [], "forbiddenLabels": ["digest_config"] },
+    { "id": "dedup_08", "bucket": "l0_l1_and_episodic", "prompt": "SQLite WAL 锁库 busy_timeout 5000ms", "expectedLabels": [], "forbiddenLabels": ["raw_echo_trap", "digest_trap"] }
+  ]
+}

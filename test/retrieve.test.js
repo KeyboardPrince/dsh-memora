@@ -294,7 +294,7 @@ test('Phase 1 Cat B & E: paraphrase recall across raw/fact/topic/digest and zero
 	assert.equal(cleaned.includes('https://'), false)
 
 	const hitRaw = runProactiveRecall({ store, home, prompt: noisyPrompt, queryVector: detVec(cleaned), now: NOW })
-	assert.ok(hitRaw.refs.includes('raw:' + rawId) && hitRaw.block.includes('阿里云 OSS'))
+	assert.equal(hitRaw.refs.some((r) => r.startsWith('raw:')), false, 'raw turns are excluded from proactive recall')
 
 	const hitFact = buildProactiveRecall({ store, home, prompt: '这个工程现在用啥装依赖', queryVector: detVec('工程用啥装依赖'), now: NOW })
 	assert.ok(hitFact.refs.includes('fact:' + fact.id) && hitFact.block.includes('pnpm workspace'))
@@ -303,7 +303,7 @@ test('Phase 1 Cat B & E: paraphrase recall across raw/fact/topic/digest and zero
 	assert.ok(hitTopic.refs.includes('topic:global:cold-backup'))
 
 	const hitDigest = runProactiveRecall({ store, home, prompt: '上次单测端口被占用怎么过的', queryVector: detVec('单测 端口被占用'), now: NOW })
-	assert.ok(hitDigest.refs.includes('digest:' + digId))
+	assert.equal(hitDigest.refs.some((r) => r.startsWith('digest:')), false, 'tool digests are excluded from proactive recall')
 
 	// Distractor + casual-chat suppression
 	const distFact = store.upsertFact({ scopeKind: SCOPE_PERSON, subject: '前端配置', predicate: '样式', object: '圆角 8px', eventTs: NOW - 3 * DAY_MS })
@@ -377,8 +377,9 @@ test('Phase 1 Cat C & D: cross-scope isolation, global visibility, and rendered 
 		queryVector: detVec('导出 utf-8 bom excel 日期后缀'),
 		now: NOW,
 	})
-	assert.ok(tailRes.refs.includes('raw:' + longId))
-	assert.ok(tailRes.block.includes('UTF-8 BOM'), 'rendered proactive recall block must deliver tail conclusion wording')
+	assert.equal(tailRes.refs.some((r) => r.startsWith('raw:')), false, 'raw turns are excluded from proactive recall')
+	const rawSearch = searchRaws(store, { query: 'UTF-8 BOM', scope: scopeA, limit: 5, now: NOW })
+	assert.ok(rawSearch.rows.some((r) => r.id === longId), 'raw search (mind_memory_search) still retrieves long tail conclusions')
 })
 
 test('Phase 1 Cat F & G: supersession, retireRaw, obsolete notice, PTC tool_digest, and timeline fact sync', (t) => {

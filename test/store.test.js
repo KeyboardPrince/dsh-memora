@@ -882,13 +882,11 @@ test('proactive recall cleans embedding prompt, preserves compounds, gates weak 
 			now: 7000,
 		})
 		assert.ok(strong.refs.includes('fact:' + gFact.id), 'global person fact visible inside project A')
-		assert.ok(strong.refs.includes('raw:' + longRawId), 'matched long raw surfaced')
-		const rawClue = strong.clues.find((c) => c.ref === 'raw:' + longRawId)
-		assert.match(rawClue.text, /凌晨串行/, 'delivers matched chunk excerpt instead of parent first 130 chars')
+		assert.equal(strong.refs.includes('raw:' + longRawId), false, 'raw turns are excluded from proactive recall')
 
 		// Formatting helpers
 		const msgBlock = formatRecallInjection({ items: strong.items, mode: 'message' })
-		assert.match(msgBlock, /┌─ 相关历史线索/)
+		assert.match(msgBlock, /┌─ 相关长期线索/)
 		assert.match(msgBlock, /└─ 线索结束/)
 		assert.equal(containsInjectedBlock(msgBlock), true, 'message-mode block is cleanly stripped by echo scrubber')
 		assert.equal(stripInjectedBlocks('用户消息\n' + msgBlock), '用户消息')

@@ -8,6 +8,7 @@ import { test } from 'node:test'
 
 import { apply } from '../index.js'
 import { resetIdentityCache } from '../src/identity.js'
+import { SCOPE_PERSON } from '../src/scope.js'
 import { PANEL_ROUTE, writePanelSettings } from '../src/panel.js'
 import {
 	RECALL_QUERY_WINDOW_CHARS,
@@ -147,7 +148,7 @@ test('embedRecallQueryWindows stops sending after one timed-out batch', async ()
 
 test('proactive recall reuses keyword-leg results for the same query', () => {
 	withStoreEnv('dsh-memora-cache-', (env, store) => {
-		store.insertRaw({ text: '火星仓库的发布门禁安排为双人评审。', role: ROLE_USER, ts: 1000 })
+		store.upsertFact({ scopeKind: SCOPE_PERSON, subject: '火星仓库', predicate: '发布门禁', object: '双人评审' })
 		const counts = { facts: 0, digests: 0, segmented: 0 }
 		const orig = { f: store.searchFacts, d: store.searchToolDigests, s: store.searchRawSegmented }
 		store.searchFacts = (...args) => { counts.facts += 1; return orig.f(...args) }
@@ -163,8 +164,8 @@ test('proactive recall reuses keyword-leg results for the same query', () => {
 		buildProactiveRecall(opts)
 		buildProactiveRecall(opts)
 		assert.equal(counts.facts, 1, 'facts are queried once per turn query')
-		assert.equal(counts.digests, 1, 'digests are queried once per turn query')
-		assert.equal(counts.segmented, 1, 'raw keyword search runs once per turn query')
+		assert.equal(counts.digests, 0, 'digests are never queried by semantic-only proactive recall')
+		assert.equal(counts.segmented, 0, 'raw keyword search is never queried by semantic-only proactive recall')
 	})
 })
 
@@ -187,11 +188,11 @@ test('multi-vector raw search keeps the winning vector for excerpt selection', (
 
 test('a neutral statement in a long window still reaches keyword fallback recall', () => {
 	withStoreEnv('dsh-memora-neutral-', (env, store) => {
-		const id = store.insertRaw({ text: '火星仓库的发布门禁由双人评审完成。', role: ROLE_USER, ts: 1000 })
+		const fact = store.upsertFact({ scopeKind: SCOPE_PERSON, subject: '火星仓库', predicate: '发布门禁', object: '双人评审完成' })
 		const filler = '今天的项目进展记录如下，我们检查了界面样式和列表滚动，整体没有大问题。'
 		const window = filler.repeat(2) + '火星仓库的发布门禁由双人评审完成。' + filler.repeat(2)
 		const recalled = buildProactiveRecall({ store, home: env.home, prompt: window, gateText: window, queryVector: null, preExtractedQuery: extractRecallQuery(window), now: 1000 })
-		assert.ok(recalled.refs.includes('raw:' + id), 'keyword fallback finds the neutral statement')
+		assert.ok(recalled.refs.includes('fact:' + fact.id), 'keyword fallback finds the matching semantic fact')
 	})
 })
 
@@ -221,12 +222,13 @@ test('R4: windowed proactive recall injects a memory whose ask is buried mid-pro
 		assert.ok(windows.length > 1, 'long prompt yields multiple windows')
 		const askWindow = windows.findIndex((w) => w.includes('关卡'))
 		assert.ok(askWindow >= 0, 'the ask is contained in one window')
-		const stubMap = { 'dsh-memora': [1, 0], [rawText]: [0, 1] }
+		const stubMap = { 'dsh-memora': [1, 0], [rawText]: [0, 1], ['发版门禁 · 要求：' + rawText]: [0, 1] }
 		windows.forEach((w, i) => { stubMap[buildRecallEmbeddingText(w)] = i === askWindow ? [0, 1] : [1, 0] })
 		process.env.SOUL_EMBED_WORKER = join(process.cwd(), 'test', 'fixtures', 'embed-stub.js')
 		process.env.SOUL_EMBED_STUB_MAP = JSON.stringify(stubMap)
 
 		const seed = openStore(env.dbPath)
+		const fact = seed.upsertFact({ scopeKind: SCOPE_PERSON, subject: '发版门禁', predicate: '要求', object: rawText, eventTs: Date.now() })
 		seed.insertRaw({ text: rawText, role: 'user', ts: Date.now() })
 		seed.close()
 
@@ -245,12 +247,13 @@ test('R4: windowed proactive recall injects a memory whose ask is buried mid-pro
 			let ready = false
 			while (Date.now() < deadline) {
 				const probe = openStore(env.dbPath)
-				const ok = probe.getModelFingerprint() && probe.listRawWithoutEmbedding({ limit: 10 }).length === 0
+				const hasAux = probe.db.prepare('SELECT 1 FROM aux_vec WHERE ref_type = ? AND ref_id = ?').get('fact', fact.id)
+				const ok = probe.getModelFingerprint() && Boolean(hasAux)
 				probe.close()
 				if (ok) { ready = true; break }
 				await new Promise((resolve) => setTimeout(resolve, 40))
 			}
-			assert.equal(ready, true, 'stub worker ready and the seeded memory backfilled')
+			assert.equal(ready, true, 'stub worker ready and the seeded fact backfilled')
 
 			const session = { id: 'r4-session', header: {} }
 			for (const fn of listeners.get('session/event') ?? []) fn({ session, event: userMessageEvent(1, prompt, { id: 'r4-u-1' }) })

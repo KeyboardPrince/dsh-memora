@@ -503,9 +503,10 @@ test('mind_memory_search bounds long raw text while preserving the match excerpt
 
 test('the maintenance notice keeps its trigger rules concise and stays short', () => {
 	const cjk = [...MUSE_MAINTAIN_NOTICE].filter((ch) => /[\u4e00-\u9fff]/.test(ch)).length
-	assert.ok(cjk >= 60 && cjk <= 100, 'the notice stays under 100 字, not a second copy of the tool schemas (' + cjk + ')')
+	assert.ok(cjk >= 60 && cjk <= 135, 'the notice stays concise, not a second copy of the tool schemas (' + cjk + ')')
 	assert.equal(MUSE_MAINTAIN_NOTICE.includes('\n'), false, 'it is one paragraph')
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_search/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /自动预召回仅含高置信度事实与专题/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /MEMORY\.md/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /仅在用户明确要求时修改/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_manage/)
@@ -971,7 +972,8 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
 	try {
 		const seed = openStore(join(home, 'mind', 'mind.db'))
-		const rawId = seed.insertRaw({ text: '生产数据库冷备路径统一放到 D 盘冷备目录', role: 'user', ts: Date.now() })
+		const fact = seed.upsertFact({ scopeKind: 'person', subject: '生产数据库', predicate: '冷备路径', object: 'D 盘冷备目录', eventTs: Date.now() })
+		const rawId = seed.insertRaw({ text: '生产数据库冷备路径统一放到 D 盘冷备目录', role: 'user', ts: Date.now(), })
 		seed.close()
 
 		let registeredPanelFetch = null
@@ -1014,12 +1016,12 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 			'no duplicate systemPrompt injection when agent/pre-step handled the turn',
 		)
 
-		// Retire the injected raw via panel route -> queues one-shot obsolete notice!
+		// Retire the injected fact via panel route -> queues one-shot obsolete notice!
 		const retRes = await registeredPanelFetch(
 			new Request('http://host' + PANEL_ROUTE, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ op: 'retire-raw', id: rawId }),
+				body: JSON.stringify({ op: 'fact-retract', id: fact.id }),
 			}),
 		)
 		assert.equal(retRes.status, 200)
@@ -1041,7 +1043,7 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 		// Legacy host fallback (no agent/pre-step fired): RECALL_SECTION delivers recall + one-shot obsolete notice
 		const legacySession = fakeSession('s-legacy-fallback')
 		const store = openStore(join(home, 'mind', 'mind.db'))
-		const legacyRawId = store.insertRaw({ text: '灰度发布前必须先跑端到端冒烟测试', role: 'user', ts: Date.now() })
+		const legacyFact = store.upsertFact({ scopeKind: 'person', subject: '灰度发布', predicate: '前置要求', object: '必须先跑端到端冒烟测试', eventTs: Date.now() })
 		store.close()
 		playSession(listeners, legacySession, [userMessageEvent(1, '帮我确认一下灰度发布前必须先跑什么测试', 'u-leg-1')])
 		await assemble(listeners, { agent: { session: legacySession } })
@@ -1053,7 +1055,7 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 			new Request('http://host' + PANEL_ROUTE, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ op: 'retire-raw', id: legacyRawId }),
+				body: JSON.stringify({ op: 'fact-retract', id: legacyFact.id }),
 			}),
 		)
 		playSession(listeners, legacySession, [userMessageEvent(2, '好的', 'u-leg-2')])
@@ -1467,13 +1469,13 @@ test('adaptive proactive recall skips junk/short prompts, surfaces high-confiden
 				type: 'user/message',
 				seq: 2,
 				time: Date.now(),
-				data: { id: 'u2', source: { kind: 'user' }, content: [{ type: 'text', text: '帮我确认一下数据库备份和 SQLite WAL 约定' }] },
+				data: { id: 'u2', source: { kind: 'user' }, content: [{ type: 'text', text: 'SQLite WAL 调优' }] },
 			},
 		])
 		await p2Assemble(listeners, { agent: { session } })
 		const recall1 = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session } })
-		assert.match(recall1, /相关历史线索/)
-		assert.match(recall1, /专题:database|D 盘冷备目录/)
+		assert.match(recall1, /相关长期线索/)
+		assert.match(recall1, /专题:database/)
 
 		// Turn 3: asking again in the same session does NOT re-inject identical refs.
 		emitEvents(listeners, session, [
@@ -1481,18 +1483,20 @@ test('adaptive proactive recall skips junk/short prompts, surfaces high-confiden
 				type: 'user/message',
 				seq: 3,
 				time: Date.now(),
-				data: { id: 'u3', source: { kind: 'user' }, content: [{ type: 'text', text: '再确认一下数据库备份和 SQLite WAL 约定' }] },
+				data: { id: 'u3', source: { kind: 'user' }, content: [{ type: 'text', text: '再查一下 SQLite WAL 调优' }] },
 			},
 		])
 		await p2Assemble(listeners, { agent: { session } })
 		const recall2 = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session } })
 		assert.equal(recall2, '', 'already-injected refs are deduplicated within the session')
 
-		// Standalone call sanity check with explicit vector.
+		// Standalone call sanity check against semantic topic (raw turns stay out of proactive recall).
 		const st = openStore(join(home, 'mind', 'mind.db'))
 		try {
-			const res = runProactiveRecall({ store: st, home, prompt: '上次数据库备份路径放哪了' })
+			const res = runProactiveRecall({ store: st, home, prompt: 'SQLite WAL 调优' })
 			assert.ok(res.clues.length >= 1)
+			const rawOnly = runProactiveRecall({ store: st, home, prompt: '上次数据库备份路径放哪了' })
+			assert.equal(rawOnly.refs.some((r) => r.startsWith('raw:')), false)
 		} finally {
 			st.close()
 		}

@@ -1,10 +1,10 @@
 /** The memory-injection block is prompt plumbing, not conversation (ticket 109). */
 
 /** Every injected block opens with one of these borders (legacy soul + standing + dynamic delta/recall). */
-const BLOCK_STARTS = ['┌─ soul', '┌─ 全体记忆', '┌─ 本项目记忆', '┌─ 本会话记忆更新', '┌─ 相关历史线索']
+const BLOCK_STARTS = ['┌─ soul', '┌─ 全体记忆', '┌─ 本项目记忆', '┌─ 本会话记忆更新', '┌─ 相关历史线索', '┌─ 相关长期线索']
 
 /** Matches a complete injected box block from its opening border to its closing border. */
-const BLOCK_RE = /┌─ (?:soul|全体记忆|本项目记忆|本会话记忆更新|相关历史线索)[^\n]*\n[\s\S]*?└─[^\n]*/g
+const BLOCK_RE = /┌─ (?:soul|全体记忆|本项目记忆|本会话记忆更新|相关历史线索|相关长期线索)[^\n]*\n[\s\S]*?└─[^\n]*/g
 
 /** A bare context label the host prints above the block. */
 const LABEL_LINE = /^\s*soul:(?:memory|portrait|identity|standing|memory-delta|recall)\s*$/i

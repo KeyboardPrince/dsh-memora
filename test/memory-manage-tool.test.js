@@ -101,7 +101,7 @@ test('mind_memory_manage enforces user_requested, batch preview guard, deletion,
 })
 test('MUSE_MAINTAIN_NOTICE and mind_memory_manage guide proactive engineering notes and conversational retirement', async () => {
 	const { MUSE_MAINTAIN_NOTICE } = await import('../src/muse-tools.js')
-	assert.ok(Array.from(MUSE_MAINTAIN_NOTICE).length <= 220, 'notice must stay compact')
+	assert.ok(Array.from(MUSE_MAINTAIN_NOTICE).length <= 280, 'notice must stay compact')
 	assert.match(MUSE_MAINTAIN_NOTICE, /代码改动|决策|踩坑|结论/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /过时|别再翻|删除/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_manage/)
