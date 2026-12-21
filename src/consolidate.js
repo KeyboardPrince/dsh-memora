@@ -2,6 +2,8 @@
 
 import { createHash } from 'node:crypto'
 
+import { resolveMemoryBudget } from './config.js'
+
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
@@ -1262,6 +1264,7 @@ function planSharding({ home, content, scopeKind, scopeKey, scopeDisplay, scopeD
 
 function resolveConsolidationTargets(home, options = {}) {
 	const paths = resolveMusePaths(home)
+	const budgetConfig = options.budgetConfig
 	const targets = [
 		{
 			scope: 'global',
@@ -1271,7 +1274,7 @@ function resolveConsolidationTargets(home, options = {}) {
 			workspaceName: '',
 			label: 'MEMORY.md',
 			filePath: paths.globalMemory,
-			maxChars: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+			maxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PERSON }),
 		},
 	]
 	const addWorkspace = (ws) => {
@@ -1283,7 +1286,7 @@ function resolveConsolidationTargets(home, options = {}) {
 			workspaceName: ws.workspaceName ?? '',
 			label: (ws.workspaceName || ws.scopeKey) + ' / MEMORY.md',
 			filePath: ws.path,
-			maxChars: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+			maxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: ws.scopeKey }),
 		})
 	}
 	if (options.allWorkspaces === true) {

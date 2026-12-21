@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { Config } from './src/config.js'
+import { Config, resolveMemoryBudget, validateConfig } from './src/config.js'
 import { migrateLegacySoulDir, resolveSoulDbPath, resolveSoulDir } from './src/db.js'
 import { resolveDefineTool } from './src/define-tool.js'
 import { stripInjectedBlocks } from './src/echo.js'
@@ -127,6 +127,8 @@ function errorForWarning(error) {
  * Mount the `dsh-memora` plugin onto a DeepSeek Harness context.
  */
 export function apply(ctx, config = {}) {
+	const validatedConfig = validateConfig(config)
+	const budgetConfig = validatedConfig.value ?? {}
 	try {
 		migrateLegacySoulDir()
 	} catch (error) {
@@ -589,6 +591,7 @@ export function apply(ctx, config = {}) {
 					aiSlimDays: effectiveAiSlimDays(),
 					trashDays: effectiveTrashDays(),
 					autoConsolidate: panelFlag('autoConsolidate'),
+					budgetConfig,
 					onResumeIndex: () => {
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					},
@@ -673,9 +676,11 @@ export function apply(ctx, config = {}) {
 			let workspaceMemory = ''
 			let workspaceName = ''
 			let workspaceTopics = []
+			let workspaceScopeKey = ''
 			if (typeof projectRoot === 'string' && projectRoot !== '') {
 				const loc = resolveWorkspaceMemoryLocation(home, { projectRoot })
 				if (loc !== null) {
+					workspaceScopeKey = loc.scopeKey
 					const wsFile = readMuseFile(loc.path)
 					if (wsFile.exists) {
 						workspaceMemory = wsFile.content
@@ -692,6 +697,8 @@ export function apply(ctx, config = {}) {
 				workspaceName,
 				globalTopics,
 				workspaceTopics,
+				globalMaxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PERSON }),
+				workspaceMaxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: workspaceScopeKey }),
 			})
 			const resolved = standingSnapshots.resolve(session?.id, {
 				standingText: rendered,
@@ -1308,6 +1315,7 @@ export function apply(ctx, config = {}) {
 		projectRootForSession,
 		getStore,
 		embedQuery,
+		budgetConfig,
 		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
 		onMemoryRetired,
 		onSemanticWrite: (sid, refs) => {
@@ -1414,6 +1422,7 @@ export function apply(ctx, config = {}) {
 						registerPanel(scope, {
 							getStore,
 							home: resolveSoulHome(),
+							budgetConfig,
 							closeStore: () => {
 								const current = store
 								store = null

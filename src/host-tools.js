@@ -1,5 +1,6 @@
 /** Host wiring for the 5 core model tools (`mind_*`): */
 
+import { resolveMemoryBudget } from './config.js'
 import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
@@ -99,6 +100,7 @@ export function createModelToolRegistrations(deps) {
 		recentTurnRawIdsForSession,
 		onMemoryRetired,
 		onSemanticWrite,
+		budgetConfig,
 	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
@@ -296,7 +298,11 @@ export function createModelToolRegistrations(deps) {
 				: []
 		const sourceRawIds =
 			writing && typeof recentTurnRawIdsForSession === 'function' ? recentTurnRawIdsForSession(session?.id) : []
-		const opts = writing ? { store, sourceRawIds } : undefined
+		const budgetLimit = resolveMemoryBudget(budgetConfig, {
+			scopeKind: isProject ? SCOPE_PROJECT : SCOPE_PERSON,
+			scopeKey: isProject ? projectScope?.key : undefined,
+		})
+		const opts = writing ? { store, sourceRawIds, budgetLimit } : { budgetLimit }
 		const result = isProject
 			? museWorkspaceMemoryTool(resolveSoulHome(), { projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' }, args, opts)
 			: museGlobalMemoryTool(resolveSoulHome(), args, opts)

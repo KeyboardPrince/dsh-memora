@@ -473,7 +473,7 @@ export function museGlobalMemoryTool(home, args = {}, options = {}) {
 		options,
 		scopeKind: SCOPE_PERSON,
 		scopeKey: PERSON_SCOPE_KEY,
-		budgetLimit: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+		budgetLimit: Number.isInteger(options?.budgetLimit) && options.budgetLimit >= 200 ? options.budgetLimit : GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 		readExtra: () => {
 			const workspaces = listWorkspaceMemories(home).map((row) => ({
 				scopeKey: row.scopeKey,
@@ -524,7 +524,7 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}, options = 
 		scopeKind: SCOPE_PROJECT,
 		scopeKey: loc.scopeKey,
 		workspaceName: loc.workspaceName,
-		budgetLimit: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+		budgetLimit: Number.isInteger(options?.budgetLimit) && options.budgetLimit >= 200 ? options.budgetLimit : WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 		extraFields: wsExtra,
 		readExtra: () => {
 			const topics = listTopicMemories(home, { scopeKey: loc.scopeKey }).map((row) => ({ topic: row.topic, updatedAt: row.updatedAt }))

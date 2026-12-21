@@ -3,10 +3,9 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { resolveMemoryBudget } from './config.js'
 import { consolidateMemory, extractFactsFromMarkdown, isArchivalSectionName } from './consolidate.js'
 import {
-	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
-	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
@@ -182,9 +181,10 @@ export function runIdleMaintenance(options = {}) {
 			// Meta table may be absent in mocked stores.
 		}
 	}
+	const budgetConfig = options.budgetConfig
 	if (autoConsolidate && typeof home === 'string' && home !== '') {
 		const preview = safeCall(
-			() => consolidateMemory({ home, store, dryRun: true, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+			() => consolidateMemory({ home, store, dryRun: true, autoSafeOnly: true, allWorkspaces: true, now: nowMs, budgetConfig }),
 			null,
 		)
 		if (preview && !preview.snapshotError) {
@@ -196,7 +196,7 @@ export function runIdleMaintenance(options = {}) {
 			const hasSafeChanges = Number(preview.deduplicated) > 0 || (preview.shardedTopics?.length ?? 0) > 0
 			if (nearBudget || hasSafeChanges) {
 				const applied = safeCall(
-					() => consolidateMemory({ home, store, dryRun: false, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+					() => consolidateMemory({ home, store, dryRun: false, autoSafeOnly: true, allWorkspaces: true, now: nowMs, budgetConfig }),
 					null,
 				)
 				if (applied && !applied.dryRun && !applied.snapshotError && (applied.changedFiles?.length ?? 0) > 0) {
@@ -235,6 +235,7 @@ export function shouldRunIdleMaintenance(input = {}) {
 export function computeHealthReminders(options = {}) {
 	const home = options.home
 	const store = options.store ?? null
+	const budgetConfig = options.budgetConfig
 	const reminders = []
 	const paths = resolveMusePaths(home)
 	const inspectDoc = (scope, scopeKey, label, filePath, budget) => {
@@ -260,7 +261,7 @@ export function computeHealthReminders(options = {}) {
 		return entry
 	}
 	const docs = []
-	const globalDoc = inspectDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, GLOBAL_MEMORY_PROMPT_MAX_CHARS)
+	const globalDoc = inspectDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PERSON }))
 	if (globalDoc) docs.push(globalDoc)
 	for (const ws of safeCall(() => listWorkspaceMemories(home), [])) {
 		const entry = inspectDoc(
@@ -268,7 +269,7 @@ export function computeHealthReminders(options = {}) {
 			ws.scopeKey,
 			ws.workspaceName || ws.scopeKey,
 			ws.path,
-			WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+			resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: ws.scopeKey }),
 		)
 		if (entry) docs.push(entry)
 	}

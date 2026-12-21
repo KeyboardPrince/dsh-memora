@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, relative } from 'node:path'
 
+import { resolveMemoryBudget } from './config.js'
 import {
 	consolidateMemory,
 	consolidateMemoryWithSemantic,
@@ -440,8 +441,8 @@ function readMuseView(home, project, store, options = {}) {
 	return {
 		dataDir: paths.root,
 		budgets: {
-			globalMemory: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
-			workspaceMemory: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+			globalMemory: resolveMemoryBudget(options.budgetConfig, { scopeKind: SCOPE_PERSON }),
+			workspaceMemory: resolveMemoryBudget(options.budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: wsLoc?.scopeKey ?? targetScopeKey }),
 		},
 		soul,
 		identity: {
@@ -1077,7 +1078,13 @@ export function createPanelHandler(options = {}) {
 		openExternalDir,
 		closeStore,
 		reopenStore,
+		budgetConfig,
 	} = options
+
+	const readMuse = (h, p, s, extraOpts = {}) => readMuseView(h, p, s, { ...extraOpts, budgetConfig })
+	const budgetOptsFor = (scopeKind, scopeKey) => ({
+		budgetLimit: resolveMemoryBudget(budgetConfig, { scopeKind, scopeKey }),
+	})
 
 	const buildWorkspaceNameResolver = (resolvedHome, project) => {
 		const map = new Map()
@@ -1116,7 +1123,7 @@ export function createPanelHandler(options = {}) {
 		if (healthCache !== null && healthCache.key === key && now - healthCache.at < HEALTH_CACHE_TTL_MS) {
 			return healthCache.value
 		}
-		const value = computeHealthReminders({ home, store })
+		const value = computeHealthReminders({ home, store, budgetConfig })
 		healthCache = { key, at: now, value }
 		return value
 	}
@@ -1202,7 +1209,7 @@ export function createPanelHandler(options = {}) {
 		const store = getStore()
 		const project = projectFromCwd(cwd)
 		const settings = readPanelSettings(home)
-		const muse = readMuseView(home, project, store)
+		const muse = readMuse(home, project, store)
 		const resolveWsName = buildWorkspaceNameResolver(home, project)
 		const vector = vectorStateOf(embeddingStatus)
 		const vectorHealthy =
@@ -1302,7 +1309,7 @@ export function createPanelHandler(options = {}) {
 				const store = getStore()
 				const project = projectFromCwd(cwd)
 				const settings = readPanelSettings(home)
-				const muse = readMuseView(home, project, store, { inspectorOnly: true })
+				const muse = readMuse(home, project, store, { inspectorOnly: true })
 				const vector = vectorStateOf(embeddingStatus)
 				const vectorHealthy =
 					vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
@@ -1879,8 +1886,8 @@ export function createPanelHandler(options = {}) {
 							const toolArgs = { append: bullet }
 							if (sectionArg !== '' && sectionArg !== '会话摘录' && sectionArg !== '项目结论') toolArgs.section = sectionArg
 							const toolResult = scopeKind === SCOPE_PROJECT
-								? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey }, toolArgs, { store })
-								: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+								? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey }, toolArgs, { store, ...budgetOptsFor(SCOPE_PROJECT, scopeKey) })
+								: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 							docWrite = toolResult.ok ? { ok: true, updated: false, file: toolResult.file } : { ok: false, error: toolResult.message || '写入记忆文档失败' }
 						}
 					} catch (error) {
@@ -2163,6 +2170,7 @@ export function createPanelHandler(options = {}) {
 						dryRun,
 						selectedIds,
 						embedPassages: embed,
+						budgetConfig,
 					})
 				: consolidateMemory({
 						home: resolvedHome,
@@ -2172,6 +2180,7 @@ export function createPanelHandler(options = {}) {
 						allWorkspaces,
 						dryRun,
 						selectedIds,
+						budgetConfig,
 					})
 			const retiredRawRows = readRetiredRawRows(store, { allWorkspaces, scopeKey: allWorkspaces ? '' : scopeKey })
 			report.retiredRawCount = retiredRawRows.length
@@ -2249,8 +2258,9 @@ export function createPanelHandler(options = {}) {
 				trashDays: settings && Number.isInteger(settings.trashDays) ? settings.trashDays : 30,
 				autoConsolidate: settings ? settings.autoConsolidate !== false : false,
 				onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined,
+				budgetConfig,
 			})
-			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store }), muse: readMuseView(home, project, store) })
+			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store, budgetConfig }), muse: readMuse(home, project, store) })
 		},
 		'cleanup-legacy-tables': ({ body, store }) => {
 			if (typeof store.cleanupLegacyTables !== 'function') return json({ ok: false, error: '当前存储版本不支持清理历史废弃表' }, 400)
@@ -2314,11 +2324,11 @@ export function createPanelHandler(options = {}) {
 			}
 			const docProjectRoot = docScopeKey !== '' && docScopeKey === project?.key ? (project?.root ?? '') : ''
 			const result = wantWorkspace
-				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: docProjectRoot, scopeKey: docScopeKey }, toolArgs, { store })
-				: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: docProjectRoot, scopeKey: docScopeKey }, toolArgs, { store, ...budgetOptsFor(SCOPE_PROJECT, docScopeKey) })
+				: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 			if (!result.ok) return json({ ok: false, error: result.message || '收进记忆失败', code: result.code }, 400)
 			try { recordDocWrite(store, { actor: 'user', kind: topicName !== '' ? 'topic_write' : 'quick_note', target: topicName !== '' ? (wantWorkspace ? 'topic:ws:' + docScopeKey + ':' + topicName : 'topic:global:' + topicName) : (wantWorkspace ? 'ws:' + docScopeKey : 'global-memory'), title: '从原话收进记忆', subtitle: '原话 ' + rawId, mode: 'append', file: result.file, scopeKey: result.scopeKey ?? '', appendText, charCount: result.charCount, prevCharCount: result.prevCharCount, truncatedInPrompt: result.truncatedInPrompt }) } catch {}
-			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuseView(home, project, store) })
+			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuse(home, project, store) })
 		},
 		'set-session-mode': ({ body }) => {
 			const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
@@ -2396,9 +2406,9 @@ export function createPanelHandler(options = {}) {
 							resolvedHome,
 							{ projectRoot, scopeKey },
 							toolArgs,
-							{ store },
+							{ store, ...budgetOptsFor(SCOPE_PROJECT, scopeKey) },
 						)
-					: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+					: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 			const actTarget =
 				topicName !== ''
 					? (target === 'workspace' ? 'topic:ws:' + scopeKey + ':' + topicName : 'topic:global:' + topicName)
