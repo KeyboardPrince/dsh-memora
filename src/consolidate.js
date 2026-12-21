@@ -6,6 +6,7 @@ import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	deleteTopicMemory,
+	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
 	readMuseFile,
@@ -73,7 +74,7 @@ function wordSetOf(text) {
 }
 
 function charLen(text) {
-	return Array.from(String(text ?? '').trim()).length
+	return effectiveCharCount(text)
 }
 
 function formatDate(ts) {

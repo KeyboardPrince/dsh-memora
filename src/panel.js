@@ -21,6 +21,7 @@ import {
 	defaultWorkspaceMemoryTemplate,
 	deleteTopicMemory,
 	deleteWorkspaceMemory,
+	effectiveCharCount,
 	ensureMuseFiles,
 	isValidWorkspaceScopeKey,
 	listTopicMemories,
@@ -138,7 +139,7 @@ function readRecentActivity(store) {
 
 /** Characters of one Markdown document, counted the way the budget counts them. */
 function charCountOf(content) {
-	return Array.from(String(content ?? '').trim()).length
+	return effectiveCharCount(content)
 }
 
 /** The activity `target` of one of the four Markdown documents. */

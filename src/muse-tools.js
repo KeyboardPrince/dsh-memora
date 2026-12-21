@@ -7,6 +7,7 @@ import {
 	MUSE_MEMORY_FILE,
 	MUSE_SOUL_FILE,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
 	parseIdentityCard,
@@ -141,7 +142,7 @@ function hasValue(value) {
 
 /** Characters of one Markdown document, counted the way the budget counts them. */
 function charCountOf(content) {
-	return Array.from(String(content ?? '').trim()).length
+	return effectiveCharCount(content)
 }
 
 /** Heading level + title of an optional `section` argument (`## 关于你` or `关于你`). */

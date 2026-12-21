@@ -1,6 +1,7 @@
 /** KV-Cache preserving standing-memory snapshots with dynamic `<memory-delta>` tail. */
 
 import { extractFactsFromMarkdown } from './consolidate.js'
+import { stripHtmlComments } from './muse-files.js'
 
 /** Prompt section carrying mid-session memory deltas at the dynamic tail. */
 export const MEMORY_DELTA_SECTION = 'soul:memory-delta'
@@ -18,8 +19,7 @@ function escapeReminder(text) {
 
 function substantiveLines(markdown) {
 	if (typeof markdown !== 'string' || markdown.trim() === '') return []
-	return markdown
-		.replace(/<!--[\s\S]*?-->/g, '')
+	return stripHtmlComments(markdown)
 		.split(/\r?\n/)
 		.map((line) => line.trim())
 		.filter((line) => line !== '' && !/^#{1,6}\s+/.test(line))

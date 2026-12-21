@@ -7,6 +7,7 @@ import { consolidateMemory, extractFactsFromMarkdown } from './consolidate.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
 	readMuseFile,
@@ -21,7 +22,7 @@ export const IDLE_MIN_INTERVAL_MS = 60_000
 export const BUDGET_REMINDER_RATIO = 0.85
 
 function charCount(text) {
-	return Array.from(String(text ?? '')).length
+	return effectiveCharCount(text)
 }
 
 function fileSize(path) {

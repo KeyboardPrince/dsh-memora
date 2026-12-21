@@ -301,11 +301,201 @@ export function writeMuseFile(filePath, content, options = {}) {
 	return { ok: true, path: filePath, content: body, updatedAt }
 }
 
+function matchFenceOpen(line) {
+	const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+	if (!m) return null
+	return { char: m[1][0], len: m[1].length }
+}
+
+function isFenceClose(line, fence) {
+	const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+	if (!m) return false
+	return m[1][0] === fence.char && m[1].length >= fence.len
+}
+
+function findInlineCodeClose(line, startIdx, tickLen) {
+	let i = startIdx
+	while (i < line.length) {
+		if (line[i] === '`') {
+			let j = i
+			while (j < line.length && line[j] === '`') j += 1
+			if (j - i === tickLen) return j
+			i = j
+		} else {
+			i += 1
+		}
+	}
+	return -1
+}
+
+function findCommentClose(lines, startLine, startCol, initialFence) {
+	let fence = initialFence
+	let col = startCol
+	for (let r = startLine; r < lines.length; r += 1) {
+		const line = lines[r]
+		if (r > startLine) {
+			if (fence) {
+				if (isFenceClose(line, fence)) fence = null
+				continue
+			}
+			const open = matchFenceOpen(line)
+			if (open) {
+				fence = open
+				continue
+			}
+			col = 0
+		}
+		while (col < line.length) {
+			if (line[col] === '`') {
+				let end = col
+				while (end < line.length && line[end] === '`') end += 1
+				const close = findInlineCodeClose(line, end, end - col)
+				if (close !== -1) {
+					col = close
+					continue
+				}
+				col = end
+				continue
+			}
+			if (line.startsWith('-->', col)) {
+				return { line: r, col: col + 3 }
+			}
+			col += 1
+		}
+	}
+	return null
+}
+
+/**
+ * Strip HTML comments (`<!-- ... -->`) outside fenced code blocks (` ``` ` / `~~~`)
+ * and inline backtick spans. Unclosed comments and unclosed fences are left intact.
+ * Lines whose non-comment content becomes whitespace-only are dropped entirely.
+ */
+export function stripHtmlComments(text) {
+	if (typeof text !== 'string' || text === '') return ''
+	if (!text.includes('<!--')) return text
+	const lines = text.split(/\r?\n/)
+	const outLines = []
+	let fence = null
+	let inComment = false
+	let commentEnd = null
+
+	for (let r = 0; r < lines.length; r += 1) {
+		const line = lines[r]
+		if (inComment) {
+			if (commentEnd && r < commentEnd.line) {
+				continue
+			}
+			if (commentEnd && r === commentEnd.line) {
+				inComment = false
+				const rest = line.slice(commentEnd.col)
+				commentEnd = null
+				let buf = ''
+				let hadComment = true
+				let col = 0
+				while (col < rest.length) {
+					if (rest[col] === '`') {
+						let end = col
+						while (end < rest.length && rest[end] === '`') end += 1
+						const close = findInlineCodeClose(rest, end, end - col)
+						if (close !== -1) {
+							buf += rest.slice(col, close)
+							col = close
+							continue
+						}
+						buf += rest.slice(col, end)
+						col = end
+						continue
+					}
+					if (rest.startsWith('<!--', col)) {
+						const found = findCommentClose(lines, r, line.length - rest.length + col + 4, fence)
+						if (found) {
+							hadComment = true
+							if (found.line === r) {
+								col = found.col - (line.length - rest.length)
+								continue
+							}
+							inComment = true
+							commentEnd = found
+							break
+						}
+						buf += rest.slice(col)
+						break
+					}
+					buf += rest[col]
+					col += 1
+				}
+				if (!(hadComment && buf.trim() === '')) {
+					outLines.push(buf)
+				}
+				continue
+			}
+		}
+
+		if (fence) {
+			outLines.push(line)
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+
+		const open = matchFenceOpen(line)
+		if (open) {
+			outLines.push(line)
+			fence = open
+			continue
+		}
+
+		let buf = ''
+		let hadComment = false
+		let col = 0
+		while (col < line.length) {
+			if (line[col] === '`') {
+				let end = col
+				while (end < line.length && line[end] === '`') end += 1
+				const close = findInlineCodeClose(line, end, end - col)
+				if (close !== -1) {
+					buf += line.slice(col, close)
+					col = close
+					continue
+				}
+				buf += line.slice(col, end)
+				col = end
+				continue
+			}
+			if (line.startsWith('<!--', col)) {
+				const found = findCommentClose(lines, r, col + 4, fence)
+				if (found) {
+					hadComment = true
+					if (found.line === r) {
+						col = found.col
+						continue
+					}
+					inComment = true
+					commentEnd = found
+					break
+				}
+				buf += line.slice(col)
+				break
+			}
+			buf += line[col]
+			col += 1
+		}
+		if (!(hadComment && buf.trim() === '')) {
+			outLines.push(buf)
+		}
+	}
+	return outLines.join('\n')
+}
+
+/** Count effective Unicode code points after stripping non-code HTML comments and trimming. */
+export function effectiveCharCount(text) {
+	return Array.from(stripHtmlComments(String(text ?? '')).trim()).length
+}
+
 /** Whether a Markdown string contains real user/model content beyond headings and HTML comments (used so empty starter templates are not injected). */
 export function isSubstantiveMarkdown(text) {
 	if (typeof text !== 'string' || text.trim() === '') return false
-	const stripped = text
-		.replace(/<!--[\s\S]*?-->/g, '')
+	const stripped = stripHtmlComments(text)
 		.split(/\r?\n/)
 		.filter((line) => !/^#{1,6}\s+/.test(line.trim()))
 		.join('\n')
@@ -403,7 +593,7 @@ function clipSectionLines(sectionLines, budget) {
 
 /** Clip Markdown text to a character budget for prompt injection. */
 export function clipMarkdownForPrompt(text, maxChars) {
-	const trimmed = typeof text === 'string' ? text.trim() : ''
+	const trimmed = typeof text === 'string' ? stripHtmlComments(text).trim() : ''
 	if (trimmed === '') return ''
 	const chars = Array.from(trimmed)
 	if (chars.length <= maxChars) return trimmed
