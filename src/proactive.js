@@ -16,10 +16,16 @@ export const MAX_PROACTIVE_CHARS = 420
 const MAX_EMBED_PROMPT_CHARS = 320
 const DAY_MS = 86_400_000
 
-const EXPLICIT_RECALL_RE = /上次|之前|以前|记得|约定|偏好|习惯|历史|专题|当初|为什么|怎么修|踩坑|remember|previous|earlier|last time|history/i
-const PROACTIVE_FILLER_WORDS = new Set([
+const EXPLICIT_RECALL_RE = /上次|之前|以前|记得|当初|踩坑|约定|偏好|习惯|remember|previous|previously|earlier|last time/i
+const HIGH_SIGNAL_ENTITY_RE =
+	/(?:[A-Za-z0-9_.-]+[\/\\][A-Za-z0-9_./\\-]+|\.[a-zA-Z0-9]{1,6}\b|`[^`]{2,}`|\b(?:SQLITE|ERR)_[A-Z0-9_]+\b|\bHTTP\s*[45]\d{2}\b|\b[a-z]+_[a-z0-9_]+\b|\b[a-z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]*\b)/i
+export const PROACTIVE_GENERIC_TERMS = new Set([
 	'约定', '偏好', '习惯', '历史', '专题', '踩坑', '方案', '情况', '问题',
+	'审查', '审阅', '检查', '看看', '看一下', '查看', '修改', '改一下', '改下', '调整', '处理', '继续', '帮我', '帮忙',
+	'版本', '文件', '文档', '代码', '计划', '内容', '东西', '地方', '部分', '这里', '那里', '上面', '下面',
+	'这个', '那个', '测试', '失败', '为什么', 'v1', 'v2', 'v3',
 ])
+const PROACTIVE_FILLER_WORDS = PROACTIVE_GENERIC_TERMS
 const FENCED_CODE_RE = /```[\s\S]*?```/g
 const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
 const RECALL_TAG_RE = /<dsh-memora-recall>[\s\S]*?<\/dsh-memora-recall>/gi
@@ -51,38 +57,174 @@ function formatDateShort(ts) {
 	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
 }
 
-function clipOneLine(text, maxChars) {
-	const flat = String(text ?? '')
-		.replace(/\s+/g, ' ')
-		.trim()
-	const chars = Array.from(flat)
-	return chars.length > maxChars ? chars.slice(0, maxChars).join('').trimEnd() + '…' : flat
+const OVERSIZED_CODE_PLACEHOLDER = '[代码片段略]'
+const BACKTICK_SPAN_RE = /`[^`]+`/g
+const ASCII_TOKEN_RE = /[A-Za-z0-9_./:-]+/g
+
+function collapseOversizedBackticks(flat, maxChars) {
+	return flat.replace(BACKTICK_SPAN_RE, (span) =>
+		Array.from(span).length > maxChars ? OVERSIZED_CODE_PLACEHOLDER : span,
+	)
 }
 
-function focusExcerptOneLine(text, queryTerms, maxChars) {
-	const flat = String(text ?? '')
-		.replace(/\s+/g, ' ')
-		.trim()
+function computeIndivisibleSpans(flat) {
+	const spans = []
+	const charOffsetAt = (utf16Idx) => Array.from(flat.slice(0, utf16Idx)).length
+	const pushMatch = (re, kind) => {
+		re.lastIndex = 0
+		let m
+		while ((m = re.exec(flat)) !== null) {
+			const start = charOffsetAt(m.index)
+			const end = start + Array.from(m[0]).length
+			spans.push({ start, end, kind })
+		}
+	}
+	pushMatch(BACKTICK_SPAN_RE, 'code')
+	const codeSpans = spans.slice()
+	ASCII_TOKEN_RE.lastIndex = 0
+	let m
+	while ((m = ASCII_TOKEN_RE.exec(flat)) !== null) {
+		const start = charOffsetAt(m.index)
+		const end = start + Array.from(m[0]).length
+		const insideCode = codeSpans.some((c) => start >= c.start && end <= c.end)
+		if (!insideCode) spans.push({ start, end, kind: 'ident' })
+	}
+	spans.sort((a, b) => a.start - b.start || b.end - a.end)
+	return spans
+}
+
+function finalizeWindow(chars, start, end, maxChars) {
+	const hasPrefix = start > 0
+	const hasSuffix = end < chars.length
+	const prefix = hasPrefix ? '…' : ''
+	const suffix = hasSuffix ? '…' : ''
+	const body = chars.slice(start, end).join('').trim()
+	const out = prefix + body + suffix
+	if (Array.from(out).length <= maxChars) return out
+	const innerBudget = Math.max(0, maxChars - (hasPrefix ? 1 : 0) - (hasSuffix ? 1 : 0))
+	return prefix + chars.slice(start, start + innerBudget).join('').trimEnd() + suffix
+}
+
+function clipToSpanBoundaries(chars, rawStart, rawEnd, spans, maxChars) {
+	const total = chars.length
+	let start = Math.max(0, Math.min(total, rawStart))
+	let end = Math.max(start, Math.min(total, rawEnd))
+
+	const budget = () => Math.max(1, maxChars - (start > 0 ? 1 : 0) - (end < total ? 1 : 0))
+	while (end - start > budget()) {
+		const endSpan = spans.find((s) => s.start < end && end < s.end)
+		if (endSpan) {
+			end = endSpan.start
+			continue
+		}
+		const startSpan = spans.find((s) => s.start < start && start < s.end)
+		if (startSpan) {
+			start = startSpan.end
+			continue
+		}
+		end -= 1
+	}
+	for (const s of spans) {
+		if (s.start < start && start < s.end) start = s.end
+		if (s.start < end && end < s.end) end = s.start
+	}
+	if (end <= start) return null
+	return finalizeWindow(chars, start, end, maxChars)
+}
+
+/** Clip text to a single line within `maxChars`, collapsing oversized backtick spans and preserving whole tokens. */
+export function clipOneLine(text, maxChars) {
+	const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 150
+	const rawFlat = String(text ?? '').replace(/\s+/g, ' ').trim()
+	if (rawFlat === '') return ''
+	const flat = collapseOversizedBackticks(rawFlat, limit)
 	const chars = Array.from(flat)
-	if (chars.length <= maxChars) return flat
+	if (chars.length <= limit) return flat
+	const spans = computeIndivisibleSpans(flat)
+	const clipped = clipToSpanBoundaries(chars, 0, Math.min(chars.length, limit - 1), spans, limit)
+	if (clipped !== null && Array.from(clipped).length <= limit) return clipped
+	return chars.slice(0, Math.max(0, limit - 1)).join('').trimEnd() + '…'
+}
+
+/** Return a single-line excerpt focused on the best query match while upholding span-integrity and length invariants. */
+export function focusExcerptOneLine(text, queryTerms, maxChars) {
+	const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 160
+	const rawFlat = String(text ?? '').replace(/\s+/g, ' ').trim()
+	if (rawFlat === '') return ''
+	const flat = collapseOversizedBackticks(rawFlat, limit)
+	const chars = Array.from(flat)
+	if (chars.length <= limit) return flat
+
 	const lower = flat.toLowerCase()
-	let bestPos = -1
+	let mStart = -1
+	let mEnd = -1
 	if (Array.isArray(queryTerms) && queryTerms.length > 0) {
 		for (const term of queryTerms) {
+			if (typeof term !== 'string' || term === '') continue
 			const idx = lower.indexOf(term.toLowerCase())
 			if (idx >= 0) {
-				const codePtIdx = Array.from(flat.slice(0, idx)).length
-				if (bestPos < 0 || codePtIdx > bestPos) bestPos = codePtIdx
+				const s = Array.from(flat.slice(0, idx)).length
+				const e = s + Array.from(term).length
+				if (mStart < 0 || s > mStart) {
+					mStart = s
+					mEnd = e
+				}
 			}
 		}
 	}
-	if (bestPos >= 0 && bestPos + 24 > maxChars) {
-		const start = Math.max(0, Math.min(chars.length - maxChars, bestPos - Math.floor(maxChars * 0.35)))
-		const prefix = start > 0 ? '…' : ''
-		const suffix = start + maxChars < chars.length ? '…' : ''
-		return prefix + chars.slice(start, start + maxChars).join('').trim() + suffix
+	if (mStart < 0) return clipOneLine(flat, limit)
+
+	const spans = computeIndivisibleSpans(flat)
+	const enclosing = spans.find((s) => s.start <= mStart && mEnd <= s.end)
+	const anchorStart = enclosing ? enclosing.start : mStart
+	const anchorEnd = enclosing ? enclosing.end : mEnd
+	const anchorLen = anchorEnd - anchorStart
+
+	if (anchorLen > limit) {
+		return chars.slice(mStart, mStart + Math.max(0, limit - 1)).join('') + '…'
 	}
-	return chars.slice(0, maxChars).join('').trimEnd() + '…'
+
+	const avail = Math.max(0, limit - 2)
+	let start = Math.max(0, anchorStart - Math.floor(Math.max(0, avail - anchorLen) * 0.45))
+	let end = Math.min(chars.length, start + avail)
+	if (anchorEnd > end) {
+		end = anchorEnd
+		start = Math.max(0, end - avail)
+	}
+	if (start === 0) end = Math.min(chars.length, limit - 1)
+	if (end === chars.length) start = Math.max(0, end - (limit - 1))
+	if (start > anchorStart) start = anchorStart
+	if (end < anchorEnd) end = anchorEnd
+
+	for (const s of spans) {
+		if (s === enclosing) continue
+		if (s.start < start && start < s.end && s.end <= anchorStart) start = s.end
+		if (s.start < end && end < s.end && s.start >= anchorEnd) end = s.start
+	}
+	const fits = () => {
+		const p = start > 0 ? 1 : 0
+		const q = end < chars.length ? 1 : 0
+		return p + q + (end - start) <= limit
+	}
+	while (!fits() && (start < anchorStart || end > anchorEnd)) {
+		if (start < anchorStart) {
+			const hit = spans.find((s) => s !== enclosing && s.start <= start && start < s.end)
+			if (hit && hit.end <= anchorStart) start = hit.end
+			else start += 1
+		} else if (end > anchorEnd) {
+			const hit = spans.find((s) => s !== enclosing && s.start < end && end <= s.end)
+			if (hit && hit.start >= anchorEnd) end = hit.start
+			else end -= 1
+		}
+	}
+	while (start < anchorStart && chars[start] === ' ') start += 1
+	while (end > anchorEnd && chars[end - 1] === ' ') end -= 1
+	for (const s of spans) {
+		if (s === enclosing) continue
+		if (s.start < start && start < s.end && s.end <= anchorStart) start = s.end
+		if (s.start < end && end < s.end && s.start >= anchorEnd) end = s.start
+	}
+	return finalizeWindow(chars, start, end, limit)
 }
 
 function escapeReminder(text) {
@@ -253,6 +395,24 @@ export function cleanPromptForEmbedding(prompt) {
 	return chars.length > MAX_EMBED_PROMPT_CHARS ? chars.slice(0, MAX_EMBED_PROMPT_CHARS).join('').trim() : cleaned
 }
 
+/** Extract deduplicated specific query terms excluding generic filler/action words. */
+export function extractSpecificQueryTerms(text) {
+	if (typeof text !== 'string' || text.trim() === '') return []
+	const rawTerms = extractSearchTerms(text, { dropStopWords: true, dropLooseSingleCjk: true })
+	const seen = new Set()
+	const out = []
+	for (const term of rawTerms) {
+		const t = String(term ?? '').trim()
+		if (t === '' || Array.from(t).length < 2) continue
+		const lower = t.toLowerCase()
+		if (PROACTIVE_GENERIC_TERMS.has(lower)) continue
+		if (seen.has(lower)) continue
+		seen.add(lower)
+		out.push(t)
+	}
+	return out
+}
+
 /** Decide in < 0.1ms whether a user prompt warrants proactive memory recall. */
 export function shouldProactiveRecall(prompt) {
 	if (typeof prompt !== 'string') return false
@@ -260,16 +420,15 @@ export function shouldProactiveRecall(prompt) {
 	if (trimmed === '') return false
 	if (isJunkRaw(trimmed)) return false
 
-	// Explicit recall intent always triggers, even for short phrases like "上次怎么修的".
-	if (EXPLICIT_RECALL_RE.test(trimmed)) return true
-
-	// Strip fenced code blocks to judge whether the user actually wrote a question/topic.
-	const prose = trimmed.replace(FENCED_CODE_RE, ' ').trim()
+	const prose = cleanPromptText(prompt)
 	if (prose === '') return false
+	if (EXPLICIT_RECALL_RE.test(prose)) return true
+
 	const meaningful = prose.replace(/[\s\p{P}\p{S}]/gu, '')
 	if (Array.from(meaningful).length < 8) return false
 
-	return true
+	if (HIGH_SIGNAL_ENTITY_RE.test(prose)) return true
+	return extractSpecificQueryTerms(prose).length >= 2
 }
 
 /** Extract concise, high-signal search keywords from a natural-language user prompt using compound-preserving segmentation (`数据库`, `服务器`, `锁库`, `D盘`, `30天`) and stop-word filtering. */
