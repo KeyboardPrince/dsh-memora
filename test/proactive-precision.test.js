@@ -4,7 +4,7 @@ import { createTempMindEnv } from './helpers.js'
 import { openStore } from '../src/store.js'
 import { writeMuseFile, resolveTopicLocation } from '../src/muse-files.js'
 import { createStandingSnapshotCache } from '../src/session-cache.js'
-import { museWorkspaceMemoryTool } from '../src/muse-tools.js'
+import { MUSE_MAINTAIN_NOTICE, museWorkspaceMemoryTool } from '../src/muse-tools.js'
 import { createModelToolRegistrations } from '../src/host-tools.js'
 import { createSessionBuffer } from '../src/ingest.js'
 import {
@@ -14,6 +14,7 @@ import {
 	clipOneLine,
 	deduplicateSemanticItems,
 	focusExcerptOneLine,
+	formatRecallInjection,
 	shouldProactiveRecall,
 } from '../src/proactive.js'
 
@@ -478,5 +479,27 @@ describe('Task 4: file-scoped writtenFactIds and same-session semantic suppressi
 		} finally {
 			env.cleanup()
 		}
+	})
+})
+
+describe('Task 5: progressive-disclosure prompt and tool descriptions', () => {
+	it('aligns MUSE_MAINTAIN_NOTICE, mind_memory_search, and formatRecallInjection to semantic-only pre-recall', () => {
+		assert.ok(MUSE_MAINTAIN_NOTICE.includes('自动预召回仅含高置信度事实与专题'))
+		assert.ok(MUSE_MAINTAIN_NOTICE.includes('不含对话原话与工程流水'))
+		assert.ok(MUSE_MAINTAIN_NOTICE.includes('mind_memory_search'))
+
+		const regs = createModelToolRegistrations({
+			defineTool: (def) => def,
+			memoryEnabled: () => true,
+			projectRootForSession: () => null,
+			getStore: () => null,
+		})
+		const searchTool = regs.find(([name]) => name === 'mind_memory_search')[1]({ register: (def) => def })
+		assert.ok(searchTool.description.includes('自动预召回不含历史对话原话与工程流水'))
+
+		const msgBlock = formatRecallInjection({ items: ['[事实 1] SQLite WAL · busy_timeout：5000ms'], mode: 'message' })
+		const sysBlock = formatRecallInjection({ items: ['[事实 1] SQLite WAL · busy_timeout：5000ms'], mode: 'systemPrompt' })
+		assert.ok(msgBlock.includes('仅含事实/专题；查历史原话与工程记录请调 mind_memory_search'))
+		assert.ok(sysBlock.includes('仅含事实/专题；查历史原话与工程记录请调 mind_memory_search'))
 	})
 })

@@ -445,6 +445,7 @@ export function createModelToolRegistrations(deps) {
 				defineTool({
 					name: 'mind_memory_search',
 					description:
+						'自动预召回不含历史对话原话与工程流水；当上下文缺少历史讨论细节、既往修复记录，或用户提到“上次/之前”时，请主动调用本工具。' +
 						'在本地原话库中按关键词与语义搜索历史对话原话，用于追溯用户或助手以前具体说过什么。' +
 						'query 尽量写简短的核心名词、实体或主题词（例如「下拉菜单」「数据库备份」），比整句更容易命中；多个词用空格隔开时要求同一条原话里都出现。' +
 						'每条结果都带 ts（毫秒时间戳）与 date（YYYY-MM-DD HH:mm），用来判断新旧结论的先后；传 days 可只看最近几天的原话。' +
