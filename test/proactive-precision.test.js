@@ -531,6 +531,15 @@ describe('Scope isolation: omitted scope must stay person-only', () => {
 				limit: 10,
 			})
 			assert.deepEqual(unknownScopeHits.map((hit) => hit.id), [person.id])
+			const allFactHits = store.searchFacts({
+				query: 'scopeleak',
+				scope: { kind: 'all', key: '' },
+				limit: 10,
+			})
+			assert.deepEqual(
+				new Set(allFactHits.map((hit) => hit.id)),
+				new Set([person.id, projectA.id, projectB.id]),
+			)
 
 			const vectorHits = store.searchAuxByVector({
 				vector: new Float32Array([1, 0, 0, 0]),
@@ -545,6 +554,31 @@ describe('Scope isolation: omitted scope must stay person-only', () => {
 				limit: 10,
 			})
 			assert.deepEqual(unknownScopeVectors.map((hit) => hit.refId), [person.id])
+			const allVectorHits = store.searchAuxByVector({
+				vector: new Float32Array([1, 0, 0, 0]),
+				scope: { kind: 'all', key: '' },
+				refTypes: ['fact'],
+				limit: 10,
+			})
+			assert.deepEqual(
+				new Set(allVectorHits.map((hit) => hit.refId)),
+				new Set([person.id, projectA.id, projectB.id]),
+			)
+
+			const allListed = store.listFacts({
+				query: 'scopeleak',
+				scope: { kind: 'all', key: '' },
+				limit: 10,
+			})
+			assert.deepEqual(
+				new Set(allListed.rows.map((hit) => hit.id)),
+				new Set([person.id, projectA.id, projectB.id]),
+			)
+			const implicitAllListed = store.listFacts({ query: 'scopeleak', limit: 10 })
+			assert.deepEqual(
+				new Set(implicitAllListed.rows.map((hit) => hit.id)),
+				new Set([person.id, projectA.id, projectB.id]),
+			)
 
 			const recalled = buildProactiveRecall({
 				store,

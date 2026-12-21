@@ -9,6 +9,12 @@ export const SCOPE_PERSON = 'person'
 /** Memories that belong to one project directory tree. */
 export const SCOPE_PROJECT = 'project'
 
+/** Explicit cross-scope search marker. Missing scope remains a safe person-only default. */
+export const SCOPE_ALL = 'all'
+
+/** Canonical explicit all-scope selector. */
+export const ALL_SCOPE = Object.freeze({ kind: SCOPE_ALL, key: '' })
+
 /** Hex characters kept from the path digest. */
 export const SCOPE_KEY_LENGTH = 12
 

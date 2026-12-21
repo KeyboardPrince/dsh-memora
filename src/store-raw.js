@@ -1,4 +1,4 @@
-import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
+import { SCOPE_ALL, SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
 import { isEmbeddableRawText, isJunkRaw, normalizeAck, normalizeForDedup } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
 import { cosineSimilarity, normalizeVector } from './vec-index.js'
@@ -1895,7 +1895,9 @@ export function createRawMethods({
 		const minScore = Number.isFinite(options.minScore) ? options.minScore : -Infinity
 		const includePerson = options.includePerson !== false
 		const scope =
-			options.scope?.kind === SCOPE_PROJECT || options.scope?.kind === SCOPE_PERSON
+			options.scope?.kind === SCOPE_PROJECT ||
+			options.scope?.kind === SCOPE_PERSON ||
+			options.scope?.kind === SCOPE_ALL
 				? options.scope
 				: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 		const refTypeSet = Array.isArray(options.refTypes) && options.refTypes.length > 0
@@ -1926,11 +1928,13 @@ export function createRawMethods({
 			if (entry.refType === 'fact' && inactiveFacts !== null && inactiveFacts.has(entry.refId)) continue
 			if (entry.refType === 'digest' && inactiveDigests !== null && inactiveDigests.has(entry.refId)) continue
 			if (entry.unitVec.length !== dim) continue
-			if (scope?.kind === SCOPE_PROJECT) {
+			if (scope.kind === SCOPE_ALL) {
+				// Explicit all-scope search: no project filter.
+			} else if (scope.kind === SCOPE_PROJECT) {
 				const matchProj = entry.scopeKind === SCOPE_PROJECT && entry.scopeKey === scope.key
 				const matchPerson = includePerson && entry.scopeKind === SCOPE_PERSON
 				if (!matchProj && !matchPerson) continue
-			} else if (scope?.kind === SCOPE_PERSON) {
+			} else if (scope.kind === SCOPE_PERSON) {
 				if (entry.scopeKind !== SCOPE_PERSON) continue
 			}
 

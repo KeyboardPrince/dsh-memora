@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto'
 
-import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
+import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_ALL, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { buildSegmentedQuery, tokenizeForIndex } from './tokenize.js'
 
 const MAX_ENTITIES_PER_TEXT = 14
@@ -156,6 +156,7 @@ function inclusiveFactScope(scope, includePerson = false) {
 	if (scope === undefined || scope === null) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 	}
+	if (scope.kind === SCOPE_ALL) return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
 		if (includePerson) {
 			return {
@@ -896,7 +897,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			const pool = Math.min(Math.max(offset + limit, 80), 400)
 			const matched = searchFacts({
 				query,
-				scope: options.scope,
+				scope: options.scope ?? ALL_SCOPE,
 				includeHistory: status !== 'active',
 				limit: pool,
 			})

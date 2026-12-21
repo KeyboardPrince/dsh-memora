@@ -94,6 +94,7 @@ function likePattern(keyword) {
 
 export function tierFilter(scope) {
 	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope.kind === 'all') return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PROJECT, scope.key] }
 	}
@@ -106,6 +107,7 @@ export function tierFilter(scope) {
 /** Inclusive tier filter: when `scope.kind === 'project'`, matches both project-scoped rows (`scope_kind = 'project' AND scope_key = ?`) AND person-scoped global rows (`scope_kind = 'person'`), while strictly isolating every other project. */
 export function tierFilterInclusive(scope) {
 	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope.kind === 'all') return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
 		return {
 			sql: ' AND ((scope_kind = ? AND scope_key = ?) OR scope_kind = ?)',

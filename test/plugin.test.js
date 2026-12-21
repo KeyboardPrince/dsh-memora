@@ -1550,6 +1550,15 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 		apply(ctx)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 		const session = { id: 's-digest', header: {} }
+		const seedStore = openStore(join(home, 'mind', 'mind.db'))
+		seedStore.upsertFact({
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			subject: '全库项目事实',
+			predicate: 'scope_all_probe',
+			object: '项目 facts 必须参与全库搜索',
+		})
+		seedStore.close()
 
 		emitEvents(listeners, session, [
 			{ type: 'user/message', seq: 1, time: Date.now(), data: { id: 'u1', source: { kind: 'user' }, content: [{ type: 'text', text: '修一下数据库报错' }] } },
@@ -1564,6 +1573,12 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 		assert.ok(Array.isArray(hit.digests) && hit.digests.length >= 1, 'engineering digest returned by mind_memory_search')
 		assert.match(hit.digests[0].summary, /store-raw\.js/)
 		assert.match(hit.digests[0].summary, /SQLITE_BUSY/)
+		const allFactHit = await searchTool.execute({ query: '全库项目事实', scope: 'all' }, { agent: { session } })
+		assert.equal(allFactHit.ok, true)
+		assert.ok(
+			allFactHit.facts.some((fact) => fact.object.includes('项目 facts 必须参与全库搜索')),
+			'scope=all must include project-scoped facts',
+		)
 	} finally {
 		disposeAll()
 	}

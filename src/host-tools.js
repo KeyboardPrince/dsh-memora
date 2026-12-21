@@ -13,7 +13,7 @@ import {
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
-import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
+import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
 
 /** Track which tools are mounted in which scope, and why a mount failed. */
 export function createToolStatusTracker(expectedCount) {
@@ -526,7 +526,7 @@ export function createModelToolRegistrations(deps) {
 										limit: 4,
 									})
 								: []
-						const effectiveScope = fallbackScope === 'all' ? undefined : primaryScope
+						const effectiveScope = wantAll || fallbackScope === 'all' ? ALL_SCOPE : primaryScope
 						const digests =
 							typeof store.searchToolDigests === 'function'
 								? store
