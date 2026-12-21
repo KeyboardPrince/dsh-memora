@@ -745,12 +745,15 @@ export function deduplicateSemanticItems(items) {
 export function buildProactiveRecall(options = {}) {
 	const prompt = typeof options.prompt === 'string' ? options.prompt : ''
 	const gateText = typeof options.gateText === 'string' && options.gateText !== '' ? options.gateText : prompt
+	const includeDebug = options.includeDebugCandidates === true
 	if (!shouldProactiveRecall(gateText)) {
-		return { block: '', refs: [], clues: [], items: [] }
+		return includeDebug ? { block: '', refs: [], clues: [], items: [], debugCandidates: [] } : { block: '', refs: [], clues: [], items: [] }
 	}
 	const supplied = typeof options.preExtractedQuery === 'string' ? options.preExtractedQuery.trim() : ''
 	const query = supplied !== '' ? supplied : extractRecallQuery(gateText)
-	if (query === '') return { block: '', refs: [], clues: [], items: [] }
+	if (query === '') {
+		return includeDebug ? { block: '', refs: [], clues: [], items: [], debugCandidates: [] } : { block: '', refs: [], clues: [], items: [] }
+	}
 	const suppliedKeywordQuery = typeof options.keywordQuery === 'string' ? options.keywordQuery.trim() : ''
 	const keywordQuery = suppliedKeywordQuery !== '' ? suppliedKeywordQuery : query
 
@@ -985,7 +988,19 @@ export function buildProactiveRecall(options = {}) {
 		}
 	}
 
-	if (byRef.size === 0) return { block: '', refs: [], clues: [], items: [] }
+	const debugCandidates = options.includeDebugCandidates === true
+		? [...byRef.values()].map((c) => ({
+				ref: c.ref,
+				kind: c.kind,
+				text: c.line ?? c.rawText ?? c.haystack ?? '',
+				...(Number.isFinite(c.vectorSim) ? { vectorSim: c.vectorSim } : {}),
+				...(Number.isFinite(c.bm25Score) ? { bm25Score: c.bm25Score } : {}),
+				...(Number.isFinite(c.zScore) ? { zScore: c.zScore } : {}),
+			}))
+		: null
+	const withDebug = (res) => (debugCandidates !== null ? { ...res, debugCandidates } : res)
+
+	if (byRef.size === 0) return withDebug({ block: '', refs: [], clues: [], items: [] })
 
 	// Assign ordinal BM25 rank bonuses strictly within this query's lexical fact hits.
 	const bm25RankBonusByRef = new Map()
@@ -1059,11 +1074,11 @@ export function buildProactiveRecall(options = {}) {
 		})
 	}
 
-	if (scored.length === 0) return { block: '', refs: [], clues: [], items: [] }
+	if (scored.length === 0) return withDebug({ block: '', refs: [], clues: [], items: [] })
 
 	// Pre-margin output-grounded L1 clustering dedup.
 	const deduped = deduplicateSemanticItems(scored)
-	if (deduped.length === 0) return { block: '', refs: [], clues: [], items: [] }
+	if (deduped.length === 0) return withDebug({ block: '', refs: [], clues: [], items: [] })
 
 	// Pure-evidence margin abstention before recency/scope/kind multipliers.
 	deduped.sort((a, b) => b.evidenceScore - a.evidenceScore || b.finalScore - a.finalScore)
@@ -1071,7 +1086,7 @@ export function buildProactiveRecall(options = {}) {
 	const medianEvidence = deduped[Math.floor(deduped.length / 2)].evidenceScore
 	const strongLexBypass = deduped[0].specificHits >= 2 && deduped[0].lexScore >= 0.75
 	if (!strongLexBypass && deduped.length >= 3 && bestEvidence - medianEvidence < MIN_PROACTIVE_MARGIN && bestEvidence < 0.80) {
-		return { block: '', refs: [], clues: [], items: [] }
+		return withDebug({ block: '', refs: [], clues: [], items: [] })
 	}
 
 	deduped.sort((a, b) => b.finalScore - a.finalScore || (b.ts ?? 0) - (a.ts ?? 0))
@@ -1089,7 +1104,7 @@ export function buildProactiveRecall(options = {}) {
 		kept.push(item)
 		usedChars += len
 	}
-	if (kept.length === 0) return { block: '', refs: [], clues: [], items: [] }
+	if (kept.length === 0) return withDebug({ block: '', refs: [], clues: [], items: [] })
 
 	const refs = kept.map((k) => k.ref)
 	if (store && typeof store.recordTopicHit === 'function') {
@@ -1113,7 +1128,7 @@ export function buildProactiveRecall(options = {}) {
 
 	const block = formatRecallInjection({ items: kept, mode })
 	const clues = kept.map((k) => ({ ref: k.ref, text: k.line }))
-	return { block, refs, clues, items: kept }
+	return withDebug({ block, refs, clues, items: kept })
 }
 
 /** Run high-confidence, deduplicated proactive recall for the current turn. */

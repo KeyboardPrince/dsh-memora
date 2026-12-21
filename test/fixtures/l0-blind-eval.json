@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "standingDocs": {
+    "globalMemory": "# 全体记忆\n\n## 关于你\n- **交流方式**：先给结论再给步骤，不要寒暄和客套话。\n- **默认语言**：全部技术说明与提交信息保持简体中文，代码标识符保留英文。\n- **工作时段**：平日晚上八点后处理个人开源项目，周末上午做文档整理。\n\n## 跨项目规则\n- **依赖安装工具**：多包仓库一律采用 pnpm，禁止混用 npm install。\n- **敏感信息处理**：任何配置示例里的密钥都要先脱敏成占位符再落盘。\n- **冷备存放盘符**：每周日把完整归档压成 gzip 放到 E 盘备份箱。\n\n## 当前高层状态\n- **当前关注主线**：推进本地检索工具的召回质量与延迟优化。\n",
+    "globalTopics": {
+      "写作与审稿": "> 适用范围：撰写博客、复盘文档和对外发布说明时适用\n\n- **标题句式**：技术复盘尽量用具体结果数字开头，不用空泛口号。\n- **段落节奏**：每段控制在三行以内，关键权衡用对比列表展开。\n- **配图来源**：优先用实测截图和简明流程图，不放装饰性插画。\n",
+      "硬件与开发环境": "> 适用范围：排查本机性能、内存或外设配置时适用\n\n- **主力终端**：Windows 11 桌面主机搭配 PowerShell 7。\n- **内存规格**：双通道 32GB DDR5，常驻容器上限设在 8GB。\n- **外接显示**：主屏 4K 144Hz 缩放 150%，副屏竖放阅读日志。\n",
+      "阅读与笔记习惯": "> 适用范围：整理论文摘要、书单与长期知识卡片时适用\n\n- **文献归档格式**：论文要点按问题、方法、实验结果、局限性四段记录。\n- **复读间隔**：收藏文章两周内未打开则移出待读清单。\n"
+    },
+    "workspaces": {
+      "alpha": {
+        "name": "AlphaGateway",
+        "memory": "# 本项目记忆\n\n## 项目定位\n- **服务定位**：多租户 API 网关与流量分发层，使用 Node.js 编写。\n\n## 核心边界\n- **鉴权协议**：统一走 OAuth2 Bearer 令牌，不接受 URL 查询参数传密钥。\n- **限流算法**：网关入口采用滑动窗口计数，单租户默认每秒 120 次请求。\n\n## 当前状态\n- **灰度发布节奏**：新版本先放 10% 内部流量观察两小时，无 5xx 飙升再全量。\n",
+        "topics": {
+          "压测与告警": "> 适用范围：执行接口压测、排查延迟抖动或配置告警时适用\n\n- **延迟告警阈值**：P99 响应时间超过 250ms 持续三分钟即触发飞书告警。\n- **熔断恢复窗口**：下游故障熔断后冷却 45 秒再放行半开探测请求。\n",
+          "日志留存策略": "> 适用范围：调整请求日志格式、体积或归档周期时适用\n\n- **请求日志脱敏**：Authorization 请求头和身份证字段在落盘前必须掩码。\n- **滚动清理周期**：访问日志按日切分，保留 14 天后自动打包转存。\n"
+        }
+      },
+      "beta": {
+        "name": "BetaLedger",
+        "memory": "# 本项目记忆\n\n## 项目定位\n- **系统职责**：个人记账与对账小工具，本地 SQLite 单文件存储。\n\n## 核心边界\n- **货币精度**：金额一律按整数最小单位存储，禁止直接用浮点数累加。\n- **导入校验**：CSV 对账单必须带 UTF-8 BOM 并校验日期列为 YYYY-MM-DD。\n\n## 当前状态\n- **导出格式目标**：本月补齐季度收支汇总表格导出。\n",
+        "topics": {
+          "对账与异常排查": "> 适用范围：核对银行账单差异、重复流水或退款记录时适用\n\n- **重复流水判重**：以交易时间、金额和对手方账号三元组生成 SHA-256 指纹。\n- **退款记账口径**：原订单退款计为负数冲销，不单独算作新收入。\n"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "p01",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "跟我聊天时开场怎么说比较合适，需要寒暄吗？",
+      "expectedFactSubstrings": ["先给结论再给步骤"]
+    },
+    {
+      "id": "p02",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "写 commit 说明的时候用什么语种比较好？",
+      "expectedFactSubstrings": ["简体中文"]
+    },
+    {
+      "id": "p03",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "克隆完多包仓以后我应该敲什么命令装依赖？",
+      "expectedFactSubstrings": ["pnpm"]
+    },
+    {
+      "id": "p04",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "礼拜天整理完的压缩包通常存到哪块盘里？",
+      "expectedFactSubstrings": ["E 盘"]
+    },
+    {
+      "id": "p05",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "准备发一篇技术复盘文章，开头起名有什么讲究？",
+      "expectedFactSubstrings": ["具体结果数字"]
+    },
+    {
+      "id": "p06",
+      "split": "paraphrased",
+      "scope": "person",
+      "query": "我这台电脑里跑 Docker 最多给它留多少内存？",
+      "expectedFactSubstrings": ["8GB"]
+    },
+    {
+      "id": "p07",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "客户端能把 token 直接拼在网址问号后面传过来吗？",
+      "expectedFactSubstrings": ["OAuth2 Bearer"]
+    },
+    {
+      "id": "p08",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "每个客户每秒钟最多可以打多少次接口？",
+      "expectedFactSubstrings": ["120"]
+    },
+    {
+      "id": "p09",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "线上长尾耗时飙到多高会发通知到群里？",
+      "expectedFactSubstrings": ["250ms"]
+    },
+    {
+      "id": "p10",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "上游挂了跳闸以后要等多久才重新试探放流量？",
+      "expectedFactSubstrings": ["45 秒"]
+    },
+    {
+      "id": "p11",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "存钱数的时候为什么不能直接用小数点 float？",
+      "expectedFactSubstrings": ["整数最小单位"]
+    },
+    {
+      "id": "p12",
+      "split": "paraphrased",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "买家退回来的钱在账本里算作挣钱还是抵扣？",
+      "expectedFactSubstrings": ["负数冲销"]
+    },
+    {
+      "id": "l01",
+      "split": "lexical",
+      "scope": "person",
+      "query": "查一下我的交流方式偏好",
+      "expectedFactSubstrings": ["先给结论再给步骤"]
+    },
+    {
+      "id": "l02",
+      "split": "lexical",
+      "scope": "person",
+      "query": "跨项目规则里依赖安装工具是什么",
+      "expectedFactSubstrings": ["pnpm"]
+    },
+    {
+      "id": "l03",
+      "split": "lexical",
+      "scope": "person",
+      "query": "敏感信息处理要怎么做",
+      "expectedFactSubstrings": ["脱敏"]
+    },
+    {
+      "id": "l04",
+      "split": "lexical",
+      "scope": "person",
+      "query": "主力终端和内存规格是多少",
+      "expectedFactSubstrings": ["Windows 11", "32GB"]
+    },
+    {
+      "id": "l05",
+      "split": "lexical",
+      "scope": "person",
+      "query": "文献归档格式怎么记录",
+      "expectedFactSubstrings": ["四段记录"]
+    },
+    {
+      "id": "l06",
+      "split": "lexical",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "AlphaGateway 的限流算法是什么",
+      "expectedFactSubstrings": ["滑动窗口计数"]
+    },
+    {
+      "id": "l07",
+      "split": "lexical",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "灰度发布节奏怎么安排",
+      "expectedFactSubstrings": ["10%"]
+    },
+    {
+      "id": "l08",
+      "split": "lexical",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "请求日志脱敏和滚动清理周期怎么配",
+      "expectedFactSubstrings": ["Authorization", "14 天"]
+    },
+    {
+      "id": "l09",
+      "split": "lexical",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "CSV 导入校验要求是什么",
+      "expectedFactSubstrings": ["UTF-8 BOM"]
+    },
+    {
+      "id": "l10",
+      "split": "lexical",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "重复流水判重怎么计算指纹",
+      "expectedFactSubstrings": ["SHA-256"]
+    },
+    {
+      "id": "n01",
+      "split": "negative",
+      "scope": "person",
+      "query": "今天下午会下雨吗，出门需要带伞吗？",
+      "forbiddenSubstrings": ["pnpm", "E 盘", "32GB"]
+    },
+    {
+      "id": "n02",
+      "split": "negative",
+      "scope": "person",
+      "query": "帮我推荐几部评分不错的科幻电影",
+      "forbiddenSubstrings": ["OAuth2", "UTF-8 BOM", "先给结论"]
+    },
+    {
+      "id": "n03",
+      "split": "negative",
+      "scope": "person",
+      "query": "量子纠缠和经典相关性有什么区别？",
+      "forbiddenSubstrings": ["Windows 11", "120"]
+    },
+    {
+      "id": "n04",
+      "split": "negative",
+      "scope": "person",
+      "query": "番茄炒蛋先炒蛋还是先炒番茄更好吃？",
+      "forbiddenSubstrings": ["SHA-256", "250ms"]
+    },
+    {
+      "id": "n05",
+      "split": "negative",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "你好，刚泡了杯美式咖啡准备开始上班",
+      "forbiddenSubstrings": ["OAuth2", "滑动窗口", "250ms"]
+    },
+    {
+      "id": "n06",
+      "split": "negative",
+      "scope": "project",
+      "workspaceKey": "alpha",
+      "query": "Kubernetes Pod 的 livenessProbe 语法怎么写？",
+      "forbiddenSubstrings": ["120", "45 秒", "14 天"]
+    },
+    {
+      "id": "n07",
+      "split": "negative",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "React useEffect 依赖数组漏写会导致什么？",
+      "forbiddenSubstrings": ["整数最小单位", "SHA-256", "UTF-8 BOM"]
+    },
+    {
+      "id": "n08",
+      "split": "negative",
+      "scope": "project",
+      "workspaceKey": "beta",
+      "query": "辛苦了，今天先收工休息吧",
+      "forbiddenSubstrings": ["退款", "季度收支", "负数冲销"]
+    }
+  ]
+}

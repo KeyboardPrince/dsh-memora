@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import { resolveMemoryBudget, validateConfig } from '../src/config.js'
-import { consolidateMemory } from '../src/consolidate.js'
+import { consolidateMemory, parseKeyValueBullet } from '../src/consolidate.js'
 import { undoConsolidation } from '../src/slim-snapshots.js'
 import { computeHealthReminders, runIdleMaintenance } from '../src/maintenance.js'
 import { resolveMusePaths, resolveWorkspaceMemoryLocation } from '../src/muse-files.js'
 import { createModelToolRegistrations } from '../src/host-tools.js'
 import { museGlobalMemoryTool, museWorkspaceMemoryTool, recordDocWrite, writeModeSubtitle } from '../src/muse-tools.js'
 import { createPanelHandler } from '../src/panel.js'
+import { buildProactiveRecall } from '../src/proactive.js'
 import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 import { openStore } from '../src/store.js'
 
@@ -334,4 +335,98 @@ test('archiveStaleDays previews in dryRun, archives stale dated soft-core bullet
 		store.close()
 		rmSync(home, { recursive: true, force: true })
 	}
+})
+
+test('buildProactiveRecall exposes debugCandidates only when includeDebugCandidates is true', () => {
+	const home = makeTempHome()
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	const store = openStore(join(paths.root, 'mind.db'))
+	try {
+		store.upsertFact({
+			scopeKind: SCOPE_PERSON,
+			scopeKey: 'person',
+			subject: '全局偏好',
+			predicate: '测试槽位',
+			object: '调试候选项可见',
+			eventTs: Date.now(),
+		})
+		const defaultRes = buildProactiveRecall({
+			home,
+			store,
+			prompt: '测试槽位',
+			scope: { kind: SCOPE_PERSON },
+			markRefs: false,
+		})
+		assert.equal('debugCandidates' in defaultRes, false)
+
+		const debugRes = buildProactiveRecall({
+			home,
+			store,
+			prompt: '测试槽位',
+			scope: { kind: SCOPE_PERSON },
+			includeDebugCandidates: true,
+			markRefs: false,
+		})
+		assert.equal(Array.isArray(debugRes.debugCandidates), true)
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('l0-blind-eval fixture satisfies schema, split minimums, scope coverage, and zero paraphrased leakage', () => {
+	const fixturePath = join(process.cwd(), 'test', 'fixtures', 'l0-blind-eval.json')
+	const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'))
+	assert.equal(fixture.version, 1)
+	assert.ok(fixture.standingDocs?.globalMemory)
+	assert.ok(fixture.standingDocs?.globalTopics && typeof fixture.standingDocs.globalTopics === 'object')
+	assert.ok(fixture.standingDocs?.workspaces && typeof fixture.standingDocs.workspaces === 'object')
+	assert.ok(Array.isArray(fixture.cases))
+
+	const allDocs = [
+		fixture.standingDocs.globalMemory,
+		...Object.values(fixture.standingDocs.globalTopics),
+	]
+	for (const ws of Object.values(fixture.standingDocs.workspaces)) {
+		allDocs.push(ws.memory)
+		allDocs.push(...Object.values(ws.topics || {}))
+	}
+
+	const headingsAndPredicates = new Set()
+	for (const doc of allDocs) {
+		for (const line of String(doc).split(/\r?\n/)) {
+			const hm = line.match(/^#{1,3}\s+(.+?)\s*$/)
+			if (hm) headingsAndPredicates.add(hm[1].trim())
+			const kv = parseKeyValueBullet(line)
+			if (kv?.key) headingsAndPredicates.add(kv.key.trim())
+		}
+	}
+
+	const bySplit = { paraphrased: [], lexical: [], negative: [] }
+	const scopes = new Set()
+	for (const c of fixture.cases) {
+		assert.ok(c.id && c.query && c.split && c.scope)
+		assert.ok(bySplit[c.split], `unknown split: ${c.split}`)
+		bySplit[c.split].push(c)
+		scopes.add(c.scope)
+		if (c.split !== 'negative') {
+			assert.ok(Array.isArray(c.expectedFactSubstrings) && c.expectedFactSubstrings.length > 0, `${c.id} missing expectedFactSubstrings`)
+		}
+		if (c.split === 'paraphrased') {
+			for (const token of headingsAndPredicates) {
+				assert.equal(
+					c.query.includes(token),
+					false,
+					`paraphrased query ${c.id} leaked standing heading/predicate "${token}": ${c.query}`,
+				)
+			}
+		}
+	}
+
+	assert.ok(bySplit.paraphrased.length >= 12, `paraphrased=${bySplit.paraphrased.length}`)
+	assert.ok(bySplit.lexical.length >= 10, `lexical=${bySplit.lexical.length}`)
+	assert.ok(bySplit.negative.length >= 8, `negative=${bySplit.negative.length}`)
+	assert.equal(scopes.has('person'), true)
+	assert.equal(scopes.has('project'), true)
 })
