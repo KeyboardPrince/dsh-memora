@@ -9,7 +9,7 @@ import {
 	SOFT_CORE_SECTIONS,
 } from '../src/consolidate.js'
 import { createModelToolRegistrations } from '../src/host-tools.js'
-import { BUDGET_REMINDER_RATIO } from '../src/maintenance.js'
+import { BUDGET_REMINDER_RATIO, computeHealthReminders } from '../src/maintenance.js'
 import {
 	DEFAULT_GLOBAL_MEMORY_TEMPLATE,
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
@@ -251,6 +251,61 @@ test('parseTopicScope, listTopicEntries, renderMuseMemoryStanding, and per-file 
 		writeFileSync(join(topicsDir, 'alpha.md'), '> 适用范围：新 A 范围（更长）\n正文', 'utf8')
 		const stampAfter = getStandingSourceStamp(home, '')
 		assert.notEqual(stampBefore, stampAfter)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('computeHealthReminders emits read-only diagnostics and metrics without polluting budget reminders', () => {
+	const home = makeTempHome()
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(join(paths.root, 'topics'), { recursive: true })
+		const globalContent = [
+			'# 全体记忆',
+			'## 跨项目记忆',
+			'- 长期有效重复规范说明条目超过十二字',
+			'- 发布版本 1.0.6 v2.5.0 日期 2026-12-21 端口 8080 18801',
+			'## 其他',
+			'- 当前 commit 1234abcd 测试 12/12 tests 通过，未 push，工作区干净',
+		].join('\n')
+		writeFileSync(paths.globalMemory, globalContent, 'utf8')
+		writeFileSync(
+			join(paths.root, 'topics', 'deploy.md'),
+			'> 适用范围：部署说明\n- 长期有效重复规范说明条目超过十二字\n- 另一条不重复说明',
+			'utf8',
+		)
+		writeFileSync(
+			join(paths.root, 'topics', '历史状态.md'),
+			'- 发布版本 1.0.6 v2.5.0 日期 2026-12-21 端口 8080 18801',
+			'utf8',
+		)
+
+		const result = computeHealthReminders({ home, store: null })
+		assert.ok(result.reminders.every((r) => r.kind === 'budget'))
+		assert.ok(Array.isArray(result.diagnostics))
+		assert.ok(result.metrics && typeof result.metrics === 'object')
+		assert.equal(result.metrics.genericHeadings, 2)
+		assert.ok(result.metrics.transientSnapshots >= 1)
+		assert.equal(result.metrics.topicOverlaps, 1)
+		assert.deepEqual(result.metrics.activeFactsByScope, {})
+		assert.ok(result.diagnostics.some((d) => d.kind === 'generic_heading'))
+		assert.ok(result.diagnostics.some((d) => d.kind === 'transient_snapshot'))
+		assert.ok(result.diagnostics.some((d) => d.kind === 'topic_overlap'))
+		assert.equal(result.diagnostics.every((d) => d.severity === 'info'), true)
+
+		const cleanHome = makeTempHome()
+		try {
+			const cleanPaths = resolveMusePaths(cleanHome)
+			mkdirSync(cleanPaths.root, { recursive: true })
+			writeFileSync(cleanPaths.globalMemory, DEFAULT_GLOBAL_MEMORY_TEMPLATE, 'utf8')
+			const cleanRes = computeHealthReminders({ home: cleanHome, store: null })
+			assert.equal(cleanRes.metrics.genericHeadings, 0)
+			assert.equal(cleanRes.metrics.transientSnapshots, 0)
+			assert.equal(cleanRes.metrics.topicOverlaps, 0)
+		} finally {
+			rmSync(cleanHome, { recursive: true, force: true })
+		}
 	} finally {
 		rmSync(home, { recursive: true, force: true })
 	}

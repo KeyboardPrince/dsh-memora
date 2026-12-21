@@ -3,7 +3,7 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { consolidateMemory, extractFactsFromMarkdown } from './consolidate.js'
+import { consolidateMemory, extractFactsFromMarkdown, isArchivalSectionName } from './consolidate.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
@@ -12,6 +12,7 @@ import {
 	listWorkspaceMemories,
 	readMuseFile,
 	resolveMusePaths,
+	stripHtmlComments,
 } from './muse-files.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { slimExpiredAiRaws } from './skeleton-slim.js'
@@ -273,6 +274,134 @@ export function computeHealthReminders(options = {}) {
 	}
 	reminders.sort((a, b) => b.ratio - a.ratio || b.chars - a.chars || a.id.localeCompare(b.id))
 
+	const GENERIC_HEADING_RE = /^(?:关键约定与踩坑|跨项目记忆|其他|杂项)$/
+	const TRANSIENT_PATTERNS = [
+		/\bcommit\s+[0-9a-f]{7,40}\b/i,
+		/\b(?:main|head)\s*=\s*[0-9a-f]{7,40}\b/i,
+		/\b\d+\s*\/\s*\d+\s+tests?\b/i,
+		/\b\d+\s+tests?\s+passed\b/i,
+		/\d+\s*个?测试(?:全部)?通过/,
+		/未\s*push/i,
+		/工作区干净/,
+	]
+	const diagnostics = []
+	let genericHeadings = 0
+	let transientSnapshots = 0
+	let topicOverlaps = 0
+
+	const substantiveSetOf = (markdown) => {
+		const out = new Set()
+		for (const rawLine of stripHtmlComments(String(markdown ?? '')).split(/\r?\n/)) {
+			const line = rawLine.trim()
+			if (line === '' || /^#{1,6}\s+/.test(line) || /详见专题分片/.test(line)) continue
+			if (Array.from(line).length >= 12) out.add(line)
+		}
+		return out
+	}
+
+	const inspectDiagnosticsForDoc = (scope, scopeKey, label, filePath, topicTarget) => {
+		const file = safeCall(() => readMuseFile(filePath), { exists: false, content: '' })
+		if (!file.exists) return
+		const stripped = stripHtmlComments(String(file.content ?? ''))
+		const lines = stripped.split(/\r?\n/)
+		for (const rawLine of lines) {
+			const line = rawLine.trim()
+			const hMatch = /^#{2,6}\s+(.+)$/.exec(line)
+			if (hMatch) {
+				const heading = hMatch[1].trim()
+				if (GENERIC_HEADING_RE.test(heading)) {
+					genericHeadings += 1
+					diagnostics.push({
+						id: 'generic_heading:' + scope + ':' + (scopeKey || 'global') + ':' + heading,
+						kind: 'generic_heading',
+						severity: 'info',
+						scope,
+						scopeKey,
+						label,
+						message: label + ' 存在宽泛标题「' + heading + '」，建议改为具体职责标题',
+					})
+				}
+				continue
+			}
+			if (line === '' || /详见专题分片/.test(line)) continue
+			if (TRANSIENT_PATTERNS.some((re) => re.test(line))) {
+				transientSnapshots += 1
+				const snippet = Array.from(line).slice(0, 40).join('')
+				diagnostics.push({
+					id: 'transient_snapshot:' + scope + ':' + (scopeKey || 'global') + ':' + snippet,
+					kind: 'transient_snapshot',
+					severity: 'info',
+					scope,
+					scopeKey,
+					label,
+					message: label + ' 包含瞬时快照条目：' + snippet,
+				})
+			}
+		}
+
+		const docLines = substantiveSetOf(file.content)
+		if (docLines.size === 0) return
+		const topics = safeCall(() => listTopicMemories(home, topicTarget), [])
+		for (const topic of topics) {
+			if (!topic || isArchivalSectionName(topic.topic)) continue
+			const topicLines = substantiveSetOf(topic.content)
+			for (const line of topicLines) {
+				if (docLines.has(line)) {
+					topicOverlaps += 1
+					const snippet = Array.from(line).slice(0, 40).join('')
+					diagnostics.push({
+						id: 'topic_overlap:' + scope + ':' + (scopeKey || 'global') + ':' + topic.topic + ':' + snippet,
+						kind: 'topic_overlap',
+						severity: 'info',
+						scope,
+						scopeKey,
+						label,
+						message: label + ' 与专题「' + topic.topic + '」存在重复行：' + snippet,
+					})
+				}
+			}
+		}
+	}
+
+	inspectDiagnosticsForDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, {})
+	for (const ws of safeCall(() => listWorkspaceMemories(home), [])) {
+		inspectDiagnosticsForDoc(
+			SCOPE_PROJECT,
+			ws.scopeKey,
+			ws.workspaceName || ws.scopeKey,
+			ws.path,
+			{ scopeKey: ws.scopeKey },
+		)
+	}
+
+	const activeFactsByScope = {}
+	safeCall(() => {
+		if (!store?.db || typeof store.db.prepare !== 'function') return
+		const rows = store.db
+			.prepare('SELECT scope_kind, scope_key, COUNT(*) AS cnt FROM mem_fact WHERE valid_to IS NULL GROUP BY scope_kind, scope_key')
+			.all()
+		for (const row of Array.isArray(rows) ? rows : []) {
+			const sk = (row.scope_kind || '') + ':' + (row.scope_key || '')
+			activeFactsByScope[sk] = Number(row.cnt ?? 0)
+			diagnostics.push({
+				id: 'active_facts:' + sk,
+				kind: 'active_facts',
+				severity: 'info',
+				scope: row.scope_kind || '',
+				scopeKey: row.scope_key || '',
+				label: row.scope_key || 'global',
+				message: sk + ' 当前活跃事实数：' + Number(row.cnt ?? 0),
+			})
+		}
+	}, undefined)
+
+	diagnostics.sort(
+		(a, b) =>
+			a.kind.localeCompare(b.kind) ||
+			String(a.scopeKey ?? '').localeCompare(String(b.scopeKey ?? '')) ||
+			a.id.localeCompare(b.id),
+	)
+
 	let dbBytes = 0
 	let walBytes = 0
 	let vecBytes = 0
@@ -292,6 +421,13 @@ export function computeHealthReminders(options = {}) {
 
 	return {
 		reminders,
+		diagnostics,
+		metrics: {
+			genericHeadings,
+			transientSnapshots,
+			topicOverlaps,
+			activeFactsByScope,
+		},
 		health: {
 			docs,
 			storage: { dbBytes, walBytes, vecBytes, totalBytes: dbBytes + walBytes + vecBytes },
