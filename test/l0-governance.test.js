@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
+import { BUDGET_REMINDER_RATIO } from '../src/maintenance.js'
 import {
+	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	clipMarkdownForPrompt,
 	effectiveCharCount,
 	isSubstantiveMarkdown,
 	stripHtmlComments,
 } from '../src/muse-files.js'
+import { WRITE_NEAR_BUDGET_RATIO, museGlobalMemoryTool } from '../src/muse-tools.js'
 import { computeMarkdownDelta } from '../src/session-cache.js'
+
+function makeTempHome() {
+	return mkdtempSync(join(tmpdir(), 'dsh-memora-l0-gov-'))
+}
 
 test('stripHtmlComments removes single-line and multi-line HTML comments outside fences', () => {
 	const input = [
@@ -84,4 +95,44 @@ test('isSubstantiveMarkdown and computeMarkdownDelta respect fences for HTML com
 	)
 	assert.deepEqual(delta.removed, [])
 	assert.ok(delta.added.includes('<!-- 代码注释 -->'))
+})
+
+test('budgetFields warns accurately for overflow, nearBudget at 0.75, and ignores HTML comments', () => {
+	assert.equal(WRITE_NEAR_BUDGET_RATIO, 0.75)
+	assert.equal(BUDGET_REMINDER_RATIO, 0.85)
+	assert.equal(GLOBAL_MEMORY_PROMPT_MAX_CHARS, 3000)
+	assert.equal(WORKSPACE_MEMORY_PROMPT_MAX_CHARS, 2000)
+
+	const home = makeTempHome()
+	try {
+		const overText = '甲'.repeat(3050)
+		const over = museGlobalMemoryTool(home, { text: overText })
+		assert.equal(over.ok, true)
+		assert.equal(over.truncatedInPrompt, true)
+		assert.equal(over.nearBudget, true)
+		assert.equal(over.ratio, Number((3050 / 3000).toFixed(4)))
+		assert.match(over.warning, /已超出常驻注入上限（3000 字）50 字/)
+		assert.match(over.warning, /置顶与最新尾部条目/)
+		assert.doesNotMatch(over.warning, /超出上限的末尾内容下轮不会被注入/)
+
+		const nearText = '乙'.repeat(Math.ceil(3000 * 0.75))
+		const near = museGlobalMemoryTool(home, { text: nearText })
+		assert.equal(near.truncatedInPrompt, false)
+		assert.equal(near.nearBudget, true)
+		assert.match(near.warning, /topic/)
+
+		const underText = '丙'.repeat(Math.ceil(3000 * 0.75) - 1)
+		const under = museGlobalMemoryTool(home, { text: underText })
+		assert.equal(under.truncatedInPrompt, false)
+		assert.equal(under.nearBudget, false)
+		assert.equal(under.warning, undefined)
+
+		const commentPadded = '短正文\n<!-- ' + '注'.repeat(3500) + ' -->'
+		const padded = museGlobalMemoryTool(home, { text: commentPadded })
+		assert.equal(padded.truncatedInPrompt, false)
+		assert.equal(padded.nearBudget, false)
+		assert.equal(padded.warning, undefined)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
 })

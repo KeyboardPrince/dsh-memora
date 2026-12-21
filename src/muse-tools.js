@@ -273,15 +273,24 @@ function planWrite(args, current, label, options = {}) {
 	return { ok: true, mode: 'append', content: appended }
 }
 
+/** Advisory write-time near-budget ratio (does not affect auto-sharding 0.85 or panel reminders 0.85). */
+export const WRITE_NEAR_BUDGET_RATIO = 0.75
+
 /** The standing-injection overflow warning shown to the model after a write. */
 function budgetFields(content, maxChars) {
 	const charCount = charCountOf(content)
 	const truncatedInPrompt = charCount > maxChars
-	const fields = { truncatedInPrompt, charCount, maxChars }
+	const ratio = maxChars > 0 ? Number((charCount / maxChars).toFixed(4)) : 0
+	const nearBudget = maxChars > 0 && charCount >= Math.ceil(maxChars * WRITE_NEAR_BUDGET_RATIO)
+	const fields = { truncatedInPrompt, nearBudget, charCount, maxChars, ratio }
 	if (truncatedInPrompt) {
 		fields.warning =
 			'当前文档共 ' + charCount + ' 字，已超出常驻注入上限（' + maxChars + ' 字）' +
-			(charCount - maxChars) + ' 字；超出上限的末尾内容下轮不会被注入。请尽快精简或合并旧条目后再写入。'
+			(charCount - maxChars) + ' 字，下轮注入会优先保留置顶与最新尾部条目，较早条目可能被省略；请精简或拆入 topic 专题。'
+	} else if (nearBudget) {
+		fields.warning =
+			'已接近常驻注入上限（' + charCount + '/' + maxChars + ' 字，' +
+			Math.round(ratio * 100) + '%），建议将长细节拆入 topic 专题以保持 L0 精简。'
 	}
 	return fields
 }
