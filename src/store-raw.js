@@ -150,14 +150,16 @@ export function computeCodeDrift(digest, currentWorkingBlobs) {
 	if (!currentWorkingBlobs || typeof currentWorkingBlobs !== 'object' || Array.isArray(currentWorkingBlobs)) {
 		return { drifted: null, changedFiles: [] }
 	}
+	if (Object.keys(currentWorkingBlobs).length === 0) {
+		return { drifted: null, changedFiles: [] }
+	}
 	const changedFiles = []
 	let compared = 0
 	for (const [relPath, oldOid] of Object.entries(fileBlobs)) {
 		if (typeof oldOid !== 'string' || oldOid === '') continue
 		const curOid = currentWorkingBlobs[relPath]
-		if (typeof curOid !== 'string' || curOid === '') continue
 		compared += 1
-		if (curOid !== oldOid) changedFiles.push(relPath)
+		if (typeof curOid !== 'string' || curOid === '' || curOid !== oldOid) changedFiles.push(relPath)
 	}
 	if (compared === 0) return { drifted: null, changedFiles: [] }
 	return { drifted: changedFiles.length > 0, changedFiles }
@@ -2802,27 +2804,6 @@ export function createRawMethods({
 				const oldCmds = Array.isArray(oldMeta.commands) ? oldMeta.commands : []
 				const oldFiles = Array.isArray(oldMeta.files) ? oldMeta.files : []
 				const oldFails = Array.isArray(oldMeta.failingTests) ? oldMeta.failingTests : []
-				const sig = oldSigs[0] ?? null
-				const oldVerifyKind = sig?.verifyKind ?? cmdVerifyKind(oldCmds.find((c) => c && c.ok === false)?.category)
-				const oldCmdNorm = sig?.cmdNorm ?? normalizeCommandKey(oldCmds.find((c) => c && c.ok === false)?.cmd ?? '')
-				const oldIsFullSuite = sig?.isFullSuite ?? isFullSuiteCmdNorm(oldCmdNorm, oldVerifyKind)
-				const oldTests = oldCmds.find((c) => c && c.ok === false && cmdVerifyKind(c.category) === oldVerifyKind)?.tests ?? null
-				const oldCodes = Array.isArray(sig?.codes) ? sig.codes : []
-
-				const compatible = passingCmds.filter((c) => c.verifyKind === oldVerifyKind && oldVerifyKind !== 'other')
-				if (compatible.length === 0) continue
-
-				let chosen = null
-				for (const cand of compatible) {
-					const t = cand.raw.tests
-					if (cand.verifyKind === 'test' && t && typeof t === 'object') {
-						if (t.executed === 0 || t.passed === 0 || (Number(t.failed ?? 0) > 0)) continue
-					}
-					chosen = cand
-					break
-				}
-				if (!chosen) continue
-
 				const interveningEdit = () => {
 					if (newFiles.length > 0 || ancestorVerified) return true
 					const between = prepare(
@@ -2834,46 +2815,71 @@ export function createRawMethods({
 					})
 				}
 
-				let state = null
-				let tier = 'cmd'
-				let reason = 'matched'
-				if (!interveningEdit()) {
-					state = 'passed_without_edit'
-					reason = 'no_edit_in_between'
-				} else {
-					const tNew = chosen.raw.tests
-					const skipDelta =
-						chosen.verifyKind === 'test' &&
-						oldTests &&
-						tNew &&
-						((Number(tNew.skipped ?? 0) > Number(oldTests.skipped ?? 0)) ||
-							(oldIsFullSuite && chosen.isFullSuite && Number.isFinite(tNew.executed) && Number.isFinite(oldTests.executed) && tNew.executed < oldTests.executed))
-					if (skipDelta) {
-						state = 'partially_fixed'
-						reason = 'scope_or_skip_changed'
-					} else if ((oldCmdNorm && chosen.cmdNorm === oldCmdNorm) || chosen.isFullSuite) {
-						state = 'fixed'
-						tier = 'cmd'
-						reason = chosen.isFullSuite ? 'full_suite_passed' : 'same_cmd_passed'
-					} else if (oldIsFullSuite && !chosen.isFullSuite) {
-						const coveredAll = oldFails.length > 0 && oldFails.every((f) => chosen.cmdNorm.toLowerCase().includes(f.toLowerCase()))
-						if (coveredAll) {
-							state = 'fixed'
-							tier = 'test'
-							reason = 'failing_tests_covered'
-						} else {
-							state = 'partially_fixed'
-							tier = 'test'
-							reason = 'narrow_pass_for_full_suite'
-						}
-					} else if (oldCodes.length > 0 && oldFiles.some((f) => newFiles.includes(f))) {
-						state = 'likely_fixed'
-						tier = 'code_file'
-						reason = 'shared_file_same_verify_kind'
-					}
-				}
+				let outcome = null
+				const sigCandidates = oldSigs.length > 0 ? oldSigs : [null]
+				for (const sig of sigCandidates) {
+					const oldVerifyKind = sig?.verifyKind ?? cmdVerifyKind(oldCmds.find((c) => c && c.ok === false)?.category)
+					const oldCmdNorm = sig?.cmdNorm ?? normalizeCommandKey(oldCmds.find((c) => c && c.ok === false)?.cmd ?? '')
+					const oldIsFullSuite = sig?.isFullSuite ?? isFullSuiteCmdNorm(oldCmdNorm, oldVerifyKind)
+					const oldTests = oldCmds.find((c) => c && c.ok === false && cmdVerifyKind(c.category) === oldVerifyKind)?.tests ?? null
+					const oldCodes = Array.isArray(sig?.codes) ? sig.codes : []
 
-				if (!state) continue
+					const compatible = passingCmds.filter((c) => c.verifyKind === oldVerifyKind && oldVerifyKind !== 'other')
+					if (compatible.length === 0) continue
+					const valid = compatible.filter((cand) => {
+						const t = cand.raw.tests
+						if (cand.verifyKind !== 'test' || !t || typeof t !== 'object') return true
+						return !(t.executed === 0 || t.passed === 0 || Number(t.failed ?? 0) > 0)
+					})
+					if (valid.length === 0) continue
+					const exact = valid.find((cand) => oldCmdNorm && cand.cmdNorm === oldCmdNorm)
+					const fullSuite = valid.find((cand) => cand.isFullSuite)
+					const chosen = oldIsFullSuite ? fullSuite ?? exact ?? valid[0] : exact ?? fullSuite ?? valid[0]
+
+					let state = null
+					let tier = 'cmd'
+					let reason = 'matched'
+					if (!interveningEdit()) {
+						state = 'passed_without_edit'
+						reason = 'no_edit_in_between'
+					} else {
+						const tNew = chosen.raw.tests
+						const skipDelta =
+							chosen.verifyKind === 'test' &&
+							oldTests &&
+							tNew &&
+							((Number(tNew.skipped ?? 0) > Number(oldTests.skipped ?? 0)) ||
+								(oldIsFullSuite && chosen.isFullSuite && Number.isFinite(tNew.executed) && Number.isFinite(oldTests.executed) && tNew.executed < oldTests.executed))
+						if (skipDelta) {
+							state = 'partially_fixed'
+							reason = 'scope_or_skip_changed'
+						} else if ((oldCmdNorm && chosen.cmdNorm === oldCmdNorm) || chosen.isFullSuite) {
+							state = 'fixed'
+							tier = 'cmd'
+							reason = chosen.isFullSuite ? 'full_suite_passed' : 'same_cmd_passed'
+						} else if (oldIsFullSuite && !chosen.isFullSuite) {
+							const coveredAll = oldFails.length > 0 && oldFails.every((f) => chosen.cmdNorm.toLowerCase().includes(f.toLowerCase()))
+							if (coveredAll) {
+								state = 'fixed'
+								tier = 'test'
+								reason = 'failing_tests_covered'
+							} else {
+								state = 'partially_fixed'
+								tier = 'test'
+								reason = 'narrow_pass_for_full_suite'
+							}
+						} else if (oldCodes.length > 0 && oldFiles.some((f) => newFiles.includes(f))) {
+							state = 'likely_fixed'
+							tier = 'code_file'
+							reason = 'shared_file_same_verify_kind'
+						}
+					}
+					if (!state) continue
+					outcome = { state, tier, reason, chosen }
+					break
+				}
+				if (!outcome) continue
+				const { state, tier, reason, chosen } = outcome
 				oldMeta.resolution = {
 					state,
 					byDigestId: newRow.id,
@@ -3075,7 +3081,7 @@ export function createRawMethods({
 				const oldFiles = Object.keys(oldBlobs)
 				if (oldFiles.length === 0) continue
 				const overlapFiles = oldFiles.filter((f) => typeof newBlobs[f] === 'string' && newBlobs[f] !== '')
-				if (overlapFiles.length === 0) continue
+				if (overlapFiles.length !== oldFiles.length) continue
 				if (overlapFiles.some((f) => oldBlobs[f] === newBlobs[f])) continue
 				let ancestor = false
 				try {

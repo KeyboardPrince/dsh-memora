@@ -33,6 +33,12 @@ export const EMBED_DTYPE_ENV = 'SOUL_EMBED_DTYPE'
 export const EMBED_CACHE_ENV = 'SOUL_EMBED_CACHE'
 
 /**
+ * Version of the text normalization applied before the model sees a string.
+ * Bump this whenever normalization changes so stored vectors rebuild once.
+ */
+export const EMBED_TEXT_NORMALIZATION_VERSION = 2
+
+/**
  * What the embedder currently is.
  *
  * One vocabulary for two uses: the worker announces these as it loads, and the
@@ -71,4 +77,22 @@ export function describeError(error) {
 	const message = typeof error?.message === 'string' ? error.message : String(error)
 	const code = typeof error?.code === 'string' ? error.code + ': ' : ''
 	return code + message
+}
+
+/**
+ * Normalize text for models whose tokenizer does not fold ASCII case itself.
+ *
+ * `Xenova/bge-small-zh-v1.5` ships with `do_lower_case: false`; mixed-case
+ * identifiers such as `SQLITE_BUSY` or `src/Panel.js` therefore collapse into
+ * `[UNK]` tokens. Lowercasing ASCII letters keeps the exact text in FTS while
+ * giving the embedding model useful tokens for code identifiers.
+ *
+ * @param text - the input string.
+ * @param model - the model id; only Chinese BGE models are normalized.
+ * @returns the normalized string.
+ */
+export function normalizeEmbeddingText(text, model = '') {
+	if (typeof text !== 'string' || text === '') return text
+	if (!/bge-.*-zh/i.test(String(model))) return text
+	return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 }

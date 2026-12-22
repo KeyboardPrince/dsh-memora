@@ -109,6 +109,21 @@ test('digest search covers files and commands stored in metadata', async () => {
 	})
 })
 
+test('unretireToolDigest restores metadata terms to the search index', async () => {
+	await withDigestStore(async ({ store }) => {
+		const id = store.insertToolDigest({
+			summary: '完成了一次没有写入命令名的摘要',
+			meta: { commands: [{ cmd: 'npm run unique-retire-check', ok: true }] },
+			ts: 51_000,
+		})
+		assert.equal(store.searchToolDigests({ query: 'unique-retire-check' }).some((row) => row.id === id), true)
+		assert.equal(store.retireToolDigest(id), true)
+		assert.equal(store.searchToolDigests({ query: 'unique-retire-check' }).some((row) => row.id === id), false)
+		assert.equal(store.unretireToolDigest(id), true)
+		assert.equal(store.searchToolDigests({ query: 'unique-retire-check' }).some((row) => row.id === id), true)
+	})
+})
+
 test('digest cursor pages stay stable until a digest mutation invalidates the revision', async () => {
 	await withDigestStore(async ({ store, get }) => {
 		const ids = []

@@ -86,6 +86,63 @@ test('test_cross_turn_tier_cmd_and_test_close_error', () => {
 	})
 })
 
+test('test_cross_turn_scans_all_error_signatures_and_prefers_full_suite', () => {
+	withTempStore((store) => {
+		const t0 = 1_700_000_000_000
+		const errId = store.insertToolDigest({
+			sessionId: 's-multi',
+			seq: 1,
+			ts: t0,
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			summary: '构建与测试均失败',
+			entities: ['src/a.js', 'TypeError', 'AssertionError'],
+			status: 'error',
+			gitBranch: 'main',
+			gitHead: 'h1',
+			meta: {
+				files: ['src/a.js'],
+				commands: [
+					{ category: '构建', cmd: 'npm run build', ok: false },
+					{ category: '测试', cmd: 'npm test', ok: false, tests: { passed: 4, failed: 1, total: 5, skipped: 0, executed: 5 } },
+				],
+				failingTests: ['case A'],
+				errorSigs: [
+					{ sigKey: 'build|npm run build|TypeError|*', verifyKind: 'build', cmdNorm: 'npm run build', isFullSuite: false, targetPath: 'src/a.js', codes: ['TypeError'], failingTests: [] },
+					{ sigKey: 'test|npm test|AssertionError|case A', verifyKind: 'test', cmdNorm: 'npm test', isFullSuite: true, targetPath: 'src/a.js', codes: ['AssertionError'], failingTests: ['case A'] },
+				],
+			},
+		})
+		const passId = store.insertToolDigest({
+			sessionId: 's-multi',
+			seq: 2,
+			ts: t0 + 1000,
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			summary: '窄测后全量测试通过',
+			entities: ['src/a.js'],
+			status: 'ok',
+			gitBranch: 'main',
+			gitHead: 'h1',
+			meta: {
+				files: ['src/a.js'],
+				commands: [
+					{ category: '测试', cmd: 'node --test test/foo.test.js', ok: true, tests: { passed: 1, failed: 0, total: 1, skipped: 0, executed: 1 } },
+					{ category: '测试', cmd: 'npm test', ok: true, tests: { passed: 5, failed: 0, total: 5, skipped: 0, executed: 5 } },
+				],
+				errors: [],
+			},
+		})
+
+		const res = store.resolvePriorDigestErrors(passId)
+		assert.deepEqual(res.resolvedIds, [errId])
+		const oldRow = getById(store, errId)
+		assert.equal(oldRow.status, 'fixed')
+		assert.equal(oldRow.meta.resolution.state, 'fixed')
+		assert.equal(oldRow.meta.resolution.byCmd, 'npm test')
+	})
+})
+
 test('test_cross_turn_scope_and_zero_test_guards', () => {
 	withTempStore((store) => {
 		const t0 = 1_700_000_000_000

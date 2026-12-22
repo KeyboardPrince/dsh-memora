@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EMBED_TEXT_CHARS, createEmbedder, idleTimeoutFromEnv } from '../src/embed.js'
+import { normalizeEmbeddingText } from '../src/embed-protocol.js'
 import { DEFAULT_IDLE_TIMEOUT_MS, JsonLineWorker } from '../src/embed.js'
 import { useTemporaryDir } from './helpers.js'
 
@@ -48,6 +49,16 @@ test('a text is truncated before the model is asked for it', async (t) => {
 	t.after(() => embedder.close())
 	const [vector] = await embedder.embed(['甲'.repeat(EMBED_TEXT_CHARS + 500)], { waitMs: 10_000 })
 	assert.equal(vector[0], EMBED_TEXT_CHARS)
+})
+
+test('bge Chinese embeddings lowercase ASCII identifiers without touching other models', () => {
+	assert.equal(
+		normalizeEmbeddingText('SQLITE_BUSY src/Panel.js TypeError', 'Xenova/bge-small-zh-v1.5'),
+		'sqlite_busy src/panel.js typeerror',
+	)
+	assert.equal(normalizeEmbeddingText('中文 UPPER', 'Xenova/bge-small-zh-v1.5'), '中文 upper')
+	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'Xenova/bge-small-en-v1.5'), 'SQLITE_BUSY')
+	assert.equal(normalizeEmbeddingText(null, 'Xenova/bge-small-zh-v1.5'), null)
 })
 
 test('vectors come back position for position, blank texts included', async (t) => {

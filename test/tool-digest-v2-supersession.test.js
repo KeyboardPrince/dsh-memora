@@ -105,6 +105,58 @@ test('test_supersession_rejects_empty_or_null_branch', () => {
 	})
 })
 
+test('test_supersession_requires_every_old_file_to_be_replaced', () => {
+	withTempStore((store) => {
+		const t0 = 1_700_000_000_000
+		const oldId = store.insertToolDigest({
+			sessionId: 's-old',
+			seq: 1,
+			ts: t0,
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			summary: '修改 a 和 b',
+			entities: ['src/a.js', 'src/b.js'],
+			status: 'ok',
+			gitBranch: 'main',
+			gitHead: 'h1',
+			meta: {
+				files: ['src/a.js', 'src/b.js'],
+				fileBlobs: { 'src/a.js': '1'.repeat(40), 'src/b.js': '2'.repeat(40) },
+			},
+		})
+		const newId = store.insertToolDigest({
+			sessionId: 's-new',
+			seq: 1,
+			ts: t0 + 1000,
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			summary: '只改了 a',
+			entities: ['src/a.js'],
+			status: 'ok',
+			gitBranch: 'main',
+			gitHead: 'h2',
+			meta: {
+				files: ['src/a.js'],
+				fileBlobs: { 'src/a.js': '3'.repeat(40) },
+			},
+		})
+		assert.deepEqual(store.markSupersededDigests(newId, { isGitAncestor: () => true }), [])
+		assert.equal(store.getToolDigest(oldId).supersededBy, null)
+	})
+})
+
+test('test_compute_code_drift_marks_missing_old_file_as_changed', () => {
+	const digest = {
+		meta: {
+			fileBlobs: { 'src/a.js': '1'.repeat(40), 'src/b.js': '2'.repeat(40) },
+		},
+	}
+	assert.deepEqual(computeCodeDrift(digest, { 'src/a.js': '1'.repeat(40) }), {
+		drifted: true,
+		changedFiles: ['src/b.js'],
+	})
+})
+
 test('test_supersession_protects_incidents_and_legacy', () => {
 	withTempStore((store) => {
 		const t0 = 1_700_000_000_000
