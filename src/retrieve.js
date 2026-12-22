@@ -494,7 +494,15 @@ export function searchRaws(store, options = {}) {
 	}
 
 	// 5. 2-Hop Local Entity Graph leg
-	if (typeof store.expandGraph === 'function' && typeof store.getRawsByIds === 'function') {
+	const graphMode = typeof options.graphMode === 'string' ? options.graphMode : 'legacy'
+	const rawGraphWeight = options.graphWeight
+	const graphWeight = Number.isFinite(rawGraphWeight) ? Math.max(0, Number(rawGraphWeight)) : 0.55
+	if (
+		graphMode !== 'off' &&
+		graphWeight > 0 &&
+		typeof store.expandGraph === 'function' &&
+		typeof store.getRawsByIds === 'function'
+	) {
 		try {
 			const expanded = store.expandGraph({ query: positiveQuery, scope, since, limit: candidateLimit })
 			if (expanded && expanded.rawScores && expanded.rawScores.size > 0) {
@@ -514,7 +522,7 @@ export function searchRaws(store, options = {}) {
 					if (!row || isExcludedRow(row)) continue
 					if (Number.isFinite(until) && Number.isFinite(row.ts) && row.ts > until) continue
 					if (sessionId && row.sessionId !== sessionId) continue
-					addRank(row, gRank, 0.55, 'graph')
+					addRank(row, gRank, graphWeight, 'graph')
 					gRank += 1
 				}
 			}

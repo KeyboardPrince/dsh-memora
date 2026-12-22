@@ -50,6 +50,7 @@
     "eval:l0-blind": "node scripts/eval-l0-blind.mjs",
     "eval:raw-timeline": "node scripts/eval-raw-timeline.mjs",
     "audit:graph": "node scripts/audit-graph.mjs",
+    "eval:graph-retrieval": "node scripts/eval-graph-retrieval.mjs",
     "sync-locale": "node scripts/sync-locale.mjs"
   },
   "dsh": {
