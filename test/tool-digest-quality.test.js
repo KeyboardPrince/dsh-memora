@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createToolDigestBuffer, resolveDigestTaskHint } from '../src/tool-digest.js'
+import {
+	createToolDigestBuffer,
+	extractGitAnchor,
+	extractTestSummary,
+	resolveDigestTaskHint,
+} from '../src/tool-digest.js'
 
 test('tool_digest filters ToolArgsError, FsError, CodeRunFailedError and transient apply_patch retries', () => {
 	const buf = createToolDigestBuffer()
@@ -157,4 +162,82 @@ test('tool_digest drains low-information task hints with resolved titles instead
 	assert.equal(digest.taskHint, '执行 2026_12_20_post_105_hardening.md')
 	assert.ok(digest.summary.includes('执行 2026_12_20_post_105_hardening.md'))
 	assert.equal(digest.summary.includes('C:\\Users'), false)
+})
+
+test('tool_digest keeps distinct multi-package paths and trims absolute paths', () => {
+	const buf = createToolDigestBuffer()
+	const sid = 'sess-paths'
+	let seq = 1
+	for (const path of [
+		'packages/a/src/index.js',
+		'packages/b/src/index.js',
+		'C:\\Users\\Administrator\\Desktop\\plugin\\dsh-memora\\src\\panel.js',
+	]) {
+		buf.record(sid, {
+			type: 'tool/ptc-dispatch',
+			seq: seq++,
+			time: 1000 + seq,
+			data: { name: 'edit_file', arguments: { path }, isError: false },
+		})
+	}
+	const digest = buf.drain(sid)
+	assert.ok(digest)
+	assert.deepEqual(digest.meta.files, [
+		'packages/a/src/index.js',
+		'packages/b/src/index.js',
+		'plugin/dsh-memora/src/panel.js',
+	])
+})
+
+test('extractTestSummary understands node, jest/vitest and compact pass/fail output', () => {
+	assert.deepEqual(extractTestSummary('ℹ tests 262\nℹ pass 262\nℹ fail 0'), { passed: 262, failed: 0, total: 262, executed: 262 })
+	assert.deepEqual(extractTestSummary('Tests: 1 failed, 11 passed, 12 total'), { passed: 11, failed: 1, total: 12, executed: 12 })
+	assert.deepEqual(extractTestSummary('12 passing (34ms)\n2 failing'), { passed: 12, failed: 2, total: 14, executed: 14 })
+	assert.deepEqual(extractTestSummary('pass 262, fail 0'), { passed: 262, failed: 0, total: 262, executed: 262 })
+	assert.equal(extractTestSummary('all checks are clean'), null)
+})
+
+test('tool_digest stores test counts and git commit anchors in structured meta', () => {
+	assert.deepEqual(extractGitAnchor('git commit -m "feat: x"', '[main 6c6433b] feat: x'), {
+		branch: 'main',
+		head: '6c6433b',
+		subject: 'feat: x',
+	})
+	assert.deepEqual(extractGitAnchor('git rev-parse --short HEAD', '6c6433b\n'), { head: '6c6433b' })
+	assert.deepEqual(extractGitAnchor('git status', 'On branch feature/x\n'), { branch: 'feature/x' })
+	assert.deepEqual(extractGitAnchor('git status --short --branch', '## feature/y...origin/main\n'), { branch: 'feature/y' })
+
+	const buf = createToolDigestBuffer()
+	const sid = 'sess-structured'
+	buf.record(sid, {
+		type: 'tool/ptc-dispatch-start',
+		seq: 1,
+		time: 1000,
+		data: { name: 'pwsh', subCallId: 'c1', arguments: { command: 'npm test', description: '运行测试' } },
+	})
+	buf.record(sid, {
+		type: 'tool/ptc-dispatch',
+		seq: 2,
+		time: 1001,
+		data: { name: 'pwsh', subCallId: 'c1', content: 'pass 262, fail 0', isError: false },
+	})
+	buf.record(sid, {
+		type: 'tool/ptc-dispatch-start',
+		seq: 3,
+		time: 1002,
+		data: { name: 'pwsh', subCallId: 'c2', arguments: { command: 'git commit -m "feat: x"' } },
+	})
+	buf.record(sid, {
+		type: 'tool/ptc-dispatch',
+		seq: 4,
+		time: 1003,
+		data: { name: 'pwsh', subCallId: 'c2', content: '[main 6c6433b] feat: x', isError: false },
+	})
+
+	const digest = buf.drain(sid)
+	assert.ok(digest)
+	assert.deepEqual(digest.meta.git, { branch: 'main', head: '6c6433b', subject: 'feat: x' })
+	const testCommand = digest.meta.commands.find((command) => command.cmd === 'npm test')
+	assert.deepEqual(testCommand.tests, { passed: 262, failed: 0, total: 262, executed: 262 })
+	assert.match(digest.summary, /262\/262/)
 })

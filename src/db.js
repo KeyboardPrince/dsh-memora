@@ -15,7 +15,7 @@ import { decodeVector, encodeVectorCompact, isCompactVector } from './vec-index.
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 /** Meta key storing the active embedding model fingerprint (`modelId:dim`). */
 export const EMBED_MODEL_FINGERPRINT_KEY = 'embed_model_fingerprint'
@@ -136,7 +136,12 @@ export const SCHEMA_STATEMENTS = [
 		task_hint TEXT DEFAULT NULL,
 		source_raw_ids TEXT DEFAULT NULL,
 		status TEXT DEFAULT NULL,
-		meta_json TEXT DEFAULT NULL
+		meta_json TEXT DEFAULT NULL,
+		episode_id TEXT DEFAULT NULL,
+		superseded_by TEXT DEFAULT NULL,
+		supersession_reason TEXT DEFAULT NULL,
+		git_branch TEXT DEFAULT NULL,
+		git_head TEXT DEFAULT NULL
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_scope_ts ON tool_digest (scope_kind, scope_key, ts DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_session ON tool_digest (session_id, seq)',
@@ -235,6 +240,11 @@ const COLUMN_ADDITIONS = {
 		{ name: 'source_raw_ids', sql: 'ALTER TABLE tool_digest ADD COLUMN source_raw_ids TEXT DEFAULT NULL' },
 		{ name: 'status', sql: 'ALTER TABLE tool_digest ADD COLUMN status TEXT DEFAULT NULL' },
 		{ name: 'meta_json', sql: 'ALTER TABLE tool_digest ADD COLUMN meta_json TEXT DEFAULT NULL' },
+		{ name: 'episode_id', sql: 'ALTER TABLE tool_digest ADD COLUMN episode_id TEXT DEFAULT NULL' },
+		{ name: 'superseded_by', sql: 'ALTER TABLE tool_digest ADD COLUMN superseded_by TEXT DEFAULT NULL' },
+		{ name: 'supersession_reason', sql: 'ALTER TABLE tool_digest ADD COLUMN supersession_reason TEXT DEFAULT NULL' },
+		{ name: 'git_branch', sql: 'ALTER TABLE tool_digest ADD COLUMN git_branch TEXT DEFAULT NULL' },
+		{ name: 'git_head', sql: 'ALTER TABLE tool_digest ADD COLUMN git_head TEXT DEFAULT NULL' },
 	],
 	memory: [
 		{ name: 'embedding', sql: 'ALTER TABLE memory ADD COLUMN embedding BLOB' },
@@ -282,6 +292,9 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded_live ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL AND retired_at IS NULL' },
 	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_live ON tool_digest (deleted_at, retired_at, ts DESC)' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_episode ON tool_digest (session_id, episode_id, ts DESC)' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_superseded ON tool_digest (superseded_by) WHERE superseded_by IS NOT NULL' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_active_scope ON tool_digest (scope_kind, scope_key, git_branch, ts DESC) WHERE deleted_at IS NULL AND retired_at IS NULL AND superseded_by IS NULL' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
 

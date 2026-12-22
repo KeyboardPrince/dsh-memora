@@ -138,6 +138,11 @@ function decodeDigestRow(row) {
 		sourceRawIds,
 		status: row.status ?? null,
 		meta,
+		episodeId: row.episodeId ?? null,
+		supersededBy: row.supersededBy ?? null,
+		supersessionReason: row.supersessionReason ?? null,
+		gitBranch: row.gitBranch ?? null,
+		gitHead: row.gitHead ?? null,
 		deletedAt: row.deletedAt ?? null,
 		retiredAt: row.retiredAt ?? null,
 	}
@@ -154,12 +159,17 @@ function digestSearchText(row) {
 			}
 		}
 	}
-	for (const field of ['files', 'commands', 'errors', 'deliverables']) {
+	for (const field of ['files', 'commands', 'errors', 'deliverables', 'symbols', 'failingTests']) {
 		const value = meta[field]
 		if (Array.isArray(value)) value.forEach(add)
 		else add(value)
 	}
+	if (meta.git && typeof meta.git === 'object') {
+		add(meta.git.branch)
+		add(meta.git.subject)
+	}
 	if (meta.error !== undefined) add(meta.error)
+	if (typeof row.gitBranch === 'string' && row.gitBranch.trim() !== '') parts.push(row.gitBranch.trim())
 	return parts.join(' ')
 }
 
@@ -176,9 +186,9 @@ function digestTokenInput(row) {
 }
 
 const DIGEST_COLS =
-	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, deleted_at AS deletedAt, retired_at AS retiredAt'
+	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, episode_id AS episodeId, superseded_by AS supersededBy, supersession_reason AS supersessionReason, git_branch AS gitBranch, git_head AS gitHead, deleted_at AS deletedAt, retired_at AS retiredAt'
 const DIGEST_COLS_TD =
-	'td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, td.task_hint AS taskHint, td.source_raw_ids AS sourceRawIds, td.status, td.meta_json AS metaJson, td.deleted_at AS deletedAt, td.retired_at AS retiredAt'
+	'td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, td.task_hint AS taskHint, td.source_raw_ids AS sourceRawIds, td.status, td.meta_json AS metaJson, td.episode_id AS episodeId, td.superseded_by AS supersededBy, td.supersession_reason AS supersessionReason, td.git_branch AS gitBranch, td.git_head AS gitHead, td.deleted_at AS deletedAt, td.retired_at AS retiredAt'
 
 export function createRawMethods({
 	db,
@@ -2075,7 +2085,7 @@ export function createRawMethods({
 
 	const DIGEST_REVISION_KEY = 'tool_digest_revision'
 	const DIGEST_FTS_SCHEMA_KEY = 'tool_digest_fts_schema'
-	const DIGEST_FTS_SCHEMA_VERSION = 2
+	const DIGEST_FTS_SCHEMA_VERSION = 3
 	function bumpDigestRevision() {
 		const prev = getMetaValue(DIGEST_REVISION_KEY)
 		let next = 1n
@@ -2096,7 +2106,7 @@ export function createRawMethods({
 		if (getMetaInt(DIGEST_FTS_SCHEMA_KEY) >= DIGEST_FTS_SCHEMA_VERSION) return 0
 		if (typeof db.isTransaction === 'boolean' && db.isTransaction) return 0
 		const rows = prepare(
-			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL',
+			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson, git_branch AS gitBranch FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL',
 		).all()
 		inTransaction(() => {
 			prepare('DELETE FROM tool_digest_fts').run()
@@ -2129,10 +2139,15 @@ export function createRawMethods({
 				? input.metaJson
 				: null
 		const ts = Number.isFinite(input.ts) ? input.ts : now()
+		const episodeId = typeof input.episodeId === 'string' && input.episodeId.trim() !== '' ? input.episodeId.trim() : null
+		const supersededBy = typeof input.supersededBy === 'string' && input.supersededBy.trim() !== '' ? input.supersededBy.trim() : null
+		const supersessionReason = typeof input.supersessionReason === 'string' && input.supersessionReason.trim() !== '' ? input.supersessionReason.trim() : null
+		const gitBranch = typeof input.gitBranch === 'string' && input.gitBranch.trim() !== '' ? input.gitBranch.trim() : null
+		const gitHead = typeof input.gitHead === 'string' && input.gitHead.trim() !== '' ? input.gitHead.trim() : null
 
 		const info = prepare(
-			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities, deleted_at, retired_at, task_hint, source_raw_ids, status, meta_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities, deleted_at, retired_at, task_hint, source_raw_ids, status, meta_json, episode_id, superseded_by, supersession_reason, git_branch, git_head)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			id,
 			input.sessionId ?? null,
@@ -2146,8 +2161,13 @@ export function createRawMethods({
 			sourceRawIds !== null ? JSON.stringify(sourceRawIds) : null,
 			status,
 			metaJson,
+			episodeId,
+			supersededBy,
+			supersessionReason,
+			gitBranch,
+			gitHead,
 		)
-		const tokenInput = digestTokenInput({ summary, entities, taskHint, metaJson })
+		const tokenInput = digestTokenInput({ summary, entities, taskHint, metaJson, gitBranch })
 		const tokens = tokenizeForIndex(tokenInput)
 		if (tokens !== '') {
 			prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(Number(info.lastInsertRowid), tokens)
@@ -2185,7 +2205,7 @@ export function createRawMethods({
 	function unretireToolDigest(id) {
 		if (typeof id !== 'string' || id === '') return false
 		const row = prepare(
-			'SELECT rowid, summary, entities, task_hint AS taskHint FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
+			'SELECT rowid, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
 		).get(id)
 		if (!row) return false
 		return inTransaction(() => {

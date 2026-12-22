@@ -174,8 +174,8 @@ test('schema v7 fresh open omits pre-v7 backup and exposes new raw_chunk columns
 	const path = join(dir, 'mind.db')
 	const db = openDatabase(path)
 	try {
-		assert.equal(SCHEMA_VERSION, 7)
-		assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7)
+		assert.equal(SCHEMA_VERSION, 8)
+		assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8)
 		const columns = db.prepare('PRAGMA table_info(raw_chunk)').all()
 		const byName = new Map(columns.map((c) => [c.name, c]))
 		for (const name of ['text', 'char_start', 'char_end', 'skip_embed']) assert.ok(byName.has(name), name)
@@ -222,7 +222,7 @@ test('schema v6 -> v7 migration backs up, backfills offsets, preserves unlocatab
 
 	const upgraded = openDatabase(path)
 	try {
-		assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 7)
+		assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 8)
 		assert.equal(existsSync(path + '.pre-v7.bak'), true)
 		assert.equal(existsSync(cachePath), false, 'stale vec cache removed by migration')
 		const cols = upgraded.prepare('PRAGMA table_info(raw_chunk)').all()
