@@ -4,6 +4,7 @@ import { extractFactsFromMarkdown } from './consolidate.js'
 import { stripInjectedBlocks } from './echo.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import { isJunkRaw } from './noise.js'
+import { recallProfile } from './recall-presets.js'
 import { effectiveActivityTs, recencyMultiplier } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON } from './scope.js'
 import { extractSearchTerms } from './tokenize.js'
@@ -768,8 +769,14 @@ export function buildProactiveRecall(options = {}) {
 	const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
 	const turnId = typeof options.turnId === 'string' ? options.turnId : ''
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
-	const maxClues = Number.isInteger(options.maxClues) && options.maxClues > 0 ? options.maxClues : MAX_PROACTIVE_CLUES
-	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 60 ? options.maxChars : MAX_PROACTIVE_CHARS
+	const profile = recallProfile(options.recallPreset)
+	const maxClues = Number.isInteger(options.maxClues) && options.maxClues > 0 ? options.maxClues : profile.maxClues
+	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 60 ? options.maxChars : profile.maxChars
+	const mutedRefs = new Set(
+		(Array.isArray(options.mutedRefs) ? options.mutedRefs : [])
+			.filter((ref) => typeof ref === 'string' && ref.trim() !== '')
+			.map((ref) => ref.trim()),
+	)
 	const mode = options.mode === 'message' ? 'message' : 'systemPrompt'
 	const standingFactKeys = options.standingFactKeys instanceof Set ? options.standingFactKeys : null
 
@@ -796,7 +803,7 @@ export function buildProactiveRecall(options = {}) {
 
 	const byRef = new Map()
 	const mergeCandidate = (cand) => {
-		if (!cand || !cand.ref || alreadyInjected(cand.ref)) return
+		if (!cand || !cand.ref || mutedRefs.has(cand.ref) || alreadyInjected(cand.ref)) return
 		if (cand.kind === 'fact' && standingFactKeys && cand.factKey && standingFactKeys.has(cand.factKey)) return
 		const prev = byRef.get(cand.ref)
 		if (!prev) {
@@ -909,7 +916,7 @@ export function buildProactiveRecall(options = {}) {
 				scope,
 				refTypes: ['fact', 'topic'],
 				limit: 10,
-				minScore: MIN_PROACTIVE_VECTOR_SIM,
+				minScore: Math.max(0.4, profile.vectorSim - 0.02),
 				includePerson: true,
 			})
 			for (const hit of auxHits) {
@@ -1043,9 +1050,9 @@ export function buildProactiveRecall(options = {}) {
 		const semPassed =
 			semSim > 0 &&
 			(corpusSize >= ZSCORE_MIN_CORPUS
-				? semSim >= MIN_PROACTIVE_VECTOR_SIM && zScore >= MIN_PROACTIVE_ZSCORE
-				: semSim >= MIN_PROACTIVE_COLD_VECTOR_SIM)
-		const lexPassed = specificHits >= 1 && lexScore >= MIN_PROACTIVE_LEX_SCORE
+				? semSim >= profile.vectorSim && zScore >= profile.zScore
+				: semSim >= profile.coldVectorSim)
+		const lexPassed = specificHits >= 1 && lexScore >= profile.lexScore
 
 		if (!semPassed && !lexPassed) continue
 
@@ -1055,7 +1062,7 @@ export function buildProactiveRecall(options = {}) {
 				: semPassed
 					? Math.min(1.0, semSim + 0.04 * lexScore)
 					: lexScore
-		if (evidenceScore < MIN_PROACTIVE_EVIDENCE) continue
+		if (evidenceScore < profile.evidence) continue
 
 		const activeTs = effectiveActivityTs(cand.ts, cand.lastUsedAt)
 		const ageDays = activeTs > 0 && nowMs > activeTs ? (nowMs - activeTs) / DAY_MS : 0
@@ -1071,6 +1078,10 @@ export function buildProactiveRecall(options = {}) {
 			semSim,
 			evidenceScore,
 			finalScore,
+			reasonKind: semPassed && lexPassed ? 'hybrid' : semPassed ? 'semantic' : 'keyword',
+			reasonTerms: specificTerms
+				.filter((term) => haystackLower.includes(term.toLowerCase()))
+				.slice(0, 3),
 		})
 	}
 
@@ -1084,14 +1095,20 @@ export function buildProactiveRecall(options = {}) {
 	deduped.sort((a, b) => b.evidenceScore - a.evidenceScore || b.finalScore - a.finalScore)
 	const bestEvidence = deduped[0].evidenceScore
 	const medianEvidence = deduped[Math.floor(deduped.length / 2)].evidenceScore
-	const strongLexBypass = deduped[0].specificHits >= 2 && deduped[0].lexScore >= 0.75
-	if (!strongLexBypass && deduped.length >= 3 && bestEvidence - medianEvidence < MIN_PROACTIVE_MARGIN && bestEvidence < 0.80) {
+	const strongLexBypass =
+		deduped[0].specificHits >= profile.strongLexHits && deduped[0].lexScore >= profile.strongLexScore
+	if (
+		!strongLexBypass &&
+		deduped.length >= 3 &&
+		bestEvidence - medianEvidence < profile.margin &&
+		bestEvidence < 0.80
+	) {
 		return withDebug({ block: '', refs: [], clues: [], items: [] })
 	}
 
 	deduped.sort((a, b) => b.finalScore - a.finalScore || (b.ts ?? 0) - (a.ts ?? 0))
 	const best = deduped[0]
-	const marginRatio = 0.70
+	const marginRatio = profile.marginRatio
 	const kept = []
 	let usedChars = 0
 	for (let i = 0; i < deduped.length; i += 1) {

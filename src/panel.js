@@ -63,6 +63,7 @@ import {
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
+import { RECALL_PRESET_VALUES } from './recall-presets.js'
 import { computeHealthReminders, runIdleMaintenance, syncDocumentLedger } from './maintenance.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from './skeleton-slim.js'
 import { inspectConsolidateSnapshot, listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
@@ -787,12 +788,12 @@ function rawPageOf(store, params) {
 
 	const page = store.listRawPage({
 		query,
-		role: deleted ? '' : role,
+		role,
 		includeDeleted: deleted,
 		status,
-		since: deleted ? undefined : since,
-		until: deleted ? undefined : until,
-		scope: deleted ? undefined : tierScope,
+		since,
+		until,
+		scope: tierScope,
 		limit,
 		offset,
 		id: id || undefined,
@@ -969,12 +970,12 @@ async function pagedRawPage(store, params, embedQuery) {
 			})
 		} else if (queryText === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
 			page = store.listRawBrowsePage({
-				role: deleted ? '' : role,
+				role,
 				status,
 				includeDeleted: deleted,
-				since: deleted ? undefined : since,
-				until: deleted ? undefined : until,
-				scope: deleted ? undefined : tierScope,
+				since,
+				until,
+				scope: tierScope,
 				limit,
 				offset,
 				cursor,
@@ -1290,6 +1291,8 @@ export function createPanelHandler(options = {}) {
 		const store = getStore()
 		const project = projectFromCwd(cwd)
 		const settings = readPanelSettings(home)
+		const sessionId = params?.get ? (params.get('sessionId') ?? '') : ''
+		const sessionMode = typeof getSessionMode === 'function' ? getSessionMode(sessionId) : 'normal'
 		const muse = readMuse(home, project, store)
 		const resolveWsName = buildWorkspaceNameResolver(home, project)
 		const vector = vectorStateOf(embeddingStatus)
@@ -1310,6 +1313,8 @@ export function createPanelHandler(options = {}) {
 			ok: true,
 			enabled: settings.enabled,
 			settings,
+			sessionId,
+			sessionMode,
 			muse,
 			vector,
 			raw,
@@ -1943,7 +1948,35 @@ export function createPanelHandler(options = {}) {
 			return json({ ok: true, deleted: result.deleted, muse: readMuseView(home, project, store) })
 		},
 		'set-enabled': boolSettingOp('enabled', (s) => ({ enabled: s.enabled })),
+		'set-auto-record': boolSettingOp('autoRecord', (s) => ({ autoRecord: s.autoRecord })),
 		'set-proactive-recall': boolSettingOp('proactiveRecall'),
+		'set-recall-preset': ({ body }) => {
+			if (!RECALL_PRESET_VALUES.includes(body.recallPreset)) {
+				return json({ ok: false, error: '无效的召回风格' }, 400)
+			}
+			const settings = writePanelSettings({ recallPreset: body.recallPreset }, home)
+			return json({ ok: true, settings })
+		},
+		'mute-recall-ref': ({ body }) => {
+			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''
+			if (ref === '') return json({ ok: false, error: '缺少要屏蔽的记忆标识' }, 400)
+			const current = readPanelSettings(home)
+			const muted = new Set(Array.isArray(current.recallMutedRefs) ? current.recallMutedRefs : [])
+			muted.add(ref)
+			const settings = writePanelSettings({ recallMutedRefs: [...muted] }, home)
+			return json({ ok: true, ref, settings })
+		},
+		'unmute-recall-ref': ({ body }) => {
+			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''
+			const current = readPanelSettings(home)
+			const next = (Array.isArray(current.recallMutedRefs) ? current.recallMutedRefs : []).filter((x) => x !== ref)
+			const settings = writePanelSettings({ recallMutedRefs: next }, home)
+			return json({ ok: true, ref, settings })
+		},
+		'clear-recall-mutes': () => {
+			const settings = writePanelSettings({ recallMutedRefs: [] }, home)
+			return json({ ok: true, settings })
+		},
 		'set-auto-consolidate': boolSettingOp('autoConsolidate'),
 		'fact-upsert': ({ body, project, store }) => {
 			const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
@@ -2326,6 +2359,7 @@ export function createPanelHandler(options = {}) {
 			}
 			report.trashedRetiredRaws = trashedRetiredRaws
 			const snapshots = listConsolidateSnapshots(resolvedHome, { limit: 10 })
+			if (!dryRun) invalidateHealthCache()
 			return json({ ok: true, report, snapshots, muse: readMuseView(home, project, store) })
 		},
 		'consolidate-undo': ({ body, project, store }) => {
@@ -2390,6 +2424,7 @@ export function createPanelHandler(options = {}) {
 				onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined,
 				budgetConfig,
 			})
+			invalidateHealthCache()
 			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store, budgetConfig }), muse: readMuse(home, project, store) })
 		},
 		'cleanup-legacy-tables': ({ body, store }) => {
@@ -2397,7 +2432,11 @@ export function createPanelHandler(options = {}) {
 			const result = store.cleanupLegacyTables({ dryRun: body.dryRun === true })
 			return json({ ok: true, ...result })
 		},
-		'set-idle-maintenance': boolSettingOp('idleMaintenance'),
+		'set-idle-maintenance': ({ body }) => {
+			const enabled = typeof body.idleMaintenance === 'boolean' ? body.idleMaintenance : body.autoConsolidate !== false
+			const settings = writePanelSettings({ autoConsolidate: enabled }, home)
+			return json({ ok: true, settings })
+		},
 		'set-ai-slim-days': ({ body, store }) => {
 			const daysNum = Math.floor(Number(body.aiSlimDays))
 			if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650) return json({ ok: false, error: 'AI 长回复瘦身天数必须是 1~3650 的整数' }, 400)
@@ -2461,7 +2500,10 @@ export function createPanelHandler(options = {}) {
 		},
 		'set-session-mode': ({ body }) => {
 			const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
-			const mode = body.mode === 'no-recall' || body.mode === 'paused' ? body.mode : 'normal'
+			const mode =
+				body.mode === 'read-only' || body.mode === 'no-recall' || body.mode === 'paused'
+					? body.mode
+					: 'normal'
 			if (sessionId === '') return json({ ok: false, error: '缺少会话标识' }, 400)
 			if (typeof setSessionMode !== 'function') return json({ ok: false, error: '当前宿主不支持按会话切换记忆模式' }, 400)
 			const saved = setSessionMode(sessionId, mode)

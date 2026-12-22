@@ -129,6 +129,8 @@ export function createModelToolRegistrations(deps) {
 	const {
 		defineTool,
 		memoryEnabled,
+		memoryWriteEnabled = memoryEnabled,
+		sessionWriteAllowed = () => true,
 		projectRootForSession,
 		getStore,
 		embedQuery,
@@ -140,7 +142,26 @@ export function createModelToolRegistrations(deps) {
 	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
-		defineTool(gateMemoryWrite(definition, memoryEnabled, isWrite))
+		defineTool(
+			gateMemoryWrite(definition, memoryEnabled, isWrite, (exec, args) => {
+				if (memoryWriteEnabled() === false && args?.user_requested !== true) {
+					return {
+						ok: false,
+						code: 'memory_auto_record_off',
+						message: '自动记录已关闭；仅当用户明确要求（user_requested=true）时模型才可写入，你仍可在工作台手动编辑。',
+					}
+				}
+				const sessionId = exec?.agent?.session?.id ?? exec?.session?.id ?? ''
+				if (typeof sessionId === 'string' && sessionId !== '' && sessionWriteAllowed(sessionId) === false) {
+					return {
+						ok: false,
+						code: 'session_read_only',
+						message: '当前会话处于只读或暂停模式，模型不能写入记忆。',
+					}
+				}
+				return null
+			}),
+		)
 	/** Any of the four write shapes counts as a write, so the switch can gate them too. */
 	const isWrite = (args) => {
 		const a = args ?? {}
@@ -387,6 +408,7 @@ export function createModelToolRegistrations(deps) {
 							section: { type: 'string', description: '可选小节标题（如「## 当前高层状态」）：用于 append 目标小节或 upsert 必填小节。' },
 							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
+							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
 						},
 						output,
 						async execute(args, exec) {
@@ -421,6 +443,7 @@ export function createModelToolRegistrations(deps) {
 							section: { type: 'string', description: '可选小节标题（如「## 关于你」「## 跨项目规则」）：用于 append 目标小节或 upsert 必填小节。' },
 							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
+							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
 						},
 						output,
 						async execute(args, exec) {
@@ -437,7 +460,7 @@ export function createModelToolRegistrations(deps) {
 		'mind_identity_write',
 		(tools) =>
 			tools.register(
-				defineTool({
+				defineMemoryTool({
 					name: 'mind_identity_write',
 					description:
 						'读取或按用户明确要求更新 IDENTITY.md（你的名字、对用户的称呼、角色设定、风格气质、Emoji）。' +
@@ -455,7 +478,7 @@ export function createModelToolRegistrations(deps) {
 						trackDocWrite(result, args, 'identity', '更新了 IDENTITY.md')
 						return result
 					},
-				}),
+				}, isWrite),
 			),
 		'dsh-memora: 身份文件工具',
 	)
@@ -464,7 +487,7 @@ export function createModelToolRegistrations(deps) {
 		'mind_soul_write',
 		(tools) =>
 			tools.register(
-				defineTool({
+				defineMemoryTool({
 					name: 'mind_soul_write',
 					description:
 						'读取或按用户明确要求更新 SOUL.md（核心原则、行为边界、语言与表达规范）。' +
@@ -482,7 +505,7 @@ export function createModelToolRegistrations(deps) {
 						trackDocWrite(result, args, 'soul', '更新了 SOUL.md')
 						return result
 					},
-				}),
+				}, isWrite),
 			),
 		'dsh-memora: 原则文件工具',
 	)

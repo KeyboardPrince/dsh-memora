@@ -1985,6 +1985,17 @@ function runConsolidation(options = {}, targetLookups = null) {
 	const globalUnchanged = !globalReport.changed && (globalReport.deduplicated ?? 0) === 0 && (globalReport.shardedTopics ?? []).length === 0 && (globalReport.promotedTopics ?? []).length === 0 && (globalReport.foldedTopics ?? []).length === 0
 	const onlySingleWorkspace = workspaceReports.length === 1 && changedWorkspaces.length === 1 && globalUnchanged
 	const activityScopeKey = onlySingleWorkspace ? workspaceReports[0].scopeKey : ''
+	if (!dryRun && !aborted) {
+		try {
+			store?.db
+				?.prepare(
+					"INSERT INTO meta (key, value, updated_at) VALUES ('last_consolidation_at', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+				)
+				.run(String(nowMs), nowMs)
+		} catch {
+			// Optional metadata on mocked or older stores.
+		}
+	}
 	if (!dryRun && !aborted && store && typeof store.recordActivity === 'function' && (deduplicated > 0 || shardedTopics.length > 0 || promotedTopics.length > 0 || foldedTopics.length > 0 || factsSynced > 0)) {
 		try {
 			let activitySubtitle = '去重 ' + deduplicated + ' 条 · 拆页 ' + shardedTopics.length + ' 个 · 事实 ' + factsSynced + ' 条'

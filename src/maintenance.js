@@ -413,11 +413,43 @@ export function computeHealthReminders(options = {}) {
 	const engine = safeCall(() => (typeof store?.getEngineStats === 'function' ? store.getEngineStats() : null), null)
 
 	let lastMaintenanceAt = null
+	let lastConsolidationAt = null
 	try {
 		const row = store?.db?.prepare("SELECT value FROM meta WHERE key = 'last_idle_maintenance_at'").get()
 		if (row && Number.isFinite(Number(row.value))) lastMaintenanceAt = Number(row.value)
 	} catch {
 		// optional meta
+	}
+	try {
+		const row = store?.db?.prepare("SELECT value FROM meta WHERE key = 'last_consolidation_at'").get()
+		if (row && Number.isFinite(Number(row.value))) lastConsolidationAt = Number(row.value)
+	} catch {
+		// optional meta
+	}
+	let consolidationPreview = null
+	if (typeof home === 'string' && home !== '') {
+		consolidationPreview = safeCall(
+			() =>
+				consolidateMemory({
+					home,
+					store,
+					dryRun: true,
+					autoSafeOnly: true,
+					allWorkspaces: true,
+					budgetConfig,
+				}),
+			null,
+		)
+	}
+	const safeChanges = consolidationPreview
+		? Number(consolidationPreview.deduplicated ?? 0) +
+			(Array.isArray(consolidationPreview.shardedTopics) ? consolidationPreview.shardedTopics.length : 0)
+		: 0
+	const consolidation = {
+		lastAt: lastConsolidationAt,
+		conflictCount: Array.isArray(consolidationPreview?.conflicts) ? consolidationPreview.conflicts.length : 0,
+		safeChanges,
+		protectedSkipped: Number(consolidationPreview?.protectedSkipped ?? 0),
 	}
 
 	return {
@@ -446,6 +478,7 @@ export function computeHealthReminders(options = {}) {
 					}
 				: null,
 			lastMaintenanceAt,
+			consolidation,
 		},
 	}
 }

@@ -23,18 +23,23 @@ function makeHome() {
 	return home
 }
 
-test('panel settings add optional idleMaintenance and aiSlimDays without breaking legacy defaults', () => {
+test('panel settings merge legacy idleMaintenance into autoConsolidate and preserve aiSlimDays compatibility', () => {
 	const home = makeHome()
 	try {
 		const defaults = readPanelSettings(home)
 		assert.equal(defaults.enabled, true)
-		assert.equal(Object.hasOwn(defaults, 'idleMaintenance'), false)
+		assert.equal(defaults.autoRecord, true)
+		assert.equal(defaults.autoConsolidate, true)
+		assert.equal(defaults.idleMaintenance, true)
+		assert.equal(defaults.recallPreset, 'balanced')
 		assert.equal(Object.hasOwn(defaults, 'aiSlimDays'), false)
 		const next = writePanelSettings({ idleMaintenance: false, aiSlimDays: 45 }, home)
 		assert.equal(next.idleMaintenance, false)
+		assert.equal(next.autoConsolidate, false)
 		assert.equal(next.aiSlimDays, 45)
 		const reread = readPanelSettings(home)
 		assert.equal(reread.idleMaintenance, false)
+		assert.equal(reread.autoConsolidate, false)
 		assert.equal(reread.aiSlimDays, 45)
 		// Invalid values are ignored, valid earlier value survives.
 		const again = writePanelSettings({ aiSlimDays: 0 }, home)

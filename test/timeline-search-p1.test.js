@@ -637,7 +637,12 @@ test('client.js uses unified exact|hybrid mode, offset pagination for hybrid Loa
 	assert.equal(src.includes('rawSemanticRows'), false, 'legacy client-side rawSemanticRows regrouping must be removed')
 	assert.ok(src.includes("params.push('mode=' + encodeURIComponent(rawSearchMode))"), 'UI must send mode=rawSearchMode')
 	assert.ok(src.includes("params.push('offset=' + opts.offset)"), 'hybrid Load More must send offset')
-	assert.ok(src.includes('[active, rawRole, rawDays, digestScope, rawSearchMode, rawSince, rawUntil, rawsEpoch, rawFocusId]'), 'useEffect deps must include scope, mode, and date bounds')
+	const depsArrays = src.match(/\}, \[active, rawRole,[^\]]*\]/g) || []
+	assert.ok(depsArrays.length > 0, 'the quotes loader declares its filter dependencies in one array')
+	const quotesDeps = depsArrays.find((d) => d.includes('rawSearchMode')) || ''
+	for (const dep of ['rawStatus', 'rawDays', 'digestScope', 'rawSince', 'rawUntil', 'rawsEpoch', 'rawFocusId']) {
+		assert.ok(quotesDeps.includes(dep), 'useEffect deps must include ' + dep)
+	}
 	assert.ok(src.includes('view=raw-context&id='), 'UI must call shared view=raw-context route')
 	assert.ok(src.includes('soul-tl-src-tombstone'), 'timeline provenance must render tombstones')
 })

@@ -340,6 +340,102 @@ test('memory switch off disables standing injection, turn ingestion, and memory 
 	}
 })
 
+test('autoRecord off keeps standing memory readable but skips ingestion and needs an explicit write request', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ autoRecord: false }, home)
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好：中文回答\n')
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const session = fakeSession('s-auto-record-off')
+		await assemble(listeners, { agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		assert.match(standing, /中文回答/, 'existing memory is still injected')
+
+		playSession(listeners, session, [
+			userMessageEvent(1, '这是一句在自动记录关闭时不能入库的长期约定'),
+			turnEndEvent(2),
+		])
+		assert.equal(existsSync(join(home, 'mind', 'mind.db')), false, 'no new transcript is persisted')
+
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const denied = await globalTool.execute({ append: '- 自动写入' }, { agent: { session } })
+		assert.equal(denied.code, 'memory_auto_record_off')
+		const explicit = await globalTool.execute(
+			{ append: '- 用户明确要求记住', user_requested: true },
+			{ agent: { session } },
+		)
+		assert.equal(explicit.ok, true, 'an explicit user request may still write')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('session read-only mode keeps standing memory but skips ingestion and blocks explicit model writes', async () => {
+	const home = temporaryHome()
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好：只在只读会话里读取\n')
+	const { ctx, sections, listeners, definitions, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		let panelFetch = null
+		const connectionInject = injections.find((entry) => entry.deps.includes('connection'))
+		assert.ok(connectionInject, 'the plugin injects its connection route')
+		connectionInject.callback({
+			connection: {
+				fetch: {
+					register(definition) {
+						panelFetch = definition.fetch
+						return () => {}
+					},
+				},
+			},
+			effect(fn) {
+				return fn()
+			},
+		})
+		assert.equal(typeof panelFetch, 'function')
+
+		const setMode = await panelFetch(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'set-session-mode', sessionId: 's-ro', mode: 'read-only' }),
+			}),
+		)
+		assert.equal((await setMode.json()).mode, 'read-only')
+
+		const session = fakeSession('s-ro')
+		await assemble(listeners, { agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		assert.match(standing, /只在只读会话里读取/, 'read-only sessions still receive existing memory')
+
+		playSession(listeners, session, [
+			userMessageEvent(1, '只读会话中的这句话不能进入长期记忆'),
+			turnEndEvent(2),
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		try {
+			const row = store.db.prepare('SELECT COUNT(*) AS count FROM raw').get()
+			assert.equal(Number(row.count), 0, 'read-only sessions do not ingest new turns')
+		} finally {
+			store.close()
+		}
+
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const blocked = await globalTool.execute(
+			{ append: '- 不应写入', user_requested: true },
+			{ agent: { session } },
+		)
+		assert.equal(blocked.code, 'session_read_only')
+	} finally {
+		disposeAll()
+	}
+})
+
 test('a model write records its reason as the activity title, and a read records nothing', async () => {
 	const home = temporaryHome()
 	const { ctx, definitions, disposeAll } = fakeContext()

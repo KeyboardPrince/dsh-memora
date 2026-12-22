@@ -47,7 +47,6 @@ import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src
 import {
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
-	MAX_PROACTIVE_CLUES,
 	DEFAULT_RECALL_BUDGET_MS,
 	buildProactiveRecall,
 	buildRecallQueryWindows,
@@ -59,6 +58,7 @@ import {
 	formatRecallInjection,
 	shouldProactiveRecall,
 } from './src/proactive.js'
+import { recallProfile } from './src/recall-presets.js'
 import { normalizeRawKeepDays } from './src/raw-keep.js'
 import { DEFAULT_IDLE_MINUTES, runIdleMaintenance, shouldRunIdleMaintenance } from './src/maintenance.js'
 import { slimExpiredAiRaws } from './src/skeleton-slim.js'
@@ -242,13 +242,23 @@ export function apply(ctx, config = {}) {
 		const panel = safePanelSettings()
 		return panel ? panel[key] !== false : true
 	}
+	const autoRecordEnabled = () => memoryEnabled() && panelFlag('autoRecord')
+	const memoryWriteEnabled = () => autoRecordEnabled()
 	const panelInt = (key, min, fallback) => {
 		const v = safePanelSettings()?.[key]
 		return Number.isInteger(v) && v >= min ? v : fallback
 	}
 	const rawSlimEnabled = () => panelFlag('rawSlim')
 	const proactiveRecallEnabled = () => panelFlag('proactiveRecall')
-	const idleMaintenanceEnabled = () => panelFlag('idleMaintenance')
+	const autoMaintenanceEnabled = () => panelFlag('autoConsolidate')
+	const effectiveRecallPreset = () => {
+		const preset = safePanelSettings()?.recallPreset
+		return preset === 'restrained' || preset === 'active' ? preset : 'balanced'
+	}
+	const effectiveRecallMutedRefs = () => {
+		const refs = safePanelSettings()?.recallMutedRefs
+		return Array.isArray(refs) ? refs.filter((ref) => typeof ref === 'string' && ref.trim() !== '') : []
+	}
 	const effectiveRawKeepDays = () => normalizeRawKeepDays(safePanelSettings()?.rawKeepDays)
 	const effectiveAiSlimDays = () => panelInt('aiSlimDays', 1, 30)
 	const effectiveTrashDays = () => panelInt('trashDays', 0, 30)
@@ -638,7 +648,7 @@ export function apply(ctx, config = {}) {
 		const idleMs = Number.isFinite(envIdleMs) && envIdleMs >= 60_000 ? envIdleMs : DEFAULT_IDLE_MINUTES * 60_000
 		const timer = setInterval(() => {
 			const now = Date.now()
-			if (!accepting || !memoryEnabled() || !idleMaintenanceEnabled()) return
+			if (!accepting || !memoryEnabled() || !autoMaintenanceEnabled()) return
 			if (!shouldRunIdleMaintenance({ enabled: true, now, lastActivityAt, lastRunAt: lastIdleRunAt, idleMs })) return
 			lastIdleRunAt = now
 			try {
@@ -650,7 +660,7 @@ export function apply(ctx, config = {}) {
 					now,
 					aiSlimDays: effectiveAiSlimDays(),
 					trashDays: effectiveTrashDays(),
-					autoConsolidate: panelFlag('autoConsolidate'),
+					autoConsolidate: autoMaintenanceEnabled(),
 					budgetConfig,
 					onResumeIndex: () => {
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
@@ -796,12 +806,12 @@ export function apply(ctx, config = {}) {
 	const getSessionMode = (sessionId) => {
 		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
 		const mode = sessionModeBySession.get(sessionId)
-		return mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+		return mode === 'read-only' || mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
 	}
 
 	const setSessionMode = (sessionId, mode) => {
 		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
-		const normalized = mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+		const normalized = mode === 'read-only' || mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
 		if (normalized === 'normal') {
 			sessionModeBySession.delete(sessionId)
 		} else {
@@ -823,7 +833,8 @@ export function apply(ctx, config = {}) {
 		const entry = lastTurnRecallBySession.get(sessionId) ?? turnRecallBySession.get(sessionId)
 		if (!entry || !Array.isArray(entry.items)) return []
 		const opened = store
-		return entry.items.map((it) => {
+		const mutedRefs = new Set(effectiveRecallMutedRefs())
+		return entry.items.filter((it) => !mutedRefs.has(it?.ref)).map((it) => {
 			const ref = typeof it.ref === 'string' ? it.ref : ''
 			const sep = ref.indexOf(':')
 			const kind = sep > 0 ? ref.slice(0, sep) : (it.kind || '')
@@ -851,6 +862,8 @@ export function apply(ctx, config = {}) {
 				summary: typeof it.line === 'string' ? it.line : '',
 				ts: Number.isFinite(it.ts) ? it.ts : null,
 				scopeKind: it.scopeKind ?? 'person',
+				reasonKind: typeof it.reasonKind === 'string' ? it.reasonKind : '',
+				reasonTerms: Array.isArray(it.reasonTerms) ? it.reasonTerms.slice(0, 3) : [],
 				retired,
 			}
 		})
@@ -1015,7 +1028,7 @@ export function apply(ctx, config = {}) {
 	const prepareRecallForTurn = async ({ session, promptOverride = '' } = {}) => {
 		const sessionId = typeof session?.id === 'string' ? session.id : ''
 		const sessionMode = getSessionMode(sessionId)
-		if (!memoryEnabled() || sessionId === '' || sessionMode !== 'normal') {
+		if (!memoryEnabled() || sessionId === '' || sessionMode === 'no-recall' || sessionMode === 'paused') {
 			return {
 				prompt: '',
 				items: [],
@@ -1038,6 +1051,8 @@ export function apply(ctx, config = {}) {
 
 		let items = []
 		if (proactiveRecallEnabled() && shouldProactiveRecall(prompt)) {
+			const recallPreset = effectiveRecallPreset()
+			const mutedRefs = effectiveRecallMutedRefs()
 			turnCounter += 1
 			const turnId = buffer.beginTurn(sessionId, 't_' + turnCounter)
 			const home = resolveSoulHome()
@@ -1077,6 +1092,8 @@ export function apply(ctx, config = {}) {
 					buffer,
 					sessionId,
 					turnId,
+					recallPreset,
+					mutedRefs,
 				})
 				items = recalled.items
 			} else {
@@ -1101,6 +1118,8 @@ export function apply(ctx, config = {}) {
 						sessionId,
 						turnId,
 						markRefs: false,
+						recallPreset,
+						mutedRefs,
 					})
 					for (const item of recalled.items) {
 						const key = item.ref ?? item.kind + ':' + (item.id ?? item.line)
@@ -1110,7 +1129,7 @@ export function apply(ctx, config = {}) {
 				}
 				items = deduplicateSemanticItems([...byRef.values()])
 					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
-					.slice(0, MAX_PROACTIVE_CLUES)
+					.slice(0, recallProfile(recallPreset).maxClues)
 				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
 					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
 				}
@@ -1288,12 +1307,14 @@ export function apply(ctx, config = {}) {
 				toolDigests.clear(session?.id)
 				return
 			}
+			const captureForWrite =
+				autoRecordEnabled() && getSessionMode(session?.id) !== 'read-only'
 			const prevPrompt = buffer.latestPrompt(session?.id)
 			buffer.record(session, event)
 			if (buffer.latestPrompt(session?.id) !== prevPrompt) {
 				turnRecallBySession.delete(session?.id)
 			}
-			toolDigests.record(session?.id, event)
+			if (captureForWrite) toolDigests.record(session?.id, event)
 			if (event?.type === 'turn/end') {
 				const recallEntry = turnRecallBySession.get(session?.id)
 				if (recallEntry && Array.isArray(recallEntry.items) && recallEntry.items.length > 0) {
@@ -1303,6 +1324,11 @@ export function apply(ctx, config = {}) {
 				}
 				turnRecallBySession.delete(session?.id)
 				lastActivityAt = Date.now()
+				if (!captureForWrite) {
+					buffer.clear(session?.id)
+					toolDigests.clear(session?.id)
+					return
+				}
 				const fragments = buffer.pending(session?.id)
 				buffer.clear(session?.id)
 				const insertedRawIds = fragments.length > 0 ? ingestTurn(session, fragments) : []
@@ -1372,6 +1398,11 @@ export function apply(ctx, config = {}) {
 	const modelToolRegistrations = createModelToolRegistrations({
 		defineTool,
 		memoryEnabled,
+		memoryWriteEnabled,
+		sessionWriteAllowed: (sessionId) => {
+			const mode = getSessionMode(sessionId)
+			return mode !== 'read-only' && mode !== 'paused'
+		},
 		projectRootForSession,
 		getStore,
 		embedQuery,
@@ -1422,7 +1453,11 @@ export function apply(ctx, config = {}) {
 						body = agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
 					}
 					const toolsLive = toolTracker.isLiveFor(agent)
-					const notice = toolsLive ? MUSE_MAINTAIN_NOTICE : ''
+					const agentSessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
+					const sessionMode = getSessionMode(agentSessionId)
+					const writeAllowed =
+						autoRecordEnabled() && sessionMode !== 'read-only' && sessionMode !== 'paused'
+					const notice = toolsLive && writeAllowed ? MUSE_MAINTAIN_NOTICE : ''
 					if (body && notice) return body + '\n\n' + notice
 					return body || notice
 				},
