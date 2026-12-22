@@ -8,7 +8,7 @@ import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
 import { encodeVectorCompact } from './vec-index.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
-import { isLegacyShellOnlyDigest } from './tool-digest.js'
+import { isLegacyShellOnlyDigest, normalizeCommandKey } from './tool-digest.js'
 import { parseRawSearchQuery } from './retrieve.js'
 
 export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-digest.js'
@@ -2544,6 +2544,219 @@ export function createRawMethods({
 		return row ? decodeDigestRow(row) : null
 	}
 
+	function cmdVerifyKind(category) {
+		if (category === '测试') return 'test'
+		if (category === '构建') return 'build'
+		if (category === '代码检查') return 'lint'
+		if (category === '脚本运行') return 'script'
+		return 'other'
+	}
+
+	function isFullSuiteCmdNorm(cmdNorm, verifyKind) {
+		if (verifyKind !== 'test' || !cmdNorm) return false
+		return !/(?:\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|_test\.(?:py|go)|test_[^\s]+\.py|\s--(?:grep|testNamePattern|filter|-test)\b|-k\s+|-run\s+)/i.test(cmdNorm)
+	}
+
+	function sigsMatch(oldSig, newSig) {
+		if (!oldSig || !newSig) return false
+		if (oldSig.verifyKind !== newSig.verifyKind) return false
+		if (oldSig.cmdNorm && newSig.cmdNorm && oldSig.cmdNorm === newSig.cmdNorm) return true
+		const oldFails = Array.isArray(oldSig.failingTests) ? oldSig.failingTests : []
+		const newFails = Array.isArray(newSig.failingTests) ? newSig.failingTests : []
+		if (oldFails.length > 0 && newFails.some((t) => oldFails.includes(t))) return true
+		const oldCodes = Array.isArray(oldSig.codes) ? oldSig.codes : []
+		const newCodes = Array.isArray(newSig.codes) ? newSig.codes : []
+		if (oldSig.targetPath && oldSig.targetPath === newSig.targetPath && oldCodes.some((c) => newCodes.includes(c))) return true
+		return false
+	}
+
+	function writeDigestMeta(id, meta, newStatus = null) {
+		const metaJson = JSON.stringify(meta)
+		if (newStatus !== null) {
+			prepare('UPDATE tool_digest SET status = ?, meta_json = ? WHERE id = ?').run(newStatus, metaJson, id)
+		} else {
+			prepare('UPDATE tool_digest SET meta_json = ? WHERE id = ?').run(metaJson, id)
+		}
+	}
+
+	function resolvePriorDigestErrors(newDigestId, opts = {}) {
+		const newRow = getToolDigest(newDigestId)
+		if (!newRow || !newRow.sessionId) return { resolvedIds: [], updated: [] }
+		const newMeta = newRow.meta && typeof newRow.meta === 'object' ? { ...newRow.meta } : {}
+		const passingCmds = (Array.isArray(newMeta.commands) ? newMeta.commands : [])
+			.filter((c) => c && c.ok === true)
+			.map((c) => {
+				const verifyKind = cmdVerifyKind(c.category)
+				const cmdNorm = normalizeCommandKey(c.cmd ?? '')
+				return { raw: c, verifyKind, cmdNorm, isFullSuite: isFullSuiteCmdNorm(cmdNorm, verifyKind) }
+			})
+		if (passingCmds.length === 0) return { resolvedIds: [], updated: [] }
+
+		const isGitAncestor = typeof opts?.isGitAncestor === 'function' ? opts.isGitAncestor : () => null
+		const openErrors = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND status = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts < ? ORDER BY ts DESC, seq DESC LIMIT 50',
+		).all(newRow.scopeKind, newRow.scopeKey, newRow.sessionId, 'error', newRow.ts).map(decodeDigestRow)
+		if (openErrors.length === 0) return { resolvedIds: [], updated: [] }
+		const newFiles = Array.isArray(newMeta.files) ? newMeta.files : []
+		const resolvedIds = []
+		const updated = []
+
+		inTransaction(() => {
+			for (const old of openErrors) {
+				const oldMeta = old.meta && typeof old.meta === 'object' ? { ...old.meta } : {}
+				if (old.gitBranch && newRow.gitBranch && old.gitBranch !== newRow.gitBranch) continue
+				let ancestorVerified = false
+				if (old.gitHead && newRow.gitHead && old.gitHead !== newRow.gitHead) {
+					const anc = isGitAncestor(old.gitHead, newRow.gitHead)
+					if (anc === false) {
+						oldMeta.resolution = {
+							state: 'invalidated_by_git_change',
+							byDigestId: newRow.id,
+							at: newRow.ts,
+							tier: 'git',
+							byCmd: null,
+							reason: 'non_ancestor_head',
+						}
+						writeDigestMeta(old.id, oldMeta, null)
+						updated.push({ oldId: old.id, state: 'invalidated_by_git_change', tier: 'git' })
+						continue
+					}
+					if (anc === true) ancestorVerified = true
+				}
+
+				const oldSigs = Array.isArray(oldMeta.errorSigs) ? oldMeta.errorSigs : []
+				const oldCmds = Array.isArray(oldMeta.commands) ? oldMeta.commands : []
+				const oldFiles = Array.isArray(oldMeta.files) ? oldMeta.files : []
+				const oldFails = Array.isArray(oldMeta.failingTests) ? oldMeta.failingTests : []
+				const sig = oldSigs[0] ?? null
+				const oldVerifyKind = sig?.verifyKind ?? cmdVerifyKind(oldCmds.find((c) => c && c.ok === false)?.category)
+				const oldCmdNorm = sig?.cmdNorm ?? normalizeCommandKey(oldCmds.find((c) => c && c.ok === false)?.cmd ?? '')
+				const oldIsFullSuite = sig?.isFullSuite ?? isFullSuiteCmdNorm(oldCmdNorm, oldVerifyKind)
+				const oldTests = oldCmds.find((c) => c && c.ok === false && cmdVerifyKind(c.category) === oldVerifyKind)?.tests ?? null
+				const oldCodes = Array.isArray(sig?.codes) ? sig.codes : []
+
+				const compatible = passingCmds.filter((c) => c.verifyKind === oldVerifyKind && oldVerifyKind !== 'other')
+				if (compatible.length === 0) continue
+
+				let chosen = null
+				for (const cand of compatible) {
+					const t = cand.raw.tests
+					if (cand.verifyKind === 'test' && t && typeof t === 'object') {
+						if (t.executed === 0 || t.passed === 0 || (Number(t.failed ?? 0) > 0)) continue
+					}
+					chosen = cand
+					break
+				}
+				if (!chosen) continue
+
+				const interveningEdit = () => {
+					if (newFiles.length > 0 || ancestorVerified) return true
+					const between = prepare(
+						'SELECT meta_json AS metaJson FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts > ? AND ts < ? LIMIT 50',
+					).all(newRow.scopeKind, newRow.scopeKey, newRow.sessionId, old.ts, newRow.ts)
+					return between.some((r) => {
+						const m = parseJsonObject(r.metaJson)
+						return Array.isArray(m?.files) && m.files.length > 0
+					})
+				}
+
+				let state = null
+				let tier = 'cmd'
+				let reason = 'matched'
+				if (!interveningEdit()) {
+					state = 'passed_without_edit'
+					reason = 'no_edit_in_between'
+				} else {
+					const tNew = chosen.raw.tests
+					const skipDelta =
+						chosen.verifyKind === 'test' &&
+						oldTests &&
+						tNew &&
+						((Number(tNew.skipped ?? 0) > Number(oldTests.skipped ?? 0)) ||
+							(oldIsFullSuite && chosen.isFullSuite && Number.isFinite(tNew.executed) && Number.isFinite(oldTests.executed) && tNew.executed < oldTests.executed))
+					if (skipDelta) {
+						state = 'partially_fixed'
+						reason = 'scope_or_skip_changed'
+					} else if ((oldCmdNorm && chosen.cmdNorm === oldCmdNorm) || chosen.isFullSuite) {
+						state = 'fixed'
+						tier = 'cmd'
+						reason = chosen.isFullSuite ? 'full_suite_passed' : 'same_cmd_passed'
+					} else if (oldIsFullSuite && !chosen.isFullSuite) {
+						const coveredAll = oldFails.length > 0 && oldFails.every((f) => chosen.cmdNorm.toLowerCase().includes(f.toLowerCase()))
+						if (coveredAll) {
+							state = 'fixed'
+							tier = 'test'
+							reason = 'failing_tests_covered'
+						} else {
+							state = 'partially_fixed'
+							tier = 'test'
+							reason = 'narrow_pass_for_full_suite'
+						}
+					} else if (oldCodes.length > 0 && oldFiles.some((f) => newFiles.includes(f))) {
+						state = 'likely_fixed'
+						tier = 'code_file'
+						reason = 'shared_file_same_verify_kind'
+					}
+				}
+
+				if (!state) continue
+				oldMeta.resolution = {
+					state,
+					byDigestId: newRow.id,
+					at: newRow.ts,
+					tier,
+					byCmd: chosen.raw.cmd ?? null,
+					reason,
+				}
+				// Strict invariant: ONLY state === 'fixed' transitions status column to 'fixed'.
+				writeDigestMeta(old.id, oldMeta, state === 'fixed' ? 'fixed' : null)
+				updated.push({ oldId: old.id, state, tier })
+				if (state === 'fixed') resolvedIds.push(old.id)
+			}
+			if (resolvedIds.length > 0) {
+				newMeta.resolvedErrorIds = resolvedIds
+				writeDigestMeta(newRow.id, newMeta, null)
+			}
+			if (updated.length > 0) bumpDigestRevision()
+		})
+		return { resolvedIds, updated }
+	}
+
+	function annotateRegressedErrors(newErrorDigestId) {
+		const newErr = getToolDigest(newErrorDigestId)
+		if (!newErr || newErr.status !== 'error' || !newErr.sessionId) return []
+		const newMeta = newErr.meta && typeof newErr.meta === 'object' ? { ...newErr.meta } : {}
+		const newSigs = Array.isArray(newMeta.errorSigs) ? newMeta.errorSigs : []
+		if (newSigs.length === 0) return []
+
+		const priorFixed = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND status = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts < ? ORDER BY ts DESC, seq DESC LIMIT 50',
+		).all(newErr.scopeKind, newErr.scopeKey, newErr.sessionId, 'fixed', newErr.ts).map(decodeDigestRow)
+		if (priorFixed.length === 0) return []
+
+		const reopenedIds = []
+		inTransaction(() => {
+			for (const old of priorFixed) {
+				if ((old.gitBranch ?? null) !== (newErr.gitBranch ?? null)) continue
+				const oldMeta = old.meta && typeof old.meta === 'object' ? { ...old.meta } : {}
+				const oldSigs = Array.isArray(oldMeta.errorSigs) ? oldMeta.errorSigs : []
+				const matched = oldSigs.some((os) => newSigs.some((ns) => sigsMatch(os, ns)))
+				if (!matched) continue
+				oldMeta.reopenedBy = newErr.id
+				oldMeta.reopenedAt = newErr.ts
+				// Append-only invariant: NEVER flip old.status back to 'error'.
+				writeDigestMeta(old.id, oldMeta, null)
+				reopenedIds.push(old.id)
+			}
+			if (reopenedIds.length > 0) {
+				newMeta.regressionOf = reopenedIds[0]
+				writeDigestMeta(newErr.id, newMeta, null)
+				bumpDigestRevision()
+			}
+		})
+		return reopenedIds
+	}
+
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
@@ -2819,6 +3032,8 @@ export function createRawMethods({
 		deleteToolDigest,
 		getDigestTurnRaws,
 		getToolDigest,
+		resolvePriorDigestErrors,
+		annotateRegressedErrors,
 		searchToolDigests,
 		listToolDigests,
 		listToolDigestPage,

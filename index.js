@@ -1,5 +1,6 @@
 /** dsh-memora — host entry. */
 
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { migrateLegacySoulDir, resolveSoulDbPath, resolveSoulDir } from './src/d
 import { resolveDefineTool } from './src/define-tool.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
-import { EMBED_MODEL_ENV, EMBED_READY } from './src/embed-protocol.js'
+import { EMBED_MODEL_ENV, EMBED_READY, EMBED_TEXT_NORMALIZATION_VERSION } from './src/embed-protocol.js'
 import {
 	createModelToolRegistrations,
 	createToolStatusTracker,
@@ -70,7 +71,7 @@ import {
 	createStandingSnapshotCache,
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
-import { createToolDigestBuffer } from './src/tool-digest.js'
+import { captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
 
 const defineTool = await resolveDefineTool()
 
@@ -441,7 +442,9 @@ export function apply(ctx, config = {}) {
 		}
 		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
 		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
-		const currentFp = currentEmbedModelId() + ':' + probe[0].length
+		const embedModelId = currentEmbedModelId()
+		const normalization = /bge-.*-zh/i.test(embedModelId) ? ':norm' + EMBED_TEXT_NORMALIZATION_VERSION : ''
+		const currentFp = embedModelId + ':' + probe[0].length + normalization
 		const storedFp = opened.getModelFingerprint()
 		if (!storedFp) {
 			opened.setModelFingerprint(currentFp)
@@ -1341,7 +1344,55 @@ export function apply(ctx, config = {}) {
 						const opened = getStore()
 						const root = projectRootForSession(session)
 						const scope = root ? scopeForRoot(root) : { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-						opened.insertToolDigest({
+						let gitBranch = digest.meta?.git?.branch ?? null
+						let gitHead = digest.meta?.git?.head ?? null
+						let fileBlobs = {}
+						const safeRoot = root ? root.replaceAll('\\', '/') : ''
+						const runGit = (args) => {
+							if (!root) return null
+							try {
+								return execFileSync('git', ['-c', `safe.directory=${safeRoot}`, ...args], {
+									cwd: root,
+									encoding: 'utf8',
+									timeout: 150,
+									stdio: ['ignore', 'pipe', 'ignore'],
+								}).trim()
+							} catch {
+								return null
+							}
+						}
+						if (root) {
+							if (!gitBranch) {
+								const b = runGit(['rev-parse', '--abbrev-ref', 'HEAD'])
+								if (b && b !== 'HEAD') gitBranch = b
+							}
+							if (!gitHead) {
+								const h = runGit(['rev-parse', 'HEAD'])
+								if (h && /^[0-9a-f]{7,64}$/i.test(h)) gitHead = h
+							}
+							const editedFiles = Array.isArray(digest.meta?.files) ? digest.meta.files : []
+							if (editedFiles.length > 0) {
+								fileBlobs = captureGitFileBlobs(root, editedFiles)
+							}
+						}
+						const meta = {
+							...(digest.meta ?? {}),
+							...(Object.keys(fileBlobs).length > 0 ? { fileBlobs } : {}),
+						}
+						const isGitAncestor = (oldHead, newHead) => {
+							if (!root || !oldHead || !newHead) return null
+							try {
+								execFileSync('git', ['-c', `safe.directory=${safeRoot}`, 'merge-base', '--is-ancestor', oldHead, newHead], {
+									cwd: root,
+									timeout: 150,
+									stdio: 'ignore',
+								})
+								return true
+							} catch (err) {
+								return err?.status === 1 ? false : null
+							}
+						}
+						const digestId = opened.insertToolDigest({
 							sessionId: session?.id ?? null,
 							seq: digest.seq,
 							ts: digest.ts,
@@ -1351,9 +1402,18 @@ export function apply(ctx, config = {}) {
 							entities: digest.entities,
 							taskHint: digest.taskHint,
 							status: digest.status,
-							meta: digest.meta,
+							meta,
+							gitBranch,
+							gitHead,
 							sourceRawIds: insertedRawIds,
 						})
+						if (digestId) {
+							if (digest.status === 'error') {
+								opened.annotateRegressedErrors(digestId)
+							} else {
+								opened.resolvePriorDigestErrors(digestId, { isGitAncestor })
+							}
+						}
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					} catch (error) {
 						logSafely(ctx.logger, 'warn', 'dsh-memora: 写工程摘要失败：' + errorForWarning(error))
