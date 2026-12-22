@@ -141,6 +141,27 @@ export function determineEpisodeAssignment(activeEpisodeTurns, incoming, config 
 
 	return { episodeId: currentEpisodeId, isNewEpisode: false, splitReason: null }
 }
+
+export function computeCodeDrift(digest, currentWorkingBlobs) {
+	const fileBlobs = digest?.meta?.fileBlobs
+	if (!fileBlobs || typeof fileBlobs !== 'object' || Array.isArray(fileBlobs)) {
+		return { drifted: null, changedFiles: [] }
+	}
+	if (!currentWorkingBlobs || typeof currentWorkingBlobs !== 'object' || Array.isArray(currentWorkingBlobs)) {
+		return { drifted: null, changedFiles: [] }
+	}
+	const changedFiles = []
+	let compared = 0
+	for (const [relPath, oldOid] of Object.entries(fileBlobs)) {
+		if (typeof oldOid !== 'string' || oldOid === '') continue
+		const curOid = currentWorkingBlobs[relPath]
+		if (typeof curOid !== 'string' || curOid === '') continue
+		compared += 1
+		if (curOid !== oldOid) changedFiles.push(relPath)
+	}
+	if (compared === 0) return { drifted: null, changedFiles: [] }
+	return { drifted: changedFiles.length > 0, changedFiles }
+}
 export const EMBED_FULL_REBUILD_META_KEY = 'embed_full_rebuild'
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
@@ -2456,10 +2477,16 @@ export function createRawMethods({
 			extraArgs.push(options.sessionId)
 		}
 		const liveSql = ' AND ' + digestStatusClause(options, 'td.')
+		const excludeSuperseded = options.excludeSuperseded === true
+		if (excludeSuperseded) {
+			extraSql += ' AND td.superseded_by IS NULL'
+		}
+		const rankMode = options.rankMode === 'rrf' ? 'rrf' : 'bm25_grouped'
 		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT && includePerson
-		const orderExpr = isProjectScoped
+		const baseOrderExpr = isProjectScoped
 			? " (CASE WHEN td.scope_kind = 'project' THEN 1.15 ELSE 1.0 END) * (-bm25(tool_digest_fts)) DESC, td.ts DESC"
 			: ' score DESC, td.ts DESC'
+		const orderExpr = ' (td.superseded_by IS NOT NULL) ASC,' + baseOrderExpr
 		const sql =
 			'SELECT ' + DIGEST_COLS_TD + ', -bm25(tool_digest_fts) AS score' +
 			' FROM tool_digest_fts JOIN tool_digest td ON td.rowid = tool_digest_fts.rowid' +
@@ -2485,6 +2512,29 @@ export function createRawMethods({
 				andHits.push(row)
 				if (andHits.length >= limit) break
 			}
+		}
+		const hasActive = andHits.some((r) => r.supersededBy == null)
+		const hasSuperseded = andHits.some((r) => r.supersededBy != null)
+		if (hasActive && hasSuperseded) {
+			if (rankMode === 'rrf') {
+				const k = 60
+				const recencyOrder = [...andHits].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
+				const recencyRank = new Map(recencyOrder.map((r, i) => [r.id, i]))
+				const scored = andHits.map((r, i) => ({
+					row: r,
+					active: r.supersededBy == null ? 0 : 1,
+					score: 1 / (k + i + 1) + 1 / (k + (recencyRank.get(r.id) ?? i) + 1),
+				}))
+				scored.sort((a, b) => a.active - b.active || b.score - a.score || (b.row.ts ?? 0) - (a.row.ts ?? 0))
+				return scored.map((s) => s.row)
+			}
+			const activeRows = []
+			const supRows = []
+			for (const r of andHits) {
+				if (r.supersededBy == null) activeRows.push(r)
+				else supRows.push(r)
+			}
+			return [...activeRows, ...supRows]
 		}
 		return andHits
 	}
@@ -2985,6 +3035,71 @@ export function createRawMethods({
 		return updated
 	}
 
+	function markSupersededDigests(newDigestId, opts = {}) {
+		const newRow = getToolDigest(newDigestId)
+		if (!newRow || newRow.status !== 'ok' || newRow.deletedAt != null || newRow.retiredAt != null) return []
+		const newBranch = typeof newRow.gitBranch === 'string' ? newRow.gitBranch.trim() : ''
+		if (newBranch === '') return []
+		const newHead = typeof newRow.gitHead === 'string' ? newRow.gitHead.trim() : ''
+		if (newHead === '') return []
+		const newBlobs = newRow.meta?.fileBlobs && typeof newRow.meta.fileBlobs === 'object' ? newRow.meta.fileBlobs : null
+		if (!newBlobs || Object.keys(newBlobs).length === 0) return []
+		const isGitAncestor = typeof opts.isGitAncestor === 'function' ? opts.isGitAncestor : () => false
+		const candidates = prepare(
+			'SELECT ' + DIGEST_COLS +
+			' FROM tool_digest' +
+			' WHERE scope_kind = ? AND scope_key = ? AND git_branch = ?' +
+			' AND ts < ? AND deleted_at IS NULL AND retired_at IS NULL AND superseded_by IS NULL' +
+			' ORDER BY ts DESC LIMIT 100',
+		).all(newRow.scopeKind, newRow.scopeKey, newBranch, newRow.ts).map(decodeDigestRow)
+
+		const updateStmt = prepare(
+			'UPDATE tool_digest SET superseded_by = ?, supersession_reason = ?, meta_json = ? WHERE id = ?',
+		)
+		const supersededIds = []
+		const now = Date.now()
+		inTransaction(() => {
+			for (const oldRow of candidates) {
+				if (oldRow.id === newRow.id) continue
+				if (oldRow.sessionId === newRow.sessionId) continue
+				if (oldRow.status === 'error' || oldRow.status === 'fixed') continue
+				if (Array.isArray(oldRow.meta?.fixed) && oldRow.meta.fixed.length > 0) continue
+				if (oldRow.meta?.resolution?.state === 'fixed') continue
+				if (oldRow.supersededBy != null) continue
+				const oldBranch = typeof oldRow.gitBranch === 'string' ? oldRow.gitBranch.trim() : ''
+				if (oldBranch === '' || oldBranch !== newBranch) continue
+				const oldHead = typeof oldRow.gitHead === 'string' ? oldRow.gitHead.trim() : ''
+				if (oldHead === '') continue
+				const oldBlobs = oldRow.meta?.fileBlobs && typeof oldRow.meta.fileBlobs === 'object' ? oldRow.meta.fileBlobs : null
+				if (!oldBlobs) continue
+				const oldFiles = Object.keys(oldBlobs)
+				if (oldFiles.length === 0) continue
+				const overlapFiles = oldFiles.filter((f) => typeof newBlobs[f] === 'string' && newBlobs[f] !== '')
+				if (overlapFiles.length === 0) continue
+				if (overlapFiles.some((f) => oldBlobs[f] === newBlobs[f])) continue
+				let ancestor = false
+				try {
+					ancestor = isGitAncestor(oldHead, newHead) === true
+				} catch {
+					ancestor = false
+				}
+				if (!ancestor) continue
+				const meta = oldRow.meta && typeof oldRow.meta === 'object' ? { ...oldRow.meta } : {}
+				meta.supersession = {
+					byDigestId: newRow.id,
+					at: now,
+					reason: 'ancestry_blob_replaced',
+					ancestorVerified: true,
+					changedBlobs: overlapFiles,
+				}
+				updateStmt.run(newRow.id, 'ancestry_blob_replaced', JSON.stringify(meta), oldRow.id)
+				supersededIds.push(oldRow.id)
+			}
+			if (supersededIds.length > 0) bumpDigestRevision()
+		})
+		return supersededIds
+	}
+
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
@@ -3265,6 +3380,7 @@ export function createRawMethods({
 		listActiveEpisodeTurnsForSession,
 		listToolEpisodes,
 		recomputeEpisodesForSession,
+		markSupersededDigests,
 		searchToolDigests,
 		listToolDigests,
 		listToolDigestPage,

@@ -1423,6 +1423,9 @@ export function apply(ctx, config = {}) {
 								opened.annotateRegressedErrors(digestId)
 							} else {
 								opened.resolvePriorDigestErrors(digestId, { isGitAncestor })
+								if (digest.status === 'ok') {
+									opened.markSupersededDigests(digestId, { isGitAncestor })
+								}
 							}
 						}
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()

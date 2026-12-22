@@ -15,6 +15,8 @@ import {
 } from './muse-tools.js'
 import { mergeContextWindows, MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
 import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
+import { computeCodeDrift } from './store-raw.js'
+import { captureGitFileBlobs } from './tool-digest.js'
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -745,25 +747,47 @@ export function createModelToolRegistrations(deps) {
 										limit: 4,
 									})
 								: []
-						const digests =
+						const rawDigests =
 							typeof store.searchToolDigests === 'function'
-								? store
-										.searchToolDigests({
-											query,
-											scope: effectiveScope,
-											includePerson: true,
-											since: sinceTs ?? undefined,
-											until: effectiveUntil ?? undefined,
-											limit: 3,
-										})
-										.map((d) => ({
-											id: d.id,
-											summary: d.summary,
-											entities: d.entities,
-											ts: d.ts,
-											date: formatRowDate(d.ts),
-										}))
+								? store.searchToolDigests({
+										query,
+										scope: effectiveScope,
+										includePerson: true,
+										since: sinceTs ?? undefined,
+										until: effectiveUntil ?? undefined,
+										limit: 3,
+									})
 								: []
+						const driftPaths = new Set()
+						for (const d of rawDigests) {
+							const blobs = d.meta?.fileBlobs
+							if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
+								for (const p of Object.keys(blobs)) driftPaths.add(p)
+							}
+						}
+						const currentWorkingBlobs =
+							root && driftPaths.size > 0 ? captureGitFileBlobs(root, [...driftPaths]) : {}
+						const digests = rawDigests.map((d) => {
+							const drift = computeCodeDrift(d, currentWorkingBlobs)
+							return {
+								id: d.id,
+								summary: d.summary,
+								entities: d.entities,
+								status: d.status ?? null,
+								taskHint: d.taskHint ?? null,
+								meta: d.meta ?? null,
+								sourceRawIds: d.sourceRawIds ?? [],
+								episodeId: d.episodeId ?? null,
+								supersededBy: d.supersededBy ?? null,
+								supersessionReason: d.supersessionReason ?? null,
+								codeDrifted: drift.drifted,
+								gitBranch: d.gitBranch ?? null,
+								gitHead: d.gitHead ?? null,
+								resolution: d.meta?.resolution ?? null,
+								ts: d.ts,
+								date: formatRowDate(d.ts),
+							}
+						})
 						const factIncludeHistory = includeHistory && asOfTs === null
 						const facts =
 							typeof store.searchFacts === 'function'
@@ -840,25 +864,20 @@ export function createModelToolRegistrations(deps) {
 										!digests.some((d) => d.id === hit.refId) &&
 										store.db
 									) {
-										const row = store.db
-											.prepare(
-												'SELECT id, summary, entities, ts FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL',
-											)
-											.get(hit.refId)
+										const decoded = typeof store.getToolDigest === 'function' ? store.getToolDigest(hit.refId) : null
+										const row =
+											decoded && decoded.deletedAt == null && decoded.retiredAt == null ? decoded : null
 										const inSince = sinceTs === null || (Number.isFinite(row?.ts) && row.ts >= sinceTs)
 										const inUntil = effectiveUntil === null || (Number.isFinite(row?.ts) && row.ts <= effectiveUntil)
 										if (row && inSince && inUntil) {
-											let entities = []
-											try {
-												const parsed = JSON.parse(row.entities ?? '[]')
-												if (Array.isArray(parsed)) entities = parsed.filter((e) => typeof e === 'string' && e !== '')
-											} catch {
-												entities = []
-											}
 											digests.push({
 												id: row.id,
 												summary: row.summary,
-												entities,
+												entities: row.entities ?? [],
+												status: row.status ?? null,
+												taskHint: row.taskHint ?? null,
+												meta: row.meta ?? null,
+												sourceRawIds: row.sourceRawIds ?? [],
 												ts: row.ts,
 												date: formatRowDate(row.ts),
 												similarity: hit.similarity,

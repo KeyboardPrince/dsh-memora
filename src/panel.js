@@ -16,6 +16,8 @@ import {
 } from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
 import { parseTimeBound } from './host-tools.js'
+import { computeCodeDrift } from './store-raw.js'
+import { captureGitFileBlobs } from './tool-digest.js'
 import { findProjectRootOrNull, resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
@@ -1693,10 +1695,32 @@ export function createPanelHandler(options = {}) {
 				const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
 				const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
 				const since = days > 0 ? Date.now() - days * DAY_MS : undefined
+				const groupBy = params.get('groupBy') ?? ''
 				const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
 				const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
 				const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 				const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
+				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				if (groupBy === 'episode' && typeof store.listToolEpisodes === 'function') {
+					const epPage = store.listToolEpisodes({
+						scope: tierScope,
+						limit,
+						offset,
+					})
+					const rows = epPage.rows.map((ep) => ({
+						...ep,
+						workspaceName: resolveWsName(ep.scopeKind, ep.scopeKey),
+					}))
+					return json({
+						ok: true,
+						groupBy: 'episode',
+						rows,
+						total: epPage.total,
+						limit,
+						offset,
+						hasMore: offset + rows.length < epPage.total,
+					})
+				}
 				const page = store.listToolDigests({
 					query: q,
 					scope: tierScope,
@@ -1705,10 +1729,21 @@ export function createPanelHandler(options = {}) {
 					limit,
 					offset,
 				})
-				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				const driftPaths = new Set()
+				for (const row of page.rows) {
+					const blobs = row.meta?.fileBlobs
+					if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
+						for (const p of Object.keys(blobs)) driftPaths.add(p)
+					}
+				}
+				const projectRoot = project?.root ?? null
+				const currentWorkingBlobs =
+					projectRoot && driftPaths.size > 0 ? captureGitFileBlobs(projectRoot, [...driftPaths]) : {}
 				const rows = page.rows.map((row, index) => {
+					const drift = computeCodeDrift(row, currentWorkingBlobs)
 					const out = {
 						...row,
+						codeDrifted: drift.drifted,
 						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
 					}
 					if (index === 0 && typeof store.getDigestTurnRaws === 'function') {
