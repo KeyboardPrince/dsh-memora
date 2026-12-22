@@ -785,8 +785,8 @@ test('nodeIdCache hit preserves degree, longest display_name, and recovers clean
 	const store = openStore(join(dir, 'mind', 'mind.db'))
 	try {
 		const first = store.insertRaw({ text: '排查 src/db.js 的 SQLITE_BUSY', role: ROLE_USER, ts: 1_000 })
-		// The same node, reached a second time: this is the cache hit, and the
-		// longer display name is the one that has to survive.
+		// The same node, reached a second time on the same ref: this is a cache
+		// hit. The longer display name must survive, while degree stays idempotent.
 		store.indexEntitiesForRef({
 			refType: 'raw',
 			refId: first,
@@ -794,13 +794,21 @@ test('nodeIdCache hit preserves degree, longest display_name, and recovers clean
 			extraEntities: ['./src/db.js'],
 			ts: 2_000,
 		})
-		const node = store.db
+		let node = store.db
 			.prepare(`SELECT id, degree, display_name AS displayName FROM mem_node WHERE norm_name = 'src/db.js'`)
 			.get()
-		assert.equal(node.degree, 2, 'a cache hit still counts the mention')
+		assert.equal(node.degree, 1, 're-indexing the same ref does not double-count degree')
 		assert.equal(node.displayName, './src/db.js', 'the longest display name wins')
 
+		const second = store.insertRaw({ text: '继续排查 src/db.js 的连接', role: ROLE_USER, ts: 2_500 })
+		node = store.db
+			.prepare(`SELECT id, degree, display_name AS displayName FROM mem_node WHERE norm_name = 'src/db.js'`)
+			.get()
+		assert.equal(node.degree, 2, 'a cache hit on a distinct ref increments degree')
+		assert.ok(second)
+
 		store.softDeleteRaw(first)
+		store.softDeleteRaw(second)
 		store.purgeDeletedRaws({ all: true })
 		const pruned = store.pruneOrphanGraphEdges()
 		assert.ok(pruned.nodesRemoved >= 1, 'a node nothing mentions any more is removed')
