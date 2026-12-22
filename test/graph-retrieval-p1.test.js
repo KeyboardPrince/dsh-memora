@@ -108,3 +108,71 @@ test('graph replay compares off and legacy without changing default search', asy
 		assert.ok(Array.isArray(replay.rows))
 	})
 })
+
+test('effective graph scope isolates person, missing, project+person, and all', () => {
+	withTempStore(({ store }) => {
+		const personRaw1 = store.insertRaw({
+			text: 'common-ent 与 person-neighbor 的个人记录一',
+			scopeKind: 'person',
+			scopeKey: '',
+			role: 'user',
+		})
+		const personRaw2 = store.insertRaw({
+			text: 'common-ent 与 person-neighbor 的个人记录二',
+			scopeKind: 'person',
+			scopeKey: '',
+			role: 'assistant',
+		})
+		const projARaw1 = store.insertRaw({
+			text: 'common-ent 与 proja-neighbor 的项目A记录一',
+			scopeKind: 'project',
+			scopeKey: 'proj-a',
+			role: 'user',
+		})
+		const projARaw2 = store.insertRaw({
+			text: 'common-ent 与 proja-neighbor 的项目A记录二',
+			scopeKind: 'project',
+			scopeKey: 'proj-a',
+			role: 'assistant',
+		})
+		const projBRaw1 = store.insertRaw({
+			text: 'common-ent 与 projb-neighbor 的项目B记录一',
+			scopeKind: 'project',
+			scopeKey: 'proj-b',
+			role: 'user',
+		})
+		const projBRaw2 = store.insertRaw({
+			text: 'common-ent 与 projb-neighbor 的项目B记录二',
+			scopeKind: 'project',
+			scopeKey: 'proj-b',
+			role: 'assistant',
+		})
+		assert.ok(personRaw1 && personRaw2 && projARaw1 && projARaw2 && projBRaw1 && projBRaw2)
+
+		const personRes = store.expandGraph({ query: 'common-ent', scope: { kind: 'person', key: '' } })
+		assert.ok(personRes.rawScores.has(personRaw1))
+		assert.ok(personRes.rawScores.has(personRaw2))
+		assert.ok(!personRes.rawScores.has(projARaw1))
+		assert.ok(!personRes.rawScores.has(projARaw2))
+		assert.ok(!personRes.rawScores.has(projBRaw1))
+		assert.ok(!personRes.rawScores.has(projBRaw2))
+		assert.ok(!personRes.neighborEntities.some((name) => name.toLowerCase().includes('proja-neighbor')))
+		assert.ok(!personRes.neighborEntities.some((name) => name.toLowerCase().includes('projb-neighbor')))
+
+		const missingRes = store.expandGraph({ query: 'common-ent' })
+		assert.ok(missingRes.rawScores.has(personRaw1))
+		assert.ok(!missingRes.rawScores.has(projARaw1))
+		assert.ok(!missingRes.rawScores.has(projBRaw1))
+
+		const projARes = store.expandGraph({ query: 'common-ent', scope: { kind: 'project', key: 'proj-a' } })
+		assert.ok(projARes.rawScores.has(personRaw1))
+		assert.ok(projARes.rawScores.has(projARaw1))
+		assert.ok(!projARes.rawScores.has(projBRaw1))
+		assert.ok(!projARes.neighborEntities.some((name) => name.toLowerCase().includes('projb-neighbor')))
+
+		const allRes = store.expandGraph({ query: 'common-ent', scope: { kind: 'all', key: '' } })
+		assert.ok(allRes.rawScores.has(personRaw1))
+		assert.ok(allRes.rawScores.has(projARaw1))
+		assert.ok(allRes.rawScores.has(projBRaw1))
+	})
+})

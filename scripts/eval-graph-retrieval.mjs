@@ -246,10 +246,14 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 
 			for (const q of caseList) {
 				const t0 = performance.now()
+				const scope = q.scopeKey
+					? { kind: 'project', key: q.scopeKey }
+					: { kind: 'person', key: '' }
 				const res = searchRaws(store, {
 					query: q.query,
 					mode: 'hybrid',
 					graphMode: mode,
+					scope,
 					includeMatchKind: true,
 					limit: Math.max(limit, 10),
 				})
@@ -384,7 +388,7 @@ if (isMain) {
 	const { dbPath, json, graphMode, limit } = parseArgs(process.argv.slice(2))
 	const graphModes = graphMode
 		? graphMode === 'all'
-			? ['off', 'legacy', 'ppr']
+			? ['off', 'legacy']
 			: graphMode.split(',').map((m) => m.trim()).filter(Boolean)
 		: ['off', 'legacy']
 	const result = runGraphReplay({ dbPath, graphModes, limit })

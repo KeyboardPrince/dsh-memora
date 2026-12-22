@@ -172,6 +172,17 @@ function inclusiveFactScope(scope, includePerson = false) {
 	return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 }
 
+function resolveGraphScopeFilter(scope, prefix = '') {
+	const column = prefix + 'scope_key'
+	if (scope && scope.kind === SCOPE_ALL) {
+		return { sql: '', args: [] }
+	}
+	if (scope && scope.kind === SCOPE_PROJECT && typeof scope.key === 'string' && scope.key !== '') {
+		return { sql: ` AND (${column} = ? OR ${column} = ?)`, args: [scope.key, PERSON_SCOPE_KEY] }
+	}
+	return { sql: ` AND ${column} = ?`, args: [PERSON_SCOPE_KEY] }
+}
+
 function relationBoost(relation) {
 	if (relation === 'fixes') return 1.35
 	if (relation === 'causes') return 1.25
@@ -407,14 +418,13 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 
 		const names = [...candidateNames].slice(0, 12)
-		const scopeScoped = options.scope && options.scope.kind === SCOPE_PROJECT && typeof options.scope.key === 'string' && options.scope.key !== ''
-		const scopeSql = scopeScoped ? ' AND (scope_key = ? OR scope_key = ?)' : ''
-		const scopeArgs = scopeScoped ? [options.scope.key, PERSON_SCOPE_KEY] : []
+		const scopeFilter = resolveGraphScopeFilter(options.scope)
+		const joinedScopeFilter = resolveGraphScopeFilter(options.scope, 'n.')
 
 		const seedNodes = prepare(
 			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE norm_name IN (SELECT value FROM json_each(?))' +
-				scopeSql,
-		).all(JSON.stringify(names), ...scopeArgs)
+				scopeFilter.sql,
+		).all(JSON.stringify(names), ...scopeFilter.args)
 
 		if (seedNodes.length === 0) {
 			return { seedEntities: [], neighborEntities: [], rawScores, factScores, digestScores }
@@ -470,9 +480,11 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		for (const [refType, refs] of refsByType) {
 			const scoreByRefId = new Map(refs.map((ref) => [ref.refId, ref.score]))
 			const rows = prepare(
-				'SELECT ref_id AS refId, node_id AS nodeId, relation FROM mem_mention' +
-					' WHERE ref_type = ? AND ref_id IN (SELECT value FROM json_each(?))',
-			).all(refType, JSON.stringify(refs.map((ref) => ref.refId)))
+				'SELECT m.ref_id AS refId, m.node_id AS nodeId, m.relation' +
+					' FROM mem_mention m JOIN mem_node n ON n.id = m.node_id' +
+					' WHERE m.ref_type = ? AND m.ref_id IN (SELECT value FROM json_each(?))' +
+					joinedScopeFilter.sql,
+			).all(refType, JSON.stringify(refs.map((ref) => ref.refId)), ...joinedScopeFilter.args)
 			for (const row of rows) {
 				const otherId = Number(row.nodeId)
 				if (seedIds.has(otherId)) continue
