@@ -42,7 +42,7 @@ export function buildStructuralGraphQueries({ store, limit = 50 } = {}) {
 	const nodes = store.db
 		.prepare(
 			`SELECT n.id, n.scope_key AS scopeKey, n.norm_name AS normName, n.display_name AS displayName,
-				COUNT(m.ref_id) AS actualCount
+				n.kind, COUNT(m.ref_id) AS actualCount
 			FROM mem_node n
 			JOIN mem_mention m ON m.node_id = n.id
 			GROUP BY n.id
@@ -55,6 +55,7 @@ export function buildStructuralGraphQueries({ store, limit = 50 } = {}) {
 			scopeKey: r.scopeKey,
 			normName: r.normName,
 			displayName: r.displayName,
+			kind: r.kind,
 			actualCount: Number(r.actualCount),
 		}))
 
@@ -158,7 +159,31 @@ export function buildStructuralGraphQueries({ store, limit = 50 } = {}) {
 		}
 	}
 
-	return queries.slice(0, totalLimit)
+	// 4. exactSymbol (additive bucket: error/symbol/file entities for top-3 exact regression checks)
+	const exactCap = Math.max(1, Math.round(totalLimit * 0.2))
+	const exactCandidates = singleCandidates.filter(
+		(n) =>
+			(n.kind === 'error' || n.kind === 'symbol' || n.kind === 'file') &&
+			(rawMentionsByNode.get(n.id)?.size ?? 0) >= 1,
+	)
+	const exactStep = Math.max(1, Math.floor(exactCandidates.length / Math.max(1, exactCap)))
+	let exactCount = 0
+	for (let i = 0; i < exactCandidates.length && exactCount < exactCap; i += exactStep) {
+		const node = exactCandidates[i]
+		const expectedRawIds = [...(rawMentionsByNode.get(node.id) ?? [])]
+		if (
+			pushQuery({
+				query: node.displayName,
+				expectedRawIds,
+				bucket: 'exactSymbol',
+				scopeKey: node.scopeKey,
+			})
+		) {
+			exactCount += 1
+		}
+	}
+
+	return queries
 }
 
 function scoreCase(hits, expectedIds, kRecall = 5, kMrr = 10) {
@@ -209,13 +234,14 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 		const modeResults = {}
 		const rows = []
 		const recallByModeAndIdx = {}
+		const hitsByMode = {}
 
 		for (const mode of graphModes) {
 			const recalls = []
 			const mrrs = []
 			const latencies = []
-			let graphUniqueHits = 0
 			recallByModeAndIdx[mode] = []
+			hitsByMode[mode] = []
 			const bucketAcc = {}
 
 			for (const q of caseList) {
@@ -234,15 +260,14 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 				mrrs.push(mrr)
 				latencies.push(elapsed)
 				recallByModeAndIdx[mode].push(recall)
+				hitsByMode[mode].push(hitIds.slice(0, limit))
 
-				for (const r of res.rows.slice(0, limit)) {
-					if (r.matchKind === 'graph' && q.expectedRawIds.includes(r.id)) graphUniqueHits += 1
-				}
-
-				if (!bucketAcc[q.bucket]) bucketAcc[q.bucket] = { count: 0, recalls: [], mrrs: [], latencies: [] }
+				if (!bucketAcc[q.bucket]) bucketAcc[q.bucket] = { count: 0, recalls: [], mrrs: [], top3Hits: [], latencies: [] }
 				bucketAcc[q.bucket].count += 1
 				bucketAcc[q.bucket].recalls.push(recall)
 				bucketAcc[q.bucket].mrrs.push(mrr)
+				const expectedSet = new Set(q.expectedRawIds)
+				bucketAcc[q.bucket].top3Hits.push(hitIds.slice(0, 3).some((id) => expectedSet.has(id)) ? 1 : 0)
 				bucketAcc[q.bucket].latencies.push(elapsed)
 
 				rows.push({
@@ -262,6 +287,7 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 					count: b.count,
 					recallAt5: avg(b.recalls),
 					mrrAt10: avg(b.mrrs),
+					top3HitRate: avg(b.top3Hits),
 					p50Ms: percentile(b.latencies, 50),
 					p95Ms: percentile(b.latencies, 95),
 				}
@@ -271,7 +297,7 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 				cases: caseList.length,
 				recallAt5: avg(recalls),
 				mrrAt10: avg(mrrs),
-				graphUniqueHits,
+				graphUniqueHits: 0,
 				p50Ms: percentile(latencies, 50),
 				p95Ms: percentile(latencies, 95),
 				buckets,
@@ -296,6 +322,17 @@ export function runGraphReplay({ dbPath, queries, graphModes = ['off', 'legacy']
 		}
 		for (const mode of graphModes) {
 			modeResults[mode].singleHopRegressions = regressions[mode]
+		}
+		for (const mode of graphModes) {
+			const baseHits = hitsByMode[baselineMode]
+			let graphUniqueHits = 0
+			for (let i = 0; i < caseList.length; i += 1) {
+				const baselineSet = new Set(baseHits[i])
+				for (const id of hitsByMode[mode][i]) {
+					if (!baselineSet.has(id) && caseList[i].expectedRawIds.includes(id)) graphUniqueHits += 1
+				}
+			}
+			modeResults[mode].graphUniqueHits = graphUniqueHits
 		}
 
 		const bucketCounts = {}
@@ -345,7 +382,11 @@ function parseArgs(argv) {
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 if (isMain) {
 	const { dbPath, json, graphMode, limit } = parseArgs(process.argv.slice(2))
-	const graphModes = graphMode ? [graphMode] : ['off', 'legacy']
+	const graphModes = graphMode
+		? graphMode === 'all'
+			? ['off', 'legacy', 'ppr']
+			: graphMode.split(',').map((m) => m.trim()).filter(Boolean)
+		: ['off', 'legacy']
 	const result = runGraphReplay({ dbPath, graphModes, limit })
 	if (json) {
 		console.log(JSON.stringify(result, null, 2))
