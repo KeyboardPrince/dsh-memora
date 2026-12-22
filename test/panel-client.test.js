@@ -142,25 +142,38 @@ test('the quotes page searches, deletes with an undo handle, and undoes through 
   assert.equal(undo.body.handle, 'undo-1', 'the undo posts the handle the deletion handed back')
 })
 
-test('quote search defaults to exact hits and keeps semantic matches in a separate switchable group', async () => {
+test('quote search defaults to strict mode=exact and switches cleanly to unified mode=hybrid with offset paging', async () => {
   const literalRow = {
     id: 'r_literal', text: '很长很长但真正的词在末尾：下拉菜单', snippet: '真正的词在末尾：下拉菜单',
     role: 'user', ts: NOW - 1000, scopeKind: 'person', scopeKey: 'person', matchKind: 'keyword',
   }
   const semanticRow = {
     id: 'r_related', text: '字面上没有那个词，但意思相近', snippet: '意思相近的相关原话',
-    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic', related: true,
+    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic',
   }
-  const page = (rows) => ({
-    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: true,
-    counts: { user: 2, all: 2, retired: 0, deleted: 0 },
+  const hybridPage2Row = {
+    id: 'r_hybrid_2', text: '混合分页第二页原话', snippet: '混合分页第二页原话',
+    role: 'user', ts: NOW - 3000, scopeKind: 'person', scopeKey: 'person', matchKind: 'hybrid',
+  }
+  const exactPage = (rows) => ({
+    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: false, paginationMode: 'cursor',
+    counts: { user: 3, all: 3, retired: 0, deleted: 0 },
+  })
+  const hybridPage = (rows, hasMore, nextOffset) => ({
+    ok: true, rows, raws: rows, total: rows.length + (hasMore ? 1 : 0), hasMore, nextOffset, nextCursor: null,
+    approximateTotal: true, paginationMode: 'pool',
+    counts: { user: 3, all: 3, retired: 0, deleted: 0 },
   })
   const session = await mount({
     get: (url) => {
-      if (url.indexOf('semanticOnly=1') >= 0) return Object.assign(page([semanticRow]), { hasMore: true })
+      if (url.indexOf('semanticOnly=1') >= 0) return { ok: false, error: 'UI must never call semanticOnly=1' }
       if (url.indexOf('raws=1') >= 0 && url.indexOf('q=') >= 0) {
-        if (url.indexOf('semantic=0') < 0) return { ok: false, error: 'literal request must opt out of embedding' }
-        return page([literalRow])
+        if (url.indexOf('mode=hybrid') >= 0) {
+          if (url.indexOf('offset=2') >= 0) return hybridPage([hybridPage2Row], false, null)
+          return hybridPage([literalRow, semanticRow], true, 2)
+        }
+        if (url.indexOf('mode=exact') < 0) return { ok: false, error: 'default search must send mode=exact' }
+        return exactPage([literalRow])
       }
       return fullState()
     },
@@ -174,57 +187,49 @@ test('quote search defaults to exact hits and keeps semantic matches in a separa
   session.timers.filter((timer) => timer.ms === 250).pop().fn()
   session.tree = await rerender(session)
 
-  const literalIndex = session.calls.findIndex((call) => call.url.indexOf('semantic=0') >= 0)
-  const relatedIndex = session.calls.findIndex((call) => call.url.indexOf('semanticOnly=1') >= 0)
-  assert.ok(literalIndex >= 0 && relatedIndex > literalIndex, 'literal results are requested before semantic supplementation')
+  assert.equal(session.calls.some((call) => call.url.indexOf('semanticOnly=1') >= 0), false, 'never calls semanticOnly=1')
+  assert.ok(session.calls.some((call) => call.url.indexOf('mode=exact') >= 0), 'default search issues single mode=exact request')
   const snippets = findAll(session.tree, (node) => node.props && node.props.className === 'soul-raws-snippet')
   assert.ok(snippets.some((node) => textOf(node).indexOf('真正的词在末尾') >= 0), 'the list shows the match-centered snippet')
   const html = toHtml(session.tree)
   assert.equal(html.indexOf('意思相近的相关原话'), -1, 'semantic matches stay out of the default exact view')
-  assert.match(html, new RegExp(t('mind_raw_scope_exact')))
-  assert.match(html, new RegExp(t('mind_raw_scope_related')))
-  const scopeTab = (label) => byText(session.tree, label, (node) =>
+  const modeTab = (label) => byText(session.tree, label, (node) =>
     node.props.role === 'tab' && String(node.props.className || '').indexOf('soul-seg-btn') >= 0)
-  const exactTab = scopeTab(t('mind_raw_scope_exact'))
-  assert.equal(exactTab.props['aria-selected'], 'true', 'exact matches are selected by default')
+  assert.equal(modeTab(t('mind_raw_mode_exact')).props['aria-selected'], 'true', 'exact mode is selected by default')
 
-  click(scopeTab(t('mind_raw_scope_related')))
+  click(modeTab(t('mind_raw_mode_hybrid')))
   session.tree = await rerender(session)
-  assert.match(toHtml(session.tree), /意思相近的相关原话/)
-  assert.match(toHtml(session.tree), new RegExp(t('mind_raw_match_semantic')))
-  click(findAll(session.tree, (node) => node.type === 'button' && textOf(node).indexOf('意思相近的相关原话') >= 0)[0])
-  session.tree = await rerender(session)
-  assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'the selected semantic row is open')
+  const hybridHtml = toHtml(session.tree)
+  assert.match(hybridHtml, /真正的词在末尾/)
+  assert.match(hybridHtml, /意思相近的相关原话/)
+  assert.match(hybridHtml, new RegExp(t('mind_raw_hybrid_pool_hint').replace(/[()（）]/g, '.')), 'hybrid mode shows candidate-pool hint')
+
   click(byClass(session.tree, 'soul-raws-more'))
   session.tree = await rerender(session)
-  assert.ok(session.calls.some((call) => call.url.indexOf('limit=100') >= 0))
-  assert.match(textOf(session.tree), /字面上没有那个词，但意思相近/, 'load-more keeps the selected semantic row anchored')
+  assert.ok(session.calls.some((call) => call.url.indexOf('mode=hybrid') >= 0 && call.url.indexOf('offset=2') >= 0), 'hybrid load-more sends offset instead of enlarging limit')
+  assert.match(toHtml(session.tree), /混合分页第二页原话/)
 
-  click(scopeTab(t('mind_raw_scope_all')))
-  session.tree = await rerender(session)
-  const allHtml = toHtml(session.tree)
-  assert.match(allHtml, /真正的词在末尾/)
-  assert.match(allHtml, /意思相近的相关原话/)
-  assert.match(allHtml, /soul-raws-section/, 'the combined view separates semantic matches with a section header')
-
-  click(scopeTab(t('mind_raw_scope_exact')))
+  click(modeTab(t('mind_raw_mode_exact')))
   session.tree = await rerender(session)
   assert.equal(toHtml(session.tree).indexOf('意思相近的相关原话'), -1, 'switching back keeps exact-only results')
 })
 
-test('exact-only search offers a direct switch when semantic matches exist but no literal hit does', async () => {
+test('exact-only search offers a direct switch to hybrid mode when no exact hit exists', async () => {
   const semanticRow = {
     id: 'r_related_only', text: '意思相近但没有字面命中', snippet: '意思相近的相关原话',
-    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic', related: true,
+    role: 'user', ts: NOW - 2000, scopeKind: 'person', scopeKey: 'person', matchKind: 'semantic',
   }
-  const page = (rows) => ({
-    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: true,
+  const page = (rows, approx) => ({
+    ok: true, rows, raws: rows, total: rows.length, hasMore: false, approximateTotal: approx,
+    paginationMode: approx ? 'pool' : 'cursor',
     counts: { user: 1, all: 1, retired: 0, deleted: 0 },
   })
   const session = await mount({
     get: (url) => {
-      if (url.indexOf('semanticOnly=1') >= 0) return page([semanticRow])
-      if (url.indexOf('raws=1') >= 0 && url.indexOf('q=') >= 0) return page([])
+      if (url.indexOf('raws=1') >= 0 && url.indexOf('q=') >= 0) {
+        if (url.indexOf('mode=hybrid') >= 0) return page([semanticRow], true)
+        return page([], false)
+      }
       return fullState()
     },
   })
@@ -238,9 +243,8 @@ test('exact-only search offers a direct switch when semantic matches exist but n
   session.tree = await rerender(session)
 
   const html = toHtml(session.tree)
-  assert.match(html, new RegExp(t('mind_raw_scope_exact_empty')))
-  assert.equal(html.indexOf('意思相近的相关原话'), -1, 'semantic results remain behind the explicit switch')
-  click(byText(session.tree, t('mind_raw_show_related', { 0: 1 })))
+  assert.equal(html.indexOf('意思相近的相关原话'), -1, 'semantic results remain behind the explicit hybrid switch')
+  click(byText(session.tree, t('mind_raw_try_hybrid')))
   session.tree = await rerender(session)
   assert.ok(textOf(session.tree).includes('意思相近的相关原话'))
 })
@@ -2295,6 +2299,76 @@ test('renderQuoteParagraphs hides code fences and heading hashes while keeping f
   assert.equal(html.indexOf('<strong>not a heading</strong>'), -1, 'a heading marker inside fenced code stays literal')
 })
 
+test('RawsView renders inline alert and clears stale rows when a non-append raw query fails', async () => {
+  let failNext = false
+  const initialRow = rawRow({ id: 'r_stale', text: '旧列表里的原话' })
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('raws=1') >= 0) {
+        if (failNext) return { ok: false, code: 'invalid_time_range', error: 'Invalid time range: since is after until' }
+        return rawPage({ rows: [initialRow], raws: [initialRow], total: 1 })
+      }
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  assert.match(toHtml(session.tree), /旧列表里的原话/)
+
+  failNext = true
+  click(byClass(session.tree, 'raw-days-trigger'))
+  session.tree = await rerender(session)
+  const dateInputs = findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'date')
+  assert.equal(dateInputs.length, 2, 'since and until date inputs mount inside the time-range popover')
+  dateInputs[0].props.onChange({ target: { value: '2026-12-12' } })
+  session.tree = await rerender(session)
+
+  const errBox = byClass(session.tree, 'soul-errbox')
+  assert.ok(errBox, 'failed non-append raw query renders an inline error box')
+  assert.equal(errBox.props.role, 'alert')
+  assert.match(textOf(errBox), /Invalid time range: since is after until/)
+  assert.equal(toHtml(session.tree).indexOf('旧列表里的原话'), -1, 'stale rows are cleared when the query fails')
+})
+
+test('RawsView merges time presets and custom date range into one dropdown popover without crowding the filter bar', async () => {
+  const session = await mount()
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+
+  // Collapsed filter bar: no inline date inputs crowding the row, trigger shows "不限时间"
+  assert.equal(findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'date').length, 0, 'date inputs stay inside the popover when collapsed')
+  assert.equal(textOf(byClass(session.tree, 'raw-days-trigger')), t('mind_raw_days_all'))
+
+  // Open the unified time-range popover
+  click(byClass(session.tree, 'raw-days-trigger'))
+  session.tree = await rerender(session)
+  const menu = byClass(session.tree, 'soul-raws-dd-menu')
+  assert.ok(menu, 'time-range popover opens')
+  assert.ok(String(menu.props.className).includes('has-dates'))
+  const dateInputs = findAll(menu, (n) => n.type === 'input' && n.props.type === 'date')
+  assert.equal(dateInputs.length, 2, 'start and end date inputs live inside the popover')
+
+  // Setting custom range updates trigger label cleanly and clears preset days
+  dateInputs[0].props.onChange({ target: { value: '2026-12-01' } })
+  session.tree = await rerender(session)
+  const inputsAfterSince = findAll(byClass(session.tree, 'soul-raws-dd-menu'), (n) => n.type === 'input' && n.props.type === 'date')
+  inputsAfterSince[1].props.onChange({ target: { value: '2026-12-10' } })
+  session.tree = await rerender(session)
+  const triggerAfter = byClass(session.tree, 'raw-days-trigger')
+  assert.equal(textOf(triggerAfter), '12/01 – 12/10')
+  assert.equal(triggerAfter.props.title, '2026-12-01 ~ 2026-12-10')
+  assert.ok(String(triggerAfter.props.className).includes('active'))
+
+  // Clear button resets back to default preset label
+  const clearBtn = byClass(session.tree, 'soul-raws-date-clear')
+  assert.ok(clearBtn, 'clear button appears when custom dates are active')
+  click(clearBtn)
+  session.tree = await rerender(session)
+  assert.equal(textOf(byClass(session.tree, 'raw-days-trigger')), t('mind_raw_days_all'))
+})
+
 test('renderMuseInlineMd renders CommonMark double-backtick code once and never emits empty code pills', () => {
   const mini = createMiniReact()
   const { plugin } = loadClient(mini.React, { document: mini.document, timeout: () => 0 })
@@ -2520,7 +2594,9 @@ test('phase3 digests: project cards, scope filter, turn jump, save to memory, re
   assert.match(html, new RegExp(t('mind_digest_badge_tests_ok')))
   click(byClass(session.tree, 'digest-scope-trigger'))
   session.tree = await rerender(session)
-  click(byText(session.tree, t('mind_digest_scope_current')))
+  const demoOpt = findAll(byClass(session.tree, 'soul-raws-dd-menu'), (n) => n.type === 'button' && n.props.role === 'option' && textOf(n) === 'demo')[0]
+  assert.ok(demoOpt, 'workspace project demo is listed in the scope dropdown')
+  click(demoOpt)
   session.tree = await rerender(session)
   const scoped = session.calls.filter((c) => c.body === null && c.url.indexOf('view=digests') >= 0).pop()
   assert.match(scoped.url, /scope=workspace/)
@@ -3243,15 +3319,17 @@ test('audit UI layout: raw search head is three flat rows (search + compact acti
   const scopeMenu = byClass(session.tree, 'soul-raws-dd-menu')
   assert.ok(scopeMenu, 'scope options open in a popup listbox')
   const scopeOpts = findAll(scopeMenu, (n) => n.type === 'button' && n.props.role === 'option')
-  assert.deepEqual(scopeOpts.map((o) => textOf(o)), [t('mind_digest_scope_all'), t('mind_digest_scope_current')])
-  assert.notEqual(scopeOpts[1].props.disabled, true, 'current project is selectable when a workspace is active')
-  click(scopeOpts[1])
+  assert.equal(textOf(scopeOpts[0]), t('mind_digest_scope_all'))
+  assert.equal(textOf(scopeOpts[1]), t('mind_tl_scope_global'))
+  const demoScopeOpt = scopeOpts.find((o) => textOf(o) === 'demo')
+  assert.ok(demoScopeOpt, 'workspace project demo is listed dynamically')
+  click(demoScopeOpt)
   session.tree = await rerender(session)
-  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0), 'picking the current project reloads digests scoped to it')
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=demo-abc') >= 0), 'picking a project reloads digests scoped to it')
   session.mini.unmount()
 })
 
-test('digests view: project scope dropdown lives in row 3 and disables the current-project option without an active workspace', async () => {
+test('quotes and digests share dynamic multi-project scope dropdown even without an active workspace', async () => {
   const state = fullState()
   state.muse.workspaceMemory = null
   const rows = [{ id: 'd_no_ws', ts: NOW - 1000, summary: '无工作区时的摘要', entities: [], meta: {} }]
@@ -3265,35 +3343,32 @@ test('digests view: project scope dropdown lives in row 3 and disables the curre
   const t = session.props.t
   click(byText(session.tree, t('muse_tab_raws'), (n) => n.props.role === 'tab'))
   session.tree = await rerender(session)
-  click(byText(session.tree, t('mind_raw_filter_digests')))
-  session.tree = await rerender(session)
   const clsOf = (n) => String(n.props.className || '').split(/\s+/)
-  assert.equal(byClass(session.tree, 'soul-digest-scope'), undefined, 'no standalone digest scope row')
   const subbar = byClass(session.tree, 'soul-raws-subbar')
-  assert.ok(subbar, 'row 3 exists')
+  assert.ok(subbar, 'row 3 exists on quotes view')
   const trigger = findAll(subbar, (n) => n.type === 'button' && clsOf(n).indexOf('digest-scope-trigger') >= 0)[0]
-  assert.ok(trigger, 'project scope dropdown is rendered inside the row-3 subbar')
+  assert.ok(trigger, 'project scope dropdown renders on quotes view too')
   assert.equal(trigger.props['aria-haspopup'], 'listbox')
   assert.equal(textOf(trigger), t('mind_digest_scope_all'))
-  const timeTrigger = findAll(subbar, (n) => n.type === 'button' && clsOf(n).indexOf('raw-days-trigger') >= 0)[0]
-  assert.ok(timeTrigger, 'time dropdown shares the same row')
-  const topRow = byClass(session.tree, 'soul-raws-top-row')
-  assert.ok(findAll(topRow, (n) => n.type === 'input' && n.props.id === 'soul-raw-search').length === 1, 'search stays in row 1')
-  assert.ok(findAll(topRow, (n) => n.type === 'button' && clsOf(n).indexOf('soul-raws-top-action') >= 0).length === 1, 'action button stays in row 1')
+
   click(trigger)
   session.tree = await rerender(session)
   const menu = byClass(session.tree, 'soul-raws-dd-menu')
   assert.ok(menu, 'scope listbox opens')
   const opts = findAll(menu, (n) => n.type === 'button' && n.props.role === 'option')
-  assert.deepEqual(opts.map((o) => textOf(o)), [t('mind_digest_scope_all'), t('mind_digest_scope_current')])
-  assert.equal(opts[0].props['aria-selected'], 'true')
-  assert.equal(opts[1].props.disabled, true, 'current project is disabled without an active workspace')
-  const callsBefore = session.calls.length
-  // The disabled option cannot be clicked by the user; even a direct onClick is a guarded no-op.
-  opts[1].props.onClick({ preventDefault() {}, stopPropagation() {}, target: opts[1], currentTarget: opts[1] })
+  assert.equal(textOf(opts[0]), t('mind_digest_scope_all'))
+  assert.equal(textOf(opts[1]), t('mind_tl_scope_global'))
+  const demoOpt = opts.find((o) => textOf(o) === 'demo')
+  assert.ok(demoOpt, 'saved workspace demo stays selectable even without an active workspace')
+  click(demoOpt)
   session.tree = await rerender(session)
-  assert.equal(session.calls.slice(callsBefore).some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0), false, 'a disabled option never triggers a scoped reload')
-  assert.equal(textOf(byClass(session.tree, 'digest-scope-trigger')), t('mind_digest_scope_all'), 'selection stays on all projects')
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('raws=1') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=demo-abc') >= 0), 'quotes view reloads scoped to selected project')
+  assert.equal(textOf(byClass(session.tree, 'digest-scope-trigger')), 'demo')
+
+  // Switching to digests preserves the selected project scope
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.indexOf('view=digests') >= 0 && c.url.indexOf('scope=workspace') >= 0 && c.url.indexOf('scopeKey=demo-abc') >= 0), 'digests view inherits the selected project scope')
 })
 
 test('audit UI layout: timeline add button stays beside search in the top row; history and filtered empty states use distinct copy', async () => {

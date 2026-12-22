@@ -67,13 +67,18 @@ test('aux vector search filters superseded facts before taking top-K and prunes 
 		assert.ok(hits.some((hit) => hit.refId === active.id), 'active fact must survive top-K selection')
 		assert.equal(hits.some((hit) => oldIds.includes(hit.refId)), false, 'superseded facts must not occupy candidates')
 
-		const pruned = store.pruneStaleAuxEmbeddings()
-		assert.equal(pruned, 12)
+		// Historical fact vectors are retained for as_of/include_history while their mem_fact rows exist.
+		assert.equal(store.pruneStaleAuxEmbeddings(), 0)
+		// Physical deletion via pruneHistoricalFacts immediately removes historical fact aux_vec rows.
+		store.pruneHistoricalFacts({ maxPerKey: 0, maxAgeMs: 0 })
 		const remaining = store.db
 			.prepare("SELECT ref_id AS refId FROM aux_vec WHERE ref_type = 'fact'")
 			.all()
 			.map((row) => row.refId)
 		assert.deepEqual(remaining, [active.id])
+		// Orphan aux_vec rows whose source mem_fact no longer exists are cleaned by pruneStaleAuxEmbeddings.
+		putFactVector(store, 'fact_orphan_missing', [0, 1, 0, 0])
+		assert.equal(store.pruneStaleAuxEmbeddings(), 1)
 	} finally {
 		cleanup()
 	}

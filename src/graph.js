@@ -186,7 +186,7 @@ function strongerRelation(left, right) {
 /**
  * Create graph and bi-temporal fact methods attached to one opened store.
  */
-export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter }) {
+export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter, onDeleteFactIds = null }) {
 	// Detect schema v6 `mem_fact.origin` column once so both pre-merge v5 and v6 work seamlessly.
 	const factTableCols = new Set(
 		prepare('PRAGMA table_info(mem_fact)')
@@ -1322,7 +1322,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const maxAge = Number.isFinite(maxAgeMs) ? Math.max(0, maxAgeMs) : 90 * 86_400_000
 		const stamp = Number.isFinite(nowMs) ? nowMs : now()
 		const cutoff = stamp - maxAge
-		const removed = inTransaction(() => {
+		const { removed, deletedIds } = inTransaction(() => {
 			const rows = prepare(
 				'SELECT rowid, id, scope_kind AS scopeKind, scope_key AS scopeKey, subject, predicate, object, valid_to AS validTo FROM mem_fact WHERE valid_to IS NOT NULL AND pinned = 0 ORDER BY valid_from DESC, rowid DESC',
 			).all()
@@ -1346,20 +1346,27 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				group.objects.add(row.object)
 				group.kept += 1
 			}
-			if (doomed.length === 0) return 0
+			if (doomed.length === 0) return { removed: 0, deletedIds: [] }
 			const deleteFts = prepare('DELETE FROM mem_fact_fts WHERE rowid = ?')
 			const deleteMentions = prepare("DELETE FROM mem_mention WHERE ref_type = 'fact' AND ref_id = ?")
 			const deleteFact = prepare('DELETE FROM mem_fact WHERE rowid = ?')
 			let count = 0
+			const ids = []
 			for (const row of doomed) {
 				deleteFts.run(row.rowid)
 				deleteMentions.run(row.id)
 				const info = deleteFact.run(row.rowid)
-				count += Number(info.changes ?? 0)
+				if (Number(info.changes ?? 0) > 0) {
+					count += Number(info.changes ?? 0)
+					ids.push(row.id)
+				}
 			}
 			if (count > 0) bumpFactRevision()
-			return count
+			return { removed: count, deletedIds: ids }
 		})
+		if (deletedIds.length > 0 && typeof onDeleteFactIds === 'function') {
+			try { onDeleteFactIds(deletedIds) } catch {}
+		}
 		return { removed }
 	}
 

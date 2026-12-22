@@ -98,6 +98,83 @@ export const COMPACTION_EVENT_TYPES = new Set([
 export const EMBED_BACKFILL_LIMIT = 200
 export const EMBED_BACKFILL_SLICE = 32
 
+/** Backfill `aux_vec` embeddings for all `mem_fact` rows (active and historical). */
+export async function backfillFactAuxEmbeddings({
+	db,
+	store,
+	embedPassage,
+	pageSize = 200,
+	sliceSize = EMBED_BACKFILL_SLICE,
+	shouldContinue = null,
+} = {}) {
+	if (!db || !store || typeof embedPassage !== 'function' || typeof store.upsertAuxEmbedding !== 'function') {
+		return 0
+	}
+	const hashText = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
+	const limit = Math.max(1, Number.isInteger(pageSize) ? pageSize : 200)
+	const batch = Math.max(1, Number.isInteger(sliceSize) ? sliceSize : EMBED_BACKFILL_SLICE)
+	let indexed = 0
+	let cursor = 0
+	for (;;) {
+		if (typeof shouldContinue === 'function' && !shouldContinue()) break
+		let rows = []
+		try {
+			rows = db
+				.prepare(
+					`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
+					FROM mem_fact f
+					WHERE f.rowid > ?
+					ORDER BY f.rowid ASC LIMIT ?`,
+				)
+				.all(cursor, limit)
+		} catch {
+			break
+		}
+		if (rows.length === 0) break
+		cursor = Number(rows[rows.length - 1]._rowid)
+		const pending = []
+		for (const f of rows) {
+			if (!f?.id || !f?.summary) continue
+			const textHash = hashText(f.summary)
+			const meta = typeof store.getAuxEmbeddingMeta === 'function' ? store.getAuxEmbeddingMeta('fact', f.id) : null
+			if (meta && meta.textHash === textHash) continue
+			pending.push({
+				refId: f.id,
+				scopeKind: f.scopeKind ?? SCOPE_PERSON,
+				scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY,
+				text: f.summary,
+				textHash,
+				ts: f.ts,
+			})
+		}
+		for (let i = 0; i < pending.length; i += batch) {
+			if (typeof shouldContinue === 'function' && !shouldContinue()) break
+			const slice = pending.slice(i, i + batch)
+			const vectors = await embedPassage(slice.map((item) => item.text)).catch(() => null)
+			if (!Array.isArray(vectors)) break
+			for (let j = 0; j < slice.length; j += 1) {
+				if (!vectors[j]) continue
+				try {
+					store.upsertAuxEmbedding({
+						refType: 'fact',
+						refId: slice[j].refId,
+						scopeKind: slice[j].scopeKind,
+						scopeKey: slice[j].scopeKey,
+						textHash: slice[j].textHash,
+						embedding: vectors[j],
+						ts: slice[j].ts,
+					})
+					indexed += 1
+				} catch {
+					// Ignore individual aux upsert failure.
+				}
+			}
+		}
+		if (rows.length < limit) break
+	}
+	return indexed
+}
+
 export { Config }
 
 const DAY_MS = 86_400_000
@@ -425,32 +502,15 @@ export function apply(ctx, config = {}) {
 			return indexed
 		}
 		const pageSize = Math.max(200, EMBED_BACKFILL_LIMIT * 4)
-		let indexed = 0
+		let indexed = await backfillFactAuxEmbeddings({
+			db: opened.db,
+			store: opened,
+			embedPassage: (texts) => embedder.embed(texts, { mode: 'passage' }).catch(() => null),
+			pageSize,
+			sliceSize: EMBED_BACKFILL_SLICE,
+			shouldContinue: () => accepting && store !== null,
+		})
 		let cursor = 0
-		for (;;) {
-			let rows = []
-			try {
-				rows = opened.db
-					.prepare(
-						`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
-						FROM mem_fact f
-						WHERE f.valid_to IS NULL AND f.rowid > ?
-						ORDER BY f.rowid ASC LIMIT ?`,
-					)
-					.all(cursor, pageSize)
-			} catch {
-				break
-			}
-			if (rows.length === 0) break
-			cursor = Number(rows[rows.length - 1]._rowid)
-			const pending = []
-			for (const f of rows) {
-				if (f?.id && f?.summary) enqueueAux(pending, 'fact', f.id, f.scopeKind ?? SCOPE_PERSON, f.scopeKey ?? PERSON_SCOPE_KEY, f.summary, f.ts)
-			}
-			indexed += await flushPending(pending)
-			if (rows.length < pageSize) break
-		}
-		cursor = 0
 		for (;;) {
 			let rows = []
 			try {

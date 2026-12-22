@@ -309,7 +309,7 @@ try {
 		ts: now - 2 * DAY_MS,
 	})
 	const t4Start = performance.now()
-	const t4Res = searchRaws(store, { query: 'SQLITE_BUSY', limit: 5, now })
+	const t4Res = searchRaws(store, { query: 'SQLITE_BUSY', mode: 'hybrid', limit: 5, now })
 	const t4Ms = performance.now() - t4Start
 	const t4Ids = t4Res.rows.map((r) => r.id)
 	recordTrack(

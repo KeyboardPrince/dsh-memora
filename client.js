@@ -756,6 +756,25 @@ window.__ModuleLoader__.load({
       '.soul-raws-dl-row{display:grid;grid-template-columns:92px minmax(0,1fr);gap:var(--soul-s12);align-items:baseline}',
       '.soul-raws-dl-row dt{font:var(--dsw-font-xxs-12);color:var(--soul-ink3)}',
       '.soul-raws-dl-row dd{margin:0;font:var(--dsw-font-xs-13);color:var(--soul-ink2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
+      '.soul-raws-dd-trigger.active{color:var(--soul-ink);border-color:var(--soul-line2);font-weight:500}',
+      '.soul-raws-dd-menu.has-dates{min-width:236px;max-width:280px;max-height:320px}',
+      '.soul-raws-date-pop{padding:var(--soul-s6) var(--soul-s8);display:flex;flex-direction:column;gap:var(--soul-s6)}',
+      '.soul-raws-date-pop-head{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s6)}',
+      '.soul-raws-date-pop-title{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--soul-ink3)}',
+      '.soul-raws-date-row{display:flex;align-items:center;gap:var(--soul-s8)}',
+      '.soul-raws-date-lbl{flex:none;width:54px;font:var(--dsw-font-xxs-12);color:var(--soul-ink3);white-space:nowrap}',
+      '.soul-raws-date-input{flex:1;min-width:0;height:28px;padding:0 var(--soul-s8);border:.5px solid var(--soul-line2);border-radius:var(--soul-r-sm);background:var(--soul-layer3);color:var(--soul-ink);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}',
+      '.soul-raws-date-input:focus-visible{outline:none;border-color:var(--soul-accent)}',
+      '.soul-raws-date-clear{border:0;background:transparent;color:var(--soul-ink3);cursor:pointer;font:var(--dsw-font-xxs-12);padding:0 var(--soul-s6);border-radius:var(--soul-r-xs);height:22px}',
+      '.soul-raws-date-clear:hover{background:var(--soul-hover);color:var(--soul-ink)}',
+      '.soul-raws-pool-hint{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);margin-left:8px}',
+      '.soul-raws-context-wrap{margin:var(--soul-s12) 0}',
+      '.soul-raws-context-panel{margin-top:var(--soul-s8);padding:var(--soul-s10);border:.5px solid var(--soul-line);border-radius:var(--soul-r-sm);background:var(--soul-bg);display:flex;flex-direction:column;gap:var(--soul-s6)}',
+      '.soul-raws-context-item{font:var(--dsw-font-xs-13);color:var(--soul-ink2);display:flex;gap:var(--soul-s8);align-items:baseline}',
+      '.soul-raws-context-role{font:var(--dsw-font-xxs-12);color:var(--soul-ink3);flex:0 0 auto}',
+      '.soul-raws-context-text{overflow-wrap:anywhere}',
+      '.soul-tl-src-tombstone{display:flex;align-items:center;justify-content:space-between;gap:var(--soul-s8);padding:var(--soul-s8) var(--soul-s10);border:.5px dashed var(--soul-line);border-radius:var(--soul-r-sm);color:var(--soul-ink3);font:var(--dsw-font-xxs-12)}',
+      '.soul-tl-src-tombstone-badge{font-weight:500}',
       '.soul-raws-empty-reader{flex:1;display:grid;place-items:center;padding:var(--soul-s32);font:var(--dsw-font-xs-13);color:var(--soul-ink3)}',
       // Settings page (Spec 4.2 PreferenceRow: padding 16px 0 + .5px divider, zero row gap)
       '.soul-wb-settings{flex:1;min-height:0;height:100%;overflow-y:auto;scrollbar-gutter:stable;padding:32px var(--soul-s32) 64px;background:var(--soul-panel)}',
@@ -1187,8 +1206,8 @@ window.__ModuleLoader__.load({
       '@media(prefers-reduced-motion:reduce){.soul-root *,.soul-root *::before,.soul-root *::after,.soul-insp-root *,.soul-insp-root *::before,.soul-insp-root *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}',
     ].join('')
 
-    var ZH = {"soul":"记忆与人格","save":"保存","saving":"保存中…","enable_memory":"启用记忆","confirm":"确认","no_match":"没有符合条件的记忆","error_body":"读取记忆失败：连不上本地库。检查 mind.db 是否在、或稍后重试。","loading":"加载中…","action_failed":"操作失败：{0}","time_just_now":"刚刚","time_minutes":"{0} 分钟前","time_hours":"{0} 小时前","time_days":"{0} 天前","time_weeks":"{0} 周前","time_months":"{0} 个月前","never":"从未","err_secret_refused":"这段文本里有密钥，没有保存。去掉密钥再试。","status_vector_on":"向量路 开","status_vector_off":"关键词搜索可用 · 可选语义搜索未开启","status_vector_unknown":"向量路 未知","status_db_ok":"本地库 连上","status_db_error":"本地库 连不上","export_json":"导出文档与原话 (JSON)","export_done":"已导出","backup_done":"已保存备份","trash_keep_label":"自动清理：保留最近","trash_clear_btn":"清空回收站","trash_confirm_text":"确认清空回收站？所有已删除的原话将被永久删除，删了不可恢复。","trash_cleared":"已清空 {0} 条","trash_cleared_skipped":"已清空 {0} 条；另有 {1} 条仍被时间线里的现行结论引用，已保留。","trash_days_saved":"已设为保留 {0} 天","raw_search_placeholder":"搜索原话…","raw_delete":"删除","raw_delete_confirm_none":"这句没被任何记忆用到，删了不影响。","raw_delete_confirm_cited":"被 {0} 条记忆用到，删了那几条的出处会少一条。","raw_delete_ok":"删了，可以撤销。","raw_restore":"恢复","raw_restored":"恢复了。","raw_cleanup":"清理","raw_cleanup_action":"清理水话和过期原话","raw_cleanup_preview_text":"将移入回收站：寒暄或过程水话 {0} 条，旧工程摘要 {1} 条，超过 {2} 天且未被引用的 AI 长回复 {3} 条；被引用内容保留，可在回收站恢复。","raw_copy_full":"复制全文","raw_copied":"已复制原文。","raw_cleanup_preview_empty":"当前没有需要清理的水话或过期原话。","raw_cleanup_confirm_action":"确认清理","raw_cleanup_done":"清理了 {0} 条，可在「已删除」里恢复。","raw_cleanup_samples_title":"待清理示例","raw_cleanup_sample_noise":"水话","raw_cleanup_sample_expired":"超期长回复","raw_cleanup_sample_digest":"旧摘要","raw_load_more":"加载更多（还有 {0} 条）","raw_load_more_approx":"加载更多","cancel":"取消","close":"关闭","confirm_please":"请确认这一步","raw_deleted_empty":"回收站是空的","raw_detail_title":"原话详情","undo":"撤销","raw_keep_now":"立即清除","raw_keep_forever":"永久保留","raw_keep_now_confirm":"无引用原话会立即移入回收站；被记忆引用的出处保留。","raw_keep_now_action":"立即清除原话","raw_keep_cleaned":"已移入回收站 {0} 条","raw_keep_invalid":"保留天数须为大于等于 1 的整数","settings_saved":"设置已保存","forget_undo_done":"记忆及其原话已恢复","forget_undo_partial":"只撤回一部分：回来 {0} 项；已在别处删掉 {1} 项；已被清空 {2} 项；其他没回来 {3} 项","forget_undo_already":"这些条目本来就在，不用再撤","forget_undo_done_mixed":"已撤回：回来 {0} 项，另有 {1} 项本来就在","forget_undo_expired":"这个撤销已经失效，没法按它恢复","raw_delete_plain":"删了","toast_close":"关闭","settings_broken_hint":"设置文件读不出来：下面这些开关一律只读，改不动。修好文件（或删掉它重新初始化）再回来。","export_markdown_done":"已导出可读 Markdown 备份","muse_default_name":"助手","muse_status_on":"已启用","muse_status_off":"已暂停","muse_card_soul":"原则与风格","muse_card_global":"全体记忆","muse_card_workspace":"本项目记忆","muse_no_workspace":"当前未打开项目工作区","muse_chars":"字","muse_unsaved":"未保存","muse_saved":"已保存","muse_about_identity":"关于此文件：记录它的名字、对你的称呼、角色设定与风格气质。每轮对话都会读取；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_soul":"关于此文件：定义它的核心原则、行为边界与语言表达习惯。每轮对话都会注入提示词；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_global_memory":"关于此文件：跨工作区的长期记忆。「## 关于你」放个人偏好与背景，「## 跨项目记忆」放长期安排与重要结论。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_about_ws_memory":"关于此文件：当前项目工作区的专属记忆，存放在 ~/.dsh/mind/workspaces/ 下，不会污染项目 Git 仓库。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_guide_desc":"检视当前会话注入的人设与记忆文档及近期动态，并一键跳转工作台编辑。","muse_tab_docs":"文档","muse_tab_raws":"原话搜索","muse_tab_settings":"设置","muse_empty_activity":"模型更新记忆、检索原话或触发密钥拦截时，会显示在这里。","mind_right_tab":"记忆","mind_about_lead":"关于此文件：","mind_about_summary":"这是什么","mind_welcome_title":"欢迎使用记忆与人格","mind_welcome_body":"聊天时它会自动记下有用的信息；这里展示的是它会带进以后对话的记忆。现在直接开始聊天就行，想改助手名字或规矩时再点编辑。","mind_welcome_dismiss":"知道了","mind_group_global":"全局文档","mind_group_workspaces":"项目记忆","mind_ws_empty":"打开任意项目工作区后会自动显示在这里。","mind_ws_current":"当前","mind_ws_uncreated":"未创建","mind_ws_delete":"删除","mind_ws_delete_title":"删除项目记忆","mind_ws_delete_confirm":"确定删除「{0}」的项目记忆文件（MEMORY.md）吗？删除后无法恢复。","mind_ws_deleted":"已删除项目记忆","mind_budget_over":"超出常驻注入字数上限，超出部分将在提示词中截断","mind_mode_read":"阅读","mind_mode_edit":"编辑","mind_dblclick_edit":"双击进入编辑","mind_set_core_title":"核心与护栏","mind_set_enable_desc":"每轮对话注入人设与长期记忆，并允许模型维护 MEMORY.md。","mind_set_dir_title":"本地存储目录","mind_set_dir_desc":"所有 Markdown 文档与原话库均保存在本地，绝不写入项目 Git 仓库。","mind_set_secret_title":"密钥防泄漏护栏","mind_set_secret_desc":"写入文档或原话库前自动拦截 API Key、Token、私钥等敏感凭证。","mind_set_always_on":"始终开启","mind_set_raw_title":"原话记录保留策略（供 mind_memory_search 追溯）","raw_slim_label":"原话瘦身","raw_slim_desc":"自动过滤纯应答、寒暄等无信息短句，不落库。","raw_keep_label":"逐字原话保留时长","raw_keep_desc":"到期后未被引用的原话自动移入回收站。","raw_keep_days_opt":"按天保留","raw_keep_none":"立即清理","trash_days_label":"回收站保留天数","trash_days_desc":"0 表示永久保留，超过天数后自动彻底清理。","purge_trash":"立即清空","mind_set_export_title":"备份与迁移","export_md":"导出 Markdown","mind_export_backup":"备份数据库 (mind.db)","mind_doc_identity_sub":"身份与称呼","mind_scope_global_session":"全局会话","mind_open_workbench":"工作台","mind_insp_injected_title":"本轮注入文档","mind_insp_activity_title":"近期动态","mind_edit_in_workbench":"在工作台编辑","mind_role_user":"你","mind_role_assistant":"助手","mind_raw_filter_user":"我说的","mind_raw_filter_all":"全部对话","mind_raw_filter_trash":"回收站","mind_raw_search_clear":"清除搜索","mind_raw_meta_time":"记录时间","mind_raw_meta_project":"所属项目","mind_raw_meta_session":"会话","mind_raw_meta_status":"状态","mind_raw_status_archived":"已存档（可随时搜索回溯）","mind_raw_status_deleted":"位于回收站（可随时恢复）","mind_raw_empty_pick":"在左侧选择一条原话以查看完整内容。","mind_raw_empty":"暂无原话记录。对话结束后会自动存档，供 mind_memory_search 随时回溯。","mind_set_page_desc":"记忆开关、日常维护与整包备份策略。","mind_export_md_desc":"导出所有人设、记忆文档与专题分片为单个可读 .md 文件。","mind_export_json_desc":"导出文档与原话为 JSON 文件；注意：后续导入 JSON 时仅恢复 Markdown 文档，原话、时间线和工程摘要不会导回。","mind_export_backup_desc":"热拷贝完整本地数据库文件（mind.db，含原话、时间线与工程摘要）；换机恢复请优先使用上方 .memora.gz 整包。","mind_export_btn":"导出","mind_backup_btn":"立即备份","mind_import_json":"从 JSON 恢复文档","mind_import_json_desc":"仅覆盖恢复 IDENTITY.md、SOUL.md、全体/项目 MEMORY.md 和专题；不会恢复原话、时间线、工程摘要或设置。","mind_import_btn":"选择文件","mind_import_title":"从 JSON 导入","mind_import_confirm":"导入会覆盖当前对应的 Markdown 文档（IDENTITY.md、SOUL.md、全体与各项目 MEMORY.md 及专题分片）。导入前会自动保存快照，之后可在整理快照里撤回。确定继续吗？","mind_import_invalid":"这个文件不是合法的 dsh-memora JSON 导出，没有导入。","mind_import_done":"已导入 {0} 份文档","mind_import_snapshot_saved":"已保存导入前快照，可随时撤回","mind_import_undo_btn":"撤回导入","err_settings_corrupt":"设置文件已损坏，请检查 panel-settings.json","mind_refresh":"刷新","mind_fresh_badge":"刚更新","mind_act_reverted":"已撤回","mind_act_before":"修改前","mind_act_after":"修改后","mind_act_section":"目标小节","mind_act_appended":"追加内容","mind_act_chars":"字数变化","mind_act_truncated":"超出常驻注入上限，末尾内容不会被注入。","mind_act_query":"搜索词","mind_act_days":"时间范围（{0}）","mind_act_hits":"命中 {0} 条","mind_act_guard_target":"被拦截目标","mind_act_guard_rule":"规则","mind_act_revert":"撤回","mind_act_reverting":"撤回中…","mind_quick_target_ws":"本项目","mind_quick_target_global":"全体","mind_quick_placeholder":"随手记一条约定，或 #专题名 归档专题…","mind_quick_placeholder_target":"将记到：{0}（可写 #专题名 归档专题）…","mind_quick_saved":"已记到{0}记忆","mind_quick_view":"查看","mind_quick_send":"写入","mind_quick_sending":"写入中…","mind_md_empty":"还没有内容，双击此处或切到编辑模式开始编写…","mind_fmt_bold":"加粗","mind_fmt_italic":"斜体","mind_fmt_h1":"一级标题","mind_fmt_h2":"二级标题","mind_fmt_h3":"三级标题","mind_fmt_ul":"列表项","mind_fmt_code":"行内代码","mind_fmt_bold_sample":"加粗文本","mind_fmt_italic_sample":"斜体文本","mind_fmt_code_sample":"代码","mind_mode_split":"分屏","mind_discard_draft":"放弃修改","mind_doc_filter_placeholder":"筛选文档与专题…","mind_doc_filter_empty":"没有匹配的文档或专题","mind_outline_label":"章节目录","mind_back_to_parent":"返回主文档","mind_pinned_hint":"已置顶：超预算时优先保留","mind_topics_label":"专题分片","mind_topic_expand":"展开专题分片","mind_topic_collapse":"收起专题分片","mind_topics_badge":"{0} 个专题分片","mind_topic_new":"新建专题","mind_topic_new_title":"新建专题分片","mind_topic_new_sub":"按主题独立归档，不挤占主 MEMORY.md 常驻字数。","mind_topic_scope_label":"归属范围","mind_topic_scope_global":"全局专题","mind_topic_scope_ws":"项目专题：{0}","mind_topic_name_label":"专题名称","mind_topic_name_placeholder":"例如：部署规范、数据库、代码风格","mind_topic_path_preview":"保存路径：topics/{0}.md","mind_topic_create_btn":"创建并编辑","mind_topic_created":"已创建专题 {0}.md","mind_topic_delete":"删除专题","mind_topic_delete_title":"删除专题分片","mind_topic_delete_confirm":"确定删除专题「{0}.md」吗？删除后无法恢复。","mind_topic_deleted":"已删除专题分片","mind_about_topic":"关于此文件：按主题拆分的 L1 专题分片（topics/*.md）。平时不占每轮常驻字数，仅在对话相关或调用 mind_memory_search 时按需检索。此说明不会写入文件。","err_invalid_topic":"专题名称无效，请输入字母、数字或中文名称。","mind_consolidate_btn":"整理记忆","mind_consolidate_slim_btn":"整理瘦身","mind_consolidate_title":"记忆整理预览","mind_consolidate_sub":"纯本地确定性整理，不消耗任何模型额度；合并的旧条目会保留在时间线历史里，随时可撤回。","mind_consolidate_scope_current":"当前范围","mind_consolidate_scope_all":"全部工作区","mind_consolidate_stat_chars":"预计字数","mind_consolidate_stat_dedup":"合并重复","mind_consolidate_stat_shards":"拆出专题","mind_consolidate_stat_facts":"同步事实","mind_consolidate_retired_title":"将被合并归档的重复条目","mind_consolidate_shards_title":"超限章节将拆入专题分片","mind_consolidate_clean":"当前记忆结构很整洁，暂无重复条目或超限章节。仍可执行一次事实同步与本地索引优化。","mind_consolidate_over_budget_remaining":"{0} 仍接近或超出预算上限，但剩余条目属于置顶/受保护内容或条数较少无法自动拆出，建议直接手动精简或移入专题。","mind_consolidate_confirm":"确认执行整理","mind_consolidate_confirm_no_changes":"同步事实并检查索引","mind_consolidate_running":"整理中…","mind_consolidate_done":"整理完成：去重 {0} 条，拆片 {1} 个，同步事实 {2} 条","mind_consolidate_noop":"已完成索引优化与事实检查，文档无需变动","mind_consolidate_old":"归档旧句","mind_consolidate_kept":"保留新句","muse_tab_timeline":"时间线","mind_tl_search_placeholder":"搜索主题、属性或结论…","mind_tl_filter_active":"现行","mind_tl_filter_superseded":"历史","mind_tl_filter_all":"全部","mind_tl_scope_all":"全部项目","mind_tl_scope_global":"全体记忆","mind_tl_scope_ws":"项目","mind_tl_updated":"已更新结论，旧版本已保留。","mind_tl_revise_btn":"更新结论","mind_tl_revise_placeholder":"输入新的结论，支持多行；保存后会保留旧版本…","mind_tl_pin_btn":"置顶","mind_tl_unpin_btn":"取消置顶","mind_tl_pinned_tag":"已置顶","mind_tl_versions":"{0} 版","mind_tl_status_active":"现行有效","mind_tl_status_superseded":"已被替代","mind_tl_valid_from":"生效于 {0}","mind_tl_valid_range":"{0} ～ {1}","mind_tl_rail_title":"历史版本","mind_tl_graph_title":"关联记录","mind_tl_graph_neighbors":"相关结论","mind_tl_sources_title":"关联原话出处","mind_tl_jump_raw":"在原话中查看","mind_tl_src_expand":"展开全文","mind_tl_src_collapse":"收起","mind_tl_empty":"还没有长期结论。在对话里记录或在文档里整理后会自动沉淀到这里。","mind_tl_empty_history":"暂无历史变更记录。更新某条结论或将其标为过时后，旧版本会自动保留在这里。","mind_tl_empty_filtered":"当前筛选条件下没有符合的结论，试试切换月份或取消「仅看有变更」。","mind_tl_empty_pick":"在左侧选一条结论，查看它的历史版本、对话出处和关联记录。","mind_raw_filter_digests":"工程摘要","mind_raw_days_all":"不限时间","mind_raw_days_7":"近 7 天","mind_raw_days_30":"近 30 天","mind_raw_meta_match":"召回依据","mind_raw_match_keyword":"分词关键词命中","mind_raw_match_semantic":"本地语义向量","mind_raw_match_graph":"实体图谱关联","mind_raw_match_hybrid":"关键词 + 语义多路融合","mind_raw_scope_label":"搜索结果分组","mind_raw_scope_exact":"直接提到","mind_raw_scope_related":"意思相关","mind_raw_scope_all":"全部命中","mind_raw_scope_loading":"语义搜索中…","mind_raw_search_placeholder_digest":"搜索摘要、文件或命令…","mind_raw_scope_exact_empty":"没有精确命中。","mind_raw_scope_related_empty":"没有语义相关结果。","mind_raw_show_related":"查看 {0} 条语义相关结果","raw_search_placeholder_scope":"正在搜：{0}…","mind_raw_also_search_assistant":"也搜助手说过的话","mind_raw_load_related_more":"加载更多语义相关结果","mind_digest_empty":"暂无工程操作摘要。模型修改文件、执行命令或定位报错后会自动沉淀于此。","mind_digest_empty_pick":"在左侧选择一条工程摘要以查看涉及的文件与实体。","mind_digest_entities":"关联实体与文件","mind_digest_search_entity":"检索该实体","mind_cmdk_trigger":"快速跳转","mind_cmdk_placeholder":"搜索文档、专题、时间线结论、原话、工程摘要，或执行操作…","mind_cmdk_empty":"没有匹配的结果或快捷操作","mind_cmdk_group_actions":"快捷操作","mind_cmdk_group_docs":"文档与专题","mind_cmdk_group_nav":"页面切换","mind_set_proactive_label":"主动历史召回","mind_set_proactive_desc":"聊到以前提过的话题时，自动翻出相关的旧原话、专题和长期结论（原“意图门控”机制）。","mind_set_maint_title":"记忆整理与索引状态","mind_set_consolidate_label":"记忆整理与瘦身","mind_set_consolidate_desc":"纯本地零模型去重、将超限章节自动拆入专题分片，并优化本地图谱与 SQLite 统计。","mind_set_consolidate_btn":"整理文档","mind_set_actions_hint":"清理旧表：先自动备份再清理旧版本残留空表；立即维护：同步账本、补齐搜索索引并执行一次常规维护。","mind_set_engine_label":"本地索引概览","mind_set_engine_summary":"原话 {0} · 分块 {1} · 专题 {2} · 现行事实 {3} · 图谱 {4}/{5}","mind_set_tools_label":"记忆工具","mind_set_tools_ok":"模型可用的记忆工具已注册（{0}/{1}）","mind_set_tools_off":"记忆工具未完整注册（{0}/{1}），模型无法写入记忆","mind_set_tools_unknown":"读不到记忆工具状态","mind_insp_topics_title":"当前专题分片","mind_insp_tidy_btn":"整理","mind_insp_view_timeline":"在时间线查看","mind_act_cons_summary":"整理明细","mind_act_cons_shards":"已拆出专题","mind_act_fact_value":"事实结论","mind_act_import_summary":"导入结果","mind_act_delete_target":"已删除目标","mind_session_mode_label":"本会话记忆模式","mind_session_mode_normal":"正常","mind_session_mode_no_recall":"只记不翻","mind_session_mode_paused":"暂停","mind_session_mode_hint":"正常＝照常记录并回想；只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻。","mind_session_mode_saved":"本会话已切换为「{0}」","mind_session_mode_legend":"只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻","mind_disable_global_confirm_title":"暂停全部会话的记忆？","mind_disable_global_confirm_text":"关闭后，所有项目和会话都会停止记住新内容与调用旧记忆。若只想临时关闭当前对话，请使用右侧栏的「本会话记忆模式」。","mind_disable_global_confirm_btn":"确认全局暂停","mind_global_enabled_toast":"已启用全局记忆","mind_global_paused_toast":"已暂停全部会话的记忆","mind_insp_recalled_title":"本轮想起了哪几条旧记忆","mind_insp_recalled_empty":"这一轮还没有想起旧记忆。","mind_insp_recalled_retired":"已下架","mind_recall_mark_stale":"已过时","mind_insp_recall_kind_raw":"原话","mind_insp_recall_kind_fact":"长期结论","mind_insp_recall_kind_digest":"工程摘要","mind_insp_recall_kind_topic":"专题","mind_recall_retired_done":"已标为过时，下一轮不会再采用。","mind_reminders_tidy":"预览并整理","mind_reminders_multi":"{0} 已用 {1}% 预算，等 {2} 份文档已超整理线，可预览后整理","mind_raw_filter_retired":"已过时","mind_raw_status_filter":"状态筛选","raw_retired_empty":"没有已过时的原话。","raw_retire_btn":"标为过时","raw_unretire_btn":"恢复","raw_retire_done":"已标为过时，搜索不再采用它。","raw_unretire_done":"已恢复这条原话。","raw_promote_btn":"收进记忆","raw_promote_title":"收进记忆","raw_promote_sub":"把这条原话存进记忆文档、专题或时间线结论。","raw_promote_target_label":"存到","raw_promote_target_global":"全体记忆","raw_promote_target_workspace":"当前项目记忆","raw_promote_target_topic":"专题","raw_promote_target_timeline":"时间线结论","raw_promote_topic_label":"专题名称","raw_promote_topic_ph":"例如：部署规范、沟通偏好","raw_promote_topic_scope_label":"专题归属","raw_promote_topic_global":"全体专题","raw_promote_topic_workspace":"项目专题：{0}","raw_promote_subject_label":"主题","raw_promote_predicate_label":"结论名","raw_promote_predicate_ph":"例如：长期结论、部署规范","raw_promote_submit":"收进记忆","raw_promote_done":"已收进记忆。","raw_promote_done_timeline":"已收进时间线结论，并挂上这条出处。","raw_promote_need_topic":"请填写专题名称。","raw_promote_need_workspace":"当前没有打开项目工作区，无法存入项目记忆。","raw_promote_preview":"将写入：{0}","raw_cleanup_done_detail":"清理了 {0} 条：过程水话与旧空壳 {1} 条，超期未引用 AI 长回复 {2} 条。可在「已删除」里恢复。","mind_raw_status_retired":"已标为过时（不会进入搜索，可恢复）","mind_digest_scope_current":"当前项目","mind_digest_scope_all":"全部项目","mind_digest_files_count":"{0} 个文件","mind_digest_badge_tests_ok":"测试通过","mind_digest_badge_tests_fail":"测试失败","mind_digest_badge_build_ok":"构建通过","mind_digest_badge_build_fail":"构建失败","mind_digest_badge_fixed":"已修复","mind_digest_badge_retired":"已过时","mind_digest_badge_errors":"{0} 个报错","mind_digest_turns_title":"触发本轮的对话","mind_digest_turns_hint":"点一条可跳回原话详情","mind_digest_commands_title":"执行过的关键命令","mind_digest_deliverables_title":"交付成果","mind_digest_errors_title":"遇到的问题","mind_digest_files_title":"涉及的文件","mind_digest_save_memory":"收进项目记忆","mind_digest_save_memory_global":"收进全体记忆","mind_digest_save_memory_done":"已收进记忆文档。","mind_digest_save_memory_other":"这条摘要属于其他项目，先切换到对应项目再收进记忆。","mind_digest_retire_btn":"标为过时","mind_digest_unretire_btn":"恢复","mind_digest_retired_done":"已标为过时。","mind_digest_unretired_done":"已恢复。","mind_digest_delete_title":"删除工程摘要","mind_digest_delete_confirm":"确定删除这条工程摘要吗？删除后无法恢复。","mind_digest_deleted_done":"已删除工程摘要。","mind_tl_only_changed":"仅看有变更","mind_tl_month_all":"全部月份","mind_tl_show_older":"展开更早的 {0} 个版本","mind_tl_hide_older":"收起更早的版本","mind_tl_retract_btn":"标为过时","mind_tl_restore_btn":"恢复","mind_tl_retract_confirm_title":"将这条结论标为过时？","mind_tl_retract_confirm_docs":"将同步从以下文档移除对应条目（恢复时会一并还原）：{0}","mind_tl_retract_confirm_no_docs":"仅在时间线中标为过时，不改动任何记忆文档。","mind_tl_retract_sync_docs_chk":"同时从记忆文档中移除对应条目","mind_tl_retracted_doc_done":"已标为过时，并从 {0} 份文档移除；可在「历史」里一并恢复。","mind_tl_restored_doc_done":"已恢复这条结论，并还原了对应文档条目。","mind_tl_retracted_done":"已标为过时；需要时可在「历史」里恢复。","mind_tl_restored_done":"已恢复这条结论。","mind_tl_open_doc_btn":"打开来源文档 →","mind_tl_more_actions":"更多操作","mind_tl_versions_total":"共 {0} 版","mind_tl_merged_versions":"另有 {0} 条内容相同的自动记录，已折叠显示","mind_tl_show_raw_history":"查看原始审计记录（共 {0} 条）","mind_tl_hide_raw_history":"收起原始审计记录","mind_tl_write_doc":"同时写入记忆文档","mind_tl_scope_label":"归属","mind_tl_subject_suggest_label":"从当前文档章节里选","mind_tl_predicate_suggest_label":"已有事项","mind_tl_update_hint":"已有相同结论；保存后更新为第 {0} 版，旧版本会保留。","mind_tl_rel_fixes":"修复","mind_tl_rel_causes":"导致","mind_tl_rel_uses":"使用","mind_tl_rel_depends":"依赖","mind_tl_rel_mentions":"提及","mind_tl_rel_related":"相关","mind_tl_rel_contains":"包含","mind_tl_rel_generic":"关联","mind_consolidate_kind_duplicate":"重复 · 默认合并","mind_consolidate_kind_conflict":"疑似冲突 · 请确认","mind_consolidate_check_label":"合并这条旧句","mind_consolidate_trash_retired":"同时将已标为过时的 {0} 条旧原话移入回收站（可从回收站恢复）","mind_consolidate_trash_done":"已把 {0} 条过时原话移入回收站","mind_consolidate_protected":"已保护跳过 {0} 条，不会自动改动。","mind_consolidate_protected_labels":"受保护标签：{0}","mind_consolidate_moves_title":"将搬入专题的条目","mind_consolidate_move_line":"{0} 行 · {1} 字","mind_consolidate_move_target":"搬往 {0} → topics/{1}.md","mind_consolidate_snapshots_title":"可撤回的整理快照","mind_consolidate_snapshots_toggle":"可撤回的最近记录（{0} 条）","mind_consolidate_snapshots_empty":"还没有整理快照。","mind_consolidate_undo_btn":"撤回这次整理","mind_consolidate_undo_older":"撤回这次快照","mind_consolidate_undo_done":"已撤回整理，文档恢复到整理前的样子。","mind_snapshot_kind_consolidate":"整理记录","mind_snapshot_kind_import":"导入记录","mind_snapshot_kind_pre_undo":"撤回前自动备份","mind_snapshot_undo_confirm_title":"确认恢复到这条记录之前？","mind_snapshot_undo_confirm_note":"恢复前会自动备份你当前的文档版本，随时可以反悔。","mind_snapshot_action_overwrite":"覆盖恢复","mind_snapshot_action_delete":"移除新建文件","mind_snapshot_undo_confirm_btn":"确认恢复","mind_consolidate_applied_title":"整理已应用","mind_consolidate_snapshot_id":"快照编号：{0}","mind_consolidate_snapshot_summary":"合并 {0} 条 · 拆片 {1} 个 · 同步事实 {2} 条 · {3} 个文件","mind_consolidate_snapshot_import":"导入前快照 · {0} 个文件","mind_consolidate_no_snapshot":"本次没有生成快照（文档可能没有变化）。","mind_consolidate_close":"完成","mind_consolidate_conflict_note":"疑似冲突默认不勾选，确认后再合并。","mind_set_daily_title":"日常开关","mind_set_basic_title":"常用设置","mind_set_maintenance_title":"维护与回收","mind_set_archive_title":"整包备份与换机恢复","mind_set_advanced_title":"高级与诊断","mind_set_auto_consolidate_label":"自动整理","mind_set_auto_consolidate_desc":"空闲时自动合并安全重复并拆分超长章节；冲突、置顶与受保护条目永不自动改动。","mind_set_cleanup_quotes_btn":"清理水话与过期原话","mind_set_recycle_btn":"查看回收站","mind_set_snapshots_count":"最近可撤回记录（{0} 条）","mind_archive_export":"一键整包备份 (.memora.gz)","mind_archive_export_desc":"打包全部 Markdown、专题与 mind.db 为一个 .memora.gz 文件，适合换机或长期存档。","mind_archive_export_btn":"一键备份","mind_archive_import":"从整包恢复 (.memora.gz)","mind_archive_import_desc":"选择整包文件覆盖当前文档与数据库；恢复前会自动备份当前数据目录。","mind_archive_import_btn":"选择整包文件","mind_archive_export_done":"整包备份已保存","mind_archive_import_title":"从整包恢复","mind_archive_import_confirm":"恢复会覆盖当前全部文档与本地数据库；恢复前会自动备份当前数据目录。确定继续吗？","mind_archive_import_done":"已恢复 {0} 份文档","mind_archive_backup_notice":"恢复前备份：{0}","mind_archive_invalid":"这个文件不是合法的 .memora.gz 整包备份，没有恢复。","mind_archive_busy":"恢复中…","mind_set_idle_label":"空闲自动静默维护","mind_set_idle_desc":"空闲时后台做静默维护（同步账本、整理索引与过期清理）；是否自动整理文档由上方「自动整理」开关控制。","mind_set_dir_open":"打开文件夹","mind_set_dir_copy":"复制路径","mind_set_dir_opened_hint":"请在文件管理器中打开：{0}","mind_set_dir_opened":"已在文件管理器中打开记忆目录。","mind_set_path_copied":"已复制本地目录路径。","mind_set_copy_fallback":"复制不可用，请手动复制路径：{0}","mind_set_slim_title":"自动瘦身","mind_set_ai_slim_label":"AI 长回复瘦身天数","mind_set_ai_slim_desc":"超过这个天数的 AI 长回复，只卸载未被引用的部分。","mind_set_ai_slim_policy":"你说的话、工程摘要和被引用的原话永久保留；超期仅卸载未被引用的 AI 长回复。","mind_set_ai_slim_saved":"已设为 {0} 天，之后只卸载超期且未被引用的 AI 长回复。","mind_set_health_title":"健康体检","mind_set_health_storage":"已占硬盘","mind_set_health_storage_desc":"本地模型、原话库与索引都在这里。","mind_set_health_records":"记录条数","mind_set_health_records_val":"原话 {0} 条 · 工程摘要 {1} 条 · 现行结论 {2} 条","mind_set_health_search":"本地语义搜索","mind_set_health_search_ready":"已就绪","mind_set_health_search_loading":"准备中","mind_set_health_search_off":"未就绪","mind_set_health_search_unknown":"未知","mind_set_health_last_maint":"上次静默维护：{0}","mind_set_health_never":"还没有运行过","mind_set_cleanup_legacy_btn":"清理旧版残留表","mind_set_cleanup_legacy_confirm_title":"清理旧版本废弃表","mind_set_cleanup_legacy_confirm":"会先自动备份再清理旧版本留下的废弃表，并压缩空闲空间；不影响现有记忆。继续吗？","mind_set_cleanup_legacy_done":"大扫除完成，释放了 {0}。","mind_set_cleanup_legacy_nothing":"没有需要清理的旧表。","mind_set_cleanup_backup_path":"清理前备份：{0}","mind_set_maintenance_btn":"立即维护","mind_set_maintenance_done":"已补齐索引并刷新健康状态。","mind_set_maintenance_running":"维护中…","mind_set_cleanup_running":"清理中…","mind_set_export_human":"导出给人看","mind_set_export_backup_sec":"整库备份 / 导入恢复","mind_set_export_docs_sec":"导出与恢复文档 (JSON)","mind_set_export_db_sec":"整库备份 (mind.db)","mind_set_import_snapshot_hint":"导入前会自动保存恢复快照，可随时撤回。","mind_cmdk_group_timeline":"时间线结论","mind_cmdk_group_raws":"原话","mind_cmdk_group_digests":"工程摘要","mind_cmdk_searching":"正在搜索全库…","mind_cmdk_hint":"输入关键词，同时搜索文档、专题、时间线、原话和工程摘要","mind_set_cleanup_legacy_confirm_action":"确认大扫除","mind_digest_badge_failed":"有失败项","mind_digest_badge_ok":"已完成","mind_set_db_maint_title":"数据库与索引维护"}
-    var EN = {"soul":"Memory & Persona","save":"Save","saving":"Saving…","enable_memory":"Enable memory","confirm":"Confirm","no_match":"No matching memory","error_body":"Could not read memory: the local database is unreachable. Check whether mind.db exists, or try again later.","loading":"Loading…","action_failed":"Action failed: {0}","time_just_now":"just now","time_minutes":"{0}m ago","time_hours":"{0}h ago","time_days":"{0}d ago","time_weeks":"{0}w ago","time_months":"{0}mo ago","never":"never","err_secret_refused":"That text looks like a credential, so it was not saved. Remove it and try again.","status_vector_on":"Vector on","status_vector_off":"Keyword search ready · Optional semantic search off","status_vector_unknown":"Vector unknown","status_db_ok":"Database connected","status_db_error":"Database unreachable","export_json":"Export docs & raws (JSON)","export_done":"Exported","backup_done":"Backup saved","trash_keep_label":"Auto-clean: keep last","trash_clear_btn":"Empty recycle bin","trash_confirm_text":"Empty the recycle bin? All recycled fragments will be permanently removed; this cannot be undone.","trash_cleared":"Removed {0}","trash_cleared_skipped":"Removed {0}; kept {1} still cited by active timeline conclusions.","trash_days_saved":"Now keeping {0} days","raw_search_placeholder":"Search quotes…","raw_delete":"Delete","raw_delete_confirm_none":"No memory uses this one; deleting it changes nothing else.","raw_delete_confirm_cited":"Used by {0} memories; deleting it leaves them one source short.","raw_delete_ok":"Deleted. You can undo.","raw_restore":"Restore","raw_restored":"Restored.","raw_cleanup":"Clean up","raw_cleanup_action":"Clean filler and expired quotes","raw_cleanup_preview_text":"Will move to Recycle Bin: {0} filler quotes, {1} legacy digests, {3} unreferenced AI long replies older than {2} days. Cited items are kept and all cleaned items can be restored.","raw_copy_full":"Copy full text","raw_copied":"Copied to clipboard.","raw_cleanup_preview_empty":"Nothing to clean right now.","raw_cleanup_confirm_action":"Clean now","raw_cleanup_done":"Cleaned {0}; restore them under Deleted.","raw_cleanup_samples_title":"Sample items","raw_cleanup_sample_noise":"Filler","raw_cleanup_sample_expired":"Expired AI","raw_cleanup_sample_digest":"Digest","raw_load_more":"Load more ({0} left)","raw_load_more_approx":"Load more","cancel":"Cancel","close":"Close","confirm_please":"Please confirm this step","raw_deleted_empty":"The trash is empty","raw_detail_title":"Quote detail","undo":"Undo","raw_keep_now":"Clear now","raw_keep_forever":"Keep forever","raw_keep_now_confirm":"Uncited quotes will enter the recycle bin now; cited sources remain.","raw_keep_now_action":"Clear quotes now","raw_keep_cleaned":"Moved {0} quotes to the recycle bin","raw_keep_invalid":"Days must be an integer of at least 1","settings_saved":"Settings saved","forget_undo_done":"Memory and its quotes restored","forget_undo_partial":"Only part came back: {0} restored, {1} deleted elsewhere, {2} purged, {3} other items missing","forget_undo_already":"These are already back, nothing to undo","forget_undo_done_mixed":"Undone: {0} restored, {1} were already back","forget_undo_expired":"This undo has expired; nothing can be restored with it","raw_delete_plain":"Deleted","toast_close":"Close","settings_broken_hint":"The settings file cannot be read: the switches below are read-only until it is fixed (or removed to re-initialise).","export_markdown_done":"Readable Markdown backup exported","muse_default_name":"Assistant","muse_status_on":"Active","muse_status_off":"Paused","muse_card_soul":"Principles & Style","muse_card_global":"Global Memory","muse_card_workspace":"Workspace Memory","muse_no_workspace":"No active workspace","muse_chars":"chars","muse_unsaved":"Unsaved","muse_saved":"Saved","muse_about_identity":"About this file: Records its name, how it calls you, role, and style. Read every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_soul":"About this file: Defines core principles, boundaries, and communication style. Injected every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_global_memory":"About this file: Cross-workspace long-term memory. Put personal preferences under '## 关于你' and cross-project decisions under '## 跨项目记忆'. Injected as background every turn. This note is not part of the file.","muse_about_ws_memory":"About this file: Memory scoped to this workspace, stored under ~/.dsh/mind/workspaces/ so it never pollutes your Git repo. Injected as background every turn. This note is not part of the file.","muse_guide_desc":"Inspect persona & memory files injected for this session and recent activity.","muse_tab_docs":"Documents","muse_tab_raws":"Quotes","muse_tab_settings":"Settings","muse_empty_activity":"Model memory writes, quote searches and secret blocks show up here.","mind_right_tab":"Memory","mind_about_lead":"About this file: ","mind_about_summary":"What is this file?","mind_welcome_title":"Welcome to Memory & Persona","mind_welcome_body":"Useful details from your chats are saved automatically. This page shows what carries into future chats—just start chatting, and edit name or rules whenever you like.","mind_welcome_dismiss":"Got it","mind_group_global":"Global documents","mind_group_workspaces":"Workspace memories","mind_ws_empty":"Open any project workspace to manage its MEMORY.md here.","mind_ws_current":"Active","mind_ws_uncreated":"Not created","mind_ws_delete":"Delete","mind_ws_delete_title":"Delete project memory","mind_ws_delete_confirm":"Delete the project memory file (MEMORY.md) for \"{0}\"? This cannot be undone.","mind_ws_deleted":"Project memory deleted","mind_budget_over":"Exceeds standing prompt budget; extra text will be clipped","mind_mode_read":"Read","mind_mode_edit":"Edit","mind_dblclick_edit":"Double-click to edit","mind_set_core_title":"Core & Guardrails","mind_set_enable_desc":"Inject persona and memory each turn and let the model update MEMORY.md.","mind_set_dir_title":"Local storage directory","mind_set_dir_desc":"All Markdown files and verbatim logs live locally and never pollute your Git repos.","mind_set_secret_title":"Secret guardrails","mind_set_secret_desc":"Automatically blocks API keys, tokens, and private keys before any write.","mind_set_always_on":"Always on","mind_set_raw_title":"Verbatim quote retention (for mind_memory_search)","raw_slim_label":"Slim quotes","raw_slim_desc":"Automatically skip filler acknowledgements and greetings on write.","raw_keep_label":"Quote retention","raw_keep_desc":"Expired uncited quotes automatically move to the recycle bin.","raw_keep_days_opt":"By days","raw_keep_none":"Clear now","trash_days_label":"Recycle bin retention (days)","trash_days_desc":"0 keeps forever; older entries are purged automatically.","purge_trash":"Empty bin","mind_set_export_title":"Backup & migration","export_md":"Export Markdown","mind_export_backup":"Backup database (mind.db)","mind_doc_identity_sub":"Identity & addressing","mind_scope_global_session":"Global session","mind_open_workbench":"Workbench","mind_insp_injected_title":"Injected documents","mind_insp_activity_title":"Recent activity","mind_edit_in_workbench":"Edit in workbench","mind_role_user":"You","mind_role_assistant":"Assistant","mind_raw_filter_user":"Mine","mind_raw_filter_all":"All chats","mind_raw_filter_trash":"Bin","mind_raw_search_clear":"Clear search","mind_raw_meta_time":"Recorded","mind_raw_meta_project":"Project","mind_raw_meta_session":"Session","mind_raw_meta_status":"Status","mind_raw_status_archived":"Archived (searchable anytime)","mind_raw_status_deleted":"In recycle bin (restorable)","mind_raw_empty_pick":"Select a quote on the left to read it in full.","mind_raw_empty":"No verbatim quotes yet. Finished turns are archived here for mind_memory_search.","mind_set_page_desc":"Memory switches, daily maintenance, and full-archive backups.","mind_export_md_desc":"Export all persona, memory documents, and topic shards into a single readable .md file.","mind_export_json_desc":"Exports documents and raws as JSON. Note: importing JSON only restores Markdown documents (not raws, timeline, or digests).","mind_export_backup_desc":"Creates a consistent copy of mind.db (raws, timeline, digests); use the .memora.gz archive above for one-click migration restore.","mind_export_btn":"Export","mind_backup_btn":"Back up","mind_import_json":"Restore documents from JSON","mind_import_json_desc":"Restores Markdown documents & topics only; does not restore raws, timeline, digests, or settings.","mind_import_btn":"Choose file","mind_import_title":"Import from JSON","mind_import_confirm":"Importing overwrites the matching Markdown documents (IDENTITY.md, SOUL.md, global and project MEMORY.md files, and topic shards). A pre-import snapshot is saved first, so you can undo it from consolidation snapshots. Continue?","mind_import_invalid":"That file is not a valid dsh-memora JSON export, so nothing was imported.","mind_import_done":"Imported {0} documents","mind_import_snapshot_saved":"Pre-import snapshot saved; undo any time","mind_import_undo_btn":"Undo import","err_settings_corrupt":"The settings file is corrupt; check panel-settings.json","mind_refresh":"Refresh","mind_fresh_badge":"Just updated","mind_act_reverted":"Reverted","mind_act_before":"Before","mind_act_after":"After","mind_act_section":"Target section","mind_act_appended":"Appended","mind_act_chars":"Length change","mind_act_truncated":"Over the standing injection budget; the tail is not injected.","mind_act_query":"Query","mind_act_days":"Range ({0})","mind_act_hits":"{0} hits","mind_act_guard_target":"Blocked target","mind_act_guard_rule":"Rule","mind_act_revert":"Revert","mind_act_reverting":"Reverting…","mind_quick_target_ws":"This project","mind_quick_target_global":"Global","mind_quick_placeholder":"Jot down a rule, or #topic note to file a shard…","mind_quick_placeholder_target":"Save to: {0} (or #topic to file)…","mind_quick_saved":"Saved to {0} memory","mind_quick_view":"View","mind_quick_send":"Save","mind_quick_sending":"Saving…","mind_md_empty":"Nothing here yet. Double-click or switch to Edit to start writing…","mind_fmt_bold":"Bold","mind_fmt_italic":"Italic","mind_fmt_h1":"Heading 1","mind_fmt_h2":"Heading 2","mind_fmt_h3":"Heading 3","mind_fmt_ul":"Bullet list","mind_fmt_code":"Inline code","mind_fmt_bold_sample":"bold text","mind_fmt_italic_sample":"italic text","mind_fmt_code_sample":"code","mind_mode_split":"Split","mind_discard_draft":"Discard","mind_doc_filter_placeholder":"Filter docs and topics…","mind_doc_filter_empty":"No matching documents or topics","mind_outline_label":"Outline","mind_back_to_parent":"Back to MEMORY.md","mind_pinned_hint":"Pinned: preserved first when trimming","mind_topics_label":"Topic shards","mind_topic_expand":"Expand topic shards","mind_topic_collapse":"Collapse topic shards","mind_topics_badge":"{0} topic shards","mind_topic_new":"New topic","mind_topic_new_title":"New topic shard","mind_topic_new_sub":"Stored separately under topics/ so it never crowds standing MEMORY.md.","mind_topic_scope_label":"Scope","mind_topic_scope_global":"Global topic","mind_topic_scope_ws":"Project topic: {0}","mind_topic_name_label":"Topic name","mind_topic_name_placeholder":"e.g. deployment, database, style-guide","mind_topic_path_preview":"File path: topics/{0}.md","mind_topic_create_btn":"Create and edit","mind_topic_created":"Created topic {0}.md","mind_topic_delete":"Delete topic","mind_topic_delete_title":"Delete topic shard","mind_topic_delete_confirm":"Delete topic shard \"{0}.md\"? This cannot be undone.","mind_topic_deleted":"Topic shard deleted","mind_about_topic":"About this file: An L1 topic shard under topics/*.md. It does not consume standing prompt budget every turn and is retrieved on demand. This note is not part of the file.","err_invalid_topic":"Invalid topic name. Enter letters, numbers, or words.","mind_consolidate_btn":"Consolidate","mind_consolidate_slim_btn":"Slim & tidy","mind_consolidate_title":"Memory consolidation preview","mind_consolidate_sub":"100% local deterministic cleanup with zero model tokens. Merged old lines stay in timeline history and can be undone at any time.","mind_consolidate_scope_current":"Current scope","mind_consolidate_scope_all":"All workspaces","mind_consolidate_stat_chars":"Projected chars","mind_consolidate_stat_dedup":"Deduplicated","mind_consolidate_stat_shards":"Sharded topics","mind_consolidate_stat_facts":"Facts synced","mind_consolidate_retired_title":"Duplicate lines to retire","mind_consolidate_shards_title":"Oversized sections to shard","mind_consolidate_clean":"Memory files are already clean with no duplicates or oversized sections. You can still run fact sync and local index optimization.","mind_consolidate_over_budget_remaining":"{0} is still near or over the budget limit, but the remaining entries are pinned/protected or too few to split out automatically. Manually trim them or move them into a topic.","mind_consolidate_confirm":"Apply consolidation","mind_consolidate_confirm_no_changes":"Sync facts and check index","mind_consolidate_running":"Consolidating…","mind_consolidate_done":"Consolidated: {0} deduplicated, {1} sharded, {2} facts synced","mind_consolidate_noop":"Index optimization and fact check complete; documents unchanged","mind_consolidate_old":"Retired","mind_consolidate_kept":"Kept","muse_tab_timeline":"Timeline","mind_tl_search_placeholder":"Search subject, attribute, or decision…","mind_tl_filter_active":"Active","mind_tl_filter_superseded":"History","mind_tl_filter_all":"All","mind_tl_scope_all":"All projects","mind_tl_scope_global":"Global memory","mind_tl_scope_ws":"Project","mind_tl_updated":"Conclusion updated; older versions are kept.","mind_tl_revise_btn":"Update","mind_tl_revise_placeholder":"Enter the new conclusion (multi-line supported); older versions are kept…","mind_tl_pin_btn":"Pin","mind_tl_unpin_btn":"Unpin","mind_tl_pinned_tag":"Pinned","mind_tl_versions":"{0} versions","mind_tl_status_active":"Active","mind_tl_status_superseded":"Superseded","mind_tl_valid_from":"Valid since {0}","mind_tl_valid_range":"{0} to {1}","mind_tl_rail_title":"Version history","mind_tl_graph_title":"Related records","mind_tl_graph_neighbors":"Related conclusions","mind_tl_sources_title":"Source verbatim quotes","mind_tl_jump_raw":"Open in Quotes","mind_tl_src_expand":"Show full quote","mind_tl_src_collapse":"Collapse","mind_tl_empty":"No long-term conclusions yet. Record them in chat or organize your documents to populate this timeline.","mind_tl_empty_history":"No historical versions yet. Updating a conclusion or marking it outdated keeps older versions here.","mind_tl_empty_filtered":"No conclusions match the current filters. Try another month or turn off \"Changed only\".","mind_tl_empty_pick":"Select a conclusion on the left to see its version history, sources, and related records.","mind_raw_filter_digests":"Digests","mind_raw_days_all":"Any time","mind_raw_days_7":"Last 7d","mind_raw_days_30":"Last 30d","mind_raw_meta_match":"Matched by","mind_raw_match_keyword":"Segmented keyword","mind_raw_match_semantic":"Local semantic vector","mind_raw_match_graph":"Entity graph link","mind_raw_match_hybrid":"Keyword + semantic hybrid","mind_raw_scope_label":"Search result groups","mind_raw_scope_exact":"Exact match","mind_raw_scope_related":"Related","mind_raw_scope_all":"All matches","mind_raw_scope_loading":"Searching semantic matches…","mind_raw_search_placeholder_digest":"Search digests, files, or commands…","mind_raw_scope_exact_empty":"No exact matches.","mind_raw_scope_related_empty":"No semantically related results.","mind_raw_show_related":"View {0} semantically related results","raw_search_placeholder_scope":"Searching: {0}…","mind_raw_also_search_assistant":"Also search assistant replies","mind_raw_load_related_more":"Load more semantic matches","mind_digest_empty":"No engineering digests yet. File edits, commands, and error fixes are archived here automatically.","mind_digest_empty_pick":"Select an engineering digest on the left to view touched files and entities.","mind_digest_entities":"Linked files & entities","mind_digest_search_entity":"Search entity","mind_cmdk_trigger":"Jump","mind_cmdk_placeholder":"Search documents, topics, timeline conclusions, quotes, digests, or run actions…","mind_cmdk_empty":"No matching results or actions","mind_cmdk_group_actions":"Quick actions","mind_cmdk_group_docs":"Documents & topics","mind_cmdk_group_nav":"Navigation","mind_set_proactive_label":"Proactive historical recall","mind_set_proactive_desc":"Automatically pulls relevant past quotes, topics, and conclusions when a chat touches earlier topics.","mind_set_maint_title":"Consolidation & Index Health","mind_set_consolidate_label":"Memory consolidation","mind_set_consolidate_desc":"Zero-LLM local deduplication, automatic section sharding into topics/*.md, and SQLite/graph maintenance.","mind_set_consolidate_btn":"Tidy documents","mind_set_actions_hint":"Clean legacy tables: backs up first, then drops unused tables from older versions; Run maintenance: syncs ledgers, backfills search indexes, and runs routine upkeep.","mind_set_engine_label":"Local index overview","mind_set_engine_summary":"Quotes {0} · Chunks {1} · Topics {2} · Active facts {3} · Graph {4}/{5}","mind_set_tools_label":"Memory tools","mind_set_tools_ok":"Memory tools registered for the model ({0}/{1})","mind_set_tools_off":"Memory tools not fully registered ({0}/{1}); the model cannot write memory","mind_set_tools_unknown":"Memory tool status unavailable","mind_insp_topics_title":"Active topic shards","mind_insp_tidy_btn":"Tidy","mind_insp_view_timeline":"View in Timeline","mind_act_cons_summary":"Consolidation summary","mind_act_cons_shards":"Sharded topics","mind_act_fact_value":"Fact decision","mind_act_import_summary":"Import summary","mind_act_delete_target":"Deleted target","mind_session_mode_label":"Session memory mode","mind_session_mode_normal":"Normal","mind_session_mode_no_recall":"Record only","mind_session_mode_paused":"Paused","mind_session_mode_hint":"Normal = remember and recall as usual; Record only = save without recalling; Paused = neither save nor recall in this session.","mind_session_mode_saved":"Session mode switched to \"{0}\"","mind_session_mode_legend":"Record only = save without recalling; Paused = neither save nor recall in this session","mind_disable_global_confirm_title":"Pause memory for all sessions?","mind_disable_global_confirm_text":"Turning this off pauses memory across all projects and sessions. To pause only this chat, use Session Memory Mode in the right sidebar.","mind_disable_global_confirm_btn":"Pause globally","mind_global_enabled_toast":"Global memory enabled","mind_global_paused_toast":"Memory paused for all sessions","mind_insp_recalled_title":"Old memories recalled this turn","mind_insp_recalled_empty":"No old memories recalled this turn yet.","mind_insp_recalled_retired":"Retired","mind_recall_mark_stale":"Outdated","mind_insp_recall_kind_raw":"Quote","mind_insp_recall_kind_fact":"Conclusion","mind_insp_recall_kind_digest":"Digest","mind_insp_recall_kind_topic":"Topic","mind_recall_retired_done":"Marked outdated; it will not be used next turn.","mind_reminders_tidy":"Preview & tidy","mind_reminders_multi":"{0} is using {1}% of its budget; {2} documents are over the tidy threshold. Preview & tidy.","mind_raw_filter_retired":"Outdated","mind_raw_status_filter":"Status filters","raw_retired_empty":"No outdated quotes.","raw_retire_btn":"Mark outdated","raw_unretire_btn":"Restore","raw_retire_done":"Marked outdated; search will skip it.","raw_unretire_done":"Quote restored.","raw_promote_btn":"Save to memory","raw_promote_title":"Save to memory","raw_promote_sub":"Save this quote into a memory document, a topic, or a timeline conclusion.","raw_promote_target_label":"Save to","raw_promote_target_global":"Global memory","raw_promote_target_workspace":"Current project memory","raw_promote_target_topic":"Topic","raw_promote_target_timeline":"Timeline conclusion","raw_promote_topic_label":"Topic name","raw_promote_topic_ph":"e.g. deployment, communication style","raw_promote_topic_scope_label":"Topic scope","raw_promote_topic_global":"Global topic","raw_promote_topic_workspace":"Project topic: {0}","raw_promote_subject_label":"Subject","raw_promote_predicate_label":"Conclusion name","raw_promote_predicate_ph":"e.g. long-term decision, deployment rule","raw_promote_submit":"Save","raw_promote_done":"Saved to memory.","raw_promote_done_timeline":"Saved as a timeline conclusion with this source attached.","raw_promote_need_topic":"Enter a topic name.","raw_promote_need_workspace":"No project workspace is open, so project memory is unavailable.","raw_promote_preview":"Will write: {0}","raw_cleanup_done_detail":"Cleaned {0}: {1} filler/empty items and {2} expired uncited AI replies. Restore them under Deleted.","mind_raw_status_retired":"Marked outdated (excluded from search, restorable)","mind_digest_scope_current":"Current project","mind_digest_scope_all":"All projects","mind_digest_files_count":"{0} files","mind_digest_badge_tests_ok":"Tests passed","mind_digest_badge_tests_fail":"Tests failed","mind_digest_badge_build_ok":"Build passed","mind_digest_badge_build_fail":"Build failed","mind_digest_badge_fixed":"Fixed","mind_digest_badge_retired":"Outdated","mind_digest_badge_errors":"{0} errors","mind_digest_turns_title":"Conversation that triggered this turn","mind_digest_turns_hint":"Click a turn to open its quote detail","mind_digest_commands_title":"Key commands run","mind_digest_deliverables_title":"Deliverables","mind_digest_errors_title":"Problems hit","mind_digest_files_title":"Files touched","mind_digest_save_memory":"Save to project memory","mind_digest_save_memory_global":"Save to global memory","mind_digest_save_memory_done":"Saved to the memory document.","mind_digest_save_memory_other":"This digest belongs to another project; switch to that project first.","mind_digest_retire_btn":"Mark outdated","mind_digest_unretire_btn":"Restore","mind_digest_retired_done":"Marked outdated.","mind_digest_unretired_done":"Restored.","mind_digest_delete_title":"Delete engineering digest","mind_digest_delete_confirm":"Delete this engineering digest? This cannot be undone.","mind_digest_deleted_done":"Engineering digest deleted.","mind_tl_only_changed":"Changed only","mind_tl_month_all":"All months","mind_tl_show_older":"Show {0} earlier versions","mind_tl_hide_older":"Hide earlier versions","mind_tl_retract_btn":"Mark outdated","mind_tl_restore_btn":"Restore","mind_tl_retract_confirm_title":"Mark this conclusion as stale?","mind_tl_retract_confirm_docs":"Matching entries will also be removed from: {0} (restored together if you undo).","mind_tl_retract_confirm_no_docs":"Marks as stale in the timeline only; no memory documents will be changed.","mind_tl_retract_sync_docs_chk":"Also remove matching entry from memory documents","mind_tl_retracted_doc_done":"Marked stale and removed from {0} doc(s); restore from History to bring both back.","mind_tl_restored_doc_done":"Conclusion and matching document entry restored.","mind_tl_retracted_done":"Marked outdated; restore it under History if needed.","mind_tl_restored_done":"Conclusion restored.","mind_tl_open_doc_btn":"Open source document →","mind_tl_more_actions":"More actions","mind_tl_versions_total":"{0} versions","mind_tl_merged_versions":"{0} identical automatic records merged into this version","mind_tl_show_raw_history":"Show raw audit trail ({0} records)","mind_tl_hide_raw_history":"Hide raw audit trail","mind_tl_write_doc":"Also write into the memory document","mind_tl_scope_label":"Belongs to","mind_tl_subject_suggest_label":"Pick a section from this document","mind_tl_predicate_suggest_label":"Existing items","mind_tl_update_hint":"An active entry already exists; saving creates version {0} and keeps older versions.","mind_tl_rel_fixes":"fixes","mind_tl_rel_causes":"causes","mind_tl_rel_uses":"uses","mind_tl_rel_depends":"depends on","mind_tl_rel_mentions":"mentions","mind_tl_rel_related":"related","mind_tl_rel_contains":"contains","mind_tl_rel_generic":"related","mind_consolidate_kind_duplicate":"Duplicate · merged by default","mind_consolidate_kind_conflict":"Possible conflict · confirm","mind_consolidate_check_label":"Merge this old line","mind_consolidate_trash_retired":"Also move {0} outdated quotes into the recycle bin (restorable)","mind_consolidate_trash_done":"Moved {0} outdated quotes into the recycle bin","mind_consolidate_protected":"{0} protected lines skipped and left untouched.","mind_consolidate_protected_labels":"Protected labels: {0}","mind_consolidate_moves_title":"Lines to move into topics","mind_consolidate_move_line":"{0} lines · {1} chars","mind_consolidate_move_target":"Move to {0} → topics/{1}.md","mind_consolidate_snapshots_title":"Undoable consolidation snapshots","mind_consolidate_snapshots_toggle":"Recent undoable records ({0})","mind_consolidate_snapshots_empty":"No consolidation snapshots yet.","mind_consolidate_undo_btn":"Undo this consolidation","mind_consolidate_undo_older":"Undo this snapshot","mind_consolidate_undo_done":"Consolidation undone; documents restored.","mind_snapshot_kind_consolidate":"Consolidation","mind_snapshot_kind_import":"Import","mind_snapshot_kind_pre_undo":"Auto-backup before undo","mind_snapshot_undo_confirm_title":"Restore to before this record?","mind_snapshot_undo_confirm_note":"Your current documents will be backed up automatically before restoring.","mind_snapshot_action_overwrite":"Overwrite","mind_snapshot_action_delete":"Remove created file","mind_snapshot_undo_confirm_btn":"Restore","mind_consolidate_applied_title":"Consolidation applied","mind_consolidate_snapshot_id":"Snapshot: {0}","mind_consolidate_snapshot_summary":"{0} deduplicated · {1} shards · {2} facts synced · {3} files","mind_consolidate_snapshot_import":"Pre-import snapshot · {0} files","mind_consolidate_no_snapshot":"No snapshot was created (documents may be unchanged).","mind_consolidate_close":"Done","mind_consolidate_conflict_note":"Possible conflicts are unchecked by default; review before merging.","mind_set_daily_title":"Daily switches","mind_set_basic_title":"Basic settings","mind_set_maintenance_title":"Maintenance & Recovery","mind_set_archive_title":"Full Archive Backup & Restore","mind_set_advanced_title":"Advanced & Diagnostics","mind_set_auto_consolidate_label":"Auto-consolidation","mind_set_auto_consolidate_desc":"Automatically merge safe duplicates and shard oversized sections while idle; conflicts, pins, and protected labels are never auto-changed.","mind_set_cleanup_quotes_btn":"Clean filler and expired quotes","mind_set_recycle_btn":"Open recycle bin","mind_set_snapshots_count":"Recent undoable records ({0})","mind_archive_export":"One-click full backup (.memora.gz)","mind_archive_export_desc":"Pack all Markdown, topics, and mind.db into one .memora.gz for migration or long-term archive.","mind_archive_export_btn":"Back up now","mind_archive_import":"Restore from full archive (.memora.gz)","mind_archive_import_desc":"Choose an archive to overwrite current documents and database; the current data folder is backed up first.","mind_archive_import_btn":"Choose archive","mind_archive_export_done":"Full archive saved","mind_archive_import_title":"Restore from full archive","mind_archive_import_confirm":"Restore overwrites all current documents and the local database. The current data folder is backed up first. Continue?","mind_archive_import_done":"Restored {0} documents","mind_archive_backup_notice":"Pre-restore backup: {0}","mind_archive_invalid":"This file is not a valid .memora.gz archive; nothing was restored.","mind_archive_busy":"Restoring…","mind_set_idle_label":"Idle silent maintenance","mind_set_idle_desc":"Background upkeep while idle (ledger sync, index tuning, and retention cleanup); automatic document consolidation is controlled by the Auto-consolidation switch above.","mind_set_dir_open":"Open folder","mind_set_dir_copy":"Copy path","mind_set_dir_opened_hint":"Open this folder in your file manager: {0}","mind_set_dir_opened":"Opened the memory folder in your file manager.","mind_set_path_copied":"Local folder path copied.","mind_set_copy_fallback":"Copy unavailable; copy this path manually: {0}","mind_set_slim_title":"Automatic slimming","mind_set_ai_slim_label":"AI long-reply slimming age (days)","mind_set_ai_slim_desc":"AI replies older than this only have their uncited parts unloaded.","mind_set_ai_slim_policy":"Your own words, engineering digests, and cited quotes are kept forever; only expired uncited AI replies are unloaded.","mind_set_ai_slim_saved":"Now {0} days; only expired uncited AI replies will be unloaded.","mind_set_health_title":"Health check","mind_set_health_storage":"Disk used","mind_set_health_storage_desc":"Local model, quote database, and indexes live here.","mind_set_health_records":"Records","mind_set_health_records_val":"{0} quotes · {1} digests · {2} active conclusions","mind_set_health_search":"Local semantic search","mind_set_health_search_ready":"Ready","mind_set_health_search_loading":"Preparing","mind_set_health_search_off":"Not ready","mind_set_health_search_unknown":"Unknown","mind_set_health_last_maint":"Last silent maintenance: {0}","mind_set_health_never":"Not run yet","mind_set_cleanup_legacy_btn":"Clean legacy tables","mind_set_cleanup_legacy_confirm_title":"Clean legacy tables","mind_set_cleanup_legacy_confirm":"A backup is taken automatically before cleaning tables left by older versions and compacting free space. Existing memory is untouched. Continue?","mind_set_cleanup_legacy_done":"Cleanup done; reclaimed {0}.","mind_set_cleanup_legacy_nothing":"No legacy tables to clean.","mind_set_cleanup_backup_path":"Backup before cleanup: {0}","mind_set_maintenance_btn":"Run maintenance","mind_set_maintenance_done":"Index refreshed and health status updated.","mind_set_maintenance_running":"Running…","mind_set_cleanup_running":"Cleaning…","mind_set_export_human":"Export for reading","mind_set_export_backup_sec":"Full backup / restore","mind_set_export_docs_sec":"Export & restore documents (JSON)","mind_set_export_db_sec":"Full database backup (mind.db)","mind_set_import_snapshot_hint":"A restore snapshot is saved before import, so you can undo it at any time.","mind_cmdk_group_timeline":"Timeline conclusions","mind_cmdk_group_raws":"Quotes","mind_cmdk_group_digests":"Engineering digests","mind_cmdk_searching":"Searching all sources…","mind_cmdk_hint":"Type a keyword to search documents, topics, timeline, quotes, and digests together","mind_set_cleanup_legacy_confirm_action":"Clean tables now","mind_digest_badge_failed":"Failed","mind_digest_badge_ok":"Completed","mind_set_db_maint_title":"Database & index maintenance"}
+    var ZH = {"soul":"记忆与人格","save":"保存","saving":"保存中…","enable_memory":"启用记忆","confirm":"确认","no_match":"没有符合条件的记忆","error_body":"读取记忆失败：连不上本地库。检查 mind.db 是否在、或稍后重试。","loading":"加载中…","action_failed":"操作失败：{0}","time_just_now":"刚刚","time_minutes":"{0} 分钟前","time_hours":"{0} 小时前","time_days":"{0} 天前","time_weeks":"{0} 周前","time_months":"{0} 个月前","never":"从未","err_secret_refused":"这段文本里有密钥，没有保存。去掉密钥再试。","status_vector_on":"向量路 开","status_vector_off":"关键词搜索可用 · 可选语义搜索未开启","status_vector_unknown":"向量路 未知","status_db_ok":"本地库 连上","status_db_error":"本地库 连不上","export_json":"导出文档与原话 (JSON)","export_done":"已导出","backup_done":"已保存备份","trash_keep_label":"自动清理：保留最近","trash_clear_btn":"清空回收站","trash_confirm_text":"确认清空回收站？所有已删除的原话将被永久删除，删了不可恢复。","trash_cleared":"已清空 {0} 条","trash_cleared_skipped":"已清空 {0} 条；另有 {1} 条仍被时间线里的现行结论引用，已保留。","trash_days_saved":"已设为保留 {0} 天","raw_search_placeholder":"搜索原话…","raw_delete":"删除","raw_delete_confirm_none":"这句没被任何记忆用到，删了不影响。","raw_delete_confirm_cited":"被 {0} 条记忆用到，删了那几条的出处会少一条。","raw_delete_ok":"删了，可以撤销。","raw_restore":"恢复","raw_restored":"恢复了。","raw_cleanup":"清理","raw_cleanup_action":"清理水话和过期原话","raw_cleanup_preview_text":"将移入回收站：寒暄或过程水话 {0} 条，旧工程摘要 {1} 条，超过 {2} 天且未被引用的 AI 长回复 {3} 条；被引用内容保留，可在回收站恢复。","raw_copy_full":"复制全文","raw_copied":"已复制原文。","raw_cleanup_preview_empty":"当前没有需要清理的水话或过期原话。","raw_cleanup_confirm_action":"确认清理","raw_cleanup_done":"清理了 {0} 条，可在「已删除」里恢复。","raw_cleanup_samples_title":"待清理示例","raw_cleanup_sample_noise":"水话","raw_cleanup_sample_expired":"超期长回复","raw_cleanup_sample_digest":"旧摘要","raw_load_more":"加载更多（还有 {0} 条）","raw_load_more_approx":"加载更多","cancel":"取消","close":"关闭","confirm_please":"请确认这一步","raw_deleted_empty":"回收站是空的","raw_detail_title":"原话详情","undo":"撤销","raw_keep_now":"立即清除","raw_keep_forever":"永久保留","raw_keep_now_confirm":"无引用原话会立即移入回收站；被记忆引用的出处保留。","raw_keep_now_action":"立即清除原话","raw_keep_cleaned":"已移入回收站 {0} 条","raw_keep_invalid":"保留天数须为大于等于 1 的整数","settings_saved":"设置已保存","forget_undo_done":"记忆及其原话已恢复","forget_undo_partial":"只撤回一部分：回来 {0} 项；已在别处删掉 {1} 项；已被清空 {2} 项；其他没回来 {3} 项","forget_undo_already":"这些条目本来就在，不用再撤","forget_undo_done_mixed":"已撤回：回来 {0} 项，另有 {1} 项本来就在","forget_undo_expired":"这个撤销已经失效，没法按它恢复","raw_delete_plain":"删了","toast_close":"关闭","settings_broken_hint":"设置文件读不出来：下面这些开关一律只读，改不动。修好文件（或删掉它重新初始化）再回来。","export_markdown_done":"已导出可读 Markdown 备份","muse_default_name":"助手","muse_status_on":"已启用","muse_status_off":"已暂停","muse_card_soul":"原则与风格","muse_card_global":"全体记忆","muse_card_workspace":"本项目记忆","muse_no_workspace":"当前未打开项目工作区","muse_chars":"字","muse_unsaved":"未保存","muse_saved":"已保存","muse_about_identity":"关于此文件：记录它的名字、对你的称呼、角色设定与风格气质。每轮对话都会读取；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_soul":"关于此文件：定义它的核心原则、行为边界与语言表达习惯。每轮对话都会注入提示词；平时模型不主动修改，仅当你明确要求时按指示更新。此说明不会写入文件。","muse_about_global_memory":"关于此文件：跨工作区的长期记忆。「## 关于你」放个人偏好与背景，「## 跨项目记忆」放长期安排与重要结论。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_about_ws_memory":"关于此文件：当前项目工作区的专属记忆，存放在 ~/.dsh/mind/workspaces/ 下，不会污染项目 Git 仓库。每轮作为背景注入，你和模型都可以直接更新。此说明不会写入文件。","muse_guide_desc":"检视当前会话注入的人设与记忆文档及近期动态，并一键跳转工作台编辑。","muse_tab_docs":"文档","muse_tab_raws":"原话搜索","muse_tab_settings":"设置","muse_empty_activity":"模型更新记忆、检索原话或触发密钥拦截时，会显示在这里。","mind_right_tab":"记忆","mind_about_lead":"关于此文件：","mind_about_summary":"这是什么","mind_welcome_title":"欢迎使用记忆与人格","mind_welcome_body":"聊天时它会自动记下有用的信息；这里展示的是它会带进以后对话的记忆。现在直接开始聊天就行，想改助手名字或规矩时再点编辑。","mind_welcome_dismiss":"知道了","mind_group_global":"全局文档","mind_group_workspaces":"项目记忆","mind_ws_empty":"打开任意项目工作区后会自动显示在这里。","mind_ws_current":"当前","mind_ws_uncreated":"未创建","mind_ws_delete":"删除","mind_ws_delete_title":"删除项目记忆","mind_ws_delete_confirm":"确定删除「{0}」的项目记忆文件（MEMORY.md）吗？删除后无法恢复。","mind_ws_deleted":"已删除项目记忆","mind_budget_over":"超出常驻注入字数上限，超出部分将在提示词中截断","mind_mode_read":"阅读","mind_mode_edit":"编辑","mind_dblclick_edit":"双击进入编辑","mind_set_core_title":"核心与护栏","mind_set_enable_desc":"每轮对话注入人设与长期记忆，并允许模型维护 MEMORY.md。","mind_set_dir_title":"本地存储目录","mind_set_dir_desc":"所有 Markdown 文档与原话库均保存在本地，绝不写入项目 Git 仓库。","mind_set_secret_title":"密钥防泄漏护栏","mind_set_secret_desc":"写入文档或原话库前自动拦截 API Key、Token、私钥等敏感凭证。","mind_set_always_on":"始终开启","mind_set_raw_title":"原话记录保留策略（供 mind_memory_search 追溯）","raw_slim_label":"原话瘦身","raw_slim_desc":"自动过滤纯应答、寒暄等无信息短句，不落库。","raw_keep_label":"逐字原话保留时长","raw_keep_desc":"到期后未被引用的原话自动移入回收站。","raw_keep_days_opt":"按天保留","raw_keep_none":"立即清理","trash_days_label":"回收站保留天数","trash_days_desc":"0 表示永久保留，超过天数后自动彻底清理。","purge_trash":"立即清空","mind_set_export_title":"备份与迁移","export_md":"导出 Markdown","mind_export_backup":"备份数据库 (mind.db)","mind_doc_identity_sub":"身份与称呼","mind_scope_global_session":"全局会话","mind_open_workbench":"工作台","mind_insp_injected_title":"本轮注入文档","mind_insp_activity_title":"近期动态","mind_edit_in_workbench":"在工作台编辑","mind_role_user":"你","mind_role_assistant":"助手","mind_raw_filter_user":"我说的","mind_raw_filter_all":"全部对话","mind_raw_filter_trash":"回收站","mind_raw_search_clear":"清除搜索","mind_raw_meta_time":"记录时间","mind_raw_meta_project":"所属项目","mind_raw_meta_session":"会话","mind_raw_meta_status":"状态","mind_raw_status_archived":"已存档（可随时搜索回溯）","mind_raw_status_deleted":"位于回收站（可随时恢复）","mind_raw_empty_pick":"在左侧选择一条原话以查看完整内容。","mind_raw_empty":"暂无原话记录。对话结束后会自动存档，供 mind_memory_search 随时回溯。","mind_set_page_desc":"记忆开关、日常维护与整包备份策略。","mind_export_md_desc":"导出所有人设、记忆文档与专题分片为单个可读 .md 文件。","mind_export_json_desc":"导出文档与原话为 JSON 文件；注意：后续导入 JSON 时仅恢复 Markdown 文档，原话、时间线和工程摘要不会导回。","mind_export_backup_desc":"热拷贝完整本地数据库文件（mind.db，含原话、时间线与工程摘要）；换机恢复请优先使用上方 .memora.gz 整包。","mind_export_btn":"导出","mind_backup_btn":"立即备份","mind_import_json":"从 JSON 恢复文档","mind_import_json_desc":"仅覆盖恢复 IDENTITY.md、SOUL.md、全体/项目 MEMORY.md 和专题；不会恢复原话、时间线、工程摘要或设置。","mind_import_btn":"选择文件","mind_import_title":"从 JSON 导入","mind_import_confirm":"导入会覆盖当前对应的 Markdown 文档（IDENTITY.md、SOUL.md、全体与各项目 MEMORY.md 及专题分片）。导入前会自动保存快照，之后可在整理快照里撤回。确定继续吗？","mind_import_invalid":"这个文件不是合法的 dsh-memora JSON 导出，没有导入。","mind_import_done":"已导入 {0} 份文档","mind_import_snapshot_saved":"已保存导入前快照，可随时撤回","mind_import_undo_btn":"撤回导入","err_settings_corrupt":"设置文件已损坏，请检查 panel-settings.json","mind_refresh":"刷新","mind_fresh_badge":"刚更新","mind_act_reverted":"已撤回","mind_act_before":"修改前","mind_act_after":"修改后","mind_act_section":"目标小节","mind_act_appended":"追加内容","mind_act_chars":"字数变化","mind_act_truncated":"超出常驻注入上限，末尾内容不会被注入。","mind_act_query":"搜索词","mind_act_days":"时间范围（{0}）","mind_act_hits":"命中 {0} 条","mind_act_guard_target":"被拦截目标","mind_act_guard_rule":"规则","mind_act_revert":"撤回","mind_act_reverting":"撤回中…","mind_quick_target_ws":"本项目","mind_quick_target_global":"全体","mind_quick_placeholder":"随手记一条约定，或 #专题名 归档专题…","mind_quick_placeholder_target":"将记到：{0}（可写 #专题名 归档专题）…","mind_quick_saved":"已记到{0}记忆","mind_quick_view":"查看","mind_quick_send":"写入","mind_quick_sending":"写入中…","mind_md_empty":"还没有内容，双击此处或切到编辑模式开始编写…","mind_fmt_bold":"加粗","mind_fmt_italic":"斜体","mind_fmt_h1":"一级标题","mind_fmt_h2":"二级标题","mind_fmt_h3":"三级标题","mind_fmt_ul":"列表项","mind_fmt_code":"行内代码","mind_fmt_bold_sample":"加粗文本","mind_fmt_italic_sample":"斜体文本","mind_fmt_code_sample":"代码","mind_mode_split":"分屏","mind_discard_draft":"放弃修改","mind_doc_filter_placeholder":"筛选文档与专题…","mind_doc_filter_empty":"没有匹配的文档或专题","mind_outline_label":"章节目录","mind_back_to_parent":"返回主文档","mind_pinned_hint":"已置顶：超预算时优先保留","mind_topics_label":"专题分片","mind_topic_expand":"展开专题分片","mind_topic_collapse":"收起专题分片","mind_topics_badge":"{0} 个专题分片","mind_topic_new":"新建专题","mind_topic_new_title":"新建专题分片","mind_topic_new_sub":"按主题独立归档，不挤占主 MEMORY.md 常驻字数。","mind_topic_scope_label":"归属范围","mind_topic_scope_global":"全局专题","mind_topic_scope_ws":"项目专题：{0}","mind_topic_name_label":"专题名称","mind_topic_name_placeholder":"例如：部署规范、数据库、代码风格","mind_topic_path_preview":"保存路径：topics/{0}.md","mind_topic_create_btn":"创建并编辑","mind_topic_created":"已创建专题 {0}.md","mind_topic_delete":"删除专题","mind_topic_delete_title":"删除专题分片","mind_topic_delete_confirm":"确定删除专题「{0}.md」吗？删除后无法恢复。","mind_topic_deleted":"已删除专题分片","mind_about_topic":"关于此文件：按主题拆分的 L1 专题分片（topics/*.md）。平时不占每轮常驻字数，仅在对话相关或调用 mind_memory_search 时按需检索。此说明不会写入文件。","err_invalid_topic":"专题名称无效，请输入字母、数字或中文名称。","mind_consolidate_btn":"整理记忆","mind_consolidate_slim_btn":"整理瘦身","mind_consolidate_title":"记忆整理预览","mind_consolidate_sub":"纯本地确定性整理，不消耗任何模型额度；合并的旧条目会保留在时间线历史里，随时可撤回。","mind_consolidate_scope_current":"当前范围","mind_consolidate_scope_all":"全部工作区","mind_consolidate_stat_chars":"预计字数","mind_consolidate_stat_dedup":"合并重复","mind_consolidate_stat_shards":"拆出专题","mind_consolidate_stat_facts":"同步事实","mind_consolidate_retired_title":"将被合并归档的重复条目","mind_consolidate_shards_title":"超限章节将拆入专题分片","mind_consolidate_clean":"当前记忆结构很整洁，暂无重复条目或超限章节。仍可执行一次事实同步与本地索引优化。","mind_consolidate_over_budget_remaining":"{0} 仍接近或超出预算上限，但剩余条目属于置顶/受保护内容或条数较少无法自动拆出，建议直接手动精简或移入专题。","mind_consolidate_confirm":"确认执行整理","mind_consolidate_confirm_no_changes":"同步事实并检查索引","mind_consolidate_running":"整理中…","mind_consolidate_done":"整理完成：去重 {0} 条，拆片 {1} 个，同步事实 {2} 条","mind_consolidate_noop":"已完成索引优化与事实检查，文档无需变动","mind_consolidate_old":"归档旧句","mind_consolidate_kept":"保留新句","muse_tab_timeline":"时间线","mind_tl_search_placeholder":"搜索主题、属性或结论…","mind_tl_filter_active":"现行","mind_tl_filter_superseded":"历史","mind_tl_filter_all":"全部","mind_tl_scope_all":"全部项目","mind_tl_scope_global":"全体记忆","mind_tl_scope_ws":"项目","mind_tl_updated":"已更新结论，旧版本已保留。","mind_tl_revise_btn":"更新结论","mind_tl_revise_placeholder":"输入新的结论，支持多行；保存后会保留旧版本…","mind_tl_pin_btn":"置顶","mind_tl_unpin_btn":"取消置顶","mind_tl_pinned_tag":"已置顶","mind_tl_versions":"{0} 版","mind_tl_status_active":"现行有效","mind_tl_status_superseded":"已被替代","mind_tl_valid_from":"生效于 {0}","mind_tl_valid_range":"{0} ～ {1}","mind_tl_rail_title":"历史版本","mind_tl_graph_title":"关联记录","mind_tl_graph_neighbors":"相关结论","mind_tl_sources_title":"关联原话出处","mind_tl_jump_raw":"在原话中查看","mind_tl_src_expand":"展开全文","mind_tl_src_collapse":"收起","mind_tl_empty":"还没有长期结论。在对话里记录或在文档里整理后会自动沉淀到这里。","mind_tl_empty_history":"暂无历史变更记录。更新某条结论或将其标为过时后，旧版本会自动保留在这里。","mind_tl_empty_filtered":"当前筛选条件下没有符合的结论，试试切换月份或取消「仅看有变更」。","mind_tl_empty_pick":"在左侧选一条结论，查看它的历史版本、对话出处和关联记录。","mind_raw_filter_digests":"工程摘要","mind_raw_days_all":"不限时间","mind_raw_days_7":"近 7 天","mind_raw_days_30":"近 30 天","mind_raw_meta_match":"召回依据","mind_raw_match_keyword":"分词关键词命中","mind_raw_match_semantic":"本地语义向量","mind_raw_match_graph":"实体图谱关联","mind_raw_match_hybrid":"关键词 + 语义多路融合","mind_raw_scope_label":"搜索结果分组","mind_raw_scope_exact":"直接提到","mind_raw_scope_related":"意思相关","mind_raw_scope_all":"全部命中","mind_raw_scope_loading":"语义搜索中…","mind_raw_search_placeholder_digest":"搜索摘要、文件或命令…","mind_raw_scope_exact_empty":"没有精确命中。","mind_raw_scope_related_empty":"没有语义相关结果。","mind_raw_show_related":"查看 {0} 条语义相关结果","raw_search_placeholder_scope":"正在搜：{0}…","mind_raw_also_search_assistant":"也搜助手说过的话","mind_raw_load_related_more":"加载更多语义相关结果","mind_raw_mode_exact":"精确","mind_raw_mode_hybrid":"混合","mind_raw_hybrid_pool_hint":"混合相关性排序（候选池分页）","mind_raw_try_hybrid":"改用混合搜索","mind_raw_since_label":"起始日期","mind_raw_until_label":"结束日期","mind_raw_date_custom":"自定义范围","mind_raw_date_clear":"清除日期范围","mind_raw_context_expand":"展开前后 ±2 条","mind_raw_context_collapse":"收起上下文","mind_raw_context_empty":"没有相邻上下文。","mind_tl_src_tombstone_deleted":"原话已删除","mind_tl_src_tombstone_retired":"原话已归档","mind_tl_src_tombstone_missing":"原话已清理","mind_digest_empty":"暂无工程操作摘要。模型修改文件、执行命令或定位报错后会自动沉淀于此。","mind_digest_empty_pick":"在左侧选择一条工程摘要以查看涉及的文件与实体。","mind_digest_entities":"关联实体与文件","mind_digest_search_entity":"检索该实体","mind_cmdk_trigger":"快速跳转","mind_cmdk_placeholder":"搜索文档、专题、时间线结论、原话、工程摘要，或执行操作…","mind_cmdk_empty":"没有匹配的结果或快捷操作","mind_cmdk_group_actions":"快捷操作","mind_cmdk_group_docs":"文档与专题","mind_cmdk_group_nav":"页面切换","mind_set_proactive_label":"主动历史召回","mind_set_proactive_desc":"聊到以前提过的话题时，自动翻出相关的旧原话、专题和长期结论（原“意图门控”机制）。","mind_set_maint_title":"记忆整理与索引状态","mind_set_consolidate_label":"记忆整理与瘦身","mind_set_consolidate_desc":"纯本地零模型去重、将超限章节自动拆入专题分片，并优化本地图谱与 SQLite 统计。","mind_set_consolidate_btn":"整理文档","mind_set_actions_hint":"清理旧表：先自动备份再清理旧版本残留空表；立即维护：同步账本、补齐搜索索引并执行一次常规维护。","mind_set_engine_label":"本地索引概览","mind_set_engine_summary":"原话 {0} · 分块 {1} · 专题 {2} · 现行事实 {3} · 图谱 {4}/{5}","mind_set_tools_label":"记忆工具","mind_set_tools_ok":"模型可用的记忆工具已注册（{0}/{1}）","mind_set_tools_off":"记忆工具未完整注册（{0}/{1}），模型无法写入记忆","mind_set_tools_unknown":"读不到记忆工具状态","mind_insp_topics_title":"当前专题分片","mind_insp_tidy_btn":"整理","mind_insp_view_timeline":"在时间线查看","mind_act_cons_summary":"整理明细","mind_act_cons_shards":"已拆出专题","mind_act_fact_value":"事实结论","mind_act_import_summary":"导入结果","mind_act_delete_target":"已删除目标","mind_session_mode_label":"本会话记忆模式","mind_session_mode_normal":"正常","mind_session_mode_no_recall":"只记不翻","mind_session_mode_paused":"暂停","mind_session_mode_hint":"正常＝照常记录并回想；只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻。","mind_session_mode_saved":"本会话已切换为「{0}」","mind_session_mode_legend":"只记不翻＝继续记录但不主动翻旧记忆；暂停＝本会话不记也不翻","mind_disable_global_confirm_title":"暂停全部会话的记忆？","mind_disable_global_confirm_text":"关闭后，所有项目和会话都会停止记住新内容与调用旧记忆。若只想临时关闭当前对话，请使用右侧栏的「本会话记忆模式」。","mind_disable_global_confirm_btn":"确认全局暂停","mind_global_enabled_toast":"已启用全局记忆","mind_global_paused_toast":"已暂停全部会话的记忆","mind_insp_recalled_title":"本轮想起了哪几条旧记忆","mind_insp_recalled_empty":"这一轮还没有想起旧记忆。","mind_insp_recalled_retired":"已下架","mind_recall_mark_stale":"已过时","mind_insp_recall_kind_raw":"原话","mind_insp_recall_kind_fact":"长期结论","mind_insp_recall_kind_digest":"工程摘要","mind_insp_recall_kind_topic":"专题","mind_recall_retired_done":"已标为过时，下一轮不会再采用。","mind_reminders_tidy":"预览并整理","mind_reminders_multi":"{0} 已用 {1}% 预算，等 {2} 份文档已超整理线，可预览后整理","mind_raw_filter_retired":"已过时","mind_raw_status_filter":"状态筛选","raw_retired_empty":"没有已过时的原话。","raw_retire_btn":"标为过时","raw_unretire_btn":"恢复","raw_retire_done":"已标为过时，搜索不再采用它。","raw_unretire_done":"已恢复这条原话。","raw_promote_btn":"收进记忆","raw_promote_title":"收进记忆","raw_promote_sub":"把这条原话存进记忆文档、专题或时间线结论。","raw_promote_target_label":"存到","raw_promote_target_global":"全体记忆","raw_promote_target_workspace":"当前项目记忆","raw_promote_target_topic":"专题","raw_promote_target_timeline":"时间线结论","raw_promote_topic_label":"专题名称","raw_promote_topic_ph":"例如：部署规范、沟通偏好","raw_promote_topic_scope_label":"专题归属","raw_promote_topic_global":"全体专题","raw_promote_topic_workspace":"项目专题：{0}","raw_promote_subject_label":"主题","raw_promote_predicate_label":"结论名","raw_promote_predicate_ph":"例如：长期结论、部署规范","raw_promote_submit":"收进记忆","raw_promote_done":"已收进记忆。","raw_promote_done_timeline":"已收进时间线结论，并挂上这条出处。","raw_promote_need_topic":"请填写专题名称。","raw_promote_need_workspace":"当前没有打开项目工作区，无法存入项目记忆。","raw_promote_preview":"将写入：{0}","raw_cleanup_done_detail":"清理了 {0} 条：过程水话与旧空壳 {1} 条，超期未引用 AI 长回复 {2} 条。可在「已删除」里恢复。","mind_raw_status_retired":"已标为过时（不会进入搜索，可恢复）","mind_digest_scope_current":"当前项目","mind_digest_scope_all":"全部项目","mind_digest_files_count":"{0} 个文件","mind_digest_badge_tests_ok":"测试通过","mind_digest_badge_tests_fail":"测试失败","mind_digest_badge_build_ok":"构建通过","mind_digest_badge_build_fail":"构建失败","mind_digest_badge_fixed":"已修复","mind_digest_badge_retired":"已过时","mind_digest_badge_errors":"{0} 个报错","mind_digest_turns_title":"触发本轮的对话","mind_digest_turns_hint":"点一条可跳回原话详情","mind_digest_commands_title":"执行过的关键命令","mind_digest_deliverables_title":"交付成果","mind_digest_errors_title":"遇到的问题","mind_digest_files_title":"涉及的文件","mind_digest_save_memory":"收进项目记忆","mind_digest_save_memory_global":"收进全体记忆","mind_digest_save_memory_done":"已收进记忆文档。","mind_digest_save_memory_other":"这条摘要属于其他项目，先切换到对应项目再收进记忆。","mind_digest_retire_btn":"标为过时","mind_digest_unretire_btn":"恢复","mind_digest_retired_done":"已标为过时。","mind_digest_unretired_done":"已恢复。","mind_digest_delete_title":"删除工程摘要","mind_digest_delete_confirm":"确定删除这条工程摘要吗？删除后无法恢复。","mind_digest_deleted_done":"已删除工程摘要。","mind_tl_only_changed":"仅看有变更","mind_tl_month_all":"全部月份","mind_tl_show_older":"展开更早的 {0} 个版本","mind_tl_hide_older":"收起更早的版本","mind_tl_retract_btn":"标为过时","mind_tl_restore_btn":"恢复","mind_tl_retract_confirm_title":"将这条结论标为过时？","mind_tl_retract_confirm_docs":"将同步从以下文档移除对应条目（恢复时会一并还原）：{0}","mind_tl_retract_confirm_no_docs":"仅在时间线中标为过时，不改动任何记忆文档。","mind_tl_retract_sync_docs_chk":"同时从记忆文档中移除对应条目","mind_tl_retracted_doc_done":"已标为过时，并从 {0} 份文档移除；可在「历史」里一并恢复。","mind_tl_restored_doc_done":"已恢复这条结论，并还原了对应文档条目。","mind_tl_retracted_done":"已标为过时；需要时可在「历史」里恢复。","mind_tl_restored_done":"已恢复这条结论。","mind_tl_open_doc_btn":"打开来源文档 →","mind_tl_more_actions":"更多操作","mind_tl_versions_total":"共 {0} 版","mind_tl_merged_versions":"另有 {0} 条内容相同的自动记录，已折叠显示","mind_tl_show_raw_history":"查看原始审计记录（共 {0} 条）","mind_tl_hide_raw_history":"收起原始审计记录","mind_tl_write_doc":"同时写入记忆文档","mind_tl_scope_label":"归属","mind_tl_subject_suggest_label":"从当前文档章节里选","mind_tl_predicate_suggest_label":"已有事项","mind_tl_update_hint":"已有相同结论；保存后更新为第 {0} 版，旧版本会保留。","mind_tl_rel_fixes":"修复","mind_tl_rel_causes":"导致","mind_tl_rel_uses":"使用","mind_tl_rel_depends":"依赖","mind_tl_rel_mentions":"提及","mind_tl_rel_related":"相关","mind_tl_rel_contains":"包含","mind_tl_rel_generic":"关联","mind_consolidate_kind_duplicate":"重复 · 默认合并","mind_consolidate_kind_conflict":"疑似冲突 · 请确认","mind_consolidate_check_label":"合并这条旧句","mind_consolidate_trash_retired":"同时将已标为过时的 {0} 条旧原话移入回收站（可从回收站恢复）","mind_consolidate_trash_done":"已把 {0} 条过时原话移入回收站","mind_consolidate_protected":"已保护跳过 {0} 条，不会自动改动。","mind_consolidate_protected_labels":"受保护标签：{0}","mind_consolidate_moves_title":"将搬入专题的条目","mind_consolidate_move_line":"{0} 行 · {1} 字","mind_consolidate_move_target":"搬往 {0} → topics/{1}.md","mind_consolidate_snapshots_title":"可撤回的整理快照","mind_consolidate_snapshots_toggle":"可撤回的最近记录（{0} 条）","mind_consolidate_snapshots_empty":"还没有整理快照。","mind_consolidate_undo_btn":"撤回这次整理","mind_consolidate_undo_older":"撤回这次快照","mind_consolidate_undo_done":"已撤回整理，文档恢复到整理前的样子。","mind_snapshot_kind_consolidate":"整理记录","mind_snapshot_kind_import":"导入记录","mind_snapshot_kind_pre_undo":"撤回前自动备份","mind_snapshot_undo_confirm_title":"确认恢复到这条记录之前？","mind_snapshot_undo_confirm_note":"恢复前会自动备份你当前的文档版本，随时可以反悔。","mind_snapshot_action_overwrite":"覆盖恢复","mind_snapshot_action_delete":"移除新建文件","mind_snapshot_undo_confirm_btn":"确认恢复","mind_consolidate_applied_title":"整理已应用","mind_consolidate_snapshot_id":"快照编号：{0}","mind_consolidate_snapshot_summary":"合并 {0} 条 · 拆片 {1} 个 · 同步事实 {2} 条 · {3} 个文件","mind_consolidate_snapshot_import":"导入前快照 · {0} 个文件","mind_consolidate_no_snapshot":"本次没有生成快照（文档可能没有变化）。","mind_consolidate_close":"完成","mind_consolidate_conflict_note":"疑似冲突默认不勾选，确认后再合并。","mind_set_daily_title":"日常开关","mind_set_basic_title":"常用设置","mind_set_maintenance_title":"维护与回收","mind_set_archive_title":"整包备份与换机恢复","mind_set_advanced_title":"高级与诊断","mind_set_auto_consolidate_label":"自动整理","mind_set_auto_consolidate_desc":"空闲时自动合并安全重复并拆分超长章节；冲突、置顶与受保护条目永不自动改动。","mind_set_cleanup_quotes_btn":"清理水话与过期原话","mind_set_recycle_btn":"查看回收站","mind_set_snapshots_count":"最近可撤回记录（{0} 条）","mind_archive_export":"一键整包备份 (.memora.gz)","mind_archive_export_desc":"打包全部 Markdown、专题与 mind.db 为一个 .memora.gz 文件，适合换机或长期存档。","mind_archive_export_btn":"一键备份","mind_archive_import":"从整包恢复 (.memora.gz)","mind_archive_import_desc":"选择整包文件覆盖当前文档与数据库；恢复前会自动备份当前数据目录。","mind_archive_import_btn":"选择整包文件","mind_archive_export_done":"整包备份已保存","mind_archive_import_title":"从整包恢复","mind_archive_import_confirm":"恢复会覆盖当前全部文档与本地数据库；恢复前会自动备份当前数据目录。确定继续吗？","mind_archive_import_done":"已恢复 {0} 份文档","mind_archive_backup_notice":"恢复前备份：{0}","mind_archive_invalid":"这个文件不是合法的 .memora.gz 整包备份，没有恢复。","mind_archive_busy":"恢复中…","mind_set_idle_label":"空闲自动静默维护","mind_set_idle_desc":"空闲时后台做静默维护（同步账本、整理索引与过期清理）；是否自动整理文档由上方「自动整理」开关控制。","mind_set_dir_open":"打开文件夹","mind_set_dir_copy":"复制路径","mind_set_dir_opened_hint":"请在文件管理器中打开：{0}","mind_set_dir_opened":"已在文件管理器中打开记忆目录。","mind_set_path_copied":"已复制本地目录路径。","mind_set_copy_fallback":"复制不可用，请手动复制路径：{0}","mind_set_slim_title":"自动瘦身","mind_set_ai_slim_label":"AI 长回复瘦身天数","mind_set_ai_slim_desc":"超过这个天数的 AI 长回复，只卸载未被引用的部分。","mind_set_ai_slim_policy":"你说的话、工程摘要和被引用的原话永久保留；超期仅卸载未被引用的 AI 长回复。","mind_set_ai_slim_saved":"已设为 {0} 天，之后只卸载超期且未被引用的 AI 长回复。","mind_set_health_title":"健康体检","mind_set_health_storage":"已占硬盘","mind_set_health_storage_desc":"本地模型、原话库与索引都在这里。","mind_set_health_records":"记录条数","mind_set_health_records_val":"原话 {0} 条 · 工程摘要 {1} 条 · 现行结论 {2} 条","mind_set_health_search":"本地语义搜索","mind_set_health_search_ready":"已就绪","mind_set_health_search_loading":"准备中","mind_set_health_search_off":"未就绪","mind_set_health_search_unknown":"未知","mind_set_health_last_maint":"上次静默维护：{0}","mind_set_health_never":"还没有运行过","mind_set_cleanup_legacy_btn":"清理旧版残留表","mind_set_cleanup_legacy_confirm_title":"清理旧版本废弃表","mind_set_cleanup_legacy_confirm":"会先自动备份再清理旧版本留下的废弃表，并压缩空闲空间；不影响现有记忆。继续吗？","mind_set_cleanup_legacy_done":"大扫除完成，释放了 {0}。","mind_set_cleanup_legacy_nothing":"没有需要清理的旧表。","mind_set_cleanup_backup_path":"清理前备份：{0}","mind_set_maintenance_btn":"立即维护","mind_set_maintenance_done":"已补齐索引并刷新健康状态。","mind_set_maintenance_running":"维护中…","mind_set_cleanup_running":"清理中…","mind_set_export_human":"导出给人看","mind_set_export_backup_sec":"整库备份 / 导入恢复","mind_set_export_docs_sec":"导出与恢复文档 (JSON)","mind_set_export_db_sec":"整库备份 (mind.db)","mind_set_import_snapshot_hint":"导入前会自动保存恢复快照，可随时撤回。","mind_cmdk_group_timeline":"时间线结论","mind_cmdk_group_raws":"原话","mind_cmdk_group_digests":"工程摘要","mind_cmdk_searching":"正在搜索全库…","mind_cmdk_hint":"输入关键词，同时搜索文档、专题、时间线、原话和工程摘要","mind_set_cleanup_legacy_confirm_action":"确认大扫除","mind_digest_badge_failed":"有失败项","mind_digest_badge_ok":"已完成","mind_set_db_maint_title":"数据库与索引维护"}
+    var EN = {"soul":"Memory & Persona","save":"Save","saving":"Saving…","enable_memory":"Enable memory","confirm":"Confirm","no_match":"No matching memory","error_body":"Could not read memory: the local database is unreachable. Check whether mind.db exists, or try again later.","loading":"Loading…","action_failed":"Action failed: {0}","time_just_now":"just now","time_minutes":"{0}m ago","time_hours":"{0}h ago","time_days":"{0}d ago","time_weeks":"{0}w ago","time_months":"{0}mo ago","never":"never","err_secret_refused":"That text looks like a credential, so it was not saved. Remove it and try again.","status_vector_on":"Vector on","status_vector_off":"Keyword search ready · Optional semantic search off","status_vector_unknown":"Vector unknown","status_db_ok":"Database connected","status_db_error":"Database unreachable","export_json":"Export docs & raws (JSON)","export_done":"Exported","backup_done":"Backup saved","trash_keep_label":"Auto-clean: keep last","trash_clear_btn":"Empty recycle bin","trash_confirm_text":"Empty the recycle bin? All recycled fragments will be permanently removed; this cannot be undone.","trash_cleared":"Removed {0}","trash_cleared_skipped":"Removed {0}; kept {1} still cited by active timeline conclusions.","trash_days_saved":"Now keeping {0} days","raw_search_placeholder":"Search quotes…","raw_delete":"Delete","raw_delete_confirm_none":"No memory uses this one; deleting it changes nothing else.","raw_delete_confirm_cited":"Used by {0} memories; deleting it leaves them one source short.","raw_delete_ok":"Deleted. You can undo.","raw_restore":"Restore","raw_restored":"Restored.","raw_cleanup":"Clean up","raw_cleanup_action":"Clean filler and expired quotes","raw_cleanup_preview_text":"Will move to Recycle Bin: {0} filler quotes, {1} legacy digests, {3} unreferenced AI long replies older than {2} days. Cited items are kept and all cleaned items can be restored.","raw_copy_full":"Copy full text","raw_copied":"Copied to clipboard.","raw_cleanup_preview_empty":"Nothing to clean right now.","raw_cleanup_confirm_action":"Clean now","raw_cleanup_done":"Cleaned {0}; restore them under Deleted.","raw_cleanup_samples_title":"Sample items","raw_cleanup_sample_noise":"Filler","raw_cleanup_sample_expired":"Expired AI","raw_cleanup_sample_digest":"Digest","raw_load_more":"Load more ({0} left)","raw_load_more_approx":"Load more","cancel":"Cancel","close":"Close","confirm_please":"Please confirm this step","raw_deleted_empty":"The trash is empty","raw_detail_title":"Quote detail","undo":"Undo","raw_keep_now":"Clear now","raw_keep_forever":"Keep forever","raw_keep_now_confirm":"Uncited quotes will enter the recycle bin now; cited sources remain.","raw_keep_now_action":"Clear quotes now","raw_keep_cleaned":"Moved {0} quotes to the recycle bin","raw_keep_invalid":"Days must be an integer of at least 1","settings_saved":"Settings saved","forget_undo_done":"Memory and its quotes restored","forget_undo_partial":"Only part came back: {0} restored, {1} deleted elsewhere, {2} purged, {3} other items missing","forget_undo_already":"These are already back, nothing to undo","forget_undo_done_mixed":"Undone: {0} restored, {1} were already back","forget_undo_expired":"This undo has expired; nothing can be restored with it","raw_delete_plain":"Deleted","toast_close":"Close","settings_broken_hint":"The settings file cannot be read: the switches below are read-only until it is fixed (or removed to re-initialise).","export_markdown_done":"Readable Markdown backup exported","muse_default_name":"Assistant","muse_status_on":"Active","muse_status_off":"Paused","muse_card_soul":"Principles & Style","muse_card_global":"Global Memory","muse_card_workspace":"Workspace Memory","muse_no_workspace":"No active workspace","muse_chars":"chars","muse_unsaved":"Unsaved","muse_saved":"Saved","muse_about_identity":"About this file: Records its name, how it calls you, role, and style. Read every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_soul":"About this file: Defines core principles, boundaries, and communication style. Injected every turn; edited only by you or when you explicitly ask. This note is not part of the file.","muse_about_global_memory":"About this file: Cross-workspace long-term memory. Put personal preferences under '## 关于你' and cross-project decisions under '## 跨项目记忆'. Injected as background every turn. This note is not part of the file.","muse_about_ws_memory":"About this file: Memory scoped to this workspace, stored under ~/.dsh/mind/workspaces/ so it never pollutes your Git repo. Injected as background every turn. This note is not part of the file.","muse_guide_desc":"Inspect persona & memory files injected for this session and recent activity.","muse_tab_docs":"Documents","muse_tab_raws":"Quotes","muse_tab_settings":"Settings","muse_empty_activity":"Model memory writes, quote searches and secret blocks show up here.","mind_right_tab":"Memory","mind_about_lead":"About this file: ","mind_about_summary":"What is this file?","mind_welcome_title":"Welcome to Memory & Persona","mind_welcome_body":"Useful details from your chats are saved automatically. This page shows what carries into future chats—just start chatting, and edit name or rules whenever you like.","mind_welcome_dismiss":"Got it","mind_group_global":"Global documents","mind_group_workspaces":"Workspace memories","mind_ws_empty":"Open any project workspace to manage its MEMORY.md here.","mind_ws_current":"Active","mind_ws_uncreated":"Not created","mind_ws_delete":"Delete","mind_ws_delete_title":"Delete project memory","mind_ws_delete_confirm":"Delete the project memory file (MEMORY.md) for \"{0}\"? This cannot be undone.","mind_ws_deleted":"Project memory deleted","mind_budget_over":"Exceeds standing prompt budget; extra text will be clipped","mind_mode_read":"Read","mind_mode_edit":"Edit","mind_dblclick_edit":"Double-click to edit","mind_set_core_title":"Core & Guardrails","mind_set_enable_desc":"Inject persona and memory each turn and let the model update MEMORY.md.","mind_set_dir_title":"Local storage directory","mind_set_dir_desc":"All Markdown files and verbatim logs live locally and never pollute your Git repos.","mind_set_secret_title":"Secret guardrails","mind_set_secret_desc":"Automatically blocks API keys, tokens, and private keys before any write.","mind_set_always_on":"Always on","mind_set_raw_title":"Verbatim quote retention (for mind_memory_search)","raw_slim_label":"Slim quotes","raw_slim_desc":"Automatically skip filler acknowledgements and greetings on write.","raw_keep_label":"Quote retention","raw_keep_desc":"Expired uncited quotes automatically move to the recycle bin.","raw_keep_days_opt":"By days","raw_keep_none":"Clear now","trash_days_label":"Recycle bin retention (days)","trash_days_desc":"0 keeps forever; older entries are purged automatically.","purge_trash":"Empty bin","mind_set_export_title":"Backup & migration","export_md":"Export Markdown","mind_export_backup":"Backup database (mind.db)","mind_doc_identity_sub":"Identity & addressing","mind_scope_global_session":"Global session","mind_open_workbench":"Workbench","mind_insp_injected_title":"Injected documents","mind_insp_activity_title":"Recent activity","mind_edit_in_workbench":"Edit in workbench","mind_role_user":"You","mind_role_assistant":"Assistant","mind_raw_filter_user":"Mine","mind_raw_filter_all":"All chats","mind_raw_filter_trash":"Bin","mind_raw_search_clear":"Clear search","mind_raw_meta_time":"Recorded","mind_raw_meta_project":"Project","mind_raw_meta_session":"Session","mind_raw_meta_status":"Status","mind_raw_status_archived":"Archived (searchable anytime)","mind_raw_status_deleted":"In recycle bin (restorable)","mind_raw_empty_pick":"Select a quote on the left to read it in full.","mind_raw_empty":"No verbatim quotes yet. Finished turns are archived here for mind_memory_search.","mind_set_page_desc":"Memory switches, daily maintenance, and full-archive backups.","mind_export_md_desc":"Export all persona, memory documents, and topic shards into a single readable .md file.","mind_export_json_desc":"Exports documents and raws as JSON. Note: importing JSON only restores Markdown documents (not raws, timeline, or digests).","mind_export_backup_desc":"Creates a consistent copy of mind.db (raws, timeline, digests); use the .memora.gz archive above for one-click migration restore.","mind_export_btn":"Export","mind_backup_btn":"Back up","mind_import_json":"Restore documents from JSON","mind_import_json_desc":"Restores Markdown documents & topics only; does not restore raws, timeline, digests, or settings.","mind_import_btn":"Choose file","mind_import_title":"Import from JSON","mind_import_confirm":"Importing overwrites the matching Markdown documents (IDENTITY.md, SOUL.md, global and project MEMORY.md files, and topic shards). A pre-import snapshot is saved first, so you can undo it from consolidation snapshots. Continue?","mind_import_invalid":"That file is not a valid dsh-memora JSON export, so nothing was imported.","mind_import_done":"Imported {0} documents","mind_import_snapshot_saved":"Pre-import snapshot saved; undo any time","mind_import_undo_btn":"Undo import","err_settings_corrupt":"The settings file is corrupt; check panel-settings.json","mind_refresh":"Refresh","mind_fresh_badge":"Just updated","mind_act_reverted":"Reverted","mind_act_before":"Before","mind_act_after":"After","mind_act_section":"Target section","mind_act_appended":"Appended","mind_act_chars":"Length change","mind_act_truncated":"Over the standing injection budget; the tail is not injected.","mind_act_query":"Query","mind_act_days":"Range ({0})","mind_act_hits":"{0} hits","mind_act_guard_target":"Blocked target","mind_act_guard_rule":"Rule","mind_act_revert":"Revert","mind_act_reverting":"Reverting…","mind_quick_target_ws":"This project","mind_quick_target_global":"Global","mind_quick_placeholder":"Jot down a rule, or #topic note to file a shard…","mind_quick_placeholder_target":"Save to: {0} (or #topic to file)…","mind_quick_saved":"Saved to {0} memory","mind_quick_view":"View","mind_quick_send":"Save","mind_quick_sending":"Saving…","mind_md_empty":"Nothing here yet. Double-click or switch to Edit to start writing…","mind_fmt_bold":"Bold","mind_fmt_italic":"Italic","mind_fmt_h1":"Heading 1","mind_fmt_h2":"Heading 2","mind_fmt_h3":"Heading 3","mind_fmt_ul":"Bullet list","mind_fmt_code":"Inline code","mind_fmt_bold_sample":"bold text","mind_fmt_italic_sample":"italic text","mind_fmt_code_sample":"code","mind_mode_split":"Split","mind_discard_draft":"Discard","mind_doc_filter_placeholder":"Filter docs and topics…","mind_doc_filter_empty":"No matching documents or topics","mind_outline_label":"Outline","mind_back_to_parent":"Back to MEMORY.md","mind_pinned_hint":"Pinned: preserved first when trimming","mind_topics_label":"Topic shards","mind_topic_expand":"Expand topic shards","mind_topic_collapse":"Collapse topic shards","mind_topics_badge":"{0} topic shards","mind_topic_new":"New topic","mind_topic_new_title":"New topic shard","mind_topic_new_sub":"Stored separately under topics/ so it never crowds standing MEMORY.md.","mind_topic_scope_label":"Scope","mind_topic_scope_global":"Global topic","mind_topic_scope_ws":"Project topic: {0}","mind_topic_name_label":"Topic name","mind_topic_name_placeholder":"e.g. deployment, database, style-guide","mind_topic_path_preview":"File path: topics/{0}.md","mind_topic_create_btn":"Create and edit","mind_topic_created":"Created topic {0}.md","mind_topic_delete":"Delete topic","mind_topic_delete_title":"Delete topic shard","mind_topic_delete_confirm":"Delete topic shard \"{0}.md\"? This cannot be undone.","mind_topic_deleted":"Topic shard deleted","mind_about_topic":"About this file: An L1 topic shard under topics/*.md. It does not consume standing prompt budget every turn and is retrieved on demand. This note is not part of the file.","err_invalid_topic":"Invalid topic name. Enter letters, numbers, or words.","mind_consolidate_btn":"Consolidate","mind_consolidate_slim_btn":"Slim & tidy","mind_consolidate_title":"Memory consolidation preview","mind_consolidate_sub":"100% local deterministic cleanup with zero model tokens. Merged old lines stay in timeline history and can be undone at any time.","mind_consolidate_scope_current":"Current scope","mind_consolidate_scope_all":"All workspaces","mind_consolidate_stat_chars":"Projected chars","mind_consolidate_stat_dedup":"Deduplicated","mind_consolidate_stat_shards":"Sharded topics","mind_consolidate_stat_facts":"Facts synced","mind_consolidate_retired_title":"Duplicate lines to retire","mind_consolidate_shards_title":"Oversized sections to shard","mind_consolidate_clean":"Memory files are already clean with no duplicates or oversized sections. You can still run fact sync and local index optimization.","mind_consolidate_over_budget_remaining":"{0} is still near or over the budget limit, but the remaining entries are pinned/protected or too few to split out automatically. Manually trim them or move them into a topic.","mind_consolidate_confirm":"Apply consolidation","mind_consolidate_confirm_no_changes":"Sync facts and check index","mind_consolidate_running":"Consolidating…","mind_consolidate_done":"Consolidated: {0} deduplicated, {1} sharded, {2} facts synced","mind_consolidate_noop":"Index optimization and fact check complete; documents unchanged","mind_consolidate_old":"Retired","mind_consolidate_kept":"Kept","muse_tab_timeline":"Timeline","mind_tl_search_placeholder":"Search subject, attribute, or decision…","mind_tl_filter_active":"Active","mind_tl_filter_superseded":"History","mind_tl_filter_all":"All","mind_tl_scope_all":"All projects","mind_tl_scope_global":"Global memory","mind_tl_scope_ws":"Project","mind_tl_updated":"Conclusion updated; older versions are kept.","mind_tl_revise_btn":"Update","mind_tl_revise_placeholder":"Enter the new conclusion (multi-line supported); older versions are kept…","mind_tl_pin_btn":"Pin","mind_tl_unpin_btn":"Unpin","mind_tl_pinned_tag":"Pinned","mind_tl_versions":"{0} versions","mind_tl_status_active":"Active","mind_tl_status_superseded":"Superseded","mind_tl_valid_from":"Valid since {0}","mind_tl_valid_range":"{0} to {1}","mind_tl_rail_title":"Version history","mind_tl_graph_title":"Related records","mind_tl_graph_neighbors":"Related conclusions","mind_tl_sources_title":"Source verbatim quotes","mind_tl_jump_raw":"Open in Quotes","mind_tl_src_expand":"Show full quote","mind_tl_src_collapse":"Collapse","mind_tl_empty":"No long-term conclusions yet. Record them in chat or organize your documents to populate this timeline.","mind_tl_empty_history":"No historical versions yet. Updating a conclusion or marking it outdated keeps older versions here.","mind_tl_empty_filtered":"No conclusions match the current filters. Try another month or turn off \"Changed only\".","mind_tl_empty_pick":"Select a conclusion on the left to see its version history, sources, and related records.","mind_raw_filter_digests":"Digests","mind_raw_days_all":"Any time","mind_raw_days_7":"Last 7d","mind_raw_days_30":"Last 30d","mind_raw_meta_match":"Matched by","mind_raw_match_keyword":"Segmented keyword","mind_raw_match_semantic":"Local semantic vector","mind_raw_match_graph":"Entity graph link","mind_raw_match_hybrid":"Keyword + semantic hybrid","mind_raw_scope_label":"Search result groups","mind_raw_scope_exact":"Exact match","mind_raw_scope_related":"Related","mind_raw_scope_all":"All matches","mind_raw_scope_loading":"Searching semantic matches…","mind_raw_search_placeholder_digest":"Search digests, files, or commands…","mind_raw_scope_exact_empty":"No exact matches.","mind_raw_scope_related_empty":"No semantically related results.","mind_raw_show_related":"View {0} semantically related results","raw_search_placeholder_scope":"Searching: {0}…","mind_raw_also_search_assistant":"Also search assistant replies","mind_raw_load_related_more":"Load more semantic matches","mind_raw_mode_exact":"Exact","mind_raw_mode_hybrid":"Hybrid","mind_raw_hybrid_pool_hint":"Hybrid relevance order (candidate-pool paging)","mind_raw_try_hybrid":"Try hybrid search","mind_raw_since_label":"Start date","mind_raw_until_label":"End date","mind_raw_date_custom":"Custom range","mind_raw_date_clear":"Clear date range","mind_raw_context_expand":"Show ±2 surrounding turns","mind_raw_context_collapse":"Hide context","mind_raw_context_empty":"No surrounding turns.","mind_tl_src_tombstone_deleted":"Quote deleted","mind_tl_src_tombstone_retired":"Quote retired","mind_tl_src_tombstone_missing":"Quote purged","mind_digest_empty":"No engineering digests yet. File edits, commands, and error fixes are archived here automatically.","mind_digest_empty_pick":"Select an engineering digest on the left to view touched files and entities.","mind_digest_entities":"Linked files & entities","mind_digest_search_entity":"Search entity","mind_cmdk_trigger":"Jump","mind_cmdk_placeholder":"Search documents, topics, timeline conclusions, quotes, digests, or run actions…","mind_cmdk_empty":"No matching results or actions","mind_cmdk_group_actions":"Quick actions","mind_cmdk_group_docs":"Documents & topics","mind_cmdk_group_nav":"Navigation","mind_set_proactive_label":"Proactive historical recall","mind_set_proactive_desc":"Automatically pulls relevant past quotes, topics, and conclusions when a chat touches earlier topics.","mind_set_maint_title":"Consolidation & Index Health","mind_set_consolidate_label":"Memory consolidation","mind_set_consolidate_desc":"Zero-LLM local deduplication, automatic section sharding into topics/*.md, and SQLite/graph maintenance.","mind_set_consolidate_btn":"Tidy documents","mind_set_actions_hint":"Clean legacy tables: backs up first, then drops unused tables from older versions; Run maintenance: syncs ledgers, backfills search indexes, and runs routine upkeep.","mind_set_engine_label":"Local index overview","mind_set_engine_summary":"Quotes {0} · Chunks {1} · Topics {2} · Active facts {3} · Graph {4}/{5}","mind_set_tools_label":"Memory tools","mind_set_tools_ok":"Memory tools registered for the model ({0}/{1})","mind_set_tools_off":"Memory tools not fully registered ({0}/{1}); the model cannot write memory","mind_set_tools_unknown":"Memory tool status unavailable","mind_insp_topics_title":"Active topic shards","mind_insp_tidy_btn":"Tidy","mind_insp_view_timeline":"View in Timeline","mind_act_cons_summary":"Consolidation summary","mind_act_cons_shards":"Sharded topics","mind_act_fact_value":"Fact decision","mind_act_import_summary":"Import summary","mind_act_delete_target":"Deleted target","mind_session_mode_label":"Session memory mode","mind_session_mode_normal":"Normal","mind_session_mode_no_recall":"Record only","mind_session_mode_paused":"Paused","mind_session_mode_hint":"Normal = remember and recall as usual; Record only = save without recalling; Paused = neither save nor recall in this session.","mind_session_mode_saved":"Session mode switched to \"{0}\"","mind_session_mode_legend":"Record only = save without recalling; Paused = neither save nor recall in this session","mind_disable_global_confirm_title":"Pause memory for all sessions?","mind_disable_global_confirm_text":"Turning this off pauses memory across all projects and sessions. To pause only this chat, use Session Memory Mode in the right sidebar.","mind_disable_global_confirm_btn":"Pause globally","mind_global_enabled_toast":"Global memory enabled","mind_global_paused_toast":"Memory paused for all sessions","mind_insp_recalled_title":"Old memories recalled this turn","mind_insp_recalled_empty":"No old memories recalled this turn yet.","mind_insp_recalled_retired":"Retired","mind_recall_mark_stale":"Outdated","mind_insp_recall_kind_raw":"Quote","mind_insp_recall_kind_fact":"Conclusion","mind_insp_recall_kind_digest":"Digest","mind_insp_recall_kind_topic":"Topic","mind_recall_retired_done":"Marked outdated; it will not be used next turn.","mind_reminders_tidy":"Preview & tidy","mind_reminders_multi":"{0} is using {1}% of its budget; {2} documents are over the tidy threshold. Preview & tidy.","mind_raw_filter_retired":"Outdated","mind_raw_status_filter":"Status filters","raw_retired_empty":"No outdated quotes.","raw_retire_btn":"Mark outdated","raw_unretire_btn":"Restore","raw_retire_done":"Marked outdated; search will skip it.","raw_unretire_done":"Quote restored.","raw_promote_btn":"Save to memory","raw_promote_title":"Save to memory","raw_promote_sub":"Save this quote into a memory document, a topic, or a timeline conclusion.","raw_promote_target_label":"Save to","raw_promote_target_global":"Global memory","raw_promote_target_workspace":"Current project memory","raw_promote_target_topic":"Topic","raw_promote_target_timeline":"Timeline conclusion","raw_promote_topic_label":"Topic name","raw_promote_topic_ph":"e.g. deployment, communication style","raw_promote_topic_scope_label":"Topic scope","raw_promote_topic_global":"Global topic","raw_promote_topic_workspace":"Project topic: {0}","raw_promote_subject_label":"Subject","raw_promote_predicate_label":"Conclusion name","raw_promote_predicate_ph":"e.g. long-term decision, deployment rule","raw_promote_submit":"Save","raw_promote_done":"Saved to memory.","raw_promote_done_timeline":"Saved as a timeline conclusion with this source attached.","raw_promote_need_topic":"Enter a topic name.","raw_promote_need_workspace":"No project workspace is open, so project memory is unavailable.","raw_promote_preview":"Will write: {0}","raw_cleanup_done_detail":"Cleaned {0}: {1} filler/empty items and {2} expired uncited AI replies. Restore them under Deleted.","mind_raw_status_retired":"Marked outdated (excluded from search, restorable)","mind_digest_scope_current":"Current project","mind_digest_scope_all":"All projects","mind_digest_files_count":"{0} files","mind_digest_badge_tests_ok":"Tests passed","mind_digest_badge_tests_fail":"Tests failed","mind_digest_badge_build_ok":"Build passed","mind_digest_badge_build_fail":"Build failed","mind_digest_badge_fixed":"Fixed","mind_digest_badge_retired":"Outdated","mind_digest_badge_errors":"{0} errors","mind_digest_turns_title":"Conversation that triggered this turn","mind_digest_turns_hint":"Click a turn to open its quote detail","mind_digest_commands_title":"Key commands run","mind_digest_deliverables_title":"Deliverables","mind_digest_errors_title":"Problems hit","mind_digest_files_title":"Files touched","mind_digest_save_memory":"Save to project memory","mind_digest_save_memory_global":"Save to global memory","mind_digest_save_memory_done":"Saved to the memory document.","mind_digest_save_memory_other":"This digest belongs to another project; switch to that project first.","mind_digest_retire_btn":"Mark outdated","mind_digest_unretire_btn":"Restore","mind_digest_retired_done":"Marked outdated.","mind_digest_unretired_done":"Restored.","mind_digest_delete_title":"Delete engineering digest","mind_digest_delete_confirm":"Delete this engineering digest? This cannot be undone.","mind_digest_deleted_done":"Engineering digest deleted.","mind_tl_only_changed":"Changed only","mind_tl_month_all":"All months","mind_tl_show_older":"Show {0} earlier versions","mind_tl_hide_older":"Hide earlier versions","mind_tl_retract_btn":"Mark outdated","mind_tl_restore_btn":"Restore","mind_tl_retract_confirm_title":"Mark this conclusion as stale?","mind_tl_retract_confirm_docs":"Matching entries will also be removed from: {0} (restored together if you undo).","mind_tl_retract_confirm_no_docs":"Marks as stale in the timeline only; no memory documents will be changed.","mind_tl_retract_sync_docs_chk":"Also remove matching entry from memory documents","mind_tl_retracted_doc_done":"Marked stale and removed from {0} doc(s); restore from History to bring both back.","mind_tl_restored_doc_done":"Conclusion and matching document entry restored.","mind_tl_retracted_done":"Marked outdated; restore it under History if needed.","mind_tl_restored_done":"Conclusion restored.","mind_tl_open_doc_btn":"Open source document →","mind_tl_more_actions":"More actions","mind_tl_versions_total":"{0} versions","mind_tl_merged_versions":"{0} identical automatic records merged into this version","mind_tl_show_raw_history":"Show raw audit trail ({0} records)","mind_tl_hide_raw_history":"Hide raw audit trail","mind_tl_write_doc":"Also write into the memory document","mind_tl_scope_label":"Belongs to","mind_tl_subject_suggest_label":"Pick a section from this document","mind_tl_predicate_suggest_label":"Existing items","mind_tl_update_hint":"An active entry already exists; saving creates version {0} and keeps older versions.","mind_tl_rel_fixes":"fixes","mind_tl_rel_causes":"causes","mind_tl_rel_uses":"uses","mind_tl_rel_depends":"depends on","mind_tl_rel_mentions":"mentions","mind_tl_rel_related":"related","mind_tl_rel_contains":"contains","mind_tl_rel_generic":"related","mind_consolidate_kind_duplicate":"Duplicate · merged by default","mind_consolidate_kind_conflict":"Possible conflict · confirm","mind_consolidate_check_label":"Merge this old line","mind_consolidate_trash_retired":"Also move {0} outdated quotes into the recycle bin (restorable)","mind_consolidate_trash_done":"Moved {0} outdated quotes into the recycle bin","mind_consolidate_protected":"{0} protected lines skipped and left untouched.","mind_consolidate_protected_labels":"Protected labels: {0}","mind_consolidate_moves_title":"Lines to move into topics","mind_consolidate_move_line":"{0} lines · {1} chars","mind_consolidate_move_target":"Move to {0} → topics/{1}.md","mind_consolidate_snapshots_title":"Undoable consolidation snapshots","mind_consolidate_snapshots_toggle":"Recent undoable records ({0})","mind_consolidate_snapshots_empty":"No consolidation snapshots yet.","mind_consolidate_undo_btn":"Undo this consolidation","mind_consolidate_undo_older":"Undo this snapshot","mind_consolidate_undo_done":"Consolidation undone; documents restored.","mind_snapshot_kind_consolidate":"Consolidation","mind_snapshot_kind_import":"Import","mind_snapshot_kind_pre_undo":"Auto-backup before undo","mind_snapshot_undo_confirm_title":"Restore to before this record?","mind_snapshot_undo_confirm_note":"Your current documents will be backed up automatically before restoring.","mind_snapshot_action_overwrite":"Overwrite","mind_snapshot_action_delete":"Remove created file","mind_snapshot_undo_confirm_btn":"Restore","mind_consolidate_applied_title":"Consolidation applied","mind_consolidate_snapshot_id":"Snapshot: {0}","mind_consolidate_snapshot_summary":"{0} deduplicated · {1} shards · {2} facts synced · {3} files","mind_consolidate_snapshot_import":"Pre-import snapshot · {0} files","mind_consolidate_no_snapshot":"No snapshot was created (documents may be unchanged).","mind_consolidate_close":"Done","mind_consolidate_conflict_note":"Possible conflicts are unchecked by default; review before merging.","mind_set_daily_title":"Daily switches","mind_set_basic_title":"Basic settings","mind_set_maintenance_title":"Maintenance & Recovery","mind_set_archive_title":"Full Archive Backup & Restore","mind_set_advanced_title":"Advanced & Diagnostics","mind_set_auto_consolidate_label":"Auto-consolidation","mind_set_auto_consolidate_desc":"Automatically merge safe duplicates and shard oversized sections while idle; conflicts, pins, and protected labels are never auto-changed.","mind_set_cleanup_quotes_btn":"Clean filler and expired quotes","mind_set_recycle_btn":"Open recycle bin","mind_set_snapshots_count":"Recent undoable records ({0})","mind_archive_export":"One-click full backup (.memora.gz)","mind_archive_export_desc":"Pack all Markdown, topics, and mind.db into one .memora.gz for migration or long-term archive.","mind_archive_export_btn":"Back up now","mind_archive_import":"Restore from full archive (.memora.gz)","mind_archive_import_desc":"Choose an archive to overwrite current documents and database; the current data folder is backed up first.","mind_archive_import_btn":"Choose archive","mind_archive_export_done":"Full archive saved","mind_archive_import_title":"Restore from full archive","mind_archive_import_confirm":"Restore overwrites all current documents and the local database. The current data folder is backed up first. Continue?","mind_archive_import_done":"Restored {0} documents","mind_archive_backup_notice":"Pre-restore backup: {0}","mind_archive_invalid":"This file is not a valid .memora.gz archive; nothing was restored.","mind_archive_busy":"Restoring…","mind_set_idle_label":"Idle silent maintenance","mind_set_idle_desc":"Background upkeep while idle (ledger sync, index tuning, and retention cleanup); automatic document consolidation is controlled by the Auto-consolidation switch above.","mind_set_dir_open":"Open folder","mind_set_dir_copy":"Copy path","mind_set_dir_opened_hint":"Open this folder in your file manager: {0}","mind_set_dir_opened":"Opened the memory folder in your file manager.","mind_set_path_copied":"Local folder path copied.","mind_set_copy_fallback":"Copy unavailable; copy this path manually: {0}","mind_set_slim_title":"Automatic slimming","mind_set_ai_slim_label":"AI long-reply slimming age (days)","mind_set_ai_slim_desc":"AI replies older than this only have their uncited parts unloaded.","mind_set_ai_slim_policy":"Your own words, engineering digests, and cited quotes are kept forever; only expired uncited AI replies are unloaded.","mind_set_ai_slim_saved":"Now {0} days; only expired uncited AI replies will be unloaded.","mind_set_health_title":"Health check","mind_set_health_storage":"Disk used","mind_set_health_storage_desc":"Local model, quote database, and indexes live here.","mind_set_health_records":"Records","mind_set_health_records_val":"{0} quotes · {1} digests · {2} active conclusions","mind_set_health_search":"Local semantic search","mind_set_health_search_ready":"Ready","mind_set_health_search_loading":"Preparing","mind_set_health_search_off":"Not ready","mind_set_health_search_unknown":"Unknown","mind_set_health_last_maint":"Last silent maintenance: {0}","mind_set_health_never":"Not run yet","mind_set_cleanup_legacy_btn":"Clean legacy tables","mind_set_cleanup_legacy_confirm_title":"Clean legacy tables","mind_set_cleanup_legacy_confirm":"A backup is taken automatically before cleaning tables left by older versions and compacting free space. Existing memory is untouched. Continue?","mind_set_cleanup_legacy_done":"Cleanup done; reclaimed {0}.","mind_set_cleanup_legacy_nothing":"No legacy tables to clean.","mind_set_cleanup_backup_path":"Backup before cleanup: {0}","mind_set_maintenance_btn":"Run maintenance","mind_set_maintenance_done":"Index refreshed and health status updated.","mind_set_maintenance_running":"Running…","mind_set_cleanup_running":"Cleaning…","mind_set_export_human":"Export for reading","mind_set_export_backup_sec":"Full backup / restore","mind_set_export_docs_sec":"Export & restore documents (JSON)","mind_set_export_db_sec":"Full database backup (mind.db)","mind_set_import_snapshot_hint":"A restore snapshot is saved before import, so you can undo it at any time.","mind_cmdk_group_timeline":"Timeline conclusions","mind_cmdk_group_raws":"Quotes","mind_cmdk_group_digests":"Engineering digests","mind_cmdk_searching":"Searching all sources…","mind_cmdk_hint":"Type a keyword to search documents, topics, timeline, quotes, and digests together","mind_set_cleanup_legacy_confirm_action":"Clean tables now","mind_digest_badge_failed":"Failed","mind_digest_badge_ok":"Completed","mind_set_db_maint_title":"Database & index maintenance"}
 
     function fill(template, params) {
       if (params === undefined) return template
@@ -3191,6 +3210,14 @@ window.__ModuleLoader__.load({
                       ? h('section', { key: 'src', className: 'soul-tl-sec' },
                           h('h3', { className: 'soul-tl-sec-title' }, t('mind_tl_sources_title')),
                           sourceRaws.map(function (raw) {
+                            if (raw && raw.tombstone === true) {
+                              var tombLabel = raw.status === 'deleted'
+                                ? t('mind_tl_src_tombstone_deleted')
+                                : (raw.status === 'retired' ? t('mind_tl_src_tombstone_retired') : t('mind_tl_src_tombstone_missing'))
+                              return h('div', { key: raw.id, className: 'soul-tl-src-tombstone', role: 'note' },
+                                h('span', { className: 'soul-tl-src-tombstone-badge' }, tombLabel),
+                                raw.ts ? h('span', { className: 'soul-tl-src-tombstone-time' }, formatFullDate(raw.ts)) : null)
+                            }
                             return h(QuotePreviewCard, {
                               key: raw.id,
                               role: raw.role,
@@ -4535,7 +4562,7 @@ window.__ModuleLoader__.load({
       var query = props.query
       var head = props.head
       var rawDays = props.rawDays
-      var digestScope = props.digestScope === 'workspace' ? 'workspace' : 'all'
+      var digestScope = typeof props.digestScope === 'string' && props.digestScope !== '' ? props.digestScope : 'all'
       var onPickEntity = props.onPickEntity
       var onOpenRaw = props.onOpenRaw
       var focusId = props.focusId || null
@@ -4610,10 +4637,14 @@ window.__ModuleLoader__.load({
           var params = ['view=digests', 'paged=1', 'limit=' + RAW_PAGE_SIZE, 'status=all', 'includeDetail=1']
           if (query.trim() !== '') params.push('q=' + encodeURIComponent(query.trim()))
           if (rawDays > 0) params.push('days=' + rawDays)
-          if (digestScope === 'workspace' && currentKey) {
+          if (digestScope === 'global') {
+            params.push('scope=global')
+          } else if (digestScope.indexOf('ws:') === 0 && digestScope.slice(3)) {
+            params.push('scope=workspace')
+            params.push('scopeKey=' + encodeURIComponent(digestScope.slice(3)))
+          } else if (digestScope === 'workspace' && currentKey) {
             params.push('scope=workspace')
             params.push('scopeKey=' + encodeURIComponent(currentKey))
-            params.push('cwd=' + encodeURIComponent(cwd || ''))
           } else {
             params.push('scope=all')
           }
@@ -4671,7 +4702,12 @@ window.__ModuleLoader__.load({
           var params = ['view=digests', 'paged=1', 'limit=' + RAW_PAGE_SIZE, 'status=all']
           if (query.trim() !== '') params.push('q=' + encodeURIComponent(query.trim()))
           if (rawDays > 0) params.push('days=' + rawDays)
-          if (digestScope === 'workspace' && currentKey) {
+          if (digestScope === 'global') {
+            params.push('scope=global')
+          } else if (digestScope.indexOf('ws:') === 0 && digestScope.slice(3)) {
+            params.push('scope=workspace')
+            params.push('scopeKey=' + encodeURIComponent(digestScope.slice(3)))
+          } else if (digestScope === 'workspace' && currentKey) {
             params.push('scope=workspace')
             params.push('scopeKey=' + encodeURIComponent(currentKey))
           } else {
@@ -5132,14 +5168,14 @@ window.__ModuleLoader__.load({
           setDigestFocusId(intent.digestId || null)
           if (typeof intent.digestQuery === 'string') setQuery(intent.digestQuery)
           else if (intent.clearQuery) setQuery('')
-          setRawMatchScope('exact')
+          setRawSearchMode('exact')
           onIntentConsumed(intent.seq)
           return
         }
         if (intent.rawCleanup === true) {
           setRawRole('all')
           setQuery('')
-          setRawMatchScope('exact')
+          setRawSearchMode('exact')
           setRawSelectedId(null)
           setRawDetail(null)
           onIntentConsumed(intent.seq)
@@ -5150,7 +5186,7 @@ window.__ModuleLoader__.load({
           setRawRole(intent.rawRole)
           setShowStatusTabs(true)
           setQuery('')
-          setRawMatchScope('exact')
+          setRawSearchMode('exact')
           setRawSelectedId(null)
           setRawDetail(null)
           onIntentConsumed(intent.seq)
@@ -5159,7 +5195,7 @@ window.__ModuleLoader__.load({
         if (!intent.rawId) return
         setRawRole('all')
         if (intent.clearQuery) setQuery('')
-        setRawMatchScope('exact')
+        setRawSearchMode('exact')
         setRawSelectedId(intent.rawId)
         setRawFocusId(intent.rawId)
         setDigestFocusId(null)
@@ -5170,9 +5206,12 @@ window.__ModuleLoader__.load({
       var rawDetailSeq = useRef(0)
       var rawDetailCache = useRef({})
       var rawDetailOrder = useRef([])
-      var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, revision: '', approximateTotal: false, counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, loadingMore: false, error: '', semanticLoading: false, semanticHasMore: false, semanticLimit: RAW_PAGE_SIZE, semanticKey: '' })
+      var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, nextOffset: null, revision: '', approximateTotal: false, paginationMode: 'cursor', counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, loadingMore: false, error: '' })
       var [rawRole, setRawRoleState] = useState(function () { return readPref('dsh_memora_raw_role', 'all') === 'user' ? 'user' : 'all' })
       var [rawDays, setRawDays] = useState(0)
+      var [rawSince, setRawSince] = useState('')
+      var [rawUntil, setRawUntil] = useState('')
+      var [rawContextState, setRawContextState] = useState(null)
       var [digestScope, setDigestScope] = useState('all')
       var [openRawMenu, setOpenRawMenu] = useState(null)
       var [showStatusTabs, setShowStatusTabs] = useState(false)
@@ -5211,7 +5250,7 @@ window.__ModuleLoader__.load({
         }
         return undefined
       }, [openRawMenu, showStatusTabs])
-      var [rawMatchScope, setRawMatchScope] = useState('exact')
+      var [rawSearchMode, setRawSearchMode] = useState('exact')
       var [rawPage, setRawPage] = useState(RAW_PAGE_SIZE)
       var [rawConfirm, setRawConfirm] = useState(null)
       var [rawCleanupState, setRawCleanupState] = useState(null)
@@ -5280,50 +5319,34 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function loadSemanticRaws(baseParams, request, semanticLimit) {
-        var nextSemanticLimit = Math.max(1, Math.min(200, Number(semanticLimit) || RAW_PAGE_SIZE))
-        var params = baseParams.filter(function (part) {
-          return part.indexOf('semantic=') !== 0 &&
-            part.indexOf('cursor=') !== 0 &&
-            part.indexOf('revision=') !== 0 &&
-            part.indexOf('includeDetail=') !== 0 &&
-            part.indexOf('detailId=') !== 0 &&
-            part.indexOf('limit=') !== 0
-        })
-        params.push('limit=' + nextSemanticLimit)
-        params.push('semanticOnly=1')
+      async function toggleRawContext(rawId) {
+        if (!rawId) return
+        if (rawContextState && rawContextState.id === rawId && rawContextState.open === true) {
+          setRawContextState(function (prev) { return prev ? Object.assign({}, prev, { open: false }) : null })
+          return
+        }
+        if (rawContextState && rawContextState.id === rawId && !rawContextState.loading && !rawContextState.error) {
+          setRawContextState(function (prev) { return prev ? Object.assign({}, prev, { open: true }) : null })
+          return
+        }
+        setRawContextState({ id: rawId, open: true, loading: true, before: [], after: [], error: '' })
         try {
-          var response = await fetch(API + '?' + params.join('&'))
+          var response = await fetch(API + '?view=raw-context&id=' + encodeURIComponent(rawId) + '&depth=2')
           var payload = await response.json()
-          if (rawsSeq.current !== request) return
           if (!payload || payload.ok !== true) {
-            setRaws(function (prev) { return Object.assign({}, prev, { semanticLoading: false, loadingMore: false }) })
+            setRawContextState({ id: rawId, open: true, loading: false, before: [], after: [], error: errorTextOf(payload, t) })
             return
           }
-          var related = Array.isArray(payload.raws) ? payload.raws : []
-          setRaws(function (prev) {
-            var rows = (Array.isArray(prev.rows) ? prev.rows : []).filter(function (row) {
-              return !row || row.related !== true
-            })
-            var seen = {}
-            rows.forEach(function (row) { if (row && row.id) seen[row.id] = true })
-            related.forEach(function (row) {
-              if (!row || !row.id || seen[row.id]) return
-              seen[row.id] = true
-              rows.push(row)
-            })
-            return Object.assign({}, prev, {
-              rows: rows,
-              hasMore: prev.hasMore === true,
-              semanticLoading: false,
-              semanticHasMore: payload.hasMore === true,
-              semanticLimit: nextSemanticLimit,
-              loadingMore: false,
-            })
+          setRawContextState({
+            id: rawId,
+            open: true,
+            loading: false,
+            before: Array.isArray(payload.before) ? payload.before : [],
+            after: Array.isArray(payload.after) ? payload.after : [],
+            error: '',
           })
-        } catch {
-          if (rawsSeq.current !== request) return
-          setRaws(function (prev) { return Object.assign({}, prev, { semanticLoading: false, loadingMore: false }) })
+        } catch (error) {
+          setRawContextState({ id: rawId, open: true, loading: false, before: [], after: [], error: t('action_failed', { 0: String((error && error.message) || error) }) })
         }
       }
       async function loadRaws(silent, options) {
@@ -5334,29 +5357,53 @@ window.__ModuleLoader__.load({
         if (append) setRaws(function (prev) { return Object.assign({}, prev, { loadingMore: true, error: '' }) })
         else {
           rawDetailSeq.current += 1
-          if (!silent) setRaws(function (prev) { return Object.assign({}, prev, { loading: true, error: '' }) })
+          setRaws(function (prev) {
+            return Object.assign({}, prev, {
+              loading: !silent ? true : prev.loading,
+              nextCursor: null,
+              nextOffset: null,
+              revision: '',
+              error: '',
+            })
+          })
         }
         try {
           var queryText = query.trim()
-          var wantsSemantic = queryText !== '' && rawRole !== 'deleted' && rawRole !== 'retired' && !rawFocusId
           var limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 200) : RAW_PAGE_SIZE
-          var filterParams = ['raws=1', 'paged=1', 'compact=1', 'limit=' + limit]
-          if (rawRole === 'retired') filterParams.push('status=retired')
-          else filterParams.push('role=' + encodeURIComponent(rawRole))
-          if (queryText !== '') filterParams.push('q=' + encodeURIComponent(queryText))
-          if (rawDays > 0 && rawRole !== 'deleted' && rawRole !== 'retired') filterParams.push('days=' + rawDays)
-          if (rawFocusId) filterParams.push('id=' + encodeURIComponent(rawFocusId))
-          var params = filterParams.slice()
-          if (wantsSemantic && !append) params.push('semantic=0')
+          var params = ['raws=1', 'paged=1', 'compact=1', 'limit=' + limit]
+          if (rawRole === 'retired') params.push('status=retired')
+          else params.push('role=' + encodeURIComponent(rawRole))
+          if (queryText !== '') {
+            params.push('q=' + encodeURIComponent(queryText))
+            params.push('mode=' + encodeURIComponent(rawSearchMode))
+          }
+          if (rawRole !== 'deleted' && rawRole !== 'retired') {
+            if (rawSince || rawUntil) {
+              if (rawSince) params.push('since=' + encodeURIComponent(rawSince))
+              if (rawUntil) params.push('until=' + encodeURIComponent(rawUntil))
+            } else if (rawDays > 0) {
+              params.push('days=' + rawDays)
+            }
+            if (digestScope === 'global') {
+              params.push('scope=global')
+            } else if (digestScope.indexOf('ws:') === 0 && digestScope.slice(3)) {
+              params.push('scope=workspace')
+              params.push('scopeKey=' + encodeURIComponent(digestScope.slice(3)))
+            }
+          }
+          if (rawFocusId) params.push('id=' + encodeURIComponent(rawFocusId))
           if (append) {
-            if (opts.cursor) params.push('cursor=' + encodeURIComponent(opts.cursor))
-            if (opts.revision) params.push('revision=' + encodeURIComponent(opts.revision))
+            if (opts.cursor) {
+              params.push('cursor=' + encodeURIComponent(opts.cursor))
+              if (opts.revision) params.push('revision=' + encodeURIComponent(opts.revision))
+            } else if (Number.isInteger(opts.offset) && opts.offset > 0) {
+              params.push('offset=' + opts.offset)
+            }
           } else {
             params.push('includeDetail=1')
             var detailId = opts.focusId || rawSelectedId
             if (detailId) params.push('detailId=' + encodeURIComponent(detailId))
           }
-          var semanticKey = [queryText, rawRole, String(rawDays)].join('\u0000')
           var response = await fetch(API + '?' + params.join('&'))
           var payload = await response.json()
           if (rawsSeq.current !== request) return
@@ -5368,7 +5415,10 @@ window.__ModuleLoader__.load({
           if (!payload || payload.ok !== true) {
             var message = errorTextOf(payload, t)
             if (append) showError(message)
-            setRaws(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: message }) })
+            setRaws(function (prev) {
+              if (append) return Object.assign({}, prev, { loading: false, loadingMore: false, error: message })
+              return Object.assign({}, prev, { rows: [], total: 0, hasMore: false, nextCursor: null, nextOffset: null, loading: false, loadingMore: false, error: message })
+            })
             return
           }
           var incoming = Array.isArray(payload.raws) ? payload.raws : []
@@ -5390,64 +5440,41 @@ window.__ModuleLoader__.load({
             }
             var total = Number(payload.total)
             if (!Number.isFinite(total)) total = append ? Number(prev.total) || 0 : rows.length
+            var hasMore = payload.hasMore === true || Boolean(payload.nextCursor)
+            var nextOffset = Number.isInteger(payload.nextOffset) ? payload.nextOffset : (hasMore ? rows.length : null)
             return {
               rows: rows,
               total: total,
-              hasMore: payload.hasMore === true || Boolean(payload.nextCursor),
+              hasMore: hasMore,
               nextCursor: payload.nextCursor || null,
+              nextOffset: nextOffset,
               revision: payload.revision || (append ? prev.revision : ''),
               approximateTotal: payload.approximateTotal === true,
+              paginationMode: payload.paginationMode || (payload.approximateTotal === true ? 'pool' : 'cursor'),
               counts: payload.counts || { user: 0, all: 0, retired: 0, deleted: 0 },
               loading: false,
               loadingMore: false,
               error: '',
-              semanticLoading: wantsSemantic,
-              semanticHasMore: append ? prev.semanticHasMore === true : false,
-              semanticLimit: append ? Number(prev.semanticLimit) || RAW_PAGE_SIZE : RAW_PAGE_SIZE,
-              semanticKey: semanticKey,
             }
           })
-          if (wantsSemantic) {
-            var semanticLimit = append
-              ? Math.min(200, Math.max(100, (Array.isArray(raws.rows) ? raws.rows.length : 0) + RAW_PAGE_SIZE))
-              : RAW_PAGE_SIZE
-            void loadSemanticRaws(filterParams, request, semanticLimit)
-          }
         } catch (error) {
           if (rawsSeq.current !== request) return
           var catchMessage = t('action_failed', { 0: String(error && error.message || error) })
           if (append) showError(catchMessage)
-          setRaws(function (prev) { return Object.assign({}, prev, { loading: false, loadingMore: false, error: catchMessage }) })
+          setRaws(function (prev) {
+            if (append) return Object.assign({}, prev, { loading: false, loadingMore: false, error: catchMessage })
+            return Object.assign({}, prev, { rows: [], total: 0, hasMore: false, nextCursor: null, nextOffset: null, loading: false, loadingMore: false, error: catchMessage })
+          })
         }
       }
       useEffect(function () {
         if (!active || rawRole === 'digests') return
         void loadRaws(false, { focusId: rawSelectedId })
-      }, [active, rawRole, rawDays, rawsEpoch, rawFocusId])
+      }, [active, rawRole, rawDays, digestScope, rawSearchMode, rawSince, rawUntil, rawsEpoch, rawFocusId])
 
       useDebouncedSearch(active && rawRole !== 'digests', query, function () { void loadRaws(true, {}) })
-      function loadMoreSemanticRaws() {
-        var queryText = query.trim()
-        if (queryText === '' || raws.semanticLoading || raws.loadingMore) return
-        var nextLimit = Math.min(200, (Number(raws.semanticLimit) || RAW_PAGE_SIZE) + RAW_PAGE_SIZE)
-        var params = ['raws=1', 'paged=1', 'compact=1']
-        if (rawRole === 'retired') params.push('status=retired')
-        else params.push('role=' + encodeURIComponent(rawRole))
-        params.push('q=' + encodeURIComponent(queryText))
-        if (rawDays > 0 && rawRole !== 'deleted' && rawRole !== 'retired') params.push('days=' + rawDays)
-        setRaws(function (prev) { return Object.assign({}, prev, { loadingMore: true }) })
-        void loadSemanticRaws(params, rawsSeq.current, nextLimit)
-      }
-      function isRelatedRawRow(row) {
-        return Boolean(row && (row.related === true || row.matchKind === 'semantic'))
-      }
       var rawRows = Array.isArray(raws.rows) ? raws.rows : []
-      var rawQueryActive = query.trim() !== ''
-      var rawExactRows = rawRows.filter(function (row) { return row && !isRelatedRawRow(row) })
-      var rawSemanticRows = rawRows.filter(isRelatedRawRow)
-      var rawVisibleRows = !rawQueryActive || rawMatchScope === 'all'
-        ? rawRows
-        : (rawMatchScope === 'semantic' ? rawSemanticRows : rawExactRows)
+      var rawVisibleRows = rawRows
       var selectedRaw = rawSelectedId !== null
         ? rawVisibleRows.find(function (row) { return row && row.id === rawSelectedId }) || rawVisibleRows[0] || null
         : rawVisibleRows[0] || null
@@ -5676,79 +5703,178 @@ window.__ModuleLoader__.load({
             it.count !== undefined && it.count !== null ? h('span', { className: 'soul-seg-count' }, String(it.count)) : null)
         }
         var searchActive = query.trim() !== ''
-        var exactScopeCount = String(rawExactRows.length) + (raws.hasMore === true ? '+' : '')
-        var relatedScopeCount = raws.semanticLoading && rawSemanticRows.length === 0
-          ? t('mind_raw_scope_loading')
-          : String(rawSemanticRows.length) + (raws.semanticHasMore === true ? '+' : '')
-        var allScopeCount = String(rawExactRows.length + rawSemanticRows.length) +
-          ((raws.hasMore === true || raws.semanticHasMore === true) ? '+' : '')
-        var matchScopeItems = [
-          { value: 'exact', label: t('mind_raw_scope_exact'), count: exactScopeCount },
-          { value: 'semantic', label: t('mind_raw_scope_related'), count: relatedScopeCount },
-          { value: 'all', label: t('mind_raw_scope_all'), count: allScopeCount },
+        var searchModeItems = [
+          { value: 'exact', label: t('mind_raw_mode_exact') },
+          { value: 'hybrid', label: t('mind_raw_mode_hybrid') },
         ]
         // Compact dropdown shared by the time window, the digest project scope, and the status list.
-        function renderRawDropdown(key, ariaLabel, title, options, onPick) {
+        function renderRawDropdown(key, ariaLabel, title, options, onPick, extra) {
+          var opts = extra || {}
           var open = openRawMenu === key
           var selected = options.filter(function (op) { return op.selected })[0] || options[0]
+          var triggerLabel = opts.labelOverride || (selected ? selected.label : '')
+          var triggerTitle = opts.titleOverride || title
+          var triggerCls = 'soul-tl-dd-trigger soul-raws-dd-trigger ' + key + '-trigger' + (opts.active ? ' active' : '')
+          var menuCls = 'soul-tl-dd-menu soul-raws-dd-menu' + (opts.menuClass ? ' ' + opts.menuClass : '')
           return h('div', { className: 'soul-tl-dd soul-raws-dd', key: 'dd-' + key },
             h('button', {
               type: 'button',
-              className: 'soul-tl-dd-trigger soul-raws-dd-trigger ' + key + '-trigger',
+              className: triggerCls,
               'aria-haspopup': 'listbox',
               'aria-expanded': open ? 'true' : 'false',
               'aria-label': ariaLabel,
-              title: title,
+              title: triggerTitle,
               onClick: function () { setOpenRawMenu(function (prev) { return prev === key ? null : key }) },
             },
-              h('span', { className: 'soul-tl-dd-value' }, selected ? selected.label : ''),
-              h('span', { className: 'soul-tl-dd-arrow' }, iconChevronDown())),
+              h('span', { className: 'soul-tl-dd-value' }, triggerLabel),
+              h('span', { className: 'soul-tl-dd-arrow' + (open ? ' open' : '') }, iconChevronDown())),
             open
-              ? h('div', { className: 'soul-tl-dd-menu soul-raws-dd-menu', role: 'listbox', 'aria-label': ariaLabel },
-                  options.map(function (op) {
-                    return h('button', {
-                      key: key + '-' + op.value,
-                      type: 'button',
-                      role: 'option',
-                      'aria-selected': op.selected ? 'true' : 'false',
-                      disabled: op.disabled === true,
-                      title: op.label,
-                      className: 'soul-tl-dd-item soul-raws-dd-item ' + key + '-option' + (op.selected ? ' active' : ''),
-                      onClick: function () {
-                        if (op.disabled === true) return
-                        onPick(op.value)
-                        setOpenRawMenu(null)
+              ? h('div', { className: menuCls, role: 'listbox', 'aria-label': ariaLabel },
+                  (function () {
+                    var nodes = []
+                    options.forEach(function (op) {
+                      if (op.sepBefore) nodes.push(h('div', { key: key + '-sep-' + op.value, className: 'soul-tl-dd-sep', 'aria-hidden': 'true' }))
+                      nodes.push(h('button', {
+                        key: key + '-' + op.value,
+                        type: 'button',
+                        role: 'option',
+                        'aria-selected': op.selected ? 'true' : 'false',
+                        disabled: op.disabled === true,
+                        title: op.label,
+                        className: 'soul-tl-dd-item soul-raws-dd-item ' + key + '-option' + (op.selected ? ' active' : ''),
+                        onClick: function () {
+                          if (op.disabled === true) return
+                          onPick(op.value)
+                          setOpenRawMenu(null)
+                        },
                       },
-                    },
-                      op.selected ? h('span', { className: 'soul-tl-dd-check' }, iconCheck()) : h('span', { className: 'soul-tl-dd-check', 'aria-hidden': 'true' }),
-                      h('span', { className: 'soul-tl-dd-item-label' }, op.label))
-                  }))
+                        op.selected ? h('span', { className: 'soul-tl-dd-check' }, iconCheck()) : h('span', { className: 'soul-tl-dd-check', 'aria-hidden': 'true' }),
+                        h('span', { className: 'soul-tl-dd-item-label' }, op.label)))
+                    })
+                    return nodes
+                  })(),
+                  opts.footer || null)
               : null)
         }
+        var hasCustomDates = role !== 'digests' && Boolean(rawSince || rawUntil)
+        var curYearPrefix = String(new Date(nowMs()).getFullYear()) + '-'
+        function shortDateLabel(iso) {
+          if (!iso) return ''
+          var s = String(iso)
+          if (s.indexOf(curYearPrefix) === 0) return s.slice(5).replace('-', '/')
+          return s.replace(/-/g, '/')
+        }
+        var customRangeLabel = ''
+        if (hasCustomDates) {
+          if (rawSince && rawUntil) customRangeLabel = shortDateLabel(rawSince) + ' – ' + shortDateLabel(rawUntil)
+          else if (rawSince) customRangeLabel = shortDateLabel(rawSince) + ' –'
+          else customRangeLabel = '– ' + shortDateLabel(rawUntil)
+        }
+        var customRangeTitle = hasCustomDates ? ((rawSince || '…') + ' ~ ' + (rawUntil || '…')) : t('mind_raw_meta_time')
         var dayOptions = [
           { value: 0, label: t('mind_raw_days_all') },
           { value: 7, label: t('mind_raw_days_7') },
           { value: 30, label: t('mind_raw_days_30') },
-        ].map(function (dw) { return { value: dw.value, label: dw.label, selected: rawDays === dw.value } })
-        var digestScopeOptions = [
+        ].map(function (dw) { return { value: dw.value, label: dw.label, selected: !hasCustomDates && rawDays === dw.value } })
+        var customDateFooter = role !== 'digests'
+          ? h('div', { className: 'soul-raws-date-section' },
+              h('div', { className: 'soul-tl-dd-sep', role: 'separator' }),
+              h('div', { className: 'soul-raws-date-pop' },
+                h('div', { className: 'soul-raws-date-pop-head' },
+                  h('span', { className: 'soul-raws-date-pop-title' }, t('mind_raw_date_custom')),
+                  hasCustomDates
+                    ? h('button', {
+                        type: 'button',
+                        className: 'soul-raws-date-clear',
+                        title: t('mind_raw_date_clear'),
+                        'aria-label': t('mind_raw_date_clear'),
+                        onClick: function () {
+                          setRawSince('')
+                          setRawUntil('')
+                          setRawSelectedId(null)
+                          setRawDetail(null)
+                        },
+                      }, t('mind_raw_date_clear'))
+                    : null),
+                h('label', { className: 'soul-raws-date-row' },
+                  h('span', { className: 'soul-raws-date-lbl' }, t('mind_raw_since_label')),
+                  h('input', {
+                    type: 'date',
+                    className: 'soul-raws-date-input',
+                    value: rawSince,
+                    'aria-label': t('mind_raw_since_label'),
+                    title: t('mind_raw_since_label'),
+                    onChange: function (e) {
+                      setRawSince(e.target.value || '')
+                      setRawDays(0)
+                      setRawSelectedId(null)
+                      setRawDetail(null)
+                      setRawFocusId(null)
+                    },
+                  })),
+                h('label', { className: 'soul-raws-date-row' },
+                  h('span', { className: 'soul-raws-date-lbl' }, t('mind_raw_until_label')),
+                  h('input', {
+                    type: 'date',
+                    className: 'soul-raws-date-input',
+                    value: rawUntil,
+                    'aria-label': t('mind_raw_until_label'),
+                    title: t('mind_raw_until_label'),
+                    onChange: function (e) {
+                      setRawUntil(e.target.value || '')
+                      setRawDays(0)
+                      setRawSelectedId(null)
+                      setRawDetail(null)
+                      setRawFocusId(null)
+                    },
+                  }))))
+          : null
+        var rawWorkspaces = data && data.muse && Array.isArray(data.muse.workspaces) ? data.muse.workspaces : []
+        var seenWsKeys = {}
+        var wsScopeItems = []
+        rawWorkspaces.forEach(function (w) {
+          if (!w || !w.scopeKey || seenWsKeys[w.scopeKey]) return
+          seenWsKeys[w.scopeKey] = true
+          wsScopeItems.push({ value: 'ws:' + w.scopeKey, label: w.workspaceName || w.scopeKey })
+        })
+        if (rawCurrentKey && !seenWsKeys[rawCurrentKey]) {
+          wsScopeItems.unshift({ value: 'ws:' + rawCurrentKey, label: (data && data.muse && data.muse.workspaceMemory && data.muse.workspaceMemory.workspaceName) || rawCurrentKey })
+        }
+        var rawScopeOptions = [
           { value: 'all', label: t('mind_digest_scope_all') },
-          { value: 'workspace', label: t('mind_digest_scope_current'), disabled: !rawCurrentKey },
-        ].map(function (op) { return { value: op.value, label: op.label, disabled: op.disabled === true, selected: (rawCurrentKey && digestScope === 'workspace' ? 'workspace' : 'all') === op.value } })
+          { value: 'global', label: t('mind_tl_scope_global') },
+        ].concat(wsScopeItems.map(function (w, idx) {
+          return { value: w.value, label: w.label, sepBefore: idx === 0 }
+        })).map(function (op) {
+          return { value: op.value, label: op.label, sepBefore: op.sepBefore === true, selected: digestScope === op.value }
+        })
         var filterRow = h('div', { className: 'soul-raws-subbar', ref: rawFilterRowRef },
           h('div', { className: 'soul-raws-filter-left' },
             !isTrash && !isRetired
               ? renderRawDropdown('raw-days', t('mind_raw_meta_time'), t('mind_raw_meta_time'), dayOptions, function (value) {
                   setRawDays(Number(value))
+                  setRawSince('')
+                  setRawUntil('')
                   setRawSelectedId(null)
                   setRawDetail(null)
                   setRawPage(RAW_PAGE_SIZE)
                   setRawFocusId(null)
+                }, {
+                  labelOverride: customRangeLabel,
+                  titleOverride: customRangeTitle,
+                  active: hasCustomDates || rawDays > 0,
+                  footer: customDateFooter,
+                  menuClass: role !== 'digests' ? 'has-dates' : '',
                 })
               : null,
-            role === 'digests'
-              ? renderRawDropdown('digest-scope', t('mind_digest_scope_all'), t('mind_digest_scope_all'), digestScopeOptions, function (value) {
-                  if (value === 'workspace' && !rawCurrentKey) return
+            !isTrash && !isRetired
+              ? renderRawDropdown('digest-scope', t('mind_tl_scope_label'), t('mind_tl_scope_label'), rawScopeOptions, function (value) {
                   setDigestScope(value)
+                  setRawSelectedId(null)
+                  setRawDetail(null)
+                  setRawFocusId(null)
+                }, {
+                  active: digestScope !== 'all',
                 })
               : null,
             h('div', { className: 'soul-tl-dd soul-raws-status-dd' },
@@ -5777,14 +5903,14 @@ window.__ModuleLoader__.load({
                   value: query,
                   placeholder: searchPlaceholder,
                   'aria-label': searchPlaceholder,
-                  onChange: function (e) { setQuery(e.target.value); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                  onChange: function (e) { setQuery(e.target.value); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
                 }),
                 query ? h('button', {
                   type: 'button',
                   className: 'soul-raws-clear',
                   title: t('mind_raw_search_clear'),
                   'aria-label': t('mind_raw_search_clear'),
-                  onClick: function () { setQuery(''); setRawMatchScope('exact'); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
+                  onClick: function () { setQuery(''); setRawSelectedId(null); setRawDetail(null); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null) },
                 }, '×') : null),
               topAction),
             h('div', { className: 'soul-raws-tabs', role: 'tablist', 'aria-label': t('muse_tab_raws') },
@@ -5794,11 +5920,18 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'soul-raws-matchbar' },
                   h(SegmentedControl, {
                     compact: true,
-                    value: rawMatchScope,
-                    items: matchScopeItems,
+                    value: rawSearchMode,
+                    items: searchModeItems,
                     ariaLabel: t('mind_raw_scope_label'),
-                    onChange: function (value) { setRawMatchScope(value) },
-                  }))
+                    onChange: function (value) {
+                      setRawSearchMode(value === 'hybrid' ? 'hybrid' : 'exact')
+                      setRawSelectedId(null)
+                      setRawDetail(null)
+                    },
+                  }),
+                  rawSearchMode === 'hybrid' && raws.approximateTotal === true
+                    ? h('span', { className: 'soul-raws-pool-hint' }, t('mind_raw_hybrid_pool_hint'))
+                    : null)
               : null)
         if (role === 'digests') {
           return h(DigestsView, {
@@ -5820,24 +5953,20 @@ window.__ModuleLoader__.load({
             rawDays: rawDays,
             digestScope: digestScope,
             onLoadMore: function () { setRawPage(rawPage + RAW_PAGE_SIZE) },
-            onPickEntity: function (ent) { setRawRole('all'); setQuery(ent); setRawMatchScope('exact'); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null); setDigestFocusId(null) },
+            onPickEntity: function (ent) { setRawRole('all'); setQuery(ent); setRawSearchMode('exact'); setRawPage(RAW_PAGE_SIZE); setRawFocusId(null); setDigestFocusId(null) },
             onOpenRaw: onJumpRaw,
             focusId: digestFocusId,
           })
         }
         var rows = rawVisibleRows
         var total = raws.total || 0
-        var exactRowCount = rawExactRows.length
         var isLoading = raws.loading
         var searchMode = searchActive && !isTrash && !isRetired
-        var exactMoreLabel = raws.approximateTotal
+        var moreLabel = raws.approximateTotal
           ? t('raw_load_more_approx')
-          : t('raw_load_more', { 0: Math.max(0, total - exactRowCount) })
-        var semanticSection = { id: '__raw_semantic_section__', __rawSection: 'semantic' }
-        var listItems = searchMode && rawMatchScope === 'all' && rawSemanticRows.length > 0
-          ? rawExactRows.concat([semanticSection], rawSemanticRows)
-          : rows
-        var navigationRows = listItems.filter(function (row) { return row && !row.__rawSection })
+          : t('raw_load_more', { 0: Math.max(0, total - rows.length) })
+        var listItems = rows
+        var navigationRows = listItems
         var emptyNode = null
         var alsoSearchAssistant = searchActive && role === 'user'
           ? h('button', {
@@ -5847,34 +5976,24 @@ window.__ModuleLoader__.load({
             }, t('mind_raw_also_search_assistant'))
           : null
         if (searchActive) {
-          if (rawMatchScope === 'exact' && rawExactRows.length === 0 && rawSemanticRows.length > 0) {
-            emptyNode = h('div', { className: 'soul-raws-empty' },
-              t('mind_raw_scope_exact_empty'),
-              h('button', {
-                type: 'button',
-                className: 'soul-raws-empty-action',
-                onClick: function () { setRawMatchScope('semantic') },
-              }, t('mind_raw_show_related', { 0: rawSemanticRows.length })),
-              alsoSearchAssistant)
-          } else if (rawMatchScope === 'semantic') {
-            emptyNode = h('div', { className: 'soul-raws-empty' },
-              raws.semanticLoading ? t('mind_cmdk_searching') : t('mind_raw_scope_related_empty'),
-              alsoSearchAssistant)
-          } else {
-            emptyNode = h('div', { className: 'soul-raws-empty' },
-              raws.semanticLoading ? t('mind_cmdk_searching') : t('no_match'),
-              alsoSearchAssistant)
-          }
+          emptyNode = h('div', { className: 'soul-raws-empty' },
+            t('no_match'),
+            searchMode && rawSearchMode === 'exact'
+              ? h('button', {
+                  type: 'button',
+                  className: 'soul-raws-empty-action',
+                  onClick: function () { setRawSearchMode('hybrid') },
+                }, t('mind_raw_try_hybrid'))
+              : null,
+            alsoSearchAssistant)
         } else {
           emptyNode = h('div', { className: 'soul-raws-empty' },
             isTrash ? t('raw_deleted_empty') : (isRetired ? t('raw_retired_empty') : t('mind_raw_empty')))
         }
-        var exactMoreVisible = raws.hasMore === true && (!searchMode || rawMatchScope !== 'semantic')
-        var semanticMoreVisible = searchMode && rawMatchScope !== 'exact' && raws.semanticHasMore === true && !raws.semanticLoading
         var moreButtons = []
-        if (exactMoreVisible) {
+        if (raws.hasMore === true) {
           moreButtons.push(h('button', {
-            key: 'raw-more-exact',
+            key: 'raw-more',
             type: 'button',
             className: 'soul-raws-more',
             disabled: raws.loadingMore === true,
@@ -5883,22 +6002,11 @@ window.__ModuleLoader__.load({
               if (raws.nextCursor) {
                 void loadRaws(true, { append: true, cursor: raws.nextCursor, revision: raws.revision })
               } else {
-                void loadRaws(true, { limit: Math.min(200, exactRowCount + RAW_PAGE_SIZE) })
+                var nextOffset = Number.isInteger(raws.nextOffset) ? raws.nextOffset : rows.length
+                void loadRaws(true, { append: true, offset: nextOffset })
               }
             },
-          }, raws.loadingMore === true ? t('loading') : exactMoreLabel))
-        }
-        if (semanticMoreVisible) {
-          moreButtons.push(h('button', {
-            key: 'raw-more-related',
-            type: 'button',
-            className: 'soul-raws-more',
-            disabled: raws.loadingMore === true,
-            onClick: function () {
-              if (raws.loadingMore) return
-              loadMoreSemanticRaws()
-            },
-          }, raws.loadingMore === true ? t('loading') : t('mind_raw_load_related_more')))
+          }, raws.loadingMore === true ? t('loading') : moreLabel))
         }
         var sel = selectedRaw
         var fullRaw = sel && rawDetail && rawDetail.id === sel.id
@@ -5910,20 +6018,16 @@ window.__ModuleLoader__.load({
 
         var leftPane = h('aside', { className: 'soul-raws-pane', 'aria-label': t('muse_tab_raws') },
           head,
+          raws.error ? h('div', { className: 'soul-errbox', role: 'alert', style: { margin: '8px 12px 0' } }, raws.error) : null,
           h(VirtualList, {
             items: listItems,
-            rowHeight: function (item) { return item && item.__rawSection ? 38 : 78 },
+            rowHeight: 78,
             className: 'soul-raws-scroll',
             loading: isLoading,
             loadingLabel: t('loading'),
             onKeyDown: onQuotesKeyDown,
-            empty: emptyNode,
+            empty: raws.error ? null : emptyNode,
             renderItem: function (r) {
-              if (r && r.__rawSection === 'semantic') {
-                return h('div', { key: r.id, className: 'soul-raws-section' },
-                  h('span', { className: 'soul-raws-section-label' }, t('mind_raw_scope_related')),
-                  h('span', { className: 'soul-raws-section-count' }, relatedScopeCount))
-              }
               var active = sel !== null && sel.id === r.id
               var rowRetired = Boolean(r.retiredAt) || isRetired
               return h('button', {
@@ -6064,6 +6168,36 @@ window.__ModuleLoader__.load({
                 : (rawDetail && rawDetail.loading === true
                     ? h('div', { className: 'soul-form-note' }, t('loading'))
                     : h('div', { className: 'soul-form-update-note' }, (rawDetail && rawDetail.id === sel.id && rawDetail.error) || t('loading'))),
+              !isDeletedRow && !isRetiredRow
+                ? h('div', { className: 'soul-raws-context-wrap' },
+                    h('button', {
+                      type: 'button',
+                      className: 'soul-btn small ghost soul-raws-context-toggle',
+                      'aria-expanded': Boolean(rawContextState && rawContextState.id === sel.id && rawContextState.open) ? 'true' : 'false',
+                      onClick: function () { void toggleRawContext(sel.id) },
+                    }, (rawContextState && rawContextState.id === sel.id && rawContextState.open) ? t('mind_raw_context_collapse') : t('mind_raw_context_expand')),
+                    rawContextState && rawContextState.id === sel.id && rawContextState.open
+                      ? h('div', { className: 'soul-raws-context-panel' },
+                          rawContextState.loading
+                            ? h('div', { className: 'soul-form-note' }, t('loading'))
+                            : (rawContextState.error
+                                ? h('div', { className: 'soul-form-update-note' }, rawContextState.error)
+                                : h('div', { className: 'soul-raws-context-list' },
+                                    (rawContextState.before || []).map(function (ctxRow) {
+                                      return h('div', { key: 'ctx-b-' + ctxRow.id, className: 'soul-raws-context-item before' },
+                                        h('span', { className: 'soul-raws-context-role' }, ctxRow.role === 'user' ? t('mind_role_user') : t('mind_role_assistant')),
+                                        h('span', { className: 'soul-raws-context-text' }, ctxRow.text))
+                                    }),
+                                    (rawContextState.after || []).map(function (ctxRow) {
+                                      return h('div', { key: 'ctx-a-' + ctxRow.id, className: 'soul-raws-context-item after' },
+                                        h('span', { className: 'soul-raws-context-role' }, ctxRow.role === 'user' ? t('mind_role_user') : t('mind_role_assistant')),
+                                        h('span', { className: 'soul-raws-context-text' }, ctxRow.text))
+                                    }),
+                                    ((rawContextState.before || []).length === 0 && (rawContextState.after || []).length === 0)
+                                      ? h('div', { className: 'soul-form-note' }, t('mind_raw_context_empty'))
+                                      : null)))
+                      : null)
+                : null,
               h('dl', { className: 'soul-raws-dl' },
                 h('div', { className: 'soul-raws-dl-row' }, h('dt', null, t('mind_raw_meta_time')), h('dd', null, formatFullDate(sel.ts))),
                 h('div', { className: 'soul-raws-dl-row' }, h('dt', null, t('mind_raw_meta_project')), h('dd', null, (sel.scopeKind === 'project' ? workspaceDisplayName(data && data.muse, sel.scopeKind, sel.scopeKey, sel, t) : t('muse_card_global')))),

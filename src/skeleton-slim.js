@@ -9,7 +9,7 @@ export const DEFAULT_SKELETON_DAYS = 30
 /** Default minimum text length (Unicode code points) for AI replies to qualify. */
 export const DEFAULT_SKELETON_MIN_CHARS = 420
 
-/** Collect raw ids referenced by active facts or undeleted tool digests. */
+/** Collect raw ids referenced by any existing fact (active or historical) or undeleted tool digest. */
 export function collectCitedRawIds(db) {
 	const cited = new Set()
 	if (!db || typeof db.prepare !== 'function') return cited
@@ -17,7 +17,7 @@ export function collectCitedRawIds(db) {
 		SELECT DISTINCT j.value AS rawId
 		FROM mem_fact mf,
 			json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j
-		WHERE mf.valid_to IS NULL AND mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL
+		WHERE mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL
 		UNION
 		SELECT DISTINCT j.value AS rawId
 		FROM tool_digest td,

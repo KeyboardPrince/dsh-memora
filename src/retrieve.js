@@ -64,6 +64,125 @@ export function buildFtsMatch(query) {
 	return tokens.map((t) => '"' + t.replace(/"/g, '') + '"').join(' OR ')
 }
 
+const CODE_OR_SYMBOL_TERM_RE =
+	/[_/:=\\]|::|->|\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|json|yml|yaml|sql|md|sh|conf|toml|env|css|html)\b|^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/
+
+/** Parse a raw search query into quoted phrases, positive terms, and -excluded terms. */
+export function parseRawSearchQuery(query) {
+	if (typeof query !== 'string' || query.trim() === '') {
+		return { ok: false, code: 'invalid_query', message: 'Query must be a non-empty string.' }
+	}
+	const raw = query.trim()
+	const quotedPhrases = []
+	const positiveTerms = []
+	const excludedTerms = []
+
+	// Match optional leading '-' followed by a quoted phrase ("..." or “...”) or non-whitespace token.
+	const tokenRe = /(^|\s)(-)?(?:"([^"]*)"|“([^”]*)”|(\S+))/g
+	let m
+	while ((m = tokenRe.exec(raw)) !== null) {
+		const isNeg = m[2] === '-'
+		const quoted = m[3] !== undefined ? m[3] : m[4]
+		if (quoted !== undefined) {
+			const cleanPhrase = quoted.trim()
+			if (cleanPhrase === '') continue
+			if (isNeg) excludedTerms.push(cleanPhrase)
+			else quotedPhrases.push(cleanPhrase)
+			continue
+		}
+		const word = (m[5] || '').trim()
+		if (word === '') continue
+		if (isNeg) {
+			if (word !== '') excludedTerms.push(word)
+		} else {
+			positiveTerms.push(word)
+		}
+	}
+
+	if (quotedPhrases.length === 0 && positiveTerms.length === 0) {
+		return {
+			ok: false,
+			code: 'invalid_query',
+			message: 'Exclusion-only queries are not allowed; include at least one positive term or quoted phrase.',
+		}
+	}
+
+	const hasCodeOrSymbol = positiveTerms.some((term) => CODE_OR_SYMBOL_TERM_RE.test(term))
+	const hasExactSyntax = quotedPhrases.length > 0 || excludedTerms.length > 0 || hasCodeOrSymbol
+	const positiveQuery = [...quotedPhrases, ...positiveTerms].join(' ')
+
+	return {
+		ok: true,
+		raw,
+		quotedPhrases,
+		positiveTerms,
+		excludedTerms,
+		positiveQuery,
+		hasExactSyntax,
+	}
+}
+
+/** Strictly verify that text contains every quoted phrase & positive term and zero excluded terms (case-insensitive). */
+export function matchesExactQuery(text, parsed) {
+	if (!parsed || parsed.ok !== true || typeof text !== 'string') return false
+	const lower = text.toLowerCase()
+	for (const phrase of parsed.quotedPhrases) {
+		if (!lower.includes(phrase.toLowerCase())) return false
+	}
+	for (const term of parsed.positiveTerms) {
+		if (!lower.includes(term.toLowerCase())) return false
+	}
+	for (const excl of parsed.excludedTerms) {
+		if (lower.includes(excl.toLowerCase())) return false
+	}
+	return true
+}
+
+/** Merge overlapping/contiguous (sessionId, seq) context windows and cap total expanded rows. */
+export function mergeContextWindows(windows, { maxTotalRows = 24 } = {}) {
+	const cap = Math.max(1, Number.isInteger(maxTotalRows) ? maxTotalRows : 24)
+	const bySession = new Map()
+	for (const win of Array.isArray(windows) ? windows : []) {
+		const rows = Array.isArray(win?.rows) ? win.rows : []
+		for (const row of rows) {
+			if (!row || typeof row.sessionId !== 'string' || !Number.isFinite(row.seq)) continue
+			let map = bySession.get(row.sessionId)
+			if (!map) {
+				map = new Map()
+				bySession.set(row.sessionId, map)
+			}
+			const key = row.id || `${row.sessionId}#${row.seq}`
+			if (!map.has(key)) map.set(key, row)
+		}
+	}
+
+	const spans = []
+	let totalRows = 0
+	let truncated = false
+
+	for (const [sessionId, rowMap] of bySession.entries()) {
+		const sorted = [...rowMap.values()].sort((a, b) => a.seq - b.seq)
+		let current = null
+		for (const row of sorted) {
+			if (totalRows >= cap) {
+				truncated = true
+				break
+			}
+			if (current === null || row.seq > current.endSeq + 1) {
+				current = { sessionId, startSeq: row.seq, endSeq: row.seq, rows: [row] }
+				spans.push(current)
+			} else {
+				current.endSeq = Math.max(current.endSeq, row.seq)
+				current.rows.push(row)
+			}
+			totalRows += 1
+		}
+		if (truncated) break
+	}
+
+	return { spans, totalRows, truncated }
+}
+
 function rowMultiplier(row, nowMs, scope, activeFacts, supersededRawIds) {
 	let mult = 1.0
 	const activeTs = effectiveActivityTs(row?.ts, row?.lastUsedAt)
@@ -85,20 +204,164 @@ function rowMultiplier(row, nowMs, scope, activeFacts, supersededRawIds) {
 /** Search verbatim raw fragments by segmented CJK/code FTS5 and optional vector similarity, fused with balanced Reciprocal Rank Fusion (RRF). */
 export function searchRaws(store, options = {}) {
 	const query = typeof options.query === 'string' ? options.query.trim() : ''
-	if (!query) return { rows: [] }
+	if (!query) return { rows: [], effectiveMode: options.mode === 'exact' ? 'exact' : 'hybrid', autoRoutedExact: false }
+	const parsed = parseRawSearchQuery(query)
+	if (!parsed.ok) {
+		return {
+			rows: [],
+			effectiveMode: options.mode === 'exact' ? 'exact' : 'hybrid',
+			autoRoutedExact: false,
+			invalidQuery: { code: parsed.code, message: parsed.message },
+			parsedQuery: parsed,
+		}
+	}
+
 	const scope = options.scope
 	const includePerson = options.includePerson !== false
 	const since = Number.isFinite(options.since) ? options.since : undefined
+	const until = Number.isFinite(options.until) ? options.until : undefined
+	const sessionId = typeof options.sessionId === 'string' && options.sessionId !== '' ? options.sessionId : undefined
 	const role = typeof options.role === 'string' && options.role !== '' ? options.role : undefined
 	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
 	const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : DEFAULT_LIMIT
 	const candidateLimit = Math.max(limit * 3, 20)
 	const semanticOnly = options.semanticOnly === true
 
+	const modeArg = options.mode
+	const explicitExact = modeArg === 'exact'
+	const explicitHybrid = modeArg === 'hybrid'
+	const autoRoutedExact = !explicitExact && !explicitHybrid && !semanticOnly && parsed.hasExactSyntax === true
+	const effectiveMode = explicitExact || autoRoutedExact ? 'exact' : 'hybrid'
+
+	const positiveQuery = parsed.positiveQuery
+	const includeMatchKind = options.includeMatchKind === true
+
+	// --- STRICT EXACT MODE ---
+	if (effectiveMode === 'exact') {
+		const scores = new Map()
+		const byId = new Map()
+		const addExactScore = (row, delta) => {
+			if (!row || !row.id || !matchesExactQuery(row.text, parsed)) return
+			if (!byId.has(row.id)) byId.set(row.id, row)
+			else if (row.matchedExcerpt !== undefined && byId.get(row.id).matchedExcerpt === undefined) {
+				byId.set(row.id, { ...byId.get(row.id), matchedExcerpt: row.matchedExcerpt, matchedChunkIdx: row.matchedChunkIdx })
+			}
+			scores.set(row.id, (scores.get(row.id) ?? 0) + delta)
+		}
+		const addExactRank = (row, rank, weight) => addExactScore(row, weight / (RRF_K + rank + 1))
+
+		// 1. Segmented FTS5 AND-only leg (zero quorum/or degradation)
+		if (typeof store.searchRawSegmented === 'function') {
+			try {
+				const seg = store.searchRawSegmented({
+					query: positiveQuery,
+					scope,
+					includePerson,
+					since,
+					until,
+					sessionId,
+					role,
+					limit: candidateLimit,
+				})
+				const andHits = Array.isArray(seg.andHits) ? seg.andHits : []
+				andHits.forEach((row, index) => addExactRank(row, index, 1.4))
+			} catch {
+				// Best-effort FTS leg.
+			}
+		}
+
+		// 2. Companion trigram FTS5 leg
+		if (byId.size < candidateLimit && typeof store.searchRawText === 'function') {
+			const match = buildFtsMatch(positiveQuery)
+			if (match) {
+				try {
+					const ftsHits = store.searchRawText({
+						match,
+						scope,
+						includePerson,
+						since,
+						until,
+						sessionId,
+						role,
+						limit: candidateLimit,
+					})
+					ftsHits.forEach((row, index) => addExactRank(row, index, 1.0))
+				} catch {
+					// Best-effort trigram leg.
+				}
+			}
+		}
+
+		// 3. LIKE fallback for quoted phrases, symbols, or short (<3-char) CJK
+		if (byId.size < limit && typeof store.findRaw === 'function') {
+			const anchorTerm = parsed.quotedPhrases[0] ?? parsed.positiveTerms[0] ?? positiveQuery
+			try {
+				const likeHits = store.findRaw({
+					query: anchorTerm,
+					scope,
+					includePerson,
+					since,
+					until,
+					sessionId,
+					role,
+					limit: Math.max(candidateLimit, 50),
+				})
+				likeHits.forEach((row, index) => addExactRank(row, index, 0.9))
+			} catch {
+				// Best-effort LIKE fallback.
+			}
+		}
+
+		const finalScores = new Map()
+		for (const [id, rawScore] of scores.entries()) {
+			const row = byId.get(id)
+			const scopeBoost =
+				scope?.kind === 'project' && row?.scopeKind === 'project' && row?.scopeKey === scope.key ? 1.05 : 1.0
+			finalScores.set(id, rawScore * scopeBoost)
+		}
+
+		const topRows = [...finalScores.entries()]
+			.sort((a, b) => b[1] - a[1] || ((byId.get(b[0])?.ts ?? 0) - (byId.get(a[0])?.ts ?? 0)))
+			.slice(0, limit)
+			.map(([id]) => byId.get(id))
+
+		const enrichedRows = typeof store.resolveRawExcerpts === 'function'
+			? store.resolveRawExcerpts(topRows, { query: positiveQuery, vector: null })
+			: topRows
+
+		const rows = enrichedRows.map((row) => {
+			const out = {
+				id: row.id,
+				text: row.text,
+				role: row.role,
+				ts: row.ts,
+				sessionId: row.sessionId,
+				seq: row.seq,
+				scopeKind: row.scopeKind,
+				scopeKey: row.scopeKey,
+			}
+			if (row.matchedExcerpt !== undefined) out.matchedExcerpt = row.matchedExcerpt
+			if (row.matchedChunkIdx !== undefined) out.matchedChunkIdx = row.matchedChunkIdx
+			if (includeMatchKind) out.matchKind = 'exact'
+			return out
+		})
+
+		return { rows, effectiveMode: 'exact', autoRoutedExact, parsedQuery: parsed }
+	}
+
+	// --- HYBRID MODE ---
 	const scores = new Map()
 	const byId = new Map()
-	const includeMatchKind = options.includeMatchKind === true
 	const legsById = includeMatchKind ? new Map() : null
+	const andHitSet = new Set()
+	const vecHitSet = new Set()
+	const excludedLower = parsed.excludedTerms.map((t) => t.toLowerCase())
+	const isExcludedRow = (row) => {
+		if (excludedLower.length === 0) return false
+		const lower = typeof row?.text === 'string' ? row.text.toLowerCase() : ''
+		return excludedLower.some((term) => lower.includes(term))
+	}
+
 	const markLeg = (row, leg) => {
 		if (legsById === null || !row || !row.id) return
 		let set = legsById.get(row.id)
@@ -110,6 +373,7 @@ export function searchRaws(store, options = {}) {
 	}
 	const addScore = (row, delta, leg) => {
 		if (!row || !row.id) return
+		if (isExcludedRow(row)) return
 		if (!byId.has(row.id)) byId.set(row.id, row)
 		else if (row.matchedExcerpt !== undefined && byId.get(row.id).matchedExcerpt === undefined) {
 			byId.set(row.id, { ...byId.get(row.id), matchedExcerpt: row.matchedExcerpt, matchedChunkIdx: row.matchedChunkIdx })
@@ -126,12 +390,24 @@ export function searchRaws(store, options = {}) {
 	let hasSingleCjk = false
 	if (!semanticOnly && typeof store.searchRawSegmented === 'function') {
 		try {
-			const seg = store.searchRawSegmented({ query, scope, includePerson, since, role, limit: candidateLimit })
+			const seg = store.searchRawSegmented({
+				query: positiveQuery,
+				scope,
+				includePerson,
+				since,
+				until,
+				sessionId,
+				role,
+				limit: candidateLimit,
+			})
 			hasSingleCjk = seg.hasSingleCjk === true
 			const andHits = Array.isArray(seg.andHits) ? seg.andHits : []
 			const quorumHits = Array.isArray(seg.quorumHits) ? seg.quorumHits : []
 			const orOnlyHits = Array.isArray(seg.orOnlyHits) ? seg.orOnlyHits : (Array.isArray(seg.orHits) ? seg.orHits : [])
-			andHits.forEach((row, index) => addRank(row, index, 1.4, 'keyword'))
+			andHits.forEach((row, index) => {
+				if (row && row.id && !isExcludedRow(row)) andHitSet.add(row.id)
+				addRank(row, index, 1.4, 'keyword')
+			})
 			quorumHits.forEach((row, index) => addRank(row, index, 0.95, 'keyword'))
 			orOnlyHits.forEach((row, index) => addRank(row, index, 0.55, 'keyword'))
 			segHitsCount = andHits.length + quorumHits.length + orOnlyHits.length
@@ -143,10 +419,19 @@ export function searchRaws(store, options = {}) {
 	// 2. Companion trigram FTS5 leg (covers arbitrary 3+ char substrings & symbols).
 	let trigramCount = 0
 	if (!semanticOnly && segHitsCount < candidateLimit) {
-		const match = buildFtsMatch(query)
+		const match = buildFtsMatch(positiveQuery)
 		if (match) {
 			try {
-				const ftsHits = store.searchRawText({ match, scope, includePerson, since, role, limit: candidateLimit })
+				const ftsHits = store.searchRawText({
+					match,
+					scope,
+					includePerson,
+					since,
+					until,
+					sessionId,
+					role,
+					limit: candidateLimit,
+				})
 				trigramCount = ftsHits.length
 				const triWeight = segHitsCount > 0 ? 0.25 : 1.0
 				ftsHits.forEach((row, index) => addRank(row, index, triWeight, 'keyword'))
@@ -159,8 +444,22 @@ export function searchRaws(store, options = {}) {
 	// 3. Last-resort LIKE fallback
 	if (!semanticOnly && ((segHitsCount === 0 && trigramCount === 0) || (hasSingleCjk && segHitsCount === 0))) {
 		try {
-			const likeHits = store.findRaw({ query, scope, includePerson, since, role, limit: candidateLimit })
-			likeHits.forEach((row, index) => addRank(row, index, 0.9, 'keyword'))
+			const likeHits = store.findRaw({
+				query: parsed.quotedPhrases[0] ?? parsed.positiveTerms[0] ?? positiveQuery,
+				scope,
+				includePerson,
+				since,
+				until,
+				sessionId,
+				role,
+				limit: candidateLimit,
+			})
+			likeHits.forEach((row, index) => {
+				if (row && row.id && !isExcludedRow(row) && matchesExactQuery(row.text, parsed)) {
+					andHitSet.add(row.id)
+				}
+				addRank(row, index, 0.9, 'keyword')
+			})
 		} catch {
 			// Best-effort fallback.
 		}
@@ -177,6 +476,8 @@ export function searchRaws(store, options = {}) {
 				scope,
 				includePerson,
 				since,
+				until,
+				sessionId,
 				role,
 				topK: candidateLimit,
 				minSimilarity: MIN_VECTOR_SIMILARITY,
@@ -186,6 +487,7 @@ export function searchRaws(store, options = {}) {
 		}
 		const filtered = vecHits.filter((row) => Number.isFinite(row.similarity) && row.similarity >= MIN_VECTOR_SIMILARITY)
 		filtered.forEach((row, index) => {
+			if (row && row.id && !isExcludedRow(row)) vecHitSet.add(row.id)
 			addRank(row, index, 1.0, 'semantic')
 			addScore(row, 0.002 * row.similarity, 'semantic')
 		})
@@ -194,7 +496,7 @@ export function searchRaws(store, options = {}) {
 	// 5. 2-Hop Local Entity Graph leg
 	if (typeof store.expandGraph === 'function' && typeof store.getRawsByIds === 'function') {
 		try {
-			const expanded = store.expandGraph({ query, scope, since, limit: candidateLimit })
+			const expanded = store.expandGraph({ query: positiveQuery, scope, since, limit: candidateLimit })
 			if (expanded && expanded.rawScores && expanded.rawScores.size > 0) {
 				const rankedGraphIds = [...expanded.rawScores.entries()]
 					.sort((a, b) => b[1] - a[1])
@@ -202,14 +504,16 @@ export function searchRaws(store, options = {}) {
 					.map(([id]) => id)
 				const missingIds = rankedGraphIds.filter((id) => !byId.has(id))
 				if (missingIds.length > 0) {
-					for (const row of store.getRawsByIds(missingIds, { scope, includePerson, since, role })) {
-						if (!byId.has(row.id)) byId.set(row.id, row)
+					for (const row of store.getRawsByIds(missingIds, { scope, includePerson, since, until, sessionId, role })) {
+						if (!byId.has(row.id) && !isExcludedRow(row)) byId.set(row.id, row)
 					}
 				}
 				let gRank = 0
 				for (const id of rankedGraphIds) {
 					const row = byId.get(id)
-					if (!row) continue
+					if (!row || isExcludedRow(row)) continue
+					if (Number.isFinite(until) && Number.isFinite(row.ts) && row.ts > until) continue
+					if (sessionId && row.sessionId !== sessionId) continue
 					addRank(row, gRank, 0.55, 'graph')
 					gRank += 1
 				}
@@ -223,9 +527,9 @@ export function searchRaws(store, options = {}) {
 	let activeFacts = Array.isArray(options.activeFacts) ? options.activeFacts : []
 	if (!semanticOnly && activeFacts.length === 0 && typeof store.searchFacts === 'function') {
 		try {
-			activeFacts = store.searchFacts({ query, scope, limit: 4 })
+			activeFacts = store.searchFacts({ query: positiveQuery, scope, limit: 4 })
 			if (scope?.kind === 'project' && includePerson) {
-				const personFacts = store.searchFacts({ query, scope: { kind: 'person', key: '' }, limit: 3 })
+				const personFacts = store.searchFacts({ query: positiveQuery, scope: { kind: 'person', key: '' }, limit: 3 })
 				const seenFactIds = new Set(activeFacts.map((f) => f.id))
 				for (const pf of personFacts) {
 					if (!seenFactIds.has(pf.id)) activeFacts.push(pf)
@@ -242,13 +546,45 @@ export function searchRaws(store, options = {}) {
 		finalScores.set(id, rawScore * rowMultiplier(byId.get(id), nowMs, scope, activeFacts, supersededRawIds))
 	}
 
+	// 7. Bounded cold-lexical floor (at most 1 coldEligibleNoVector andHit promoted above vector-only rows, never overriding dual-leg hot rows)
+	if (!semanticOnly && andHitSet.size > 0 && typeof store.getRawVectorStatus === 'function') {
+		const andIds = [...andHitSet].filter((id) => finalScores.has(id))
+		if (andIds.length > 0) {
+			try {
+				const statusMap = store.getRawVectorStatus(andIds, { now: nowMs })
+				const coldCandidates = andIds
+					.filter((id) => statusMap.get(id)?.coldEligibleNoVector === true)
+					.sort((a, b) => (finalScores.get(b) ?? 0) - (finalScores.get(a) ?? 0))
+				if (coldCandidates.length > 0) {
+					const bestColdId = coldCandidates[0]
+					let maxVecOnlyScore = -Infinity
+					let hasHigherDualHot = false
+					for (const [id, sc] of finalScores.entries()) {
+						const isDualHot = andHitSet.has(id) && vecHitSet.has(id)
+						if (isDualHot && sc > (finalScores.get(bestColdId) ?? 0)) {
+							hasHigherDualHot = true
+						}
+						if (!andHitSet.has(id) && vecHitSet.has(id) && sc > maxVecOnlyScore) {
+							maxVecOnlyScore = sc
+						}
+					}
+					if (!hasHigherDualHot && Number.isFinite(maxVecOnlyScore) && (finalScores.get(bestColdId) ?? 0) <= maxVecOnlyScore) {
+						finalScores.set(bestColdId, maxVecOnlyScore + 1e-6)
+					}
+				}
+			} catch {
+				// Best-effort cold floor.
+			}
+		}
+	}
+
 	const topRows = [...finalScores.entries()]
 		.sort((a, b) => b[1] - a[1] || ((byId.get(b[0])?.ts ?? 0) - (byId.get(a[0])?.ts ?? 0)))
 		.slice(0, limit)
 		.map(([id]) => byId.get(id))
 
 	const enrichedRows = typeof store.resolveRawExcerpts === 'function'
-		? store.resolveRawExcerpts(topRows, { query, vector: hasQueryVec ? queryVector : null })
+		? store.resolveRawExcerpts(topRows, { query: positiveQuery, vector: hasQueryVec ? queryVector : null })
 		: topRows
 
 	const rows = enrichedRows.map((row) => {
@@ -274,5 +610,5 @@ export function searchRaws(store, options = {}) {
 		return out
 	})
 
-	return { rows }
+	return { rows, effectiveMode: 'hybrid', autoRoutedExact: false, parsedQuery: parsed }
 }

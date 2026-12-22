@@ -792,7 +792,7 @@ test('2-Hop SQLite entity graph bridges disconnected turns sharing zero literal 
 		assert.ok(expanded.rawScores.has(turnB), 'Hop 2 bridges via src/db.js to Turn B!')
 
 		// End-to-end hybrid search surfaces BOTH Turn A and Turn B even without vector embeddings.
-		const res = searchRaws(store, { query: 'SQLITE_BUSY', limit: 5 })
+		const res = searchRaws(store, { query: 'SQLITE_BUSY', mode: 'hybrid', limit: 5 })
 		const ids = res.rows.map((r) => r.id)
 		assert.ok(ids.includes(turnA), 'direct hit Turn A ranked')
 		assert.ok(ids.includes(turnB), '2-hop associated fix Turn B surfaced')

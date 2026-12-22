@@ -1,0 +1,358 @@
+{
+  "version": "1.0.0",
+  "description": "P0 evaluation fixture for raw-quote search (cold/hot bias, code/error symbols, CJK phrases & exclusions, until crowding & as_of snapshots).",
+  "cases": {
+    "coldVsHotDual": [
+      {
+        "id": "dual-1",
+        "query": "\"ECONNRESET_TIMEOUT\" gateway",
+        "topic": 0,
+        "target": {
+          "text": "Upstream gateway threw ECONNRESET_TIMEOUT after 30s idle keepalive in production.",
+          "ageDays": 45,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Today we discussed gateway timeout tuning and retry policies for upstream traffic.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "dual-2",
+        "query": "\"WAL checkpoint starvation\" sqlite",
+        "topic": 1,
+        "target": {
+          "text": "Root cause of sqlite stalls was WAL checkpoint starvation during long read transactions.",
+          "ageDays": 50,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Reviewed sqlite checkpoint intervals and starvation metrics during today's standup.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "dual-3",
+        "query": "\"cache_invalidation_v2\" rollout",
+        "topic": 2,
+        "target": {
+          "text": "Paused cache_invalidation_v2 rollout because regional replicas lagged by 12 seconds.",
+          "ageDays": 40,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Planned next week's rollout checklist and cache warmup monitoring dashboards.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "dual-4",
+        "query": "\"zero-build client.js\" bundle",
+        "topic": 3,
+        "target": {
+          "text": "Decided to keep zero-build client.js without introducing any bundler or JSX transform.",
+          "ageDays": 60,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Checked frontend bundle size budgets and client script loading order today.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      }
+    ],
+    "coldVsHotVecOnly": [
+      {
+        "id": "veconly-1",
+        "query": "数据库连接池上限配置",
+        "topic": 4,
+        "target": {
+          "text": "去年压测确认数据库连接池上限配置设为六十四最为稳定。",
+          "ageDays": 60,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "今天优化了后端服务的并发吞吐量与队列背压参数，整体延迟下降明显。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "veconly-2",
+        "query": "灰度发布回滚阈值",
+        "topic": 5,
+        "target": {
+          "text": "核心支付链路灰度发布回滚阈值定为错误率百分之一点五。",
+          "ageDays": 65,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "新版本上线前需要检查监控大盘告警通道并确认值班人员到位。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "veconly-3",
+        "query": "日志归档压缩周期",
+        "topic": 6,
+        "target": {
+          "text": "运维规范要求审计日志归档压缩周期保持在九十天以上。",
+          "ageDays": 70,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "磁盘空间最近增长很快，准备清理临时构建产物并扩容数据卷。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "veconly-4",
+        "query": "quarterly compliance archive retention",
+        "topic": 7,
+        "target": {
+          "text": "Legal confirmed quarterly compliance archive retention must remain at seven years.",
+          "ageDays": 60,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "We reviewed annual storage billing and cold bucket pricing tiers this morning.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      }
+    ],
+    "codeAndErrors": [
+      {
+        "id": "code-1",
+        "query": "ECONNRESET_TIMEOUT",
+        "topic": 8,
+        "target": {
+          "text": "Worker crashed with ECONNRESET_TIMEOUT while flushing webhook batch 42.",
+          "ageDays": 55,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Network sockets dropped briefly during load balancer failover testing today.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "code-2",
+        "query": "src/store-raw.js:719",
+        "topic": 9,
+        "target": {
+          "text": "Verified FACT_CITED_RAW_SUBQUERY definition at src/store-raw.js:719 before refactoring.",
+          "ageDays": 45,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Audited raw message retention queries in the storage module this afternoon.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "code-3",
+        "query": "ERR_SQLITE_BUSY_SNAPSHOT",
+        "topic": 10,
+        "target": {
+          "text": "Observed ERR_SQLITE_BUSY_SNAPSHOT when two writers raced on WAL upgrade.",
+          "ageDays": 50,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Database lock contention spiked briefly during nightly index maintenance.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "code-4",
+        "query": "max_connections=64",
+        "topic": 11,
+        "target": {
+          "text": "Set max_connections=64 in postgres.conf to avoid OOM on the 4GB replica.",
+          "ageDays": 48,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Checked replica memory headroom and connection pooling limits today.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      }
+    ],
+    "cjkPhrasesAndExclusions": [
+      {
+        "id": "cjk-1",
+        "query": "\"冷向量卸载\"",
+        "topic": 12,
+        "target": {
+          "text": "维护任务会在十四天后触发冷向量卸载以降低常驻内存占用。",
+          "ageDays": 45,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "今天讨论了向量索引的冷热分层与内存卸载策略优化。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      },
+      {
+        "id": "cjk-2",
+        "query": "deploy -staging",
+        "topic": 13,
+        "target": {
+          "text": "Final deploy checklist for production cluster passed all smoke checks.",
+          "ageDays": 45,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Triggered deploy to staging environment with verbose debug flags enabled.",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ],
+        "forbiddenSubstrings": ["staging"]
+      },
+      {
+        "id": "cjk-3",
+        "query": "\"全量重建\" -测试",
+        "topic": 14,
+        "target": {
+          "text": "模型版本升级后需要执行一次辅助向量全量重建以对齐维度。",
+          "ageDays": 40,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "在测试环境跑了一轮全量重建压测脚本验证耗时。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ],
+        "forbiddenSubstrings": ["测试"]
+      },
+      {
+        "id": "cjk-4",
+        "query": "\"备份\"",
+        "topic": 15,
+        "target": {
+          "text": "每周日凌晨三点执行一次加密备份并校验摘要。",
+          "ageDays": 50,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "检查了对象存储生命周期规则与异地容灾同步延迟。",
+            "ageDays": 1,
+            "hotCosine": 0.96
+          }
+        ]
+      }
+    ],
+    "timeBoundsAndAsOf": [
+      {
+        "id": "time-until-overflow",
+        "kind": "until",
+        "query": "release freeze window",
+        "topic": 0,
+        "untilOffsetDays": -10,
+        "extraNewerDistractors": 32,
+        "target": {
+          "text": "Confirmed release freeze window starts on December 10 for core services.",
+          "ageDays": 15,
+          "coldUnloaded": false
+        },
+        "distractors": [
+          {
+            "text": "Updated release freeze window schedule after the December 20 review.",
+            "ageDays": 2,
+            "hotCosine": 0.98
+          }
+        ]
+      },
+      {
+        "id": "time-until-exact",
+        "kind": "until",
+        "query": "\"schema_v7\"",
+        "topic": 1,
+        "untilOffsetDays": -10,
+        "extraNewerDistractors": 5,
+        "target": {
+          "text": "Locked schema_v7 indexes before the early December milestone.",
+          "ageDays": 18,
+          "coldUnloaded": true
+        },
+        "distractors": [
+          {
+            "text": "Discussed future schema_v7 migration ideas during late December planning.",
+            "ageDays": 2,
+            "hotCosine": 0.97
+          }
+        ]
+      },
+      {
+        "id": "time-asof-1",
+        "kind": "as_of",
+        "subject": "Memora",
+        "predicate": "default_search_mode",
+        "oldObject": "hybrid_rrf",
+        "newObject": "exact_literal",
+        "oldSummary": "Memora default_search_mode was hybrid_rrf in v1.0.6",
+        "newSummary": "Memora default_search_mode is exact_literal in v1.1.0",
+        "query": "default_search_mode",
+        "oldValidFromDaysAgo": 30,
+        "supersededDaysAgo": 10,
+        "asOfDaysAgo": 15
+      },
+      {
+        "id": "time-asof-2",
+        "kind": "as_of",
+        "subject": "Gateway",
+        "predicate": "timeout_ms",
+        "oldObject": "15000",
+        "newObject": "30000",
+        "oldSummary": "Gateway timeout_ms was 15000 before incident fix",
+        "newSummary": "Gateway timeout_ms is 30000 after incident fix",
+        "query": "timeout_ms",
+        "oldValidFromDaysAgo": 40,
+        "supersededDaysAgo": 12,
+        "asOfDaysAgo": 20
+      }
+    ]
+  }
+}

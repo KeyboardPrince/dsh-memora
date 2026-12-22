@@ -15,6 +15,7 @@ import {
 	splitIntoSections,
 } from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
+import { parseTimeBound } from './host-tools.js'
 import { findProjectRootOrNull, resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
@@ -592,10 +593,22 @@ function factDetailOf(store, row) {
 			? store.getFactRelations(rawHistory.map((item) => item.id))
 			: { entities: [], neighbors: [] }
 	const sourceIds = [...new Set(rawHistory.flatMap((item) => item.sourceRawIds ?? []))].slice(0, 8)
-	const sourceRaws =
+	const fetchedRaws =
 		sourceIds.length > 0 && typeof store.getRawsByIds === 'function'
-			? store.getRawsByIds(sourceIds).map(rawRowOf)
+			? store.getRawsByIds(sourceIds, { includeDeleted: true, includeRetired: true })
 			: []
+	const byId = new Map(fetchedRaws.map((item) => [item.id, item]))
+	const sourceRaws = sourceIds.map((id) => {
+		const raw = byId.get(id)
+		if (!raw) return { id, tombstone: true, status: 'missing' }
+		if (raw.deletedAt !== null && raw.deletedAt !== undefined) {
+			return { id, tombstone: true, status: 'deleted', deletedAt: raw.deletedAt, ts: raw.ts ?? null, role: raw.role ?? 'user' }
+		}
+		if (raw.retiredAt !== null && raw.retiredAt !== undefined) {
+			return { id, tombstone: true, status: 'retired', retiredAt: raw.retiredAt, ts: raw.ts ?? null, role: raw.role ?? 'user' }
+		}
+		return rawRowOf(raw)
+	})
 	return {
 		key: factDetailKey(row),
 		rowId: row?.id ?? '',
@@ -728,12 +741,49 @@ function rawQueryOf(params) {
 	const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 	const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
 	const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
-	const since = days > 0 ? Date.now() - days * DAY_MS : undefined
-	return { query, role, deleted, retired, status, id, limit, offset, days, since }
+	const modeParam = (params.get('mode') ?? '').trim().toLowerCase()
+	const hasExplicitMode = modeParam === 'exact' || modeParam === 'hybrid'
+	const mode = modeParam === 'hybrid' ? 'hybrid' : 'exact'
+	const sinceParam = (params.get('since') ?? '').trim()
+	const untilParam = (params.get('until') ?? '').trim()
+	if (days > 0 && sinceParam !== '') {
+		return { invalidTimeRange: true, message: 'days and since are mutually exclusive' }
+	}
+	let since = days > 0 ? Date.now() - days * DAY_MS : undefined
+	if (sinceParam !== '') {
+		const parsed = parseTimeBound(sinceParam, 'start')
+		if (!parsed.ok) return { invalidTimeRange: true, message: parsed.message }
+		since = parsed.ts
+	}
+	let until
+	if (untilParam !== '') {
+		const parsed = parseTimeBound(untilParam, 'end')
+		if (!parsed.ok) return { invalidTimeRange: true, message: parsed.message }
+		until = parsed.ts
+	}
+	if (since !== undefined && until !== undefined && since > until) {
+		return { invalidTimeRange: true, message: 'since must be <= until' }
+	}
+	return { query, role, deleted, retired, status, id, limit, offset, days, since, until, mode, hasExplicitMode }
+}
+
+function resolveRawTierScope(params) {
+	const scopeParam = (params.get('scope') ?? '').trim()
+	const scopeKeyParam = (params.get('scopeKey') ?? '').trim()
+	if (scopeParam === 'global' || scopeParam === 'person') {
+		return { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	}
+	if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+		return { kind: SCOPE_PROJECT, key: scopeKeyParam }
+	}
+	return undefined
 }
 
 function rawPageOf(store, params) {
-	const { query, role, deleted, status, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, status, id, limit, offset, since, until } = parsed
+	const tierScope = resolveRawTierScope(params)
 
 	const page = store.listRawPage({
 		query,
@@ -741,6 +791,8 @@ function rawPageOf(store, params) {
 		includeDeleted: deleted,
 		status,
 		since: deleted ? undefined : since,
+		until: deleted ? undefined : until,
+		scope: deleted ? undefined : tierScope,
 		limit,
 		offset,
 		id: id || undefined,
@@ -761,12 +813,17 @@ function rawPageOf(store, params) {
 
 /** The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional vector RRF. */
 async function hybridRawPage(store, params, embedQuery) {
-	const { query, role, deleted, retired, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, retired, id, limit, offset, since, until } = parsed
 	if (query.trim() === '' || deleted || retired || id !== '') return null
 
 	let queryVector = null
 	const semanticDisabled = params.get('semantic') === '0'
 	const semanticOnly = params.get('semanticOnly') === '1'
+	const compact = params.get('compact') === '1'
+	const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
+	const detailId = (params.get('detailId') ?? '').trim()
 	if (!semanticDisabled && typeof embedQuery === 'function') {
 		try {
 			queryVector = await embedQuery(query)
@@ -778,13 +835,7 @@ async function hybridRawPage(store, params, embedQuery) {
 		queryVector && (ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)),
 	)
 
-	const scopeParam = params.get('scope') ?? ''
-	const scopeKeyParam = params.get('scopeKey') ?? ''
-	let tierScope
-	if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-	else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
-		tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
-	}
+	const tierScope = resolveRawTierScope(params)
 
 	let hits = []
 	try {
@@ -793,10 +844,13 @@ async function hybridRawPage(store, params, embedQuery) {
 		const pool = Math.max(offset + limit + 1, 51)
 		hits = searchRaws(store, {
 			query,
+			mode: 'hybrid',
 			scope: tierScope,
+			includePerson: tierScope ? false : true,
 			queryVector: hasValidVector ? queryVector : undefined,
 			role: role || undefined,
 			since,
+			until,
 			limit: pool,
 			includeMatchKind: true,
 			semanticOnly,
@@ -807,8 +861,27 @@ async function hybridRawPage(store, params, embedQuery) {
 	const filtered = role === '' ? hits : hits.filter((row) => (row.role ?? 'user') === role)
 	const total = filtered.length
 	const snippetTerms = extractSearchTerms(query, { dropStopWords: true })
-	const rows = filtered.slice(offset, offset + limit).map((row) => rawRowOf(row, snippetTerms))
+	const rows = filtered.slice(offset, offset + limit).map((row) => rawRowOf(row, snippetTerms, { compact }))
 	const hasMore = filtered.length > offset + limit
+	let detail = null
+	if (includeDetail && offset === 0 && rows.length > 0) {
+		const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+		if (target && typeof store.getRaw === 'function') {
+			const full = store.getRaw(target.id, { includeDeleted: true })
+			if (full) {
+				if (detailId !== '' && target.id === detailId && full.deletedAt == null && full.retiredAt == null) {
+					try {
+						store.touchRawUsage?.([full.id])
+					} catch {}
+				}
+				detail = rawRowOf(full, snippetTerms, { compact: false })
+				detail.refCount =
+					typeof store.countRawCitations === 'function'
+						? Number(store.countRawCitations(target.id, { activeOnly: true }) ?? 0)
+						: 0
+			}
+		}
+	}
 
 	return {
 		rows,
@@ -817,23 +890,32 @@ async function hybridRawPage(store, params, embedQuery) {
 		limit,
 		offset,
 		hasMore,
+		nextOffset: hasMore ? offset + rows.length : null,
+		nextCursor: null,
+		revision: '',
 		// `total` is the candidate-pool size, not a COUNT(*): the hybrid page can
 		// only say whether more rows exist.
 		approximateTotal: true,
+		paginationMode: 'pool',
+		mode: 'hybrid',
+		...(compact ? { compact: true } : {}),
+		...(detail ? { detail } : {}),
 		counts: rawCountsOf(store),
 		cleanup: [],
 	}
 }
 
 async function pagedRawPage(store, params, embedQuery) {
-	const { query, role, deleted, retired, status, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, retired, status, id, limit, offset, since, until, mode } = parsed
 	const semanticOnly = params.get('semanticOnly') === '1'
 	const queryText = query.trim()
 	const terms = queryText === '' ? [] : extractSearchTerms(query, { dropStopWords: true })
 	if (queryText !== '' && terms.length === 0) terms.push(queryText)
 	if (semanticOnly) {
 		const related = await hybridRawPage(store, params, embedQuery)
-		if (related === null) return null
+		if (related === null || related.invalidTimeRange) return related
 		const rows = (related.rows || []).map((row) => ({
 			...rawRowOf(row, terms, { compact: true }),
 			related: true,
@@ -844,12 +926,16 @@ async function pagedRawPage(store, params, embedQuery) {
 			raws: rows,
 			compact: true,
 			approximateTotal: true,
+			paginationMode: 'pool',
 			nextCursor: null,
 			hasMore: related.hasMore === true,
 		}
 	}
+	if (mode === 'hybrid' && queryText !== '' && !deleted && !retired && id === '') {
+		return hybridRawPage(store, params, embedQuery)
+	}
 
-	if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
+	if (queryText !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
 		store.syncSegmentedFts?.()
 	}
 	const cursorRaw = (params.get('cursor') ?? '').trim()
@@ -867,30 +953,28 @@ async function pagedRawPage(store, params, embedQuery) {
 			return { stale: true, revision }
 		}
 		let page
-		if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
-			const scopeParam = params.get('scope') ?? ''
-			const scopeKeyParam = params.get('scopeKey') ?? ''
-			let tierScope
-			if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-			else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
-				tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
-			}
+		const tierScope = resolveRawTierScope(params)
+		if (queryText !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
 			page = store.searchRawLiteralPage({
 				query,
+				exact: true,
 				scope: tierScope,
-				includePerson: true,
+				includePerson: tierScope ? false : true,
 				role: role || undefined,
 				since,
+				until,
 				limit,
 				offset,
 				cursor,
 			})
-		} else if (query.trim() === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
+		} else if (queryText === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
 			page = store.listRawBrowsePage({
 				role: deleted ? '' : role,
 				status,
 				includeDeleted: deleted,
 				since: deleted ? undefined : since,
+				until: deleted ? undefined : until,
+				scope: deleted ? undefined : tierScope,
 				limit,
 				offset,
 				cursor,
@@ -900,7 +984,7 @@ async function pagedRawPage(store, params, embedQuery) {
 		}
 		const compactRows = page.rows.map((row) => {
 			const compactRow = rawRowOf(row, terms, { compact: true })
-			if (query.trim() !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
+			if (queryText !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
 			return compactRow
 		})
 		let detail = null
@@ -952,6 +1036,8 @@ async function pagedRawPage(store, params, embedQuery) {
 		detail: snapshot.detail,
 		compact: true,
 		approximateTotal: false,
+		paginationMode: 'cursor',
+		mode: 'exact',
 		counts: snapshot.counts,
 		cleanup: [],
 	}
@@ -1175,11 +1261,6 @@ export function createPanelHandler(options = {}) {
 					.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
 					.all(JSON.stringify(before.map((f) => f.id)))
 				if (retiredRows.length > 0) {
-					for (const r of retiredRows) {
-						if (typeof store.deleteAuxEmbedding === 'function') {
-							try { store.deleteAuxEmbedding('fact', r.id) } catch {}
-						}
-					}
 					notifyRetired({
 						factIds: retiredRows.map((r) => r.id),
 						labels: retiredRows.map((r) => r.summary),
@@ -1215,6 +1296,9 @@ export function createPanelHandler(options = {}) {
 		const vectorHealthy =
 			vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
 		const raw = rawPageOf(store, params ?? new URLSearchParams())
+		if (raw.invalidTimeRange) {
+			return { ok: false, code: 'invalid_time_range', error: raw.message, message: raw.message }
+		}
 		const decorateRaw = (row) => {
 			if (row.scopeKind === SCOPE_PROJECT) row.workspaceName = resolveWsName(row.scopeKind, row.scopeKey)
 			return row
@@ -1269,6 +1353,41 @@ export function createPanelHandler(options = {}) {
 				if (detail.scopeKind === SCOPE_PROJECT) detail.workspaceName = buildWorkspaceNameResolver(home, project)(detail.scopeKind, detail.scopeKey)
 				return json({ ok: true, row: detail })
 			}
+			if (view === 'raw-context') {
+				const store = getStore()
+				const project = projectFromCwd(cwd)
+				const id = (params.get('id') ?? '').trim()
+				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
+				const depthRaw = Number.parseInt(params.get('depth') ?? '', 10)
+				const depth = Number.isInteger(depthRaw) ? Math.max(1, Math.min(8, depthRaw)) : 2
+				const scopeParam = params.get('scope') ?? ''
+				const scopeKeyParam = params.get('scopeKey') ?? ''
+				let tierScope
+				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+				else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+					tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
+				}
+				const ctx = store.resolveRawAnchorContext({ anchorId: id, depth, scope: tierScope, includePerson: true })
+				if (!ctx.ok) {
+					return json(
+						{ ok: false, code: ctx.code, status: ctx.status, anchorId: ctx.anchorId },
+						ctx.status === 'not_found' ? 404 : 400,
+					)
+				}
+				const resolveWsName = buildWorkspaceNameResolver(home, project)
+				const mapRow = (row) => {
+					const out = rawRowOf(row, [], { compact: false })
+					if (out.scopeKind === SCOPE_PROJECT) out.workspaceName = resolveWsName(out.scopeKind, out.scopeKey)
+					return out
+				}
+				return json({
+					ok: true,
+					depth,
+					anchor: mapRow(ctx.anchor),
+					before: (ctx.before || []).map(mapRow),
+					after: (ctx.after || []).map(mapRow),
+				})
+			}
 			if (view === 'raw' || view === 'raws' || params.get('raws') === '1') {
 				const store = getStore()
 				const project = projectFromCwd(cwd)
@@ -1280,6 +1399,9 @@ export function createPanelHandler(options = {}) {
 				if (params.get('paged') === '1') {
 					const page = await pagedRawPage(store, params, embedQuery)
 					if (page === null) return json({ ok: false, error: '原话分页不可用' }, 500)
+					if (page.invalidTimeRange) {
+						return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
+					}
 					if (page.invalidCursor) {
 						return json({ ok: false, code: 'invalid_cursor', error: '无效的原话分页位置' }, 400)
 					}
@@ -1301,7 +1423,17 @@ export function createPanelHandler(options = {}) {
 					if (page.detail) decorateRaw(page.detail)
 					return json({ ok: true, ...page })
 				}
-				const page = (await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params)
+				const rq = rawQueryOf(params)
+				if (rq.invalidTimeRange) {
+					return json({ ok: false, code: 'invalid_time_range', error: rq.message, message: rq.message }, 400)
+				}
+				const page =
+					rq.hasExplicitMode && rq.mode === 'exact' && rq.query.trim() !== '' && !rq.deleted && !rq.retired && rq.id === ''
+						? await pagedRawPage(store, params, embedQuery)
+						: ((await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params))
+				if (page && page.invalidTimeRange) {
+					return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
+				}
 				for (const row of page.rows || []) decorateRaw(row)
 				return json({ ok: true, ...page, raw: page })
 			}
@@ -1589,7 +1721,11 @@ export function createPanelHandler(options = {}) {
 					hasMore: offset + rows.length < page.total,
 				})
 			}
-			return json(buildFullState(cwd, params))
+			const fullState = buildFullState(cwd, params)
+			if (fullState && fullState.ok === false && fullState.code === 'invalid_time_range') {
+				return json(fullState, 400)
+			}
+			return json(fullState)
 		} catch (error) {
 			if (error instanceof PanelSettingsCorruptError) {
 				return json({ ok: false, code: error.code, error: panelFailureMessage(error) }, 500)
@@ -1835,9 +1971,6 @@ export function createPanelHandler(options = {}) {
 					pinned: body.pinned === true,
 				})
 				if (result.supersededId) {
-					if (typeof store.deleteAuxEmbedding === 'function') {
-						try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
-					}
 					notifyRetired({
 						factIds: [result.supersededId],
 						labels: [subject + ' · ' + predicate],
@@ -1922,9 +2055,6 @@ export function createPanelHandler(options = {}) {
 			}
 			const fact = store.retractFact(id)
 			if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
-			if (typeof store.deleteAuxEmbedding === 'function') {
-				try { store.deleteAuxEmbedding('fact', id) } catch {}
-			}
 			// Keep the source memory document in sync when the matching bullet exists:
 			// an obsolete conclusion must not silently reappear from a later doc sync.
 			let docSynced = false
@@ -2307,7 +2437,6 @@ export function createPanelHandler(options = {}) {
 					forceVersion: body.forceVersion === true,
 				})
 				if (result.supersededId) {
-					try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
 					notifyRetired({ factIds: [result.supersededId], labels: [subject + ' · ' + predicate], items: [{ ref: 'fact:' + result.supersededId, id: result.supersededId, summary: subject + ' · ' + predicate, reason: '已被新结论取代' }] })
 				}
 				recordPanelActivity(store, { actor: 'user', kind: 'fact_write', title: '从原话收进时间线：' + subject + ' · ' + predicate, subtitle: text.slice(0, 48), target: scopeKind === SCOPE_PROJECT ? 'ws:' + scopeKey : 'global-memory', detail: { id: result.id, subject, predicate, object: text, sourceRawIds: [rawId] } })
