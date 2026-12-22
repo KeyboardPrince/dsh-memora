@@ -72,6 +72,7 @@ import {
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
 import { captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
+import { determineEpisodeAssignment } from './src/store-raw.js'
 
 const defineTool = await resolveDefineTool()
 
@@ -1392,6 +1393,15 @@ export function apply(ctx, config = {}) {
 								return err?.status === 1 ? false : null
 							}
 						}
+						const activeTurns = session?.id ? opened.listActiveEpisodeTurnsForSession(session.id, scope.kind, scope.key) : []
+						const epAssign = determineEpisodeAssignment(activeTurns, {
+							ts: digest.ts,
+							taskHint: digest.taskHint,
+							gitBranch,
+							gitHead,
+							meta,
+						})
+						if (epAssign.splitReason) meta.episodeSplitReason = epAssign.splitReason
 						const digestId = opened.insertToolDigest({
 							sessionId: session?.id ?? null,
 							seq: digest.seq,
@@ -1403,6 +1413,7 @@ export function apply(ctx, config = {}) {
 							taskHint: digest.taskHint,
 							status: digest.status,
 							meta,
+							episodeId: epAssign.episodeId,
 							gitBranch,
 							gitHead,
 							sourceRawIds: insertedRawIds,

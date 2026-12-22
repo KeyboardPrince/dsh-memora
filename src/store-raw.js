@@ -8,7 +8,7 @@ import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
 import { encodeVectorCompact } from './vec-index.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
-import { isLegacyShellOnlyDigest, normalizeCommandKey } from './tool-digest.js'
+import { charBigramSimilarity, isContinuationTaskHint, isLegacyShellOnlyDigest, normalizeCommandKey } from './tool-digest.js'
 import { parseRawSearchQuery } from './retrieve.js'
 
 export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-digest.js'
@@ -17,6 +17,130 @@ const DAY_MS = 86_400_000
 const DEDUP_WINDOW_MS = 7 * DAY_MS
 const DEDUP_CANDIDATE_LIMIT = 25
 export const DEFAULT_COLD_VECTOR_DAYS = 14
+export const DEFAULT_EPISODE_CONFIG = {
+	idleGapMs: 20 * 60 * 1000,
+	bigramThreshold: 0.2,
+}
+
+const POST_COMMIT_VERIFY_CATEGORIES = new Set(['测试', '代码检查', '构建'])
+
+function parentDirOf(filePath) {
+	const norm = String(filePath ?? '').replaceAll('\\', '/').trim()
+	const idx = norm.lastIndexOf('/')
+	return idx > 0 ? norm.slice(0, idx) : ''
+}
+
+function extractCmdTargets(commands) {
+	const out = new Set()
+	for (const c of Array.isArray(commands) ? commands : []) {
+		if (!c || typeof c !== 'object') continue
+		const norm = normalizeCommandKey(c.cmd ?? '')
+		if (norm !== '') out.add(norm)
+	}
+	return out
+}
+
+function mintEpisodeId(incoming) {
+	const seed = incoming?.id ?? String(incoming?.ts ?? Date.now())
+	const suffix = Math.random().toString(36).slice(2, 8)
+	return 'ep_' + String(seed).replace(/^d_/, '').slice(0, 12) + '_' + suffix
+}
+
+export function resolveActiveEpisodeHint(episodeTurns) {
+	const turns = Array.isArray(episodeTurns) ? [...episodeTurns] : []
+	turns.sort((a, b) => (Number(a?.ts ?? 0) - Number(b?.ts ?? 0)) || (Number(a?.seq ?? 0) - Number(b?.seq ?? 0)))
+	let latestNonEmpty = ''
+	for (const t of turns) {
+		const hint = typeof t?.taskHint === 'string' ? t.taskHint.trim() : ''
+		if (hint === '') continue
+		latestNonEmpty = hint
+		if (!isContinuationTaskHint(hint)) return hint
+	}
+	return latestNonEmpty
+}
+
+export function determineEpisodeAssignment(activeEpisodeTurns, incoming, config = {}) {
+	const turns = Array.isArray(activeEpisodeTurns) ? activeEpisodeTurns : []
+	const idleGapMs = Number.isFinite(config?.idleGapMs) && config.idleGapMs > 0 ? config.idleGapMs : DEFAULT_EPISODE_CONFIG.idleGapMs
+	const bigramThreshold = Number.isFinite(config?.bigramThreshold) ? config.bigramThreshold : DEFAULT_EPISODE_CONFIG.bigramThreshold
+
+	if (turns.length === 0) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'no_session_or_first' }
+	}
+	const latest = turns[turns.length - 1]
+	const currentEpisodeId = latest.episodeId || mintEpisodeId(latest)
+
+	if (latest.gitBranch && incoming?.gitBranch && latest.gitBranch !== incoming.gitBranch) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'branch_switch' }
+	}
+
+	const incomingMeta = incoming?.meta && typeof incoming.meta === 'object' ? incoming.meta : {}
+	const incomingFiles = Array.isArray(incomingMeta.files) ? incomingMeta.files.filter((f) => typeof f === 'string' && f !== '') : []
+	const incomingCmds = Array.isArray(incomingMeta.commands) ? incomingMeta.commands.filter((c) => c && typeof c === 'object') : []
+
+	let commitTurn = null
+	for (let i = turns.length - 1; i >= 0; i -= 1) {
+		const cmds = Array.isArray(turns[i]?.meta?.commands) ? turns[i].meta.commands : []
+		if (cmds.some((c) => c?.category === 'Git 提交')) {
+			commitTurn = turns[i]
+			break
+		}
+	}
+	if (commitTurn !== null) {
+		const committedHead = typeof commitTurn.gitHead === 'string' ? commitTurn.gitHead.trim() : ''
+		const isAmendOrPush = incomingCmds.some((c) => c.category === 'Git 推送' || (c.category === 'Git 提交' && typeof c.cmd === 'string' && c.cmd.includes('--amend')))
+		const isPostCommitVerify =
+			incomingFiles.length === 0 &&
+			incomingCmds.length > 0 &&
+			incomingCmds.every((c) => POST_COMMIT_VERIFY_CATEGORIES.has(c.category)) &&
+			committedHead !== '' &&
+			incoming?.gitHead === committedHead
+		if (!isAmendOrPush && !isPostCommitVerify) {
+			return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'commit_sealed' }
+		}
+		if (isPostCommitVerify) {
+			return { episodeId: currentEpisodeId, isNewEpisode: false, splitReason: null }
+		}
+	}
+
+	if (Number.isFinite(incoming?.ts) && Number.isFinite(latest?.ts) && incoming.ts - latest.ts > idleGapMs) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'idle_gap' }
+	}
+
+	if (!isContinuationTaskHint(incoming?.taskHint)) {
+		const epFiles = new Set()
+		const epDirs = new Set()
+		const epCmds = new Set()
+		let hasOpenError = false
+		for (const t of turns) {
+			if (t?.status === 'error') hasOpenError = true
+			const tf = Array.isArray(t?.meta?.files) ? t.meta.files : []
+			for (const f of tf) {
+				if (typeof f !== 'string' || f === '') continue
+				epFiles.add(f)
+				const d = parentDirOf(f)
+				if (d !== '') epDirs.add(d)
+			}
+			for (const cmd of extractCmdTargets(t?.meta?.commands)) epCmds.add(cmd)
+		}
+		const fileOverlap = incomingFiles.filter((f) => epFiles.has(f)).length
+		const incomingDirs = incomingFiles.map(parentDirOf).filter(Boolean)
+		const dirOverlap = incomingDirs.filter((d) => epDirs.has(d)).length
+		const inCmds = extractCmdTargets(incomingCmds)
+		let cmdOverlap = 0
+		for (const c of inCmds) if (epCmds.has(c)) cmdOverlap += 1
+
+		const activeHint = resolveActiveEpisodeHint(turns)
+		const sim = charBigramSimilarity(activeHint, incoming.taskHint)
+		const resolvesOpenError = hasOpenError && incomingCmds.some((c) => c.ok === true && POST_COMMIT_VERIFY_CATEGORIES.has(c.category))
+
+		if (fileOverlap === 0 && dirOverlap === 0 && cmdOverlap === 0 && sim < bigramThreshold && !resolvesOpenError) {
+			return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'topic_and_artifact_reset' }
+		}
+	}
+
+	return { episodeId: currentEpisodeId, isNewEpisode: false, splitReason: null }
+}
 export const EMBED_FULL_REBUILD_META_KEY = 'embed_full_rebuild'
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
@@ -2757,6 +2881,110 @@ export function createRawMethods({
 		return reopenedIds
 	}
 
+	function listActiveEpisodeTurnsForSession(sessionId, scopeKind, scopeKey) {
+		if (typeof sessionId !== 'string' || sessionId === '') return []
+		const latest = prepare(
+			'SELECT episode_id AS episodeId FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC, seq DESC LIMIT 1',
+		).get(scopeKind, scopeKey, sessionId)
+		if (!latest?.episodeId) return []
+		return prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND episode_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts ASC, seq ASC',
+		).all(scopeKind, scopeKey, sessionId, latest.episodeId).map(decodeDigestRow)
+	}
+
+	function listToolEpisodes(options = {}) {
+		const includePerson = options.includePerson !== false
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const tier = selectScopeFilter(options.scope ?? (options.scopeKind ? { kind: options.scopeKind, key: options.scopeKey } : null), includePerson)
+		const where = ['deleted_at IS NULL', 'retired_at IS NULL']
+		const args = []
+		if (tier.sql !== '') {
+			where.push(tier.sql.replace(/^\s*AND\s+/i, ''))
+			args.push(...tier.args)
+		}
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') {
+			where.push('session_id = ?')
+			args.push(options.sessionId)
+		}
+		const rows = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE ' + where.join(' AND ') + ' ORDER BY ts ASC, seq ASC',
+		).all(...args).map(decodeDigestRow)
+
+		const groups = new Map()
+		for (const row of rows) {
+			const key = row.episodeId ?? row.id
+			let list = groups.get(key)
+			if (!list) {
+				list = []
+				groups.set(key, list)
+			}
+			list.push(row)
+		}
+		const episodes = []
+		for (const [episodeId, turns] of groups) {
+			const first = turns[0]
+			const last = turns[turns.length - 1]
+			const filesSet = new Set()
+			for (const t of turns) {
+				for (const f of Array.isArray(t.meta?.files) ? t.meta.files : []) {
+					if (typeof f === 'string' && f !== '') filesSet.add(f)
+				}
+			}
+			const hasError = turns.some((t) => t.status === 'error')
+			const hasFixed = turns.some((t) => t.status === 'fixed')
+			const title = resolveActiveEpisodeHint(turns) || first.summary
+			episodes.push({
+				episodeId,
+				sessionId: first.sessionId,
+				scopeKind: first.scopeKind,
+				scopeKey: first.scopeKey,
+				title,
+				turnCount: turns.length,
+				startTs: first.ts,
+				endTs: last.ts,
+				gitBranch: last.gitBranch ?? first.gitBranch ?? null,
+				status: hasError ? 'error' : hasFixed ? 'fixed' : last.status ?? 'ok',
+				files: [...filesSet],
+				turns,
+			})
+		}
+		episodes.sort((a, b) => b.endTs - a.endTs)
+		return {
+			rows: episodes.slice(offset, offset + limit),
+			total: episodes.length,
+		}
+	}
+
+	function recomputeEpisodesForSession(sessionId, config = {}) {
+		if (typeof sessionId !== 'string' || sessionId === '') return 0
+		const rows = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE session_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts ASC, seq ASC',
+		).all(sessionId).map(decodeDigestRow)
+		if (rows.length === 0) return 0
+		let activeTurns = []
+		let updated = 0
+		const updateStmt = prepare('UPDATE tool_digest SET episode_id = ?, meta_json = ? WHERE id = ?')
+		inTransaction(() => {
+			for (const row of rows) {
+				const assign = determineEpisodeAssignment(activeTurns, row, config)
+				const meta = row.meta && typeof row.meta === 'object' ? { ...row.meta } : {}
+				const prevReason = meta.episodeSplitReason ?? null
+				const nextReason = assign.splitReason ?? null
+				if (row.episodeId !== assign.episodeId || prevReason !== nextReason) {
+					meta.episodeSplitReason = nextReason
+					updateStmt.run(assign.episodeId, JSON.stringify(meta), row.id)
+					updated += 1
+				}
+				const nextRow = { ...row, episodeId: assign.episodeId }
+				if (assign.isNewEpisode) activeTurns = [nextRow]
+				else activeTurns.push(nextRow)
+			}
+			if (updated > 0) bumpDigestRevision()
+		})
+		return updated
+	}
+
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
@@ -3034,6 +3262,9 @@ export function createRawMethods({
 		getToolDigest,
 		resolvePriorDigestErrors,
 		annotateRegressedErrors,
+		listActiveEpisodeTurnsForSession,
+		listToolEpisodes,
+		recomputeEpisodesForSession,
 		searchToolDigests,
 		listToolDigests,
 		listToolDigestPage,
