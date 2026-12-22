@@ -183,6 +183,106 @@ function strongerRelation(left, right) {
 	return (RELATION_RANK[right] ?? 0) > (RELATION_RANK[left] ?? 0) ? right : left
 }
 
+/** Compute read-only graph integrity, dangling-mention, and coverage metrics. */
+export function computeGraphHealth(prepare) {
+	const nodeStats = prepare(
+		'SELECT COUNT(*) AS nodes, COALESCE(SUM(degree), 0) AS storedDegreeSum FROM mem_node',
+	).get()
+	const mentionStats = prepare('SELECT COUNT(*) AS mentions FROM mem_mention').get()
+	const nodes = Number(nodeStats?.nodes ?? 0)
+	const storedDegreeSum = Number(nodeStats?.storedDegreeSum ?? 0)
+	const mentions = Number(mentionStats?.mentions ?? 0)
+
+	const mismatchRow = prepare(
+		'SELECT COUNT(*) AS c FROM mem_node WHERE degree != (SELECT COUNT(*) FROM mem_mention WHERE mem_mention.node_id = mem_node.id)',
+	).get()
+	const degreeMismatches = Number(mismatchRow?.c ?? 0)
+
+	const danglingRaw = Number(
+		prepare(
+			"SELECT COUNT(*) AS c FROM mem_mention WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_mention.ref_id)",
+		).get()?.c ?? 0,
+	)
+	const danglingFact = Number(
+		prepare(
+			"SELECT COUNT(*) AS c FROM mem_mention WHERE ref_type = 'fact' AND NOT EXISTS (SELECT 1 FROM mem_fact WHERE mem_fact.id = mem_mention.ref_id)",
+		).get()?.c ?? 0,
+	)
+	const danglingDigest = Number(
+		prepare(
+			"SELECT COUNT(*) AS c FROM mem_mention WHERE ref_type = 'digest' AND NOT EXISTS (SELECT 1 FROM tool_digest WHERE tool_digest.id = mem_mention.ref_id AND tool_digest.deleted_at IS NULL AND tool_digest.retired_at IS NULL)",
+		).get()?.c ?? 0,
+	)
+
+	const rawTotal = Number(
+		prepare('SELECT COUNT(*) AS c FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL').get()?.c ?? 0,
+	)
+	const rawCovered = Number(
+		prepare(
+			"SELECT COUNT(DISTINCT r.id) AS c FROM raw r JOIN mem_mention m ON m.ref_type = 'raw' AND m.ref_id = r.id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL",
+		).get()?.c ?? 0,
+	)
+	const factTotal = Number(prepare('SELECT COUNT(*) AS c FROM mem_fact').get()?.c ?? 0)
+	const factCovered = Number(
+		prepare(
+			"SELECT COUNT(DISTINCT f.id) AS c FROM mem_fact f JOIN mem_mention m ON m.ref_type = 'fact' AND m.ref_id = f.id",
+		).get()?.c ?? 0,
+	)
+	const digestTotal = Number(
+		prepare('SELECT COUNT(*) AS c FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL').get()?.c ?? 0,
+	)
+	const digestCovered = Number(
+		prepare(
+			"SELECT COUNT(DISTINCT d.id) AS c FROM tool_digest d JOIN mem_mention m ON m.ref_type = 'digest' AND m.ref_id = d.id WHERE d.deleted_at IS NULL AND d.retired_at IS NULL",
+		).get()?.c ?? 0,
+	)
+
+	const uncoveredRaws = prepare(
+		"SELECT r.text FROM raw r WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND NOT EXISTS (SELECT 1 FROM mem_mention m WHERE m.ref_type = 'raw' AND m.ref_id = r.id)",
+	).all()
+	let rawNoEntity = 0
+	let rawEntityButNoMention = 0
+	for (const row of uncoveredRaws) {
+		if (extractEntities(row.text).length === 0) rawNoEntity += 1
+		else rawEntityButNoMention += 1
+	}
+
+	const uncoveredFacts = prepare(
+		"SELECT f.summary FROM mem_fact f WHERE NOT EXISTS (SELECT 1 FROM mem_mention m WHERE m.ref_type = 'fact' AND m.ref_id = f.id)",
+	).all()
+	let factNoEntity = 0
+	let factEntityButNoMention = 0
+	for (const row of uncoveredFacts) {
+		if (extractEntities(row.summary).length === 0) factNoEntity += 1
+		else factEntityButNoMention += 1
+	}
+
+	const ratio = (covered, total) => (total > 0 ? Number((covered / total).toFixed(4)) : 0)
+
+	return {
+		nodes,
+		mentions,
+		storedDegreeSum,
+		degreeMismatches,
+		degreeDelta: storedDegreeSum - mentions,
+		danglingMentions: {
+			raw: danglingRaw,
+			fact: danglingFact,
+			digest: danglingDigest,
+			total: danglingRaw + danglingFact + danglingDigest,
+		},
+		coverage: {
+			raw: { covered: rawCovered, total: rawTotal, ratio: ratio(rawCovered, rawTotal) },
+			fact: { covered: factCovered, total: factTotal, ratio: ratio(factCovered, factTotal) },
+			liveDigest: { covered: digestCovered, total: digestTotal, ratio: ratio(digestCovered, digestTotal) },
+		},
+		uncovered: {
+			raw: { noEntity: rawNoEntity, entityButNoMention: rawEntityButNoMention },
+			fact: { noEntity: factNoEntity, entityButNoMention: factEntityButNoMention },
+		},
+	}
+}
+
 /**
  * Create graph and bi-temporal fact methods attached to one opened store.
  */
@@ -201,9 +301,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	const upsertNodeStmt = () =>
 		prepare(
 			`INSERT INTO mem_node (scope_key, norm_name, display_name, kind, degree)
-			VALUES (?, ?, ?, ?, 1)
+			VALUES (?, ?, ?, ?, 0)
 			ON CONFLICT(scope_key, norm_name) DO UPDATE SET
-				degree = degree + 1,
 				display_name = CASE WHEN length(excluded.display_name) > length(mem_node.display_name) THEN excluded.display_name ELSE mem_node.display_name END
 			RETURNING id`,
 		)
@@ -211,27 +310,35 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	const updateNodeStmt = () =>
 		prepare(
 			`UPDATE mem_node SET
-				degree = degree + 1,
 				display_name = CASE WHEN length(?) > length(display_name) THEN ? ELSE display_name END
 			WHERE id = ?`,
 		)
 
-	const insertMentionStmt = () =>
+	const incrementNodeDegreeStmt = () =>
+		prepare('UPDATE mem_node SET degree = degree + 1 WHERE id = ?')
+
+	const insertMentionIgnoreStmt = () =>
 		prepare(
 			`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(node_id, ref_type, ref_id) DO UPDATE SET
-				weight = MAX(mem_mention.weight, excluded.weight),
-				ts = MAX(mem_mention.ts, excluded.ts),
-				relation = CASE
-					WHEN mem_mention.relation = 'fixes' OR excluded.relation = 'fixes' THEN 'fixes'
-					WHEN mem_mention.relation = 'causes' OR excluded.relation = 'causes' THEN 'causes'
-					WHEN mem_mention.relation = 'co_occur' OR excluded.relation = 'co_occur' THEN 'co_occur'
-					ELSE 'mentions'
-				END`,
+			ON CONFLICT(node_id, ref_type, ref_id) DO NOTHING`,
 		)
 
-	/** The `mem_node` row for one entity, counting this mention. */
+	const updateMentionStmt = () =>
+		prepare(
+			`UPDATE mem_mention SET
+				weight = MAX(weight, ?),
+				ts = MAX(ts, ?),
+				relation = CASE
+					WHEN relation = 'fixes' OR ? = 'fixes' THEN 'fixes'
+					WHEN relation = 'causes' OR ? = 'causes' THEN 'causes'
+					WHEN relation = 'co_occur' OR ? = 'co_occur' THEN 'co_occur'
+					ELSE 'mentions'
+				END
+			WHERE node_id = ? AND ref_type = ? AND ref_id = ?`,
+		)
+
+	/** The `mem_node` row for one entity, without modifying `degree`. */
 	function resolveNodeId(effectiveScope, entity) {
 		const key = effectiveScope + '\0' + entity.normName
 		const cachedId = nodeIdCache.get(key)
@@ -259,13 +366,20 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const stamp = Number.isFinite(ts) ? ts : now()
 		const hasAnyError = entities.some((entity) => entity.kind === 'error')
 
-		const mentionStmt = insertMentionStmt()
+		const insertStmt = insertMentionIgnoreStmt()
+		const updateStmt = updateMentionStmt()
+		const incDegreeStmt = incrementNodeDegreeStmt()
 		let written = 0
 		for (const entity of entities) {
 			const nodeId = resolveNodeId(effectiveScope, entity)
 			if (nodeId === null) continue
 			const { relation, weight } = relationForMention(entity, hasAnyError, entities.length, text)
-			mentionStmt.run(nodeId, refType, refId, relation, weight, stamp)
+			const info = insertStmt.run(nodeId, refType, refId, relation, weight, stamp)
+			if (Number(info.changes ?? 0) === 1) {
+				incDegreeStmt.run(nodeId)
+			} else {
+				updateStmt.run(weight, stamp, relation, relation, relation, nodeId, refType, refId)
+			}
 			written += 1
 		}
 		return written
@@ -1361,7 +1475,10 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					ids.push(row.id)
 				}
 			}
-			if (count > 0) bumpFactRevision()
+			if (count > 0) {
+				refreshGraphDegrees()
+				bumpFactRevision()
+			}
 			return { removed: count, deletedIds: ids }
 		})
 		if (deletedIds.length > 0 && typeof onDeleteFactIds === 'function') {
@@ -1391,12 +1508,42 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		return result
 	}
 
-	/** Remove mentions pointing to permanently deleted raws and prune isolated nodes. */
+	/** Recompute stored `mem_node.degree` from actual unique `mem_mention` rows. */
+	function refreshGraphDegrees({ scopeKey } = {}) {
+		const hasScope = typeof scopeKey === 'string'
+		const scopeSql = hasScope ? ' AND scope_key = ?' : ''
+		const scopeArgs = hasScope ? [scopeKey] : []
+		const mismatchRow = prepare(
+			'SELECT COUNT(*) AS c FROM mem_node WHERE degree != (SELECT COUNT(*) FROM mem_mention WHERE mem_mention.node_id = mem_node.id)' + scopeSql,
+		).get(...scopeArgs)
+		const mismatchesBefore = Number(mismatchRow?.c ?? 0)
+		if (mismatchesBefore === 0) {
+			return { nodesUpdated: 0, mismatchesBefore: 0 }
+		}
+		const info = prepare(
+			'UPDATE mem_node SET degree = (SELECT COUNT(*) FROM mem_mention WHERE mem_mention.node_id = mem_node.id)' +
+				' WHERE degree != (SELECT COUNT(*) FROM mem_mention WHERE mem_mention.node_id = mem_node.id)' + scopeSql,
+		).run(...scopeArgs)
+		return { nodesUpdated: Number(info.changes ?? 0), mismatchesBefore }
+	}
+
+	/** Return graph integrity, dangling-mention, and coverage health metrics without mutating state. */
+	function getGraphHealth() {
+		return computeGraphHealth(prepare)
+	}
+
+	/** Remove mentions pointing to missing/deleted raws, facts, or digests and prune isolated nodes. */
 	function pruneOrphanGraphEdges(options = {}) {
 		const minMentions = Number.isInteger(options?.minMentions) && options.minMentions > 0 ? options.minMentions : 2
 		const result = inTransaction(() => {
-			const edgeDel = prepare(
+			const rawEdgeDel = prepare(
 				"DELETE FROM mem_mention WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_mention.ref_id)",
+			).run()
+			const factEdgeDel = prepare(
+				"DELETE FROM mem_mention WHERE ref_type = 'fact' AND NOT EXISTS (SELECT 1 FROM mem_fact WHERE mem_fact.id = mem_mention.ref_id)",
+			).run()
+			const digestEdgeDel = prepare(
+				"DELETE FROM mem_mention WHERE ref_type = 'digest' AND NOT EXISTS (SELECT 1 FROM tool_digest WHERE tool_digest.id = mem_mention.ref_id AND tool_digest.deleted_at IS NULL AND tool_digest.retired_at IS NULL)",
 			).run()
 			let weakEdgesRemoved = 0
 			if (minMentions > 1) {
@@ -1408,10 +1555,18 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			const nodeDel = prepare(
 				'DELETE FROM mem_node WHERE NOT EXISTS (SELECT 1 FROM mem_mention WHERE mem_mention.node_id = mem_node.id)',
 			).run()
+			const refreshed = refreshGraphDegrees()
+			const rawEdgesRemoved = Number(rawEdgeDel.changes ?? 0)
+			const factEdgesRemoved = Number(factEdgeDel.changes ?? 0)
+			const digestEdgesRemoved = Number(digestEdgeDel.changes ?? 0)
 			return {
-				edgesRemoved: Number(edgeDel.changes ?? 0),
+				edgesRemoved: rawEdgesRemoved + factEdgesRemoved + digestEdgesRemoved,
+				rawEdgesRemoved,
+				factEdgesRemoved,
+				digestEdgesRemoved,
 				weakEdgesRemoved,
 				nodesRemoved: Number(nodeDel.changes ?? 0),
+				nodesUpdated: refreshed.nodesUpdated,
 				minMentions,
 			}
 		})
@@ -1419,6 +1574,44 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		// catch it anyway, and clearing costs one lookup.
 		nodeIdCache.clear()
 		return result
+	}
+
+	/** Inspect or repair dangling mentions and mismatched degrees. Default is dry-run (`apply: false`). */
+	function repairGraph({ apply = false } = {}) {
+		const before = getGraphHealth()
+		if (apply !== true) {
+			return {
+				applied: false,
+				before,
+				after: before,
+				changesApplied: {
+					edgesRemoved: 0,
+					rawEdgesRemoved: 0,
+					factEdgesRemoved: 0,
+					digestEdgesRemoved: 0,
+					weakEdgesRemoved: 0,
+					nodesRemoved: 0,
+					nodesUpdated: 0,
+				},
+			}
+		}
+		const pruned = pruneOrphanGraphEdges()
+		const refreshed = refreshGraphDegrees()
+		const after = getGraphHealth()
+		return {
+			applied: true,
+			before,
+			after,
+			changesApplied: {
+				edgesRemoved: pruned.edgesRemoved,
+				rawEdgesRemoved: pruned.rawEdgesRemoved,
+				factEdgesRemoved: pruned.factEdgesRemoved,
+				digestEdgesRemoved: pruned.digestEdgesRemoved,
+				weakEdgesRemoved: pruned.weakEdgesRemoved,
+				nodesRemoved: pruned.nodesRemoved,
+				nodesUpdated: pruned.nodesUpdated + refreshed.nodesUpdated,
+			},
+		}
 	}
 
 	return {
@@ -1439,6 +1632,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		pruneHistoricalFacts,
 		pruneNoisyGraphNodes,
 		pruneOrphanGraphEdges,
+		refreshGraphDegrees,
+		getGraphHealth,
+		repairGraph,
 	}
 }
 

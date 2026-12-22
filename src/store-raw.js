@@ -949,6 +949,13 @@ export function createRawMethods({
 					}
 				}
 				if (removedRowids.length > 0) segDel.run(JSON.stringify(removedRowids))
+				if (removed > 0) {
+					try {
+						graphMethods.refreshGraphDegrees()
+					} catch {
+						// Degree refresh is best-effort for mocked schemas.
+					}
+				}
 				doomedIds = doomed.map((entry) => entry.id)
 			}
 			if (detachedDigests > 0) bumpDigestRevision()
