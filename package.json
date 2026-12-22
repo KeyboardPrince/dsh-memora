@@ -49,6 +49,7 @@
     "verify:recall-precision": "node scripts/eval-memory.mjs --require-real-bge --only-precision-gate",
     "eval:l0-blind": "node scripts/eval-l0-blind.mjs",
     "eval:raw-timeline": "node scripts/eval-raw-timeline.mjs",
+    "audit:graph": "node scripts/audit-graph.mjs",
     "sync-locale": "node scripts/sync-locale.mjs"
   },
   "dsh": {

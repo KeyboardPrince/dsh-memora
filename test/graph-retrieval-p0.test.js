@@ -170,3 +170,39 @@ test('repairGraph supports dry-run without mutating and apply mode with full rep
 		assert.ok(applied.changesApplied.nodesUpdated >= 1)
 	})
 })
+
+test('audit-graph reports degree mismatch and coverage buckets', async () => {
+	const { auditGraph } = await import('../scripts/audit-graph.mjs')
+	withTempStore(({ store, dbPath }) => {
+		const coveredRaw = store.insertRaw({
+			text: '排查 `src/db.js` 锁库问题',
+			scopeKind: 'project',
+			scopeKey: 'proj-a',
+			role: 'user',
+		})
+		const noEntityRaw = store.insertRaw({
+			text: '今天天气不错，晚上去吃拉面吧',
+			scopeKind: 'project',
+			scopeKey: 'proj-a',
+			role: 'user',
+		})
+		assert.ok(coveredRaw && noEntityRaw)
+
+		const node = store.db
+			.prepare("SELECT id FROM mem_node WHERE scope_key = 'proj-a' AND norm_name = 'src/db.js'")
+			.get()
+		store.db.prepare('UPDATE mem_node SET degree = 7 WHERE id = ?').run(node.id)
+
+		const report = auditGraph({ dbPath })
+		assert.equal(report.nodes, 1)
+		assert.equal(report.mentions, 1)
+		assert.equal(report.degreeMismatches, 1)
+		assert.equal(report.degreeDelta, 6)
+		assert.equal(report.coverage.raw.covered, 1)
+		assert.equal(report.coverage.raw.total, 2)
+		assert.equal(report.uncovered.raw.noEntity, 1)
+		assert.ok(Array.isArray(report.topHubs))
+		assert.equal(report.topHubs.length, 1)
+		assert.equal(report.topHubs[0].actualMentions, 1)
+	})
+})
