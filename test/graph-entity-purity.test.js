@@ -24,6 +24,26 @@ test('extractEntities rejects wrapper errors, git refs, event names, and short c
 	assert.ok(names.includes('sqlite_busy'))
 })
 
+test('extractEntities picks up high-precision paths, identifiers, acronyms, and titles', () => {
+	const text =
+		'检查 task_hint 是否正确，参考 MCP、ID 和 SELECT，运行 --apply，复习《自动控制原理》，' +
+		'并确认 GraphRAG 与 HEAD 不要混成同一类实体，然后修改 ' +
+		'@C:\\Users\\Administrator\\Desktop\\dsh_memora_tool_registration_fix.md。'
+	const entities = extractEntities(text)
+	const names = new Set(entities.map((entity) => entity.normName))
+
+	assert.ok(names.has('dsh_memora_tool_registration_fix.md'))
+	assert.ok(!names.has('dsh_memora_tool_registration_fix'), 'path-shaped snake_case must not split into a second node')
+	assert.ok(names.has('mcp'))
+	assert.ok(names.has('task_hint'))
+	assert.ok(names.has('--apply'))
+	assert.ok(names.has('自动控制原理'))
+	assert.ok(names.has('graphrag'))
+	assert.ok(!names.has('id'), 'common two-letter words must not become acronym nodes')
+	assert.ok(!names.has('select'), 'uppercase SQL keywords must not become acronym nodes')
+	assert.ok(!names.has('head'), 'noisy all-caps words must stay out of the graph')
+})
+
 test('pruneNoisyGraphNodes removes pre-existing dirty nodes without touching valid nodes', () => {
 	const home = mkdtempSync(join(tmpdir(), 'memora-prune-graph-'))
 	const store = openStore(join(home, 'mind.db'))

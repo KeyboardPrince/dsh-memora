@@ -16,8 +16,15 @@ const ERROR_CODE_RE =
 const BACKTICK_RE = /`([^`\n]{2,48})`/g
 const PACKAGE_HYPHEN_RE = /\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b/gi
 const TOPIC_TAG_RE = /\[专题[:：]([^\]\s]{1,32})\]/g
+const WINDOWS_PATH_RE = /[A-Za-z]:[\\/][^\s<>|，。；：、）】?]+/g
+const AT_PATH_RE = /@((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8})/g
+const SNAKE_CASE_RE = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g
+const CLI_FLAG_RE = /(^|\s)(--[a-z][a-z0-9-]{1,32})\b/g
+const CAMEL_CASE_RE = /\b(?=[A-Za-z0-9]*[a-z][A-Z])[A-Za-z][A-Za-z0-9]{2,31}\b/g
+const ACRONYM_RE = /\b[A-Z]{2,12}\b/g
+const BOOK_TITLE_RE = /《([^》\n]{2,40})》/g
 const KNOWN_TECH_RE =
-	/\b(?:SQLite|PostgreSQL|Postgres|MySQL|MongoDB|Redis|Qdrant|Milvus|Neo4j|Docker|Kubernetes|K8s|Windows|NTFS|Linux|macOS|Node\.?js|DeepSeek|OpenAI|Anthropic|React|Vue|Electron|Tauri|Cordis|Vitest|Jest|ONNX|WAL|FTS5|RRF|BM25|JWT|OAuth|CORS|HTTPS|HTTP2|gRPC|GraphQL|WebSocket|KV-Cache|PRAGMA|pnpm|npm|yarn|bun|git|bge-small-zh-v1\.5|sqlite-vec)\b/gi
+	/\b(?:SQLite|PostgreSQL|Postgres|MySQL|MongoDB|Redis|Qdrant|Milvus|Neo4j|Docker|Kubernetes|K8s|Windows|NTFS|Linux|macOS|Node\.?js|DeepSeek|Gemini|Claude|OpenAI|Anthropic|React|Vue|Electron|Tauri|Cordis|Vitest|Jest|ONNX|WAL|FTS5|RRF|BM25|JWT|OAuth|CORS|HTTPS|HTTP2|gRPC|GraphQL|WebSocket|KV-Cache|PRAGMA|pnpm|npm|yarn|bun|git|bge-small-zh-v1\.5|sqlite-vec)\b/gi
 
 const FIX_CUE_RE = /修复|解决|搞定|彻底稳|改用|改为|换成|加上|开启|避免|兜底|fix(?:ed)?|resolv(?:ed)?|solv(?:ed)?/i
 const CAUSE_CUE_RE = /报错|失败|导致|触发|卡死|锁库|崩溃|溢出|冲突|error|fail(?:ed)?|crash|lock(?:ed)?|timeout/i
@@ -36,11 +43,98 @@ const NOISY_ENTITY_NAMES = new Set([
 	'exit',
 	'exists',
 	'equiv',
+	'head',
+	'readme',
+	'todo',
+	'fixme',
+	'note',
+	'warning',
+	'info',
+	'ok',
+	'memory',
+])
+const SHORT_ACRONYM_ALLOW = new Set(['ai', 'ui', 'ux', 'db', 'pr', 'ci', 'io', 'os', 'ip', 'js', 'ts', 'go', 'md', 'qa'])
+const NOISY_ACRONYMS = new Set([
+	'head',
+	'readme',
+	'todo',
+	'fixme',
+	'note',
+	'warning',
+	'info',
+	'ok',
+	'memory',
+	'no',
+	'or',
+	'if',
+	'on',
+	'in',
+	'is',
+	'as',
+	'to',
+	'by',
+	'vs',
+	'up',
+	'do',
+	'at',
+	'be',
+	'so',
+	'we',
+	'he',
+	'it',
+	'my',
+	'me',
+	'us',
+	'uk',
+	'tv',
+	'cd',
+	'wip',
+	'bug',
+	'and',
+	'the',
+	'for',
+	'with',
+	'select',
+	'from',
+	'where',
+	'delete',
+	'update',
+	'insert',
+	'limit',
+	'order',
+	'group',
+	'count',
+	'table',
+	'index',
+	'begin',
+	'commit',
+	'rollback',
+	'join',
+	'left',
+	'right',
+	'inner',
+	'outer',
+	'union',
+	'case',
+	'when',
+	'then',
+	'else',
+	'end',
+	'like',
+	'having',
+	'offset',
+	'distinct',
+	'values',
+	'null',
+	'true',
+	'false',
+	'set',
 ])
 const NOISY_GIT_REF_RE = /^(?:origin|upstream|refs|heads|tags|head)\//
 const NOISY_EVENT_RE = /^(?:agent|session|turn|step|tool|compaction|user|assistant|system|command|context|compact)\//
 const HEX_HASH_RE = /^[0-9a-f]{7,12}$/
 const FILE_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1|txt|toml|env)$/i
+const FILE_SUFFIX_RE = /^\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1|txt|toml|env)\b/i
 const REPO_PATH_PREFIX_RE = /^(?:(?:src|test|scripts|docs|locale)\/|\.\.?\/)/
 
 function isNoisyEntityName(normName, kind) {
@@ -56,6 +150,17 @@ function isNoisyEntityName(normName, kind) {
 function classifyBacktickToken(sym) {
 	if (!sym.includes('/')) return 'symbol'
 	return FILE_EXT_RE.test(sym) || REPO_PATH_PREFIX_RE.test(sym) ? 'file' : 'symbol'
+}
+
+function isPathEmbedded(text, start, length) {
+	const before = start > 0 ? text[start - 1] : ''
+	if (before === '\\' || before === '/' || before === ':') return true
+	return FILE_SUFFIX_RE.test(text.slice(start + length))
+}
+
+function isInsideSpans(spans, start, length) {
+	const end = start + length
+	return spans.some(([spanStart, spanEnd]) => start >= spanStart && end <= spanEnd)
 }
 
 function mintFactId() {
@@ -122,8 +227,10 @@ export function extractEntities(text, extraEntities = []) {
 		add(m[0], 'tech')
 	}
 
+	const backtickSpans = []
 	BACKTICK_RE.lastIndex = 0
 	while ((m = BACKTICK_RE.exec(bounded)) !== null) {
+		backtickSpans.push([m.index, m.index + m[0].length])
 		const sym = m[1].trim()
 		if (sym.length >= 2 && sym.length <= 48 && !/\s{2,}/.test(sym)) {
 			add(sym, classifyBacktickToken(sym))
@@ -134,6 +241,52 @@ export function extractEntities(text, extraEntities = []) {
 	while ((m = PACKAGE_HYPHEN_RE.exec(bounded)) !== null) {
 		const pkg = m[1]
 		if (pkg.length >= 4 && !/^\d+-\d+$/.test(pkg)) add(pkg, 'tech')
+	}
+
+	WINDOWS_PATH_RE.lastIndex = 0
+	while ((m = WINDOWS_PATH_RE.exec(bounded)) !== null) {
+		const path = m[0].replace(/[)\]）】>，。；：,;]+$/, '')
+		const basename = path.split(/[\\/]/).pop()
+		if (!basename || !FILE_EXT_RE.test(basename)) continue
+		add(basename, 'file')
+	}
+
+	AT_PATH_RE.lastIndex = 0
+	while ((m = AT_PATH_RE.exec(bounded)) !== null) {
+		if (FILE_EXT_RE.test(m[1])) add(m[1], 'file')
+	}
+
+	SNAKE_CASE_RE.lastIndex = 0
+	while ((m = SNAKE_CASE_RE.exec(bounded)) !== null) {
+		if (!isInsideSpans(backtickSpans, m.index, m[0].length) && !isPathEmbedded(bounded, m.index, m[0].length)) {
+			add(m[0], 'symbol')
+		}
+	}
+
+	CLI_FLAG_RE.lastIndex = 0
+	while ((m = CLI_FLAG_RE.exec(bounded)) !== null) {
+		const start = m.index + m[1].length
+		if (!isInsideSpans(backtickSpans, start, m[2].length)) add(m[2], 'tech')
+	}
+
+	CAMEL_CASE_RE.lastIndex = 0
+	while ((m = CAMEL_CASE_RE.exec(bounded)) !== null) {
+		if (!isInsideSpans(backtickSpans, m.index, m[0].length)) add(m[0], 'tech')
+	}
+
+	ACRONYM_RE.lastIndex = 0
+	while ((m = ACRONYM_RE.exec(bounded)) !== null) {
+		const acronym = m[0]
+		const norm = acronym.toLowerCase()
+		if (isInsideSpans(backtickSpans, m.index, acronym.length)) continue
+		if (acronym.length === 2 && !SHORT_ACRONYM_ALLOW.has(norm)) continue
+		if (NOISY_ACRONYMS.has(norm)) continue
+		add(acronym, 'tech')
+	}
+
+	BOOK_TITLE_RE.lastIndex = 0
+	while ((m = BOOK_TITLE_RE.exec(bounded)) !== null) {
+		add(m[1].replaceAll('**', '').trim(), 'work')
 	}
 
 	return [...found.values()]
@@ -1626,6 +1779,113 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		}
 	}
 
+	/** Re-extract every live raw, fact, and digest with the current extractor. Default is dry-run. */
+	function rebuildGraphIndex({ apply = false } = {}) {
+		const before = getGraphHealth()
+		if (apply !== true) {
+			return {
+				applied: false,
+				before,
+				after: before,
+				changesApplied: {
+					rawsIndexed: 0,
+					factsIndexed: 0,
+					digestsIndexed: 0,
+					edgesRemoved: 0,
+					nodesRemoved: 0,
+					nodesUpdated: 0,
+				},
+				topNodes: [],
+			}
+		}
+
+		const changes = inTransaction(() => {
+			prepare('DELETE FROM mem_mention').run()
+			prepare('DELETE FROM mem_node').run()
+			nodeIdCache.clear()
+
+			let rawsIndexed = 0
+			const raws = prepare(
+				`SELECT id, text, scope_kind AS scopeKind, scope_key AS scopeKey, ts
+				 FROM raw
+				 WHERE deleted_at IS NULL AND retired_at IS NULL`,
+			).all()
+			for (const row of raws) {
+				const written = indexEntitiesForRef({
+					refType: 'raw',
+					refId: row.id,
+					text: row.text,
+					scopeKey: row.scopeKind === SCOPE_PROJECT ? row.scopeKey : PERSON_SCOPE_KEY,
+					ts: row.ts,
+				})
+				if (written > 0) rawsIndexed += 1
+			}
+
+			let factsIndexed = 0
+			const facts = prepare(
+				`SELECT id, summary, scope_kind AS scopeKind, scope_key AS scopeKey, event_ts AS eventTs
+				 FROM mem_fact`,
+			).all()
+			for (const row of facts) {
+				const written = indexEntitiesForRef({
+					refType: 'fact',
+					refId: row.id,
+					text: row.summary,
+					scopeKey: row.scopeKind === SCOPE_PROJECT ? row.scopeKey : PERSON_SCOPE_KEY,
+					ts: row.eventTs,
+				})
+				if (written > 0) factsIndexed += 1
+			}
+
+			let digestsIndexed = 0
+			const digests = prepare(
+				`SELECT id, summary, entities, scope_kind AS scopeKind, scope_key AS scopeKey, ts
+				 FROM tool_digest
+				 WHERE deleted_at IS NULL AND retired_at IS NULL`,
+			).all()
+			for (const row of digests) {
+				let entities = []
+				try {
+					const parsed = JSON.parse(row.entities ?? '[]')
+					if (Array.isArray(parsed)) entities = parsed.filter((value) => typeof value === 'string' && value !== '')
+				} catch {
+					entities = []
+				}
+				const written = indexEntitiesForRef({
+					refType: 'digest',
+					refId: row.id,
+					text: row.summary,
+					scopeKey: row.scopeKind === SCOPE_PROJECT ? row.scopeKey : PERSON_SCOPE_KEY,
+					ts: row.ts,
+					extraEntities: entities,
+				})
+				if (written > 0) digestsIndexed += 1
+			}
+
+			const pruned = pruneOrphanGraphEdges()
+			return { rawsIndexed, factsIndexed, digestsIndexed, pruned }
+		})
+		nodeIdCache.clear()
+		const after = getGraphHealth()
+		const topNodes = prepare(
+			'SELECT display_name AS displayName, kind, degree FROM mem_node ORDER BY degree DESC, norm_name LIMIT 25',
+		).all()
+		return {
+			applied: true,
+			before,
+			after,
+			changesApplied: {
+				rawsIndexed: changes.rawsIndexed,
+				factsIndexed: changes.factsIndexed,
+				digestsIndexed: changes.digestsIndexed,
+				edgesRemoved: changes.pruned.edgesRemoved,
+				nodesRemoved: changes.pruned.nodesRemoved,
+				nodesUpdated: changes.pruned.nodesUpdated,
+			},
+			topNodes,
+		}
+	}
+
 	return {
 		indexEntitiesForRef,
 		expandGraph,
@@ -1647,6 +1907,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		refreshGraphDegrees,
 		getGraphHealth,
 		repairGraph,
+		rebuildGraphIndex,
 	}
 }
 

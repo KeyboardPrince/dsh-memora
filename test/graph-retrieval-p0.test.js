@@ -171,6 +171,39 @@ test('repairGraph supports dry-run without mutating and apply mode with full rep
 	})
 })
 
+test('rebuildGraphIndex previews safely and rebuilds the graph from current entities', () => {
+	withTempStore(({ store }) => {
+		const r1 = store.insertRaw({
+			text: '检查 src/rebuild.js 和 task_hint 的正确性',
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			role: 'user',
+		})
+		const r2 = store.insertRaw({
+			text: '再次确认 src/rebuild.js 的修复结果',
+			scopeKind: 'project',
+			scopeKey: 'p1',
+			role: 'assistant',
+		})
+		assert.ok(r1 && r2)
+
+		store.db.exec('DELETE FROM mem_mention; DELETE FROM mem_node;')
+		assert.equal(store.getGraphHealth().mentions, 0)
+
+		const dry = store.rebuildGraphIndex({ apply: false })
+		assert.equal(dry.applied, false)
+		assert.equal(store.getGraphHealth().mentions, 0)
+
+		const applied = store.rebuildGraphIndex({ apply: true })
+		assert.equal(applied.applied, true)
+		assert.ok(applied.changesApplied.rawsIndexed >= 2)
+		assert.equal(applied.after.degreeMismatches, 0)
+		assert.equal(applied.after.danglingMentions.total, 0)
+		assert.ok(applied.after.coverage.raw.covered >= 2)
+		assert.ok(applied.topNodes.length >= 1)
+	})
+})
+
 test('audit-graph reports degree mismatch and coverage buckets', async () => {
 	const { auditGraph } = await import('../scripts/audit-graph.mjs')
 	withTempStore(({ store, dbPath }) => {
