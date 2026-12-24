@@ -8,7 +8,7 @@
  * directory.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -38,7 +38,6 @@ import {
 import { extractRecallQuery, runProactiveRecall } from '../src/proactive.js'
 import { searchRaws } from '../src/retrieve.js'
 import { MEMORY_DELTA_SECTION } from '../src/session-cache.js'
-import { extractEntities } from '../src/graph.js'
 import { openStore, ROLE_USER } from '../src/store.js'
 import { createFlatVectorIndex } from '../src/vec-index.js'
 import { tokenizeForIndex } from '../src/tokenize.js'
@@ -314,12 +313,19 @@ test('getStandingSourceStamp tracks all 6 inputs (global/workspace MEMORY.md, gl
 		const stamp5 = getStandingSourceStamp(home, repo)
 		assert.notEqual(stamp5, stamp4, 'workspaces.json')
 
-		const extra = join(paths.workspacesDir, 'other-000000000000')
-		mkdirSync(extra, { recursive: true })
-		const stamp6 = getStandingSourceStamp(home, repo)
-		assert.notEqual(stamp6, stamp5, 'workspaces/ dir')
-		renameSync(extra, join(paths.workspacesDir, 'renamed-000000000000'))
-		assert.notEqual(getStandingSourceStamp(home, repo), stamp6, 'renaming a workspace directory')
+	const extra = join(paths.workspacesDir, 'other-000000000000')
+	mkdirSync(extra, { recursive: true })
+	const stamp6 = getStandingSourceStamp(home, repo)
+	assert.notEqual(stamp6, stamp5, 'workspaces/ dir')
+	// Renaming a child directory does not move the parent's mtime on NTFS, so the
+	// two changes the stamp can actually observe are pinned explicitly: the
+	// workspaces/ directory mtime, and the loss of the current workspace path.
+	const bumped = new Date(Date.now() + 5000)
+	utimesSync(paths.workspacesDir, bumped, bumped)
+	const stamp7 = getStandingSourceStamp(home, repo)
+	assert.notEqual(stamp7, stamp6, 'workspaces/ dir mtime')
+	renameSync(dirname(ws.path), join(paths.workspacesDir, 'renamed-current'))
+	assert.notEqual(getStandingSourceStamp(home, repo), stamp7, 'renaming the current workspace directory drops its MEMORY.md path')
 	} finally {
 		rmSync(home, { recursive: true, force: true })
 	}
@@ -495,7 +501,7 @@ test('openDatabase sets PRAGMA user_version, opens fresh DB cleanly without POST
 		for (const dead of DEAD_LEGACY_TABLES) {
 			assert.equal(names.has(dead), false, dead + ' is not created in a fresh database')
 		}
-		assert.equal(ACTIVE_TABLES.length, 13, 'thirteen tables are still live')
+		assert.equal(ACTIVE_TABLES.length, 11, 'eleven tables are still live after removing mem_node and mem_mention')
 		for (const active of ACTIVE_TABLES) {
 			assert.equal(names.has(active), true, active + ' exists')
 		}
@@ -737,296 +743,6 @@ test('legacy DB already on contentless raw_fts_seg with fts_seg_v1_rowid >= MAX(
 	}
 })
 
-// ---- Task 6: mem_mention replaces mem_edge, behind a checked VACUUM INTO backup ----
-
-/** Two texts that mention the same ten entities, one with a fix cue and one with only a cause cue. */
-const FIX_TEXT =
-	'修复 src/db.js 与 src/store-raw.js 的 SQLITE_BUSY 报错：给 `PRAGMA busy_timeout` 加上重试，改用 pnpm 安装 sqlite-vec，并用 `nodeIdCache` 兜底'
-const CAUSE_TEXT =
-	'src/db.js 与 src/store-raw.js 的 SQLITE_BUSY 报错导致锁库，`PRAGMA busy_timeout`、pnpm、sqlite-vec、`nodeIdCache` 都牵涉其中'
-
-test('indexEntitiesForRef writes O(k) rows with relationForMention, is idempotent, and never downgrades fixes to causes', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-mention-'))
-	const store = openStore(join(dir, 'mind', 'mind.db'))
-	try {
-		assert.equal(extractEntities(FIX_TEXT).length, 10, 'the fixture really carries ten entities')
-		const rawId = store.insertRaw({ text: FIX_TEXT, role: ROLE_USER, ts: 1_000 })
-
-		const count = () =>
-			store.db.prepare('SELECT COUNT(*) AS n FROM mem_mention WHERE ref_type = ? AND ref_id = ?').get('raw', rawId).n
-		assert.equal(count(), 10, 'one row per entity, not one per pair')
-		const relations = store.db
-			.prepare('SELECT relation, weight, ts FROM mem_mention WHERE ref_type = ? AND ref_id = ?')
-			.all('raw', rawId)
-		assert.equal(relations.length, 10)
-		for (const row of relations) {
-			assert.equal(row.relation, 'fixes', 'a fix cue wins over the error in the same sentence')
-			assert.equal(row.weight, 1.35)
-			assert.equal(row.ts, 1_000)
-		}
-
-		store.indexEntitiesForRef({ refType: 'raw', refId: rawId, text: CAUSE_TEXT, scopeKey: '', ts: 2_000 })
-		assert.equal(count(), 10, 're-indexing the same ref is idempotent')
-		const after = store.db
-			.prepare('SELECT relation, ts FROM mem_mention WHERE ref_type = ? AND ref_id = ?')
-			.all('raw', rawId)
-		for (const row of after) {
-			assert.equal(row.relation, 'fixes', 'a cause cue never downgrades a fixes relation')
-			assert.equal(row.ts, 2_000, 'the newer stamp wins')
-		}
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
-
-test('nodeIdCache hit preserves degree, longest display_name, and recovers cleanly after pruneOrphanGraphEdges', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-nodecache-'))
-	const store = openStore(join(dir, 'mind', 'mind.db'))
-	try {
-		const first = store.insertRaw({ text: '排查 src/db.js 的 SQLITE_BUSY', role: ROLE_USER, ts: 1_000 })
-		// The same node, reached a second time: this is the cache hit, and the
-		// longer display name is the one that has to survive.
-		store.indexEntitiesForRef({
-			refType: 'raw',
-			refId: first,
-			text: '排查 src/db.js 的 SQLITE_BUSY',
-			extraEntities: ['./src/db.js'],
-			ts: 2_000,
-		})
-		const node = store.db
-			.prepare(`SELECT id, degree, display_name AS displayName FROM mem_node WHERE norm_name = 'src/db.js'`)
-			.get()
-		assert.equal(node.degree, 2, 'a cache hit still counts the mention')
-		assert.equal(node.displayName, './src/db.js', 'the longest display name wins')
-
-		store.softDeleteRaw(first)
-		store.purgeDeletedRaws({ all: true })
-		const pruned = store.pruneOrphanGraphEdges()
-		assert.ok(pruned.nodesRemoved >= 1, 'a node nothing mentions any more is removed')
-
-		const again = store.insertRaw({ text: '又遇到 src/db.js 的 SQLITE_BUSY', role: ROLE_USER, ts: 3_000 })
-		const orphans = store.db
-			.prepare('SELECT COUNT(*) AS n FROM mem_mention m WHERE NOT EXISTS (SELECT 1 FROM mem_node n WHERE n.id = m.node_id)')
-			.get().n
-		assert.equal(orphans, 0, 'a stale cache entry must not leave a mention pointing at a deleted node')
-		assert.ok(store.expandGraph({ query: 'src/db.js' }).rawScores.has(again), 'the rebuilt node is walked normally')
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
-
-test('expandGraph uses COVERING INDEX idx_mem_mention_node_rank, excludes seedIds from neighbors, applies relationBoost, and preserves degDamp in Hop-2', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-walk-'))
-	const store = openStore(join(dir, 'mind', 'mind.db'))
-	try {
-		const addNode = (normName, displayName, degree) =>
-			Number(
-				store.db
-					.prepare('INSERT INTO mem_node (scope_key, norm_name, display_name, kind, degree) VALUES (?, ?, ?, ?, ?)')
-					.run('', normName, displayName, 'tech', degree).lastInsertRowid,
-			)
-		const mention = store.db.prepare(
-			'INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts) VALUES (?, ?, ?, ?, ?, ?)',
-		)
-
-		const bulk = addNode('bulkseed', 'BulkSeed', 1)
-		for (let i = 0; i < 80; i += 1) {
-			mention.run(bulk, 'raw', 'r_' + i, 'co_occur', i < 10 ? 2.0 : 1.0, 1_000 + i)
-		}
-
-		const plan = store.db
-			.prepare(
-				'EXPLAIN QUERY PLAN SELECT ref_type, ref_id, relation, weight, ts FROM mem_mention WHERE node_id = ? ORDER BY weight DESC, ts DESC LIMIT 64',
-			)
-			.all(bulk)
-		assert.ok(
-			plan.some((row) => /USING COVERING INDEX idx_mem_mention_node_rank/.test(String(row.detail))),
-			'Hop 1 reads the covering index and sorts nothing: ' + JSON.stringify(plan),
-		)
-
-		const bulkScores = store.expandGraph({ query: 'bulkseed' }).rawScores
-		for (let i = 0; i < 10; i += 1) {
-			assert.ok(bulkScores.has('r_' + i), 'the heaviest mentions survive the 64-row window')
-		}
-		assert.equal(bulkScores.size, 64, 'the window is applied')
-
-		const seed = addNode('seednode', 'SeedNode', 1)
-		const fixer = addNode('fixnode', 'FixNode', 1)
-		const coNode = addNode('conode', 'CoNode', 1)
-		mention.run(seed, 'raw', 'r_hot', 'co_occur', 2.0, 5_000)
-		mention.run(seed, 'raw', 'r_cold', 'co_occur', 1.0, 4_000)
-		mention.run(fixer, 'raw', 'r_hot', 'fixes', 1.35, 5_000)
-		mention.run(fixer, 'raw', 'r_hop2', 'co_occur', 1.0, 5_000)
-		mention.run(coNode, 'raw', 'r_hot', 'co_occur', 1.0, 5_000)
-
-		const walk = store.expandGraph({ query: 'seednode' })
-		assert.deepEqual(walk.seedEntities, ['SeedNode'])
-		assert.deepEqual(
-			walk.neighborEntities,
-			['FixNode', 'CoNode'],
-			'the seed is never its own neighbour, and relationBoost orders the rest',
-		)
-
-		const damping = 1 / Math.log2(2 + 1)
-		const hop1 = 2.0 * damping
-		assert.ok(Math.abs(walk.rawScores.get('r_cold') - 1.0 * damping) < 1e-9, 'Hop 1 scores the seed mention')
-		const expectedHot = hop1 + 0.45 * (hop1 * 1.35) * 1.35 * damping + 0.45 * hop1 * 1.0 * damping
-		assert.ok(
-			Math.abs(walk.rawScores.get('r_hot') - expectedHot) < 1e-9,
-			'the shared document also collects Hop 2: ' + walk.rawScores.get('r_hot') + ' vs ' + expectedHot,
-		)
-		const expectedHop2 = 0.45 * (hop1 * 1.35) * 1.0 * damping
-		assert.ok(
-			Math.abs(walk.rawScores.get('r_hop2') - expectedHop2) < 1e-9,
-			'Hop 2 keeps the degree damping: ' + walk.rawScores.get('r_hop2') + ' vs ' + expectedHop2,
-		)
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
-
-test('expandGraph 2-hop recall and getFactRelations work over mem_mention with fixes/causes weighting', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-hop2-'))
-	const store = openStore(join(dir, 'mind', 'mind.db'))
-	try {
-		const broken = store.insertRaw({
-			text: 'SQLITE_BUSY 报错导致 src/db.js 锁库，pnpm 重装依赖',
-			role: ROLE_USER,
-			ts: 1_000,
-		})
-		const fixed = store.insertRaw({ text: '给 src/db.js 加上 busy_timeout 重试', role: ROLE_USER, ts: 2_000 })
-
-		const walk = store.expandGraph({ query: 'SQLITE_BUSY' })
-		assert.ok(walk.rawScores.has(broken), 'the fragment that names the error is a direct hit')
-		assert.ok(walk.rawScores.has(fixed), 'the fragment that shares only an entity is reached in Hop 2')
-
-		const fact = store.upsertFact({
-			subject: '数据库',
-			predicate: '锁库',
-			object: 'SQLITE_BUSY',
-			summary: 'SQLITE_BUSY 报错导致 src/db.js 锁库',
-			eventTs: 3_000,
-		})
-		const relations = store.getFactRelations([fact.id])
-		assert.deepEqual(
-			relations.entities.map((entity) => entity.name).sort(),
-			['SQLITE_BUSY', 'src/db.js'],
-			'the entities the fact itself mentions',
-		)
-		assert.ok(relations.neighbors.length > 0, 'a co-occurring entity is a neighbour')
-		const pnpm = relations.neighbors.find((neighbor) => neighbor.name === 'pnpm')
-		assert.ok(pnpm, 'pnpm shares a document with the fact entities: ' + JSON.stringify(relations.neighbors))
-		assert.equal(pnpm.relation, 'causes', 'the relation of the shared document is reported')
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
-
-/**
- * Build a file that still carries `mem_edge`, the way a pre-v4 database does.
- *
- * @param path - where the database file goes.
- * @param rows - how many edge rows to write before the upgrade.
- */
-function seedLegacyEdgeFile(path, rows) {
-	const seeded = openDatabase(path)
-	seeded.exec(`CREATE TABLE mem_edge (
-		src_id INTEGER NOT NULL,
-		dst_id INTEGER NOT NULL,
-		relation TEXT NOT NULL,
-		ref_type TEXT NOT NULL,
-		ref_id TEXT NOT NULL,
-		weight REAL NOT NULL DEFAULT 1.0,
-		ts INTEGER NOT NULL,
-		PRIMARY KEY (src_id, dst_id, ref_type, ref_id)
-	)`)
-	const ins = seeded.prepare(
-		'INSERT INTO mem_edge (src_id, dst_id, relation, ref_type, ref_id, weight, ts) VALUES (?, ?, ?, ?, ?, ?, ?)',
-	)
-	for (let i = 0; i < rows; i += 1) {
-		ins.run(1, 2, 'co_occur', 'raw', 'r_' + i, 1.0, 1_000 + i)
-	}
-	seeded.exec('PRAGMA user_version = 0')
-	seeded.close()
-}
-
-test('legacy WAL DB with active concurrent reader verifies VACUUM INTO backup return value before migrating mem_edge', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-perf-backup-'))
-	const path = join(dir, 'mind', 'mind.db')
-	seedLegacyEdgeFile(path, 100)
-
-	const writer = new DatabaseSync(path)
-	const reader = new DatabaseSync(path, { readOnly: true })
-	try {
-		writer.exec('PRAGMA journal_mode = WAL')
-		// The reader pins the snapshot it opened on, so the sixty rows the writer
-		// adds afterwards stay in the WAL and are never checkpointed into the file.
-		reader.exec('BEGIN')
-		assert.equal(reader.prepare('SELECT COUNT(*) AS n FROM mem_edge').get().n, 100)
-		const ins = writer.prepare(
-			'INSERT INTO mem_edge (src_id, dst_id, relation, ref_type, ref_id, weight, ts) VALUES (?, ?, ?, ?, ?, ?, ?)',
-		)
-		for (let i = 100; i < 160; i += 1) {
-			ins.run(1, 2, 'co_occur', 'raw', 'r_' + i, 1.0, 1_000 + i)
-		}
-
-		const store = openStore(path)
-		try {
-			const names = new Set(
-				store.db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((row) => row.name),
-			)
-			assert.equal(names.has('mem_edge'), false, 'the old edge table is gone')
-			assert.equal(names.has('mem_mention'), true, 'the projection is in place')
-			assert.equal(
-				store.db.prepare('SELECT COUNT(*) AS n FROM mem_mention').get().n,
-				320,
-				'both endpoints of all 160 edges are projected',
-			)
-		} finally {
-			store.close()
-		}
-
-		const backup = new DatabaseSync(path + '.pre-v4.bak', { readOnly: true })
-		try {
-			assert.equal(
-				backup.prepare('SELECT COUNT(*) AS n FROM mem_edge').get().n,
-				160,
-				'the backup holds every row, including the ones still in the WAL',
-			)
-			assert.ok(
-				backup.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'raw'`).get(),
-				'the backup carries the whole schema',
-			)
-		} finally {
-			backup.close()
-		}
-	} finally {
-		reader.close()
-		writer.close()
-	}
-
-	// A backup that cannot be produced must abort the migration, not lose the table.
-	const other = join(dir, 'other', 'mind.db')
-	seedLegacyEdgeFile(other, 20)
-	mkdirSync(other + '.pre-v4.bak')
-	assert.throws(() => openStore(other), /pre-v4 backup/, 'an unusable backup path aborts the upgrade')
-	const survivor = new DatabaseSync(other)
-	try {
-		assert.ok(
-			survivor.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get(),
-			'mem_edge is still there',
-		)
-		assert.equal(survivor.prepare('SELECT COUNT(*) AS n FROM mem_edge').get().n, 20, 'with every row')
-	} finally {
-		survivor.close()
-	}
-
-	rmSync(dir, { recursive: true, force: true })
-})
 
 // ---- Task 7: chunk-aware backfill filter and same-snapshot covering-index stats ----
 
@@ -1045,13 +761,13 @@ test('listRawWithoutEmbedding skips long raws (>420 chars) that already have raw
 		const chunks = store.listRawChunks(longId)
 		assert.ok(chunks.length > 1, 'the long fragment was sliced into several chunks')
 
-		const pending = store.listRawWithoutEmbedding({ limit: 50 })
+		const pending = store.listRawWithoutEmbedding({ limit: 50, coldDays: 0 })
 		assert.deepEqual(
 			pending.map((row) => row.id),
 			[shortId],
 			'only the un-chunked short fragment still waits for a whole-text vector',
 		)
-		const pendingChunks = store.listRawChunksWithoutEmbedding({ limit: 50 })
+		const pendingChunks = store.listRawChunksWithoutEmbedding({ limit: 50, coldDays: 0 })
 		assert.equal(pendingChunks.length, chunks.length, 'every chunk waits for a vector of its own')
 		assert.ok(pendingChunks.every((row) => row.rawId === longId), 'and they all belong to the long fragment')
 
@@ -1061,7 +777,7 @@ test('listRawWithoutEmbedding skips long raws (>420 chars) that already have raw
 		const hits = store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 })
 		assert.ok(hits.some((hit) => hit.id === longId), 'a chunk vector still recalls the parent fragment')
 		assert.deepEqual(
-			store.listRawWithoutEmbedding({ limit: 50 }).map((row) => row.id),
+			store.listRawWithoutEmbedding({ limit: 50, coldDays: 0 }).map((row) => row.id),
 			[shortId],
 			'embedding the chunks does not put the long fragment back in the whole-text queue',
 		)
@@ -1138,10 +854,10 @@ test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', 
 	seeded.exec('PRAGMA user_version = 4')
 	seeded.close()
 
-	assert.equal(SCHEMA_VERSION, 7, 'schema v7 bumps the schema version')
+	assert.equal(SCHEMA_VERSION, 8, 'schema v8 bumps the schema version')
 	const store = openStore(path)
 	try {
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 7)
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 8)
 		assert.ok(
 			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
 			'the partial index exists after the upgrade',

@@ -3,25 +3,28 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { consolidateMemory, extractFactsFromMarkdown } from './consolidate.js'
+import { resolveMemoryBudget } from './config.js'
+import { consolidateMemory, extractFactsFromMarkdown, isArchivalSectionName } from './consolidate.js'
 import {
-	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
-	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
+	listWorkspaceTopicScopes,
 	readMuseFile,
 	resolveMusePaths,
+	stripHtmlComments,
 } from './muse-files.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { slimExpiredAiRaws } from './skeleton-slim.js'
 import { pruneConsolidateSnapshots } from './slim-snapshots.js'
+import { TOPIC_HEAT_WINDOW_MS, inspectTopicScope } from './topic-health.js'
 
 export const DEFAULT_IDLE_MINUTES = 5
 export const IDLE_MIN_INTERVAL_MS = 60_000
 export const BUDGET_REMINDER_RATIO = 0.85
 
 function charCount(text) {
-	return Array.from(String(text ?? '')).length
+	return effectiveCharCount(text)
 }
 
 function fileSize(path) {
@@ -98,7 +101,7 @@ export function runIdleMaintenance(options = {}) {
 	const aiSlimDays = Number.isFinite(options.aiSlimDays) ? Math.max(0, Math.floor(options.aiSlimDays)) : 30
 	const trashDays = Number.isFinite(options.trashDays) ? Math.max(0, Math.floor(options.trashDays)) : 30
 	const autoConsolidate = options.autoConsolidate !== false
-	const snapshotMaxKeep = Number.isFinite(options.snapshotMaxKeep) ? Math.max(1, Math.floor(options.snapshotMaxKeep)) : 10
+	const snapshotMaxKeep = Number.isFinite(options.snapshotMaxKeep) ? Math.max(1, Math.floor(options.snapshotMaxKeep)) : 25
 	const snapshotMaxAgeDays = Number.isFinite(options.snapshotMaxAgeDays)
 		? Math.max(0, options.snapshotMaxAgeDays)
 		: 14
@@ -107,14 +110,13 @@ export function runIdleMaintenance(options = {}) {
 		documentsTouched: 0,
 		snapshotsPruned: { removed: 0, kept: 0 },
 		aiSlimmed: null,
+		coldVectorsUnloaded: null,
 		trashPurged: 0,
 		autoConsolidated: null,
 		echo: null,
 		segmentedFts: 0,
-		graphPruned: null,
 		ledger: null,
 		factsPruned: null,
-		noisyNodesPruned: null,
 		optimized: false,
 		indexResumeRequested: false,
 	}
@@ -129,6 +131,9 @@ export function runIdleMaintenance(options = {}) {
 	if (store) {
 		if (aiSlimDays > 0 && typeof store.db?.prepare === 'function') {
 			report.aiSlimmed = safeCall(() => slimExpiredAiRaws(store, { days: aiSlimDays, now: nowMs }), null)
+		}
+		if (typeof store.unloadColdRawVectors === 'function') {
+			report.coldVectorsUnloaded = safeCall(() => store.unloadColdRawVectors({ coldDays: 14, now: nowMs }), null)
 		}
 		if (trashDays > 0 && typeof store.purgeDeletedRaws === 'function') {
 			report.trashPurged = Number(
@@ -154,12 +159,6 @@ export function runIdleMaintenance(options = {}) {
 		if (typeof store.pruneHistoricalFacts === 'function') {
 			report.factsPruned = safeCall(() => store.pruneHistoricalFacts({ now: nowMs }), null)
 		}
-		if (typeof store.pruneNoisyGraphNodes === 'function') {
-			report.noisyNodesPruned = safeCall(() => store.pruneNoisyGraphNodes(), null)
-		}
-		if (typeof store.pruneOrphanGraphEdges === 'function') {
-			report.graphPruned = safeCall(() => store.pruneOrphanGraphEdges(), null)
-		}
 		try {
 			store.db?.exec('PRAGMA optimize')
 			report.optimized = true
@@ -176,9 +175,10 @@ export function runIdleMaintenance(options = {}) {
 			// Meta table may be absent in mocked stores.
 		}
 	}
+	const budgetConfig = options.budgetConfig
 	if (autoConsolidate && typeof home === 'string' && home !== '') {
 		const preview = safeCall(
-			() => consolidateMemory({ home, store, dryRun: true, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+			() => consolidateMemory({ home, store, dryRun: true, autoSafeOnly: true, allWorkspaces: true, now: nowMs, budgetConfig }),
 			null,
 		)
 		if (preview && !preview.snapshotError) {
@@ -190,7 +190,7 @@ export function runIdleMaintenance(options = {}) {
 			const hasSafeChanges = Number(preview.deduplicated) > 0 || (preview.shardedTopics?.length ?? 0) > 0
 			if (nearBudget || hasSafeChanges) {
 				const applied = safeCall(
-					() => consolidateMemory({ home, store, dryRun: false, autoSafeOnly: true, allWorkspaces: true, now: nowMs }),
+					() => consolidateMemory({ home, store, dryRun: false, autoSafeOnly: true, allWorkspaces: true, now: nowMs, budgetConfig }),
 					null,
 				)
 				if (applied && !applied.dryRun && !applied.snapshotError && (applied.changedFiles?.length ?? 0) > 0) {
@@ -229,6 +229,8 @@ export function shouldRunIdleMaintenance(input = {}) {
 export function computeHealthReminders(options = {}) {
 	const home = options.home
 	const store = options.store ?? null
+	const budgetConfig = options.budgetConfig
+	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
 	const reminders = []
 	const paths = resolveMusePaths(home)
 	const inspectDoc = (scope, scopeKey, label, filePath, budget) => {
@@ -254,7 +256,7 @@ export function computeHealthReminders(options = {}) {
 		return entry
 	}
 	const docs = []
-	const globalDoc = inspectDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, GLOBAL_MEMORY_PROMPT_MAX_CHARS)
+	const globalDoc = inspectDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PERSON }))
 	if (globalDoc) docs.push(globalDoc)
 	for (const ws of safeCall(() => listWorkspaceMemories(home), [])) {
 		const entry = inspectDoc(
@@ -262,11 +264,167 @@ export function computeHealthReminders(options = {}) {
 			ws.scopeKey,
 			ws.workspaceName || ws.scopeKey,
 			ws.path,
-			WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+			resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: ws.scopeKey }),
 		)
 		if (entry) docs.push(entry)
 	}
 	reminders.sort((a, b) => b.ratio - a.ratio || b.chars - a.chars || a.id.localeCompare(b.id))
+
+	const GENERIC_HEADING_RE = /^(?:关键约定与踩坑|跨项目记忆|其他|杂项)$/
+	const TRANSIENT_PATTERNS = [
+		/\bcommit\s+[0-9a-f]{7,40}\b/i,
+		/\b(?:main|head)\s*=\s*[0-9a-f]{7,40}\b/i,
+		/\b\d+\s*\/\s*\d+\s+tests?\b/i,
+		/\b\d+\s+tests?\s+passed\b/i,
+		/\d+\s*个?测试(?:全部)?通过/,
+		/未\s*push/i,
+		/工作区干净/,
+	]
+	const diagnostics = []
+	let genericHeadings = 0
+	let transientSnapshots = 0
+	let topicOverlaps = 0
+	let brokenTopicLinks = 0
+	let orphanTopics = 0
+	let similarTopics = 0
+	let bloatedTopics = 0
+	const topicHeat =
+		store && typeof store.getTopicHeat === 'function'
+			? safeCall(() => store.getTopicHeat({ windowMs: TOPIC_HEAT_WINDOW_MS, now: nowMs }), null)
+			: null
+
+	const substantiveSetOf = (markdown) => {
+		const out = new Set()
+		for (const rawLine of stripHtmlComments(String(markdown ?? '')).split(/\r?\n/)) {
+			const line = rawLine.trim()
+			if (line === '' || /^#{1,6}\s+/.test(line) || /详见专题分片/.test(line)) continue
+			if (Array.from(line).length >= 12) out.add(line)
+		}
+		return out
+	}
+
+	const inspectDiagnosticsForDoc = (scope, scopeKey, label, filePath, topicTarget) => {
+		const file = safeCall(() => readMuseFile(filePath), { exists: false, content: '', updatedAt: null })
+		const topics = safeCall(() => listTopicMemories(home, topicTarget), [])
+		if (file.exists) {
+			const stripped = stripHtmlComments(String(file.content ?? ''))
+			const lines = stripped.split(/\r?\n/)
+			for (const rawLine of lines) {
+				const line = rawLine.trim()
+				const hMatch = /^#{2,6}\s+(.+)$/.exec(line)
+				if (hMatch) {
+					const heading = hMatch[1].trim()
+					if (GENERIC_HEADING_RE.test(heading)) {
+						genericHeadings += 1
+						diagnostics.push({
+							id: 'generic_heading:' + scope + ':' + (scopeKey || 'global') + ':' + heading,
+							kind: 'generic_heading',
+							severity: 'info',
+							scope,
+							scopeKey,
+							label,
+							message: label + ' 存在宽泛标题「' + heading + '」，建议改为具体职责标题',
+						})
+					}
+					continue
+				}
+				if (line === '' || /详见专题分片/.test(line)) continue
+				if (TRANSIENT_PATTERNS.some((re) => re.test(line))) {
+					transientSnapshots += 1
+					const snippet = Array.from(line).slice(0, 40).join('')
+					diagnostics.push({
+						id: 'transient_snapshot:' + scope + ':' + (scopeKey || 'global') + ':' + snippet,
+						kind: 'transient_snapshot',
+						severity: 'info',
+						scope,
+						scopeKey,
+						label,
+						message: label + ' 包含瞬时快照条目：' + snippet,
+					})
+				}
+			}
+
+			const docLines = substantiveSetOf(file.content)
+			if (docLines.size > 0) {
+				for (const topic of topics) {
+					if (!topic || isArchivalSectionName(topic.topic)) continue
+					const topicLines = substantiveSetOf(topic.content)
+					for (const line of topicLines) {
+						if (docLines.has(line)) {
+							topicOverlaps += 1
+							const snippet = Array.from(line).slice(0, 40).join('')
+							diagnostics.push({
+								id: 'topic_overlap:' + scope + ':' + (scopeKey || 'global') + ':' + topic.topic + ':' + snippet,
+								kind: 'topic_overlap',
+								severity: 'info',
+								scope,
+								scopeKey,
+								label,
+								message: label + ' 与专题「' + topic.topic + '」存在重复行：' + snippet,
+							})
+						}
+					}
+				}
+			}
+		}
+
+		const topicReport = inspectTopicScope({
+			scope,
+			scopeKey,
+			label,
+			memory: {
+				content: file.exists ? String(file.content ?? '') : '',
+				updatedAt: file.exists ? (file.updatedAt ?? null) : null,
+			},
+			topics,
+			heat: topicHeat,
+			nowMs,
+		})
+		diagnostics.push(...topicReport.diagnostics)
+		brokenTopicLinks += topicReport.metrics.brokenTopicLinks
+		orphanTopics += topicReport.metrics.orphanTopics
+		similarTopics += topicReport.metrics.similarTopics
+		bloatedTopics += topicReport.metrics.bloatedTopics
+	}
+
+	inspectDiagnosticsForDoc(SCOPE_PERSON, PERSON_SCOPE_KEY, '全体记忆', paths.globalMemory, {})
+	for (const ws of safeCall(() => listWorkspaceTopicScopes(home), [])) {
+		inspectDiagnosticsForDoc(
+			SCOPE_PROJECT,
+			ws.scopeKey,
+			ws.workspaceName || ws.scopeKey,
+			ws.memoryPath,
+			{ scopeKey: ws.scopeKey },
+		)
+	}
+
+	const activeFactsByScope = {}
+	safeCall(() => {
+		if (!store?.db || typeof store.db.prepare !== 'function') return
+		const rows = store.db
+			.prepare('SELECT scope_kind, scope_key, COUNT(*) AS cnt FROM mem_fact WHERE valid_to IS NULL GROUP BY scope_kind, scope_key')
+			.all()
+		for (const row of Array.isArray(rows) ? rows : []) {
+			const sk = (row.scope_kind || '') + ':' + (row.scope_key || '')
+			activeFactsByScope[sk] = Number(row.cnt ?? 0)
+			diagnostics.push({
+				id: 'active_facts:' + sk,
+				kind: 'active_facts',
+				severity: 'info',
+				scope: row.scope_kind || '',
+				scopeKey: row.scope_key || '',
+				label: row.scope_key || 'global',
+				message: sk + ' 当前活跃事实数：' + Number(row.cnt ?? 0),
+			})
+		}
+	}, undefined)
+
+	diagnostics.sort(
+		(a, b) =>
+			a.kind.localeCompare(b.kind) ||
+			String(a.scopeKey ?? '').localeCompare(String(b.scopeKey ?? '')) ||
+			a.id.localeCompare(b.id),
+	)
 
 	let dbBytes = 0
 	let walBytes = 0
@@ -278,15 +436,58 @@ export function computeHealthReminders(options = {}) {
 	const engine = safeCall(() => (typeof store?.getEngineStats === 'function' ? store.getEngineStats() : null), null)
 
 	let lastMaintenanceAt = null
+	let lastConsolidationAt = null
 	try {
 		const row = store?.db?.prepare("SELECT value FROM meta WHERE key = 'last_idle_maintenance_at'").get()
 		if (row && Number.isFinite(Number(row.value))) lastMaintenanceAt = Number(row.value)
 	} catch {
 		// optional meta
 	}
+	try {
+		const row = store?.db?.prepare("SELECT value FROM meta WHERE key = 'last_consolidation_at'").get()
+		if (row && Number.isFinite(Number(row.value))) lastConsolidationAt = Number(row.value)
+	} catch {
+		// optional meta
+	}
+	let consolidationPreview = null
+	if (typeof home === 'string' && home !== '') {
+		consolidationPreview = safeCall(
+			() =>
+				consolidateMemory({
+					home,
+					store,
+					dryRun: true,
+					autoSafeOnly: true,
+					allWorkspaces: true,
+					budgetConfig,
+				}),
+			null,
+		)
+	}
+	const safeChanges = consolidationPreview
+		? Number(consolidationPreview.deduplicated ?? 0) +
+			(Array.isArray(consolidationPreview.shardedTopics) ? consolidationPreview.shardedTopics.length : 0)
+		: 0
+	const consolidation = {
+		lastAt: lastConsolidationAt,
+		conflictCount: Array.isArray(consolidationPreview?.conflicts) ? consolidationPreview.conflicts.length : 0,
+		safeChanges,
+		protectedSkipped: Number(consolidationPreview?.protectedSkipped ?? 0),
+	}
 
 	return {
 		reminders,
+		diagnostics,
+		metrics: {
+			genericHeadings,
+			transientSnapshots,
+			topicOverlaps,
+			brokenTopicLinks,
+			orphanTopics,
+			similarTopics,
+			bloatedTopics,
+			activeFactsByScope,
+		},
 		health: {
 			docs,
 			storage: { dbBytes, walBytes, vecBytes, totalBytes: dbBytes + walBytes + vecBytes },
@@ -304,6 +505,7 @@ export function computeHealthReminders(options = {}) {
 					}
 				: null,
 			lastMaintenanceAt,
+			consolidation,
 		},
 	}
 }

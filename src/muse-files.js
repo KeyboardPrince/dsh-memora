@@ -67,8 +67,8 @@ export const DEFAULT_GLOBAL_MEMORY_TEMPLATE = [
 	'## 关于你',
 	'<!-- 长期有效的个人偏好、表达习惯、常用工具与工作背景；单条精简，过时即替换 -->',
 	'',
-	'## 跨项目记忆',
-	'<!-- 跨工作区成立的重要决定、长期目标与通用避坑；项目专属细节请写进对应项目的 MEMORY.md -->',
+	'## 跨项目规则',
+	'<!-- 跨工作区成立的重要决定、长期目标与通用规则；长细节请写入 topics/<topic>.md 并注明 > 适用范围：... -->',
 	'',
 ].join('\n')
 
@@ -80,14 +80,14 @@ export function defaultWorkspaceMemoryTemplate(workspaceName = '') {
 	return [
 		title,
 		'',
-		'## 这是什么',
+		'## 项目定位',
 		'<!-- 项目目标、技术栈、关键入口 -->',
 		'',
-		'## 当前状态',
-		'<!-- 做到哪了、下一步、阻塞点 -->',
+		'## 当前高层状态',
+		'<!-- 当前阶段、关键里程碑、阻塞点；勿写 commit hash、测试通过数等瞬时流水 -->',
 		'',
-		'## 关键约定与踩坑',
-		'<!-- 常用命令、架构约束、踩过的坑 -->',
+		'## 核心边界',
+		'<!-- 不可违反的架构边界、兼容性约束与安全规则；长细节请写入 topics/<topic>.md 并注明 > 适用范围：... -->',
 		'',
 	].join('\n')
 }
@@ -301,11 +301,306 @@ export function writeMuseFile(filePath, content, options = {}) {
 	return { ok: true, path: filePath, content: body, updatedAt }
 }
 
+function matchFenceOpen(line) {
+	const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+	if (!m) return null
+	return { char: m[1][0], len: m[1].length }
+}
+
+function isFenceClose(line, fence) {
+	const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+	if (!m) return false
+	return m[1][0] === fence.char && m[1].length >= fence.len
+}
+
+function findInlineCodeClose(line, startIdx, tickLen) {
+	let i = startIdx
+	while (i < line.length) {
+		if (line[i] === '`') {
+			let j = i
+			while (j < line.length && line[j] === '`') j += 1
+			if (j - i === tickLen) return j
+			i = j
+		} else {
+			i += 1
+		}
+	}
+	return -1
+}
+
+function findCommentClose(lines, startLine, startCol, initialFence) {
+	let fence = initialFence
+	let col = startCol
+	for (let r = startLine; r < lines.length; r += 1) {
+		const line = lines[r]
+		if (r > startLine) {
+			if (fence) {
+				if (isFenceClose(line, fence)) fence = null
+				continue
+			}
+			const open = matchFenceOpen(line)
+			if (open) {
+				fence = open
+				continue
+			}
+			col = 0
+		}
+		while (col < line.length) {
+			if (line[col] === '`') {
+				let end = col
+				while (end < line.length && line[end] === '`') end += 1
+				const close = findInlineCodeClose(line, end, end - col)
+				if (close !== -1) {
+					col = close
+					continue
+				}
+				col = end
+				continue
+			}
+			if (line.startsWith('-->', col)) {
+				return { line: r, col: col + 3 }
+			}
+			col += 1
+		}
+	}
+	return null
+}
+
+/**
+ * Strip HTML comments (`<!-- ... -->`) outside fenced code blocks (` ``` ` / `~~~`)
+ * and inline backtick spans. Unclosed comments and unclosed fences are left intact.
+ * Lines whose non-comment content becomes whitespace-only are dropped entirely.
+ */
+export function stripHtmlComments(text) {
+	if (typeof text !== 'string' || text === '') return ''
+	if (!text.includes('<!--')) return text
+	const lines = text.split(/\r?\n/)
+	const outLines = []
+	let fence = null
+	let inComment = false
+	let commentEnd = null
+
+	for (let r = 0; r < lines.length; r += 1) {
+		const line = lines[r]
+		if (inComment) {
+			if (commentEnd && r < commentEnd.line) {
+				continue
+			}
+			if (commentEnd && r === commentEnd.line) {
+				inComment = false
+				const rest = line.slice(commentEnd.col)
+				commentEnd = null
+				let buf = ''
+				let hadComment = true
+				let col = 0
+				while (col < rest.length) {
+					if (rest[col] === '`') {
+						let end = col
+						while (end < rest.length && rest[end] === '`') end += 1
+						const close = findInlineCodeClose(rest, end, end - col)
+						if (close !== -1) {
+							buf += rest.slice(col, close)
+							col = close
+							continue
+						}
+						buf += rest.slice(col, end)
+						col = end
+						continue
+					}
+					if (rest.startsWith('<!--', col)) {
+						const found = findCommentClose(lines, r, line.length - rest.length + col + 4, fence)
+						if (found) {
+							hadComment = true
+							if (found.line === r) {
+								col = found.col - (line.length - rest.length)
+								continue
+							}
+							inComment = true
+							commentEnd = found
+							break
+						}
+						buf += rest.slice(col)
+						break
+					}
+					buf += rest[col]
+					col += 1
+				}
+				if (!(hadComment && buf.trim() === '')) {
+					outLines.push(buf)
+				}
+				continue
+			}
+		}
+
+		if (fence) {
+			outLines.push(line)
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+
+		const open = matchFenceOpen(line)
+		if (open) {
+			outLines.push(line)
+			fence = open
+			continue
+		}
+
+		let buf = ''
+		let hadComment = false
+		let col = 0
+		while (col < line.length) {
+			if (line[col] === '`') {
+				let end = col
+				while (end < line.length && line[end] === '`') end += 1
+				const close = findInlineCodeClose(line, end, end - col)
+				if (close !== -1) {
+					buf += line.slice(col, close)
+					col = close
+					continue
+				}
+				buf += line.slice(col, end)
+				col = end
+				continue
+			}
+			if (line.startsWith('<!--', col)) {
+				const found = findCommentClose(lines, r, col + 4, fence)
+				if (found) {
+					hadComment = true
+					if (found.line === r) {
+						col = found.col
+						continue
+					}
+					inComment = true
+					commentEnd = found
+					break
+				}
+				buf += line.slice(col)
+				break
+			}
+			buf += line[col]
+			col += 1
+		}
+		if (!(hadComment && buf.trim() === '')) {
+			outLines.push(buf)
+		}
+	}
+	return outLines.join('\n')
+}
+
+/** Count effective Unicode code points after stripping non-code HTML comments and trimming. */
+export function effectiveCharCount(text) {
+	return Array.from(stripHtmlComments(String(text ?? '')).trim()).length
+}
+
+/**
+ * Extract prose Markdown links targeting `topics/<slug>[.md]` (or `./topics/...`)
+ * while masking fenced code blocks, HTML comments, inline code spans, and image
+ * links in place so reported 1-based line numbers always match the original text.
+ */
+export function extractTopicLinks(markdown) {
+	if (typeof markdown !== 'string' || markdown === '') return []
+	const lines = markdown.split(/\r?\n/)
+	const out = []
+	let fence = null
+	let inComment = false
+	let commentEnd = null
+
+	for (let r = 0; r < lines.length; r += 1) {
+		const line = lines[r]
+		let col = 0
+		if (inComment) {
+			if (commentEnd && r < commentEnd.line) continue
+			if (commentEnd && r === commentEnd.line) {
+				col = commentEnd.col
+				inComment = false
+				commentEnd = null
+			}
+		} else if (fence) {
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		} else {
+			const open = matchFenceOpen(line)
+			if (open) {
+				fence = open
+				continue
+			}
+		}
+
+		let masked = ' '.repeat(col)
+		while (col < line.length) {
+			if (line[col] === '`') {
+				let end = col
+				while (end < line.length && line[end] === '`') end += 1
+				const close = findInlineCodeClose(line, end, end - col)
+				if (close !== -1) {
+					masked += ' '.repeat(close - col)
+					col = close
+					continue
+				}
+				masked += line.slice(col, end)
+				col = end
+				continue
+			}
+			if (line.startsWith('<!--', col)) {
+				const found = findCommentClose(lines, r, col + 4, fence)
+				if (found) {
+					if (found.line === r) {
+						masked += ' '.repeat(found.col - col)
+						col = found.col
+						continue
+					}
+					inComment = true
+					commentEnd = found
+					break
+				}
+				masked += line.slice(col)
+				break
+			}
+			masked += line[col]
+			col += 1
+		}
+
+		masked = masked.replace(/!\[[^\]\r\n]*\]\([^)\r\n]*\)/g, (m) => ' '.repeat(m.length))
+		const linkRe = /\[[^\]\r\n]*\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)/g
+		let match
+		while ((match = linkRe.exec(masked)) !== null) {
+			const rawTarget = match[1].trim()
+			const titleMatch = /^(.+?)\s+(?:"[^"]*"|'[^']*'|\([^)]*\))$/.exec(rawTarget)
+			let href = (titleMatch ? titleMatch[1] : rawTarget).trim()
+			if (href.startsWith('<') && href.endsWith('>')) href = href.slice(1, -1).trim()
+			if (href === '') continue
+			const hashIdx = href.indexOf('#')
+			const beforeHash = hashIdx === -1 ? href : href.slice(0, hashIdx)
+			if (beforeHash.includes('?')) continue
+			const targetMatch = /^(?:\.\/)?topics\/([^/\\]+)$/i.exec(beforeHash)
+			if (!targetMatch) continue
+			let rawName
+			try {
+				rawName = decodeURIComponent(targetMatch[1])
+			} catch {
+				continue
+			}
+			if (rawName === '' || rawName === '.' || rawName === '..' || rawName.includes('/') || rawName.includes('\\')) {
+				continue
+			}
+			let slug
+			if (/\.md$/i.test(rawName)) {
+				slug = rawName.slice(0, -3)
+				if (slug === '' || slug === '.' || slug === '..') continue
+			} else {
+				if (rawName.includes('.')) continue
+				slug = rawName
+			}
+			out.push({ href, slug, line: r + 1 })
+		}
+	}
+	return out
+}
+
 /** Whether a Markdown string contains real user/model content beyond headings and HTML comments (used so empty starter templates are not injected). */
 export function isSubstantiveMarkdown(text) {
 	if (typeof text !== 'string' || text.trim() === '') return false
-	const stripped = text
-		.replace(/<!--[\s\S]*?-->/g, '')
+	const stripped = stripHtmlComments(text)
 		.split(/\r?\n/)
 		.filter((line) => !/^#{1,6}\s+/.test(line.trim()))
 		.join('\n')
@@ -403,7 +698,7 @@ function clipSectionLines(sectionLines, budget) {
 
 /** Clip Markdown text to a character budget for prompt injection. */
 export function clipMarkdownForPrompt(text, maxChars) {
-	const trimmed = typeof text === 'string' ? text.trim() : ''
+	const trimmed = typeof text === 'string' ? stripHtmlComments(text).trim() : ''
 	if (trimmed === '') return ''
 	const chars = Array.from(trimmed)
 	if (chars.length <= maxChars) return trimmed
@@ -529,6 +824,77 @@ export function listTopicNames(home, target = {}) {
 	} catch {
 		return []
 	}
+}
+
+export const TOPIC_SCOPE_MAX_CHARS = 50
+
+/** Extract an explicit one-line `> 适用范围：...` metadata header from a topic Markdown file. */
+export function parseTopicScope(content) {
+	if (typeof content !== 'string' || content.trim() === '') return ''
+	const stripped = stripHtmlComments(content)
+	const lines = stripped.split(/\r?\n/)
+	let fence = null
+	let nonEmptySeen = 0
+	for (const line of lines) {
+		if (fence) {
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+		const open = matchFenceOpen(line)
+		if (open) {
+			fence = open
+			continue
+		}
+		const trimmed = line.trim()
+		if (trimmed === '') continue
+		nonEmptySeen += 1
+		const match = /^>\s*适用范围\s*[:：]\s*(.*)$/.exec(trimmed)
+		if (match) {
+			let value = match[1]
+				.split(REMINDER_CLOSE).join(REMINDER_CLOSE_ESCAPED)
+				.replace(/[`\u0000-\u001f\u007f]/g, ' ')
+				.replace(/\s+/g, ' ')
+				.trim()
+			if (value === '') return ''
+			const chars = Array.from(value)
+			if (chars.length > TOPIC_SCOPE_MAX_CHARS) {
+				value = chars.slice(0, TOPIC_SCOPE_MAX_CHARS - 1).join('').trimEnd() + '…'
+			}
+			return value
+		}
+		if (nonEmptySeen >= 8) break
+	}
+	return ''
+}
+
+/** List L1 topic shards sorted lexicographically with optional explicit `scope` metadata. */
+export function listTopicEntries(home, target = {}) {
+	const hasWorkspace =
+		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
+		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
+	let dir
+	if (hasWorkspace) {
+		const wsLoc = resolveWorkspaceMemoryLocation(home, target)
+		if (wsLoc === null) return []
+		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
+	} else {
+		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+	}
+	let files
+	try {
+		files = readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.map((entry) => entry.name)
+	} catch {
+		return []
+	}
+	const entries = files.map((fileName) => {
+		const name = fileName.slice(0, -3)
+		const doc = readMuseFile(join(dir, fileName))
+		return { name, scope: doc.exists ? parseTopicScope(doc.content) : '' }
+	})
+	entries.sort((a, b) => a.name.localeCompare(b.name))
+	return entries
 }
 
 /** Lightweight metadata listing of L1 topic shards: stats each file and never reads its Markdown content. */
@@ -688,6 +1054,22 @@ function statStamp(target) {
 	}
 }
 
+function dirMarkdownStamp(dirPath) {
+	const dirStat = statStamp(dirPath)
+	if (dirStat === '0') return '0'
+	let files = []
+	try {
+		files = readdirSync(dirPath, { withFileTypes: true })
+			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.map((entry) => entry.name)
+			.sort()
+	} catch {
+		return dirStat
+	}
+	if (files.length === 0) return dirStat
+	return dirStat + ':' + files.map((f) => f + '=' + statStamp(join(dirPath, f))).join(',')
+}
+
 /** A fingerprint of the six inputs the standing memory block is rendered from. */
 export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 	const paths = resolveMusePaths(home)
@@ -704,15 +1086,13 @@ export function getStandingSourceStamp(home, projectRoot, workspacesJsonPath) {
 			? workspacesJsonPath
 			: join(paths.root, WORKSPACES_FILE)
 	return [
-		paths.globalMemory,
-		join(paths.root, MUSE_TOPICS_DIR),
-		workspacePath,
-		workspacePath === null ? null : join(dirname(workspacePath), MUSE_TOPICS_DIR),
-		jsonPath,
-		paths.workspacesDir,
-	]
-		.map(statStamp)
-		.join('|')
+		statStamp(paths.globalMemory),
+		dirMarkdownStamp(join(paths.root, MUSE_TOPICS_DIR)),
+		statStamp(workspacePath),
+		workspacePath === null ? '0' : dirMarkdownStamp(join(dirname(workspacePath), MUSE_TOPICS_DIR)),
+		statStamp(jsonPath),
+		statStamp(paths.workspacesDir),
+	].join('|')
 }
 
 /** Search across Markdown long-term notes (`MEMORY.md` + L1 `topics/*.md`, global and workspace) using CJK/code token matching so curated knowledge is discoverable alongside verbatim raw history. */
@@ -861,8 +1241,22 @@ export function renderMuseMemoryStanding(input = {}) {
 	const workspaceMax = Number.isFinite(input.workspaceMaxChars) ? input.workspaceMaxChars : WORKSPACE_MEMORY_PROMPT_MAX_CHARS
 	const escape = (s) => s.split(REMINDER_CLOSE).join(REMINDER_CLOSE_ESCAPED)
 
-	const globalTopics = Array.isArray(input.globalTopics) ? input.globalTopics.filter((t) => typeof t === 'string' && t !== '') : []
-	const workspaceTopics = Array.isArray(input.workspaceTopics) ? input.workspaceTopics.filter((t) => typeof t === 'string' && t !== '') : []
+	const formatTopicEntries = (items) => {
+		if (!Array.isArray(items)) return []
+		const out = []
+		for (const item of items) {
+			if (typeof item === 'string' && item !== '') {
+				out.push(escape(item))
+			} else if (item && typeof item === 'object' && typeof item.name === 'string' && item.name !== '') {
+				const safeName = escape(item.name)
+				const safeScope = typeof item.scope === 'string' ? escape(item.scope.trim()) : ''
+				out.push(safeScope !== '' ? safeName + '（' + safeScope + '）' : safeName)
+			}
+		}
+		return out
+	}
+	const globalTopics = formatTopicEntries(input.globalTopics)
+	const workspaceTopics = formatTopicEntries(input.workspaceTopics)
 
 	const blocks = []
 	if (isSubstantiveMarkdown(input.globalMemory) || globalTopics.length > 0) {
@@ -1072,7 +1466,7 @@ export function ensureMuseFiles(options = {}) {
 				sections.push('## 关于你')
 				sections.push(portraitText !== '' ? portraitText : '<!-- 长期偏好、沟通习惯与个人背景 -->')
 				sections.push('')
-				sections.push('## 跨项目记忆')
+				sections.push('## 跨项目规则')
 				sections.push(globalNoteText !== '' ? globalNoteText : '<!-- 跨工作区的重要结论、长期安排与约定 -->')
 				sections.push('')
 				atomicWriteFileStrict(paths.globalMemory, sections.join('\n'), 'utf8')
@@ -1161,6 +1555,57 @@ export function listWorkspaceMemories(home) {
 		return []
 	}
 	rows.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+	return rows
+}
+
+/** List workspace scopes that have a root `MEMORY.md` or at least one `topics/*.md`. */
+export function listWorkspaceTopicScopes(home) {
+	const rows = []
+	const seen = new Set()
+	for (const ws of listWorkspaceMemories(home)) {
+		if (!isValidWorkspaceScopeKey(ws.scopeKey) || seen.has(ws.scopeKey)) continue
+		seen.add(ws.scopeKey)
+		rows.push({
+			scopeKey: ws.scopeKey,
+			workspaceName: ws.workspaceName,
+			memoryPath: ws.path,
+		})
+	}
+	const workspacesDir = join(resolveMuseRoot(home), MUSE_WORKSPACES_DIR)
+	if (!existsSync(workspacesDir)) return rows
+	const names = readWorkspaceNames(home)
+	try {
+		const dirs = readdirSync(workspacesDir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name)
+			.sort()
+		for (const dirName of dirs) {
+			const match = /-([0-9a-f]{12})$/.exec(dirName)
+			const scopeKey = match !== null ? match[1] : dirName
+			if (!isValidWorkspaceScopeKey(scopeKey) || seen.has(scopeKey)) continue
+			const memoryPath = join(workspacesDir, dirName, MUSE_MEMORY_FILE)
+			const hasMemory = existsSync(memoryPath)
+			let hasTopics = false
+			if (!hasMemory) {
+				const topicsDir = join(workspacesDir, dirName, MUSE_TOPICS_DIR)
+				try {
+					hasTopics = readdirSync(topicsDir, { withFileTypes: true })
+						.some((entry) => entry.isFile() && entry.name.endsWith('.md'))
+				} catch {
+					hasTopics = false
+				}
+			}
+			if (!hasMemory && !hasTopics) continue
+			seen.add(scopeKey)
+			const recorded = names instanceof Map ? names.get(scopeKey) : names?.[scopeKey]
+			const workspaceName =
+				(typeof recorded?.name === 'string' && recorded.name.trim() !== '' ? recorded.name.trim() : '') ||
+				(match !== null ? dirName.slice(0, match.index) : dirName)
+			rows.push({ scopeKey, workspaceName, memoryPath })
+		}
+	} catch {
+		return rows
+	}
 	return rows
 }
 

@@ -21,6 +21,12 @@ test('a key of each family is caught', () => {
 		'AKIA' + 'IOSFODNN7EXAMPLE',
 		'AIza' + 'SyA1234567890abcdefghijklmnopqrstuv',
 		'xoxb' + '-123456789012-abcdefghijklmnop',
+		'npm' + '_1234567890abcdefghijklmnopqrstuvwxyz',
+		'sk' + '_live_51H7abcDEFghiJKLmnoPQRstuVWXyz0123456789',
+		'SG' + '.1234567890abcdefghijkl.1234567890abcdefghijklmnopqrstuvwxyz',
+		'eyJ' + 'hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'eyJ' + 'zdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+		'postgres' + '://admin:S3cr3tPass@db.example.com:5432/prod',
+		'mongodb+srv' + '://root:mySuperSecret99@cluster0.example.net/app',
 		'-----BEGIN ' + 'RSA PRIVATE KEY-----',
 	]
 	for (const sample of samples) {
@@ -48,6 +54,9 @@ test('ordinary prose is left alone', () => {
 		'这个仓库用 pnpm，不用 npm',
 		'ghp_ 是 GitHub 的令牌前缀',
 		'AWS 的 key 是 AKIA 开头的那串',
+		'npm_scripts 和 npm_config_prefix 不是密钥',
+		'postgres://localhost:5432/mydb 没有带密码',
+		'eyJ 只是 base64 JSON 的开头，不是完整 JWT',
 	]
 	for (const text of clean) {
 		assert.equal(detectSecret(text), null, text)

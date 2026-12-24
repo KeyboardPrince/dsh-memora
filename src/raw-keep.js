@@ -1,5 +1,7 @@
 /** Ticket 130 — 原话保留档位与到期清理. */
 
+import { effectiveActivityTs } from './retrieve.js'
+
 /** One day in milliseconds — the tier's whole unit. */
 export const DAY_MS = 86_400_000
 
@@ -30,7 +32,7 @@ function collectLiveRaws(store) {
 	for (;;) {
 		const page = store.listRawPage({ includeDeleted: false, limit: PAGE_SIZE, offset })
 		for (const row of page.rows) {
-			rows.push({ id: row.id, ts: row.ts, refCount: row.refCount ?? 0 })
+			rows.push({ id: row.id, ts: row.ts, lastUsedAt: row.lastUsedAt ?? null, refCount: row.refCount ?? 0 })
 		}
 		if (page.rows.length < PAGE_SIZE) break
 		offset += PAGE_SIZE
@@ -106,7 +108,7 @@ export function cleanExpiredRaws(store, options = {}) {
 		if (days === RAW_KEEP_IMMEDIATE) {
 			due = true
 		} else {
-			due = Number.isFinite(row.ts) && nowMs - row.ts >= days * DAY_MS
+			due = Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS
 		}
 		if (due) {
 			expired.push(row.id)

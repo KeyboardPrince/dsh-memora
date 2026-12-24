@@ -35,6 +35,26 @@ export const SECRET_PATTERNS = [
 		pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}/,
 	},
 	{
+		label: 'npm 访问令牌（npm_…）',
+		pattern: /\bnpm_[A-Za-z0-9]{20,}\b/,
+	},
+	{
+		label: 'Stripe 生产密钥（sk_live_… / rk_live_…）',
+		pattern: /\b[sr]k_live_[A-Za-z0-9]{16,}\b/,
+	},
+	{
+		label: 'SendGrid API 密钥（SG.…）',
+		pattern: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b/,
+	},
+	{
+		label: 'JWT 令牌（eyJ….eyJ….…）',
+		pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+	},
+	{
+		label: '带密码的数据库连接串',
+		pattern: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?):\/\/[^\s:/@]+:[^\s/@]{4,}@[^\s/]+/i,
+	},
+	{
 		label: '私有密钥文件内容（-----BEGIN … PRIVATE KEY-----）',
 		pattern: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/,
 	},

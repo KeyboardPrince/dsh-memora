@@ -7,6 +7,7 @@ import {
 	MUSE_MEMORY_FILE,
 	MUSE_SOUL_FILE,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	effectiveCharCount,
 	listTopicMemories,
 	listWorkspaceMemories,
 	parseIdentityCard,
@@ -75,11 +76,16 @@ export function syncMuseScopeFacts(options = {}) {
 
 /** Prompt guidance telling the conversation model how to maintain Mind Markdown files. */
 export const MUSE_MAINTAIN_NOTICE =
-	'【dsh-memora 维护】MEMORY.md 已注入；查原话调 mind_memory_search。代码改动、决策、踩坑结论或偏好回复前更新 MEMORY.md；召回结论与现状冲突时改文档或调 mind_memory_manage(retract_fact,conflict_verified:true)淘汰；用户要求过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
+	'【dsh-memora 维护】MEMORY.md 已注入；自动预召回仅含高置信度事实与专题（默认静默、不含对话原话与工程流水）；查历史原话请调 mind_memory_search。代码改动、决策、踩坑结论或偏好回复前更新 MEMORY.md（长细节入专题、勿记瞬时流水）；冲突时改文档或调 mind_memory_manage(retract_fact,conflict_verified:true)；过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
 
 /** The one-line subtitle an activity row shows for a write mode. */
-export function writeModeSubtitle(mode, section) {
+export function writeModeSubtitle(mode, section, upsertKey) {
 	if (mode === 'replace') return '局部替换'
+	if (mode === 'upsert') {
+		return typeof upsertKey === 'string' && upsertKey.trim() !== ''
+			? '按键更新「' + upsertKey.trim() + '」'
+			: '按键更新'
+	}
 	if (mode === 'append') {
 		return typeof section === 'string' && section.trim() !== ''
 			? '追加到「' + section.trim() + '」'
@@ -141,7 +147,7 @@ function hasValue(value) {
 
 /** Characters of one Markdown document, counted the way the budget counts them. */
 function charCountOf(content) {
-	return Array.from(String(content ?? '').trim()).length
+	return effectiveCharCount(content)
 }
 
 /** Heading level + title of an optional `section` argument (`## 关于你` or `关于你`). */
@@ -227,6 +233,141 @@ function replaceOnce(current, oldText, newText, label) {
 	return { ok: true, content: next }
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+const STRICT_KEY_BULLET_RE = /^[-*•]\s+(?:\*\*([^*:\n：]+)\*\*\s*[:：]|([^:\n：]+?)\s*[:：])/
+
+/** Strictly upsert one single-line `- **key**：value` slot within a target section. */
+export function upsertSectionKey(current, section, upsertKey, value) {
+	if (typeof section !== 'string') {
+		return { ok: false, code: 'invalid_args', message: 'upsert 需要非空 section 字符串。' }
+	}
+	const trimmedSection = section.trim()
+	if (trimmedSection === '' || CONTROL_CHAR_RE.test(trimmedSection)) {
+		return { ok: false, code: 'invalid_args', message: 'section 不能为空且不能包含换行或控制字符。' }
+	}
+	const parsedSection = parseSection(trimmedSection)
+	if (!parsedSection || CONTROL_CHAR_RE.test(parsedSection.title)) {
+		return { ok: false, code: 'invalid_args', message: 'section 标题无效。' }
+	}
+
+	if (typeof upsertKey !== 'string') {
+		return { ok: false, code: 'invalid_args', message: 'upsert_key 必须是字符串。' }
+	}
+	const trimmedKey = upsertKey.trim()
+	const keyLen = Array.from(trimmedKey).length
+	if (
+		keyLen < 1 ||
+		keyLen > 80 ||
+		CONTROL_CHAR_RE.test(trimmedKey) ||
+		trimmedKey.includes('**') ||
+		trimmedKey.includes(':') ||
+		trimmedKey.includes('：')
+	) {
+		return { ok: false, code: 'invalid_args', message: 'upsert_key 必须为 1–80 字，且不能包含换行、控制字符、** 或冒号。' }
+	}
+
+	if (typeof value !== 'string') {
+		return { ok: false, code: 'invalid_args', message: 'value 必须是字符串。' }
+	}
+	if (/[\r\n]/.test(value)) {
+		return { ok: false, code: 'multiline_value_not_supported', message: 'upsert 的 value 不支持多行文本，请改为单行或使用 old_text/new_text。' }
+	}
+	const trimmedValue = value.trim()
+	const valLen = Array.from(trimmedValue).length
+	if (valLen < 1 || valLen > 400 || CONTROL_CHAR_RE.test(trimmedValue)) {
+		return { ok: false, code: 'invalid_args', message: 'value 必须为 1–400 字，且不能包含控制字符。' }
+	}
+
+	const targetKeyLower = trimmedKey.toLowerCase()
+	const writtenLine = '- **' + trimmedKey + '**：' + trimmedValue
+	const lines = String(current ?? '').split(/\r?\n/)
+	let secStart = -1
+	let secLevel = 0
+	let secEnd = lines.length
+	for (let i = 0; i < lines.length; i += 1) {
+		const m = /^(#{1,6})\s+(.*?)\s*$/.exec(lines[i].trim())
+		if (!m) continue
+		if (secStart < 0) {
+			if (m[2].trim().toLowerCase() === parsedSection.title.toLowerCase()) {
+				secStart = i
+				secLevel = m[1].length
+			}
+		} else if (m[1].length <= secLevel) {
+			secEnd = i
+			break
+		}
+	}
+
+	if (secStart < 0) {
+		const heading = '#'.repeat(parsedSection.level) + ' ' + parsedSection.title
+		const next = appendAtEnd(String(current ?? ''), heading + '\n' + writtenLine)
+		return {
+			ok: true,
+			mode: 'upsert',
+			content: next,
+			upsertKey: trimmedKey,
+			replacedLine: null,
+			writtenLine,
+		}
+	}
+
+	const matchIndices = []
+	for (let i = secStart + 1; i < secEnd; i += 1) {
+		const line = lines[i]
+		if (/^\s/.test(line)) continue
+		const km = STRICT_KEY_BULLET_RE.exec(line)
+		if (!km) continue
+		const extracted = (km[1] ?? km[2] ?? '').trim().toLowerCase()
+		if (extracted === targetKeyLower) {
+			matchIndices.push(i)
+		}
+	}
+
+	if (matchIndices.length > 1) {
+		return {
+			ok: false,
+			code: 'ambiguous_match',
+			message: '小节「' + parsedSection.title + '」里存在 ' + matchIndices.length + ' 条同名键「' + trimmedKey + '」，请先清理重复项。',
+		}
+	}
+
+	if (matchIndices.length === 1) {
+		const idx = matchIndices[0]
+		const nextLine = idx + 1 < secEnd ? lines[idx + 1] : ''
+		if (nextLine !== '' && /^\s+\S/.test(nextLine)) {
+			return {
+				ok: false,
+				code: 'multiline_value_not_supported',
+				message: '键「' + trimmedKey + '」下方包含缩进续行，不支持单槽覆盖，请改用 old_text/new_text。',
+			}
+		}
+		const replacedLine = lines[idx]
+		lines[idx] = writtenLine
+		return {
+			ok: true,
+			mode: 'upsert',
+			content: lines.join('\n'),
+			upsertKey: trimmedKey,
+			replacedLine,
+			writtenLine,
+		}
+	}
+
+	let insertAt = secEnd
+	while (insertAt > secStart + 1 && lines[insertAt - 1].trim() === '') {
+		insertAt -= 1
+	}
+	lines.splice(insertAt, 0, writtenLine)
+	return {
+		ok: true,
+		mode: 'upsert',
+		content: lines.join('\n'),
+		upsertKey: trimmedKey,
+		replacedLine: null,
+		writtenLine,
+	}
+}
+
 /** Decide what a call wants: a read, or one of the mutually exclusive writes. */
 function planWrite(args, current, label, options = {}) {
 	const allowAppend = options.allowAppend !== false
@@ -234,11 +375,12 @@ function planWrite(args, current, label, options = {}) {
 	if (hasValue(args?.text)) modes.push('text')
 	if (hasValue(args?.old_text) || hasValue(args?.new_text)) modes.push('replace')
 	if (hasValue(args?.append)) modes.push('append')
+	if (hasValue(args?.upsert_key) || hasValue(args?.value)) modes.push('upsert')
 	if (modes.length > 1) {
 		return {
 			ok: false,
 			code: 'invalid_args',
-			message: 'text、old_text/new_text、append 三种写入方式只能选一种。',
+			message: 'text、old_text/new_text、append、upsert_key/value 四种写入方式只能选一种。',
 		}
 	}
 	if (modes.length === 0) return { mode: 'read' }
@@ -258,6 +400,13 @@ function planWrite(args, current, label, options = {}) {
 		return { ok: true, mode: 'replace', content: replaced.content }
 	}
 
+	if (modes[0] === 'upsert') {
+		if (!allowAppend) {
+			return { ok: false, code: 'invalid_args', message: label + '不支持 upsert_key，只能整篇覆写或精准替换。' }
+		}
+		return upsertSectionKey(current, args.section, args.upsert_key, args.value)
+	}
+
 	if (!allowAppend) {
 		return { ok: false, code: 'invalid_args', message: label + '不支持 append，只能整篇覆写或精准替换。' }
 	}
@@ -272,15 +421,24 @@ function planWrite(args, current, label, options = {}) {
 	return { ok: true, mode: 'append', content: appended }
 }
 
+/** Advisory write-time near-budget ratio (does not affect auto-sharding 0.85 or panel reminders 0.85). */
+export const WRITE_NEAR_BUDGET_RATIO = 0.75
+
 /** The standing-injection overflow warning shown to the model after a write. */
 function budgetFields(content, maxChars) {
 	const charCount = charCountOf(content)
 	const truncatedInPrompt = charCount > maxChars
-	const fields = { truncatedInPrompt, charCount, maxChars }
+	const ratio = maxChars > 0 ? Number((charCount / maxChars).toFixed(4)) : 0
+	const nearBudget = maxChars > 0 && charCount >= Math.ceil(maxChars * WRITE_NEAR_BUDGET_RATIO)
+	const fields = { truncatedInPrompt, nearBudget, charCount, maxChars, ratio }
 	if (truncatedInPrompt) {
 		fields.warning =
 			'当前文档共 ' + charCount + ' 字，已超出常驻注入上限（' + maxChars + ' 字）' +
-			(charCount - maxChars) + ' 字；超出上限的末尾内容下轮不会被注入。请尽快精简或合并旧条目后再写入。'
+			(charCount - maxChars) + ' 字，下轮注入会优先保留置顶与最新尾部条目，较早条目可能被省略；请精简或拆入 topic 专题。'
+	} else if (nearBudget) {
+		fields.warning =
+			'已接近常驻注入上限（' + charCount + '/' + maxChars + ' 字，' +
+			Math.round(ratio * 100) + '%），建议将长细节拆入 topic 专题以保持 L0 精简。'
 	}
 	return fields
 }
@@ -379,7 +537,17 @@ function runMemoryFileTool({
 	const prevCharCount = charCountOf(existing.content)
 	const saved = writeMuseFile(filePath, plan.content)
 	if (!saved.ok) return saved
-	syncMuseScopeFacts({
+	const docSubject =
+		extraFields?.topic ||
+		(scopeKind === SCOPE_PROJECT ? workspaceName || '项目记忆' : '全局偏好')
+	const normKey = (s) =>
+		String(s ?? '').replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32))
+	const beforeMap = new Map()
+	for (const f of extractFactsFromMarkdown(existing.content, docSubject)) {
+		const k = normKey(f.subject) + '\0' + normKey(f.predicate)
+		beforeMap.set(k, f.object)
+	}
+	const syncRes = syncMuseScopeFacts({
 		home,
 		store: options?.store,
 		scopeKind,
@@ -389,6 +557,19 @@ function runMemoryFileTool({
 		eventTs: options?.eventTs,
 		coalesceWindowMs: options?.coalesceWindowMs,
 	})
+	const writtenFactIds = []
+	if (syncRes?.idByKey) {
+		const seenIds = new Set()
+		for (const f of extractFactsFromMarkdown(saved.content, docSubject)) {
+			const k = normKey(f.subject) + '\0' + normKey(f.predicate)
+			if (beforeMap.get(k) === f.object) continue
+			const fid = syncRes.idByKey[k]
+			if (typeof fid === 'string' && fid !== '' && !seenIds.has(fid)) {
+				seenIds.add(fid)
+				writtenFactIds.push(fid)
+			}
+		}
+	}
 	const sizeFields = budgetLimit
 		? budgetFields(saved.content, budgetLimit)
 		: { charCount: charCountOf(saved.content), truncatedInPrompt: false }
@@ -401,7 +582,15 @@ function runMemoryFileTool({
 		path: saved.path,
 		note: { text: saved.content, updatedAt: saved.updatedAt, edited: false },
 		prevCharCount,
+		writtenFactIds,
 		...sizeFields,
+		...(plan.mode === 'upsert'
+			? {
+					upsertKey: plan.upsertKey,
+					replacedLine: plan.replacedLine,
+					writtenLine: plan.writtenLine,
+				}
+			: {}),
 		...conflictFields(plan.mode, existing.content, args?.append),
 	}
 }
@@ -439,7 +628,7 @@ export function museGlobalMemoryTool(home, args = {}, options = {}) {
 		options,
 		scopeKind: SCOPE_PERSON,
 		scopeKey: PERSON_SCOPE_KEY,
-		budgetLimit: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
+		budgetLimit: Number.isInteger(options?.budgetLimit) && options.budgetLimit >= 200 ? options.budgetLimit : GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 		readExtra: () => {
 			const workspaces = listWorkspaceMemories(home).map((row) => ({
 				scopeKey: row.scopeKey,
@@ -490,7 +679,7 @@ export function museWorkspaceMemoryTool(home, target = {}, args = {}, options = 
 		scopeKind: SCOPE_PROJECT,
 		scopeKey: loc.scopeKey,
 		workspaceName: loc.workspaceName,
-		budgetLimit: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+		budgetLimit: Number.isInteger(options?.budgetLimit) && options.budgetLimit >= 200 ? options.budgetLimit : WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 		extraFields: wsExtra,
 		readExtra: () => {
 			const topics = listTopicMemories(home, { scopeKey: loc.scopeKey }).map((row) => ({ topic: row.topic, updatedAt: row.updatedAt }))

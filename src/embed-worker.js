@@ -12,6 +12,7 @@ import {
 	EMBED_READY,
 	EMBED_UNAVAILABLE,
 	describeError,
+	normalizeEmbeddingText,
 } from './embed-protocol.js'
 
 /** The package that actually runs the model. */
@@ -77,10 +78,11 @@ async function handle(line) {
 	}
 	inFlightIds.add(id)
 	const texts = Array.isArray(request.texts) ? request.texts : []
+	const normalizedTexts = texts.map((text) => normalizeEmbeddingText(text, MODEL))
 	const isQuery = request.mode === 'query' && QUERY_PREFIX !== ''
 	const inputs = isQuery
-		? texts.map((text) => (typeof text === 'string' && text.trim() !== '' ? QUERY_PREFIX + text : text))
-		: texts
+		? normalizedTexts.map((text) => (typeof text === 'string' && text.trim() !== '' ? QUERY_PREFIX + text : text))
+		: normalizedTexts
 	try {
 		const output = await extractor(inputs, { pooling: 'cls', normalize: true })
 		if (cancelledIds.has(id)) return

@@ -1,7 +1,7 @@
 import { extractFactsFromMarkdown, normalizeFactPredicate, parseKeyValueBullet } from '../src/consolidate.js'
 import { resolveTopicLocation, searchMuseNotes, writeMuseFile } from '../src/muse-files.js'
 import { buildProactiveRecall, cleanPromptForEmbedding, formatObsoleteNotice, runProactiveRecall } from '../src/proactive.js'
-import { MIN_VECTOR_SIMILARITY, buildFtsMatch, conflictDownrankMultiplier, recencyMultiplier, searchRaws } from '../src/retrieve.js'
+import { MIN_VECTOR_SIMILARITY, buildFtsMatch, conflictDownrankMultiplier, effectiveActivityTs, recencyMultiplier, searchRaws } from '../src/retrieve.js'
 import { SCOPE_PERSON, SCOPE_PROJECT, scopeKeyForPath } from '../src/scope.js'
 import { ROLE_ASSISTANT, ROLE_USER, openStore } from '../src/store.js'
 import { createToolDigestBuffer, isLegacyShellOnlyDigest } from '../src/tool-digest.js'
@@ -99,6 +99,12 @@ test('MIN_VECTOR_SIMILARITY (0.46), recencyMultiplier floor (0.5), inclusive pro
 	assert.equal(recencyMultiplier(0), 1)
 	assert.ok(Math.abs(recencyMultiplier(30) - 0.5) < 1e-9)
 	assert.equal(recencyMultiplier(365), 0.5, 'recency decay floors at 0.5')
+	assert.equal(effectiveActivityTs(1000, null), 1000)
+	assert.equal(effectiveActivityTs(1000, 5000), 5000)
+	assert.equal(effectiveActivityTs(5000, 1000), 5000)
+	assert.ok(recencyMultiplier(30, 0) < recencyMultiplier(30, 2))
+	assert.ok(recencyMultiplier(30, 2) < recencyMultiplier(30, 50))
+	assert.equal(recencyMultiplier(30, 50), recencyMultiplier(30, 1000))
 
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-retrieve-p1-'))
 	const now = 100 * 86_400_000
@@ -288,7 +294,7 @@ test('Phase 1 Cat B & E: paraphrase recall across raw/fact/topic/digest and zero
 	assert.equal(cleaned.includes('https://'), false)
 
 	const hitRaw = runProactiveRecall({ store, home, prompt: noisyPrompt, queryVector: detVec(cleaned), now: NOW })
-	assert.ok(hitRaw.refs.includes('raw:' + rawId) && hitRaw.block.includes('阿里云 OSS'))
+	assert.equal(hitRaw.refs.some((r) => r.startsWith('raw:')), false, 'raw turns are excluded from proactive recall')
 
 	const hitFact = buildProactiveRecall({ store, home, prompt: '这个工程现在用啥装依赖', queryVector: detVec('工程用啥装依赖'), now: NOW })
 	assert.ok(hitFact.refs.includes('fact:' + fact.id) && hitFact.block.includes('pnpm workspace'))
@@ -297,7 +303,7 @@ test('Phase 1 Cat B & E: paraphrase recall across raw/fact/topic/digest and zero
 	assert.ok(hitTopic.refs.includes('topic:global:cold-backup'))
 
 	const hitDigest = runProactiveRecall({ store, home, prompt: '上次单测端口被占用怎么过的', queryVector: detVec('单测 端口被占用'), now: NOW })
-	assert.ok(hitDigest.refs.includes('digest:' + digId))
+	assert.equal(hitDigest.refs.some((r) => r.startsWith('digest:')), false, 'tool digests are excluded from proactive recall')
 
 	// Distractor + casual-chat suppression
 	const distFact = store.upsertFact({ scopeKind: SCOPE_PERSON, subject: '前端配置', predicate: '样式', object: '圆角 8px', eventTs: NOW - 3 * DAY_MS })
@@ -371,8 +377,9 @@ test('Phase 1 Cat C & D: cross-scope isolation, global visibility, and rendered 
 		queryVector: detVec('导出 utf-8 bom excel 日期后缀'),
 		now: NOW,
 	})
-	assert.ok(tailRes.refs.includes('raw:' + longId))
-	assert.ok(tailRes.block.includes('UTF-8 BOM'), 'rendered proactive recall block must deliver tail conclusion wording')
+	assert.equal(tailRes.refs.some((r) => r.startsWith('raw:')), false, 'raw turns are excluded from proactive recall')
+	const rawSearch = searchRaws(store, { query: 'UTF-8 BOM', scope: scopeA, limit: 5, now: NOW })
+	assert.ok(rawSearch.rows.some((r) => r.id === longId), 'raw search (mind_memory_search) still retrieves long tail conclusions')
 })
 
 test('Phase 1 Cat F & G: supersession, retireRaw, obsolete notice, PTC tool_digest, and timeline fact sync', (t) => {

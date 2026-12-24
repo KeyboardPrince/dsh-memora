@@ -11,7 +11,10 @@ function withRawStore(run) {
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-memora-raw-page-'))
 	const store = openStore(join(dir, 'mind', 'mind.db'))
 	const get = async (query) => {
-		const handler = createPanelHandler({ getStore: () => store, home: dir })
+		const handler = createPanelHandler({
+			getStore: () => store,
+			home: dir,
+		})
 		const response = await handler(new Request('http://local/api/dsh-mind/memory?' + query))
 		return { status: response.status, body: await response.json() }
 	}
@@ -134,14 +137,14 @@ test('quote browse pages and selected full detail stay consistent under raw muta
 	})
 })
 
-test('paged quote lanes keep literal matches exact and move graph/semantic recall into marked related rows', async () => {
+test('paged quote lanes keep literal matches exact without entity graph expansion', async () => {
 	await withRawStore(async ({ store, get }) => {
 		const literal = store.insertRaw({
 			text: '在 src/db.js 触发了 SQLITE_BUSY 锁库',
 			role: ROLE_USER,
 			ts: 1000,
 		})
-		const graph = store.insertRaw({
+		store.insertRaw({
 			text: '给 src/db.js 加上 busy_timeout 参数就稳了',
 			role: ROLE_USER,
 			ts: 2000,
@@ -155,18 +158,5 @@ test('paged quote lanes keep literal matches exact and move graph/semantic recal
 		assert.equal(literalPage.body.rows[0].matchKind, 'keyword')
 		assert.equal(literalPage.body.rows[0].related, undefined)
 		assert.equal(literalPage.body.total, 1)
-
-		const relatedPage = await get(
-			'raws=1&paged=1&compact=1&role=user&semanticOnly=1&limit=20&q=' +
-				encodeURIComponent('SQLITE_BUSY'),
-		)
-		assert.equal(relatedPage.status, 200)
-		const relatedId = relatedPage.body.rows.find((row) => row.id === graph)?.id
-		assert.equal(relatedId, graph)
-		const related = relatedPage.body.rows.find((row) => row.id === graph)
-		assert.equal(related.related, true)
-		assert.equal(related.matchKind, 'graph')
-		assert.equal(Object.prototype.hasOwnProperty.call(related, 'text'), false)
-		assert.equal(relatedPage.body.approximateTotal, true)
 	})
 })

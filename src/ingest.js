@@ -53,11 +53,16 @@ export function fragmentOf(event) {
 	const user = userMessageOf(event) !== null
 	const text = user ? messageText(event.data.content) : assistantTextOf(event)
 	if (text === '') return null
+	const hasToolCall =
+		!user &&
+		Array.isArray(event?.data?.message?.content) &&
+		event.data.message.content.some((block) => block?.type === 'tool-call' || block?.type === 'tool_use')
 	return {
 		role: user ? ROLE_USER : ROLE_ASSISTANT,
 		text,
 		seq,
 		ts: Number.isFinite(event.time) ? event.time : undefined,
+		hasToolCall,
 	}
 }
 

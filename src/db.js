@@ -15,7 +15,7 @@ import { decodeVector, encodeVectorCompact, isCompactVector } from './vec-index.
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 /** Meta key storing the active embedding model fingerprint (`modelId:dim`). */
 export const EMBED_MODEL_FINGERPRINT_KEY = 'embed_model_fingerprint'
@@ -136,7 +136,12 @@ export const SCHEMA_STATEMENTS = [
 		task_hint TEXT DEFAULT NULL,
 		source_raw_ids TEXT DEFAULT NULL,
 		status TEXT DEFAULT NULL,
-		meta_json TEXT DEFAULT NULL
+		meta_json TEXT DEFAULT NULL,
+		episode_id TEXT DEFAULT NULL,
+		superseded_by TEXT DEFAULT NULL,
+		supersession_reason TEXT DEFAULT NULL,
+		git_branch TEXT DEFAULT NULL,
+		git_head TEXT DEFAULT NULL
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_scope_ts ON tool_digest (scope_kind, scope_key, ts DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_tool_digest_session ON tool_digest (session_id, seq)',
@@ -171,32 +176,6 @@ export const SCHEMA_STATEMENTS = [
 		tokens,
 		tokenize='unicode61 remove_diacritics 2'
 	)`,
-	// Lightweight local entity graph for 1-hop & 2-hop associative recall inside SQLite.
-	`CREATE TABLE IF NOT EXISTS mem_node (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		scope_key TEXT NOT NULL,
-		norm_name TEXT NOT NULL,
-		display_name TEXT NOT NULL,
-		kind TEXT NOT NULL,
-		degree INTEGER NOT NULL DEFAULT 0,
-		UNIQUE(scope_key, norm_name)
-	)`,
-	'CREATE INDEX IF NOT EXISTS idx_mem_node_name ON mem_node (norm_name)',
-	// Bipartite mention index: one row per (entity, document) instead of one per
-	// entity pair, so a document with k entities costs k rows rather than k².
-	`CREATE TABLE IF NOT EXISTS mem_mention (
-		node_id INTEGER NOT NULL,
-		ref_type TEXT NOT NULL,
-		ref_id TEXT NOT NULL,
-		relation TEXT NOT NULL DEFAULT 'co_occur',
-		weight REAL NOT NULL DEFAULT 1.0,
-		ts INTEGER NOT NULL,
-		PRIMARY KEY (node_id, ref_type, ref_id)
-	) WITHOUT ROWID`,
-	// Every column Hop 1 reads, in the order it reads them: the walk is a
-	// covering-index scan that sorts nothing.
-	'CREATE INDEX IF NOT EXISTS idx_mem_mention_node_rank ON mem_mention (node_id, weight DESC, ts DESC, ref_type, ref_id, relation)',
-	'CREATE INDEX IF NOT EXISTS idx_mem_mention_ref ON mem_mention (ref_type, ref_id, node_id, relation, weight)',
 	// Lightweight multi-source semantic embedding store for facts, digests, and topics.
 	`CREATE TABLE IF NOT EXISTS aux_vec (
 		ref_type TEXT NOT NULL,
@@ -235,6 +214,11 @@ const COLUMN_ADDITIONS = {
 		{ name: 'source_raw_ids', sql: 'ALTER TABLE tool_digest ADD COLUMN source_raw_ids TEXT DEFAULT NULL' },
 		{ name: 'status', sql: 'ALTER TABLE tool_digest ADD COLUMN status TEXT DEFAULT NULL' },
 		{ name: 'meta_json', sql: 'ALTER TABLE tool_digest ADD COLUMN meta_json TEXT DEFAULT NULL' },
+		{ name: 'episode_id', sql: 'ALTER TABLE tool_digest ADD COLUMN episode_id TEXT DEFAULT NULL' },
+		{ name: 'superseded_by', sql: 'ALTER TABLE tool_digest ADD COLUMN superseded_by TEXT DEFAULT NULL' },
+		{ name: 'supersession_reason', sql: 'ALTER TABLE tool_digest ADD COLUMN supersession_reason TEXT DEFAULT NULL' },
+		{ name: 'git_branch', sql: 'ALTER TABLE tool_digest ADD COLUMN git_branch TEXT DEFAULT NULL' },
+		{ name: 'git_head', sql: 'ALTER TABLE tool_digest ADD COLUMN git_head TEXT DEFAULT NULL' },
 	],
 	memory: [
 		{ name: 'embedding', sql: 'ALTER TABLE memory ADD COLUMN embedding BLOB' },
@@ -282,6 +266,9 @@ const POST_UPGRADE_INDEX_STATEMENTS = [
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL' },
 	{ table: 'raw', sql: 'CREATE INDEX IF NOT EXISTS idx_raw_embedded_live ON raw (id) WHERE embedding IS NOT NULL AND deleted_at IS NULL AND retired_at IS NULL' },
 	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_live ON tool_digest (deleted_at, retired_at, ts DESC)' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_episode ON tool_digest (session_id, episode_id, ts DESC)' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_superseded ON tool_digest (superseded_by) WHERE superseded_by IS NOT NULL' },
+	{ table: 'tool_digest', sql: 'CREATE INDEX IF NOT EXISTS idx_tool_digest_active_scope ON tool_digest (scope_kind, scope_key, git_branch, ts DESC) WHERE deleted_at IS NULL AND retired_at IS NULL AND superseded_by IS NULL' },
 	{ table: 'memory', sql: 'CREATE INDEX IF NOT EXISTS memory_scope_live_status ON memory (scope_kind, scope_key, deleted_at, status, created_at DESC)' },
 ]
 
@@ -353,19 +340,6 @@ function tryRetireLegacyRawFts(db) {
 		db.prepare('DELETE FROM meta WHERE key = ?').run(RAW_FTS_RETIRE_KEY)
 	})
 	return true
-}
-
-/** Copy the whole database beside itself before `mem_edge` is projected away. */
-function backupBeforeMemEdgeMigration(db, dbPath) {
-	if (dbPath === '' || dbPath === ':memory:') return
-	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
-	const backedUp = atomicProduce(dbPath + '.pre-v4.bak', (temporary) => {
-		db.prepare('VACUUM INTO ?').run(temporary)
-	})
-	if (!backedUp) {
-		db.close()
-		throw new Error('dsh-memora: failed to create pre-v4 backup before mem_edge migration')
-	}
 }
 
 /** Create a mandatory transactionally consistent `VACUUM INTO` backup before running a schema v5->v6 (or earlier->v6) upgrade on an existing database. */
@@ -523,27 +497,6 @@ function migrateSchemaToV7(db) {
 	}
 }
 
-/** Project the pairwise `mem_edge` rows onto the bipartite `mem_mention` shape. */
-function migrateMemEdgeToMention(db) {
-	if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mem_edge'`).get()) return
-	db.exec(`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
-		SELECT node_id, ref_type, ref_id,
-			CASE
-				WHEN MAX(CASE WHEN relation = 'fixes' THEN 1 ELSE 0 END) = 1 THEN 'fixes'
-				WHEN MAX(CASE WHEN relation = 'causes' THEN 1 ELSE 0 END) = 1 THEN 'causes'
-				WHEN MAX(CASE WHEN relation = 'co_occur' THEN 1 ELSE 0 END) = 1 THEN 'co_occur'
-				ELSE 'mentions'
-			END,
-			MAX(weight), MAX(ts)
-		FROM (
-			SELECT src_id AS node_id, ref_type, ref_id, relation, weight, ts FROM mem_edge
-			UNION ALL
-			SELECT dst_id AS node_id, ref_type, ref_id, relation, weight, ts FROM mem_edge
-		)
-		GROUP BY node_id, ref_type, ref_id`)
-	db.exec('DROP TABLE IF EXISTS mem_edge')
-}
-
 /** Resolve the plugin's own directory. */
 export function resolveSoulDir(home) {
 	return resolveMindDir(home)
@@ -593,7 +546,6 @@ export function openDatabase(dbPath) {
 	}
 	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
 	if (version !== SCHEMA_VERSION) {
-		if (version < 4) backupBeforeMemEdgeMigration(db, dbPath)
 		if (version < 6) backupBeforeV6Migration(db, dbPath)
 		if (version < 7) backupBeforeV7Migration(db, dbPath)
 		withTransaction(db, () => {
@@ -610,7 +562,6 @@ export function openDatabase(dbPath) {
 				db.exec(entry.sql)
 			}
 			upgradeSegmentedFts(db)
-			migrateMemEdgeToMention(db)
 			if (version < 7) migrateSchemaToV7(db)
 			db.exec('PRAGMA user_version = ' + SCHEMA_VERSION)
 		})

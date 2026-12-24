@@ -4,7 +4,8 @@ import { chunkText, chunkTextWithOffsets, isCodeOrTableHeavy } from '../src/chun
 import { ACTIVE_TABLES, SCHEMA_VERSION, openDatabase } from '../src/db.js'
 import { resetIdentityCache } from '../src/identity.js'
 import { listTopicMemories, listTopicStats, resetMuseFileCache } from '../src/muse-files.js'
-import { hasAssistantSubstance, isAssistantNoise, isJunkRaw } from '../src/noise.js'
+import { fragmentOf } from '../src/ingest.js'
+import { isEmbeddableRawText, isJunkRaw, normalizeForDedup } from '../src/noise.js'
 import { PANEL_ROUTE, createPanelHandler, readPanelSettings, writePanelSettings } from '../src/panel.js'
 import { DAY_MS } from '../src/raw-keep.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from '../src/skeleton-slim.js'
@@ -127,7 +128,7 @@ test('store writes offset-only raw_chunk rows, skips code-heavy chunks, and uses
 		assert.ok(codeChunks.length >= 1)
 		assert.ok(store.db.prepare('SELECT skip_embed AS s FROM raw_chunk WHERE raw_id = ?').all(codeId).every((r) => r.s === 1))
 
-		const pending = store.listRawChunksWithoutEmbedding({ limit: 100 })
+		const pending = store.listRawChunksWithoutEmbedding({ limit: 100, coldDays: 0 })
 		assert.ok(pending.some((row) => row.rawId === proseId))
 		assert.equal(pending.some((row) => row.rawId === codeId), false, 'code-heavy chunks are excluded from embedding queue')
 
@@ -162,7 +163,7 @@ test('store writes offset-only raw_chunk rows, skips code-heavy chunks, and uses
 			legacyRaw + '_c0', legacyRaw, 0, '遗留文本切片',
 		)
 		assert.equal(store.listRawChunks(legacyRaw)[0].text, '遗留文本切片')
-		assert.ok(store.listRawChunksWithoutEmbedding({ limit: 50 }).some((row) => row.id === legacyRaw + '_c0'))
+		assert.ok(store.listRawChunksWithoutEmbedding({ limit: 50, coldDays: 0 }).some((row) => row.id === legacyRaw + '_c0'))
 	} finally {
 		store.close()
 	}
@@ -173,8 +174,8 @@ test('schema v7 fresh open omits pre-v7 backup and exposes new raw_chunk columns
 	const path = join(dir, 'mind.db')
 	const db = openDatabase(path)
 	try {
-		assert.equal(SCHEMA_VERSION, 7)
-		assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7)
+		assert.equal(SCHEMA_VERSION, 8)
+		assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8)
 		const columns = db.prepare('PRAGMA table_info(raw_chunk)').all()
 		const byName = new Map(columns.map((c) => [c.name, c]))
 		for (const name of ['text', 'char_start', 'char_end', 'skip_embed']) assert.ok(byName.has(name), name)
@@ -221,7 +222,7 @@ test('schema v6 -> v7 migration backs up, backfills offsets, preserves unlocatab
 
 	const upgraded = openDatabase(path)
 	try {
-		assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 7)
+		assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 8)
 		assert.equal(existsSync(path + '.pre-v7.bak'), true)
 		assert.equal(existsSync(cachePath), false, 'stale vec cache removed by migration')
 		const cols = upgraded.prepare('PRAGMA table_info(raw_chunk)').all()
@@ -574,32 +575,6 @@ test('raw embeddings are stored compact and still decode by cosine-ready Float32
 	}
 })
 
-test('pruneOrphanGraphEdges enforces the two-mention island threshold', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-graphprune-'))
-	const store = openStore(join(dir, 'mind.db'))
-	try {
-		const a = store.insertRaw({ text: '排查 src/alpha.js 的 SQLITE_BUSY', role: ROLE_USER, ts: 1000 })
-		const b = store.insertRaw({ text: '给 src/alpha.js 加了 busy_timeout 后稳定', role: ROLE_ASSISTANT, ts: 2000 })
-		// A one-off island entity that appears in a single raw only.
-		store.insertRaw({ text: '今天顺手看了一下 src/oneoff.mjs 的注释', role: ROLE_USER, ts: 3000 })
-		const before = store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/oneoff.mjs'").get().n
-		assert.equal(before, 1)
-		const pruned = store.pruneOrphanGraphEdges()
-		assert.ok(pruned.weakEdgesRemoved >= 1)
-		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/oneoff.mjs'").get().n, 0, 'single-mention island removed')
-		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/alpha.js'").get().n, 1, 'entity appearing twice stays in graph')
-		const walk = store.expandGraph({ query: 'src/alpha.js' })
-		assert.ok(walk.rawScores.has(a) || walk.rawScores.has(b))
-		// pruneOrphanGraphEdges({minMentions:1}) keeps single-mention islands when explicitly asked.
-		const c = store.insertRaw({ text: '再用一次 src/single.mjs', role: ROLE_USER, ts: 4000 })
-		store.pruneOrphanGraphEdges({ minMentions: 1 })
-		assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_node WHERE norm_name = 'src/single.mjs'").get().n, 1)
-		assert.ok(store.expandGraph({ query: 'src/single.mjs' }).rawScores.has(c))
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
 // --- merged from test/raw-slim.test.js ---
 const origHome = process.env.DSH_HOME
 const origWorker = process.env.SOUL_EMBED_WORKER
@@ -714,7 +689,7 @@ test('panel set-raw-slim toggles rawSlim without disturbing other settings', asy
 	}
 })
 
-test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and optional legacy empty-shell digests', () => {
+test('tidyNoiseRaws cleans user acks and optional legacy empty-shell digests while leaving assistant rows untouched', () => {
 	const home = makeHome()
 	const store = openStore(join(home, 'mind', 'mind.db'))
 	try {
@@ -734,14 +709,14 @@ test('tidyNoiseRaws cleans user acks, assistant progress/courtesy noise, and opt
 		const dKeep = store.insertToolDigest({ summary: '修改了 src/db.js | 遇到错误: SQLITE_BUSY', ts: 1008 })
 
 		const res = store.tidyNoiseRaws({ includeDigests: true })
-		assert.equal(res.length, 3)
-		assert.equal(res.rawsCleaned, 3)
+		assert.equal(res.length, 1)
+		assert.equal(res.rawsCleaned, 1)
 		assert.equal(res.digestsCleaned, 2)
-		assert.equal(res.cleaned, 5)
+		assert.equal(res.cleaned, 3)
 
 		assert.equal(store.getRaw(uAck), null)
-		assert.equal(store.getRaw(aProgress), null)
-		assert.equal(store.getRaw(aCloser), null)
+		assert.ok(store.getRaw(aProgress))
+		assert.ok(store.getRaw(aCloser))
 		assert.ok(store.getRaw(uKeep))
 		assert.ok(store.getRaw(aKeep))
 
@@ -812,66 +787,176 @@ test('cleanup-raws dryRun returns exact counts for noise raws, legacy digests, a
 	}
 })
 
-test('isAssistantNoise handles Chinese error-investigation progress and English chatter without false positives', () => {
-	const noiseCases = [
-		'我先排查一下这个报错。',
-		'我看看报错情况。',
-		'好的，我这就去查。',
-		'我先把测试跑一遍。',
-		'正在编译中。',
-		'Let me check the config file.',
-		'Checking the logs now.',
-		'Sure, let me know if you need anything else.',
-		'Hope this helps!',
-	]
-	for (const text of noiseCases) {
-		assert.equal(isAssistantNoise(text), true, text + ' should be assistant noise')
+test('fragmentOf sets hasToolCall=true for tool-call/tool_use blocks and false for plain assistant/user events', () => {
+	const toolEv = {
+		type: 'assistant/message',
+		seq: 2,
+		time: 1000,
+		data: {
+			message: {
+				content: [
+					{ type: 'text', text: 'A long 300-char preliminary guess before reading files...'.repeat(8) },
+					{ type: 'tool_use', id: 'tc1', name: 'read_file', input: { path: 'a.js' } },
+				],
+			},
+		},
 	}
-
-	const keepCases = [
-		'报错原因：端口 3000 被占用了。',
-		'报错信息是 SQLITE_BUSY: database is locked。',
-		'已将 src/db.js 中的超时改成了 5000ms。',
-		'Let me check the config file; port 3000 is blocked.',
-		'另外重启一下就生效了。',
-	]
-	for (const text of keepCases) {
-		assert.equal(isAssistantNoise(text), false, text + ' should be kept')
+	const toolCallEv = {
+		type: 'assistant/message',
+		seq: 3,
+		time: 1001,
+		data: {
+			message: {
+				content: [
+					{ type: 'text', text: 'Let me run a check.' },
+					{ type: 'tool-call', id: 'tc2', name: 'bash', arguments: '{}' },
+				],
+			},
+		},
 	}
-	assert.equal(hasAssistantSubstance('报错原因：端口 3000 被占用了。'), true)
-	assert.equal(hasAssistantSubstance('另外重启一下就生效了。'), false)
+	const finalEv = {
+		type: 'assistant/message',
+		seq: 4,
+		time: 1002,
+		data: { message: { content: [{ type: 'text', text: 'Fixed the port conflict in config.json.' }] } },
+	}
+	assert.equal(fragmentOf(toolEv).hasToolCall, true)
+	assert.equal(fragmentOf(toolCallEv).hasToolCall, true)
+	assert.equal(fragmentOf(finalEv).hasToolCall, false)
 })
 
-test('rawSlim preserves an earlier substantive assistant reply when followed by a short non-substantive follow-up', () => {
+test('rawSlim unconditionally skips tool-calling assistant messages (even on mid-tool interruption) and keeps only final assistant reply in multi-step turns', () => {
 	const home = makeHome()
 	const host = makeFakeHost()
 	try {
 		apply(host.ctx)
-		const session = { id: 's-keep-substantive', header: {} }
-		const mainAnswer = '原因是 src/panel.js 的游标参数在翻页时没有清空，修复方式是在切换筛选条件时重置 cursor 为 null。'
-		const followUp = '另外重启一下就生效了。'
-		host.emit(session, [
+		const sessionA = { id: 's-multi-step', header: {} }
+		const longToolText = '先猜测一下可能的问题所在：'.repeat(20)
+		const progressText = '另外我继续核对一下边界条件。'
+		const finalReply = 'Fixed the port conflict in config.json.'
+		host.emit(sessionA, [
 			{ type: 'user/message', seq: 1, time: 2000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '翻页串数据怎么修' }] } },
-			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: '我先排查一下这个报错。' }] } } },
-			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: mainAnswer }] } } },
-			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: followUp }] } } },
+			{ type: 'assistant/message', seq: 2, time: 2001, data: { message: { content: [{ type: 'text', text: longToolText }, { type: 'tool_use', id: 't1', name: 'read', input: {} }] } } },
+			{ type: 'assistant/message', seq: 3, time: 2002, data: { message: { content: [{ type: 'text', text: progressText }] } } },
+			{ type: 'assistant/message', seq: 4, time: 2003, data: { message: { content: [{ type: 'text', text: finalReply }] } } },
 			{ type: 'turn/end', seq: 5, time: 2004 },
 		])
+
+		const sessionB = { id: 's-mid-tool-abort', header: {} }
+		host.emit(sessionB, [
+			{ type: 'user/message', seq: 1, time: 3000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我查一下数据库错误' }] } },
+			{ type: 'assistant/message', seq: 2, time: 3001, data: { message: { content: [{ type: 'text', text: longToolText }, { type: 'tool-call', id: 't2', name: 'bash', arguments: '{}' }] } } },
+			{ type: 'turn/end', seq: 3, time: 3002 },
+		])
+
 		const store = openStore(join(home, 'mind', 'mind.db'))
-		const rows = store.listRaw({ limit: 20 }).map((r) => ({ role: r.role, text: r.text }))
+		const rowsA = store.listRaw({ limit: 20 }).filter((r) => r.sessionId === 's-multi-step').map((r) => ({ role: r.role, text: r.text }))
+		const rowsB = store.listRaw({ limit: 20 }).filter((r) => r.sessionId === 's-mid-tool-abort').map((r) => ({ role: r.role, text: r.text }))
 		store.close()
 		assert.deepEqual(
-			rows.sort((a, b) => a.text.localeCompare(b.text)),
+			rowsA.sort((a, b) => a.text.localeCompare(b.text)),
 			[
-				{ role: 'assistant', text: mainAnswer },
-				{ role: 'assistant', text: followUp },
+				{ role: 'assistant', text: finalReply },
 				{ role: 'user', text: '翻页串数据怎么修' },
 			].sort((a, b) => a.text.localeCompare(b.text)),
 		)
+		assert.deepEqual(rowsB, [{ role: 'user', text: '帮我查一下数据库错误' }])
 	} finally {
 		host.dispose()
 	}
 })
+test('isEmbeddableRawText skips <=12 char plain text, keeps 15-30 char preferences and <=12 char technical tokens', () => {
+	assert.equal(isEmbeddableRawText('有问题随时叫我。'), false)
+	assert.equal(isEmbeddableRawText('好的谢谢你'), false)
+	assert.equal(isEmbeddableRawText('以后回复先给结论再解释，不要堆术语'), true)
+	assert.equal(isEmbeddableRawText('SQLITE_BUSY'), true)
+	assert.equal(isEmbeddableRawText('src/a.js'), true)
+	assert.equal(normalizeForDedup('  Hello   World \n '), 'hello world')
+})
+
+test('insertRawBatch merges only same-session exact normalized duplicates within bilateral ±7d window, preserves differing numbers/quarters, advances seq, and leaves last_used_at NULL', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const t0 = 100 * DAY_MS
+		const id1 = store.insertRaw({ text: 'Config lives in   src/config.json', role: ROLE_USER, sessionId: 's1', seq: 1, ts: t0 })
+		const idDup = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 4, ts: t0 + DAY_MS })
+		assert.equal(idDup, id1)
+		const merged = store.getRaw(id1)
+		assert.equal(merged.ts, t0 + DAY_MS)
+		assert.equal(merged.seq, 4)
+		const meta = store.db.prepare('SELECT last_used_at, use_count FROM raw WHERE id = ?').get(id1)
+		assert.equal(meta.last_used_at, null)
+		assert.equal(meta.use_count ?? 0, 0)
+
+		const q3 = store.insertRaw({ text: '第三季度的数据库备份路径统一放到 D 盘冷备目录。', role: ROLE_USER, sessionId: 's1', seq: 5, ts: t0 })
+		const q4 = store.insertRaw({ text: '第四季度的数据库备份路径统一放到 D 盘冷备目录。', role: ROLE_USER, sessionId: 's1', seq: 6, ts: t0 })
+		assert.notEqual(q3, q4)
+
+		const newest = store.insertRaw({ text: 'Repeated note across weeks.', role: ROLE_USER, sessionId: 's2', seq: 2, ts: t0 + 20 * DAY_MS })
+		const older = store.insertRaw({ text: 'Repeated note across weeks.', role: ROLE_USER, sessionId: 's2', seq: 1, ts: t0 })
+		assert.notEqual(newest, older)
+
+		const diffSession = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's-other', seq: 1, ts: t0 })
+		const diffRole = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_ASSISTANT, sessionId: 's1', seq: 7, ts: t0 })
+		const diffScope = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 8, ts: t0, scopeKind: 'project', scopeKey: 'proj-a' })
+		assert.notEqual(diffSession, id1)
+		assert.notEqual(diffRole, id1)
+		assert.notEqual(diffScope, id1)
+
+		const noDedup = store.insertRaw({ text: 'config lives in src/config.json', role: ROLE_USER, sessionId: 's1', seq: 9, ts: t0, dedup: false })
+		assert.notEqual(noDedup, id1)
+	} finally {
+		store.close()
+	}
+})
+
+test('listRawWithoutEmbedding uses keyset pagination and excludes <=12 char plain text while retaining 20-char plain text', () => {
+	const home = makeHome()
+	const store = openStore(join(home, 'mind', 'mind.db'))
+	try {
+		const now = Date.now()
+		store.insertRaw({ text: '有问题随时叫我。', role: ROLE_ASSISTANT, ts: now - 1000 })
+		const keepId = store.insertRaw({ text: '短原话：这一条只有几十个字，不会被切片。', role: ROLE_USER, ts: now - 2000 })
+		const rows = store.listRawWithoutEmbedding({ limit: 10 })
+		assert.deepEqual(rows.map((r) => r.id), [keepId])
+	} finally {
+		store.close()
+	}
+})
+
+test('touchRawUsage enforces 24h throttle, ignores deleted/retired rows, and is never triggered by background search', () => {
+	const home = makeHome()
+	const t0 = 200 * DAY_MS
+	const store = openStore(join(home, 'mind', 'mind.db'), { now: () => t0 })
+	try {
+		const liveId = store.insertRaw({ text: '数据库备份统一放到 D 盘冷备目录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		const deletedId = store.insertRaw({ text: '已删除的原话记录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		const retiredId = store.insertRaw({ text: '已退役的原话记录。', role: ROLE_USER, ts: t0 - 10 * DAY_MS })
+		store.softDeleteRaw(deletedId)
+		store.retireRaw(retiredId)
+
+		// First touch updates live row only.
+		assert.equal(store.touchRawUsage([liveId, deletedId, retiredId], { now: t0 }), 1)
+		let live = store.getRaw(liveId)
+		assert.equal(live.useCount, 1)
+		assert.equal(live.lastUsedAt, t0)
+
+		// Within 24h throttle: no-op.
+		assert.equal(store.touchRawUsage([liveId], { now: t0 + 3600_000 }), 0)
+		live = store.getRaw(liveId)
+		assert.equal(live.useCount, 1)
+
+		// After 24h throttle: increments again.
+		assert.equal(store.touchRawUsage([liveId], { now: t0 + DAY_MS }), 1)
+		live = store.getRaw(liveId)
+		assert.equal(live.useCount, 2)
+		assert.equal(live.lastUsedAt, t0 + DAY_MS)
+	} finally {
+		store.close()
+	}
+})
+
 // --- merged from test/skeleton-slim.test.js ---
 function longProse(prefix) {
 	return prefix + '\n' + Array.from({ length: 32 }, (_, i) => '第 ' + i + ' 段：这是一段较长的自然语言回复，用来验证保骨瘦身的规则，包含足够的说明文字。').join('\n')
@@ -911,13 +996,11 @@ test('30-day skeleton slim protects user/cited/fresh/short rows, unloads only ol
 		})
 		assert.ok(digest)
 
-		// Give the target embeddings and a graph mention so cleanup is observable.
+		// Give the target embeddings so cleanup is observable.
 		store.setRawEmbedding(target, [0, 0, 0, 1])
 		const targetChunks = store.listRawChunks(target)
 		assert.ok(targetChunks.length >= 2)
 		store.setRawChunkEmbeddingsBatch(targetChunks.map((c) => ({ id: c.id, vector: [0, 1, 0, 0] })))
-		const mentionCount = () => store.db.prepare("SELECT COUNT(*) AS n FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?").get(target).n
-		assert.ok(mentionCount() > 0, 'target raw has graph mentions')
 		assert.ok(store.searchRawByVector({ vector: [0, 1, 0, 0], topK: 10 }).some((hit) => hit.id === target))
 
 		const preview = previewExpiredAiRaws(store, { days: 30, now })
@@ -954,7 +1037,6 @@ test('30-day skeleton slim protects user/cited/fresh/short rows, unloads only ol
 		const deleted = store.getRaw(target, { includeDeleted: true })
 		assert.ok(deleted && deleted.deletedAt === now, 'recoverable from recycle bin')
 		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk WHERE raw_id = ?').get(target).n, 0, 'chunks removed')
-		assert.equal(mentionCount(), 0, 'graph mentions removed')
 		assert.equal(store.searchRawByVector({ vector: [0, 1, 0, 0], topK: 10 }).some((hit) => hit.id === target), false)
 		assert.equal(store.searchRawByVector({ vector: [0, 0, 0, 1], topK: 10 }).some((hit) => hit.id === target), false)
 
@@ -972,7 +1054,6 @@ test('30-day skeleton slim protects user/cited/fresh/short rows, unloads only ol
 		assert.ok(purged >= 1)
 		assert.equal(store.getRaw(target, { includeDeleted: true }), null, 'trash purge reclaims the raw row')
 		assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk WHERE raw_id = ?').get(target).n, 0)
-		assert.equal(mentionCount(), 0)
 
 		// hard: true deletes eligible rows immediately.
 		const hardTarget = store.insertRaw({ text: longProse('直接彻底卸载的 AI 长回复。'), role: ROLE_ASSISTANT, ts: now - 100 * DAY_MS })
@@ -1009,6 +1090,95 @@ test('slimExpiredAiRaws respects minChars and days boundaries and skips deleted/
 		assert.equal(report.counts.shortKept, 1)
 		const custom = slimExpiredAiRaws(store, { days: 30, now, minChars: 600 })
 		assert.equal(custom.counts.unloaded, 0)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('cleanExpiredRaws and slimExpiredAiRaws keep old rows renewed by recent last_used_at', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-activity-expiry-'))
+	const now = 500 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const renewedShort = store.insertRaw({ text: '十天前写入但两天前刚用过的原话。', role: ROLE_USER, ts: now - 10 * DAY_MS })
+		const expiredShort = store.insertRaw({ text: '十天前写入且从未用过的原话。', role: ROLE_USER, ts: now - 10 * DAY_MS })
+		store.touchRawUsage([renewedShort], { now: now - 2 * DAY_MS })
+
+		const renewedAiLong = store.insertRaw({ text: longProse('四十天前的 AI 回复但五天前刚用过。'), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		const expiredAiLong = store.insertRaw({ text: longProse('四十天前的 AI 回复且从未用过。'), role: ROLE_ASSISTANT, ts: now - 40 * DAY_MS })
+		store.touchRawUsage([renewedAiLong], { now: now - 5 * DAY_MS })
+
+		const aiReport = slimExpiredAiRaws(store, { days: 30, now })
+		assert.deepEqual(aiReport.unloadedIds, [expiredAiLong])
+		assert.ok(store.getRaw(renewedAiLong))
+
+		const expired = store.softDeleteExpiredRaws({ cutoff: now - 7 * DAY_MS, now })
+		assert.deepEqual(expired, [expiredShort])
+		assert.ok(store.getRaw(renewedShort))
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
+
+test('unloadColdRawVectors clears short raw and raw_chunk embeddings, protects citations, avoids backfill oscillation, and allows full rebuild', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-cold-unload-'))
+	const now = 600 * DAY_MS
+	const store = openStore(join(dir, 'mind.db'), { now: () => now })
+	try {
+		const coldShort = store.insertRaw({ text: '超过十四天未使用的短原话记录，用于测试冷向量卸载。', role: ROLE_USER, ts: now - 20 * DAY_MS })
+		store.setRawEmbedding(coldShort, [1, 0, 0, 0])
+
+		const coldLong = store.insertRaw({ text: longProse('超过十四天未使用的长原话记录。'), role: ROLE_USER, ts: now - 20 * DAY_MS })
+		const coldLongChunks = store.listRawChunks(coldLong)
+		assert.ok(coldLongChunks.length >= 2)
+		store.setRawChunkEmbeddingsBatch(coldLongChunks.map((c) => ({ id: c.id, vector: [0, 1, 0, 0] })))
+
+		const citedLong = store.insertRaw({ text: longProse('被事实引用的冷长原话记录。'), role: ROLE_USER, ts: now - 20 * DAY_MS })
+		const citedChunks = store.listRawChunks(citedLong)
+		store.setRawChunkEmbeddingsBatch(citedChunks.map((c) => ({ id: c.id, vector: [0, 0, 1, 0] })))
+		store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: '',
+			subject: '冷向量',
+			predicate: '引用保护',
+			object: '保留',
+			eventTs: now - 20 * DAY_MS,
+			sourceRawIds: [citedLong],
+		})
+
+		const res = store.unloadColdRawVectors({ coldDays: 14, now })
+		assert.equal(res.unloaded, 2)
+		assert.equal(res.chunksCleared, coldLongChunks.length)
+		assert.deepEqual(res.ids.sort(), [coldLong, coldShort].sort())
+
+		// Cited chunk embeddings preserved.
+		assert.ok(store.listRawChunks(citedLong).every((c) => c.hasEmbedding === 1))
+		// Unloaded rows preserved for lexical search and do not re-enter active-window backfill.
+		assert.ok(store.getRaw(coldShort))
+		assert.ok(store.getRaw(coldLong))
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, now }), [])
+		assert.deepEqual(store.listRawChunksWithoutEmbedding({ limit: 20, now }), [])
+
+		// Full rebuild bypasses the cold window (coldDays: 0) and sees unloaded cold rows.
+		store.setFullEmbedRebuildPending(true)
+		assert.equal(store.isFullEmbedRebuildPending(), true)
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, coldDays: 0, now }).map((r) => r.id), [coldShort])
+		assert.equal(store.listRawChunksWithoutEmbedding({ limit: 20, coldDays: 0, now }).length, coldLongChunks.length)
+		store.setFullEmbedRebuildPending(false)
+		assert.equal(store.isFullEmbedRebuildPending(), false)
+
+		// After touchRawUsage refreshes the cold row, it re-enters active-window backfill.
+		store.touchRawUsage([coldShort], { now })
+		assert.deepEqual(store.listRawWithoutEmbedding({ limit: 20, now }).map((r) => r.id), [coldShort])
+
+		// Restore/unretire on NULL-embedding rows succeeds cleanly without restoring stale vectors.
+		store.softDeleteRaw(coldShort, now)
+		assert.equal(store.restoreRaw(coldShort), true)
+		store.retireRaw(coldShort, now)
+		assert.equal(store.unretireRaw(coldShort), true)
+		assert.equal(store.searchRawByVector({ vector: [1, 0, 0, 0], topK: 5 }).some((h) => h.id === coldShort), false)
 	} finally {
 		store.close()
 		rmSync(dir, { recursive: true, force: true })

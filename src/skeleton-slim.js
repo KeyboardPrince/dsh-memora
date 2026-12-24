@@ -1,6 +1,7 @@
 /** 30-day skeleton slimming for AI long replies. */
 
 import { DAY_MS } from './raw-keep.js'
+import { effectiveActivityTs } from './retrieve.js'
 
 /** Default window in days before an unreferenced AI long reply may be unloaded. */
 export const DEFAULT_SKELETON_DAYS = 30
@@ -8,7 +9,7 @@ export const DEFAULT_SKELETON_DAYS = 30
 /** Default minimum text length (Unicode code points) for AI replies to qualify. */
 export const DEFAULT_SKELETON_MIN_CHARS = 420
 
-/** Collect raw ids referenced by active facts or undeleted tool digests. */
+/** Collect raw ids referenced by any existing fact (active or historical) or undeleted tool digest. */
 export function collectCitedRawIds(db) {
 	const cited = new Set()
 	if (!db || typeof db.prepare !== 'function') return cited
@@ -16,7 +17,7 @@ export function collectCitedRawIds(db) {
 		SELECT DISTINCT j.value AS rawId
 		FROM mem_fact mf,
 			json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j
-		WHERE mf.valid_to IS NULL AND mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL
+		WHERE mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL
 		UNION
 		SELECT DISTINCT j.value AS rawId
 		FROM tool_digest td,
@@ -59,10 +60,10 @@ export function slimExpiredAiRaws(store, options = {}) {
 	let statement
 	try {
 		statement = db.prepare(
-			'SELECT id, role, ts, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
+			'SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
 		)
 	} catch {
-		statement = db.prepare('SELECT id, role, ts, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
+		statement = db.prepare('SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
 	}
 	for (const row of statement.iterate()) {
 		liveTotal += 1
@@ -74,7 +75,7 @@ export function slimExpiredAiRaws(store, options = {}) {
 			keptCited += 1
 			continue
 		}
-		const expired = Number.isFinite(row.ts) && nowMs - row.ts >= days * DAY_MS
+		const expired = Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS
 		if (!expired) {
 			keptFresh += 1
 			continue
@@ -110,22 +111,17 @@ export function slimExpiredAiRaws(store, options = {}) {
 
 	let unloadedIds = []
 	let chunksRemoved = 0
-	let mentionsRemoved = 0
 	if (candidates.length > 0) {
 		if (typeof store.unloadRawsForSlim === 'function') {
 			const result = store.unloadRawsForSlim(candidates, { at: nowMs, hard })
 			unloadedIds = Array.isArray(result?.unloadedIds) ? result.unloadedIds : []
 			chunksRemoved = Number(result?.chunksRemoved ?? 0)
-			mentionsRemoved = Number(result?.mentionsRemoved ?? 0)
 		} else {
 			for (const id of candidates) {
 				if (store.softDeleteRaw(id, nowMs)) {
 					unloadedIds.push(id)
 					try {
 						chunksRemoved += Number(db.prepare('DELETE FROM raw_chunk WHERE raw_id = ?').run(id).changes ?? 0)
-						mentionsRemoved += Number(
-							db.prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?").run(id).changes ?? 0,
-						)
 					} catch {
 						// Best-effort on mocked stores.
 					}
@@ -141,7 +137,6 @@ export function slimExpiredAiRaws(store, options = {}) {
 		counts,
 		unloadedIds,
 		chunksRemoved,
-		mentionsRemoved,
 	}
 }
 

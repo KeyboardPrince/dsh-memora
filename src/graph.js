@@ -1,63 +1,9 @@
-/** Bi-temporal structured fact ledger (`mem_fact`) + lightweight SQLite 2-Hop entity knowledge graph (`mem_node` / `mem_edge`). */
+/** Bi-temporal structured fact ledger (`mem_fact`). */
 
 import { randomBytes } from 'node:crypto'
 
-import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
+import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_ALL, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
 import { buildSegmentedQuery, tokenizeForIndex } from './tokenize.js'
-
-const MAX_ENTITIES_PER_TEXT = 14
-const NODE_ID_CACHE_MAX = 4096
-const RELATION_RANK = { mentions: 0, co_occur: 1, causes: 2, fixes: 3 }
-
-const FILE_PATH_RE =
-	/(?:^|[\s(`"'：:（,，])((?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}|[a-zA-Z0-9_.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1))\b/g
-const ERROR_CODE_RE =
-	/\b(?:SQLITE_[A-Z_]+|ERR_[A-Z0-9_]+|E(?:NOENT|ACCES|PERM|EXIST|CONNREFUSED|TIMEDOUT|BUSY|AGAIN|PIPE|NOTDIR|ISDIR)|[A-Z][a-zA-Z]+Error|HTTP\s+[45]\d\d)\b/g
-const BACKTICK_RE = /`([^`\n]{2,48})`/g
-const PACKAGE_HYPHEN_RE = /\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b/gi
-const TOPIC_TAG_RE = /\[专题[:：]([^\]\s]{1,32})\]/g
-const KNOWN_TECH_RE =
-	/\b(?:SQLite|PostgreSQL|Postgres|MySQL|MongoDB|Redis|Qdrant|Milvus|Neo4j|Docker|Kubernetes|K8s|Windows|NTFS|Linux|macOS|Node\.?js|DeepSeek|OpenAI|Anthropic|React|Vue|Electron|Tauri|Cordis|Vitest|Jest|ONNX|WAL|FTS5|RRF|BM25|JWT|OAuth|CORS|HTTPS|HTTP2|gRPC|GraphQL|WebSocket|KV-Cache|PRAGMA|pnpm|npm|yarn|bun|git|bge-small-zh-v1\.5|sqlite-vec)\b/gi
-
-const FIX_CUE_RE = /修复|解决|搞定|彻底稳|改用|改为|换成|加上|开启|避免|兜底|fix(?:ed)?|resolv(?:ed)?|solv(?:ed)?/i
-const CAUSE_CUE_RE = /报错|失败|导致|触发|卡死|锁库|崩溃|溢出|冲突|error|fail(?:ed)?|crash|lock(?:ed)?|timeout/i
-
-const GENERIC_SYMBOLS = new Set(['true', 'false', 'null', 'undefined', 'const', 'let', 'var', 'return', 'async', 'await', 'function'])
-
-const NOISY_ENTITY_NAMES = new Set([
-	'toolargserror',
-	'fserror',
-	'coderunfailederror',
-	'toolcallerror',
-	'nativecommanderror',
-	'jsonschemaerror',
-	'harnesserror',
-	'error',
-	'exit',
-	'exists',
-	'equiv',
-])
-const NOISY_GIT_REF_RE = /^(?:origin|upstream|refs|heads|tags|head)\//
-const NOISY_EVENT_RE = /^(?:agent|session|turn|step|tool|compaction|user|assistant|system|command|context|compact)\//
-const HEX_HASH_RE = /^[0-9a-f]{7,12}$/
-const FILE_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|md|json|yml|yaml|sql|db|css|html|sh|ps1|txt|toml|env)$/i
-const REPO_PATH_PREFIX_RE = /^(?:(?:src|test|scripts|docs|locale)\/|\.\.?\/)/
-
-function isNoisyEntityName(normName, kind) {
-	const norm = normEntityName(normName)
-	if (norm === '') return false
-	if (NOISY_ENTITY_NAMES.has(norm)) return true
-	if (HEX_HASH_RE.test(norm)) return true
-	if (NOISY_GIT_REF_RE.test(norm)) return true
-	if (NOISY_EVENT_RE.test(norm)) return true
-	return false
-}
-
-function classifyBacktickToken(sym) {
-	if (!sym.includes('/')) return 'symbol'
-	return FILE_EXT_RE.test(sym) || REPO_PATH_PREFIX_RE.test(sym) ? 'file' : 'symbol'
-}
-
 function mintFactId() {
 	return 'f_' + randomBytes(6).toString('hex')
 }
@@ -67,93 +13,12 @@ function asciiLower(value) {
 	return String(value ?? '').replace(/[A-Z]/g, (char) => char.toLowerCase())
 }
 
-function normEntityName(raw) {
-	return String(raw ?? '')
-		.trim()
-		.replaceAll('\\', '/')
-		.replace(/^\.\/+/, '')
-		.toLowerCase()
-}
 
-/** Deterministically extract high-signal engineering entities from text. */
-export function extractEntities(text, extraEntities = []) {
-	const found = new Map()
-	const add = (display, kind) => {
-		if (found.size >= MAX_ENTITIES_PER_TEXT) return
-		const cleaned = String(display ?? '').trim()
-		if (cleaned.length < 2 || cleaned.length > 64) return
-		const norm = normEntityName(cleaned)
-		if (norm.length < 2 || GENERIC_SYMBOLS.has(norm)) return
-		if (isNoisyEntityName(norm, kind)) return
-		if (!found.has(norm)) {
-			found.set(norm, { normName: norm, displayName: cleaned, kind })
-		}
-	}
-
-	if (Array.isArray(extraEntities)) {
-		for (const raw of extraEntities) {
-			if (typeof raw !== 'string') continue
-			const kind = /^[A-Z_]{4,}$/.test(raw) || raw.endsWith('Error') ? 'error' : raw.includes('/') || /\.\w{1,6}$/.test(raw) ? 'file' : 'tech'
-			add(raw, kind)
-		}
-	}
-
-	if (typeof text !== 'string' || text.trim() === '') return [...found.values()]
-	const bounded = text.length > 4000 ? text.slice(0, 4000) : text
-
-	FILE_PATH_RE.lastIndex = 0
-	let m
-	while ((m = FILE_PATH_RE.exec(bounded)) !== null) {
-		add(m[1], 'file')
-	}
-
-	ERROR_CODE_RE.lastIndex = 0
-	while ((m = ERROR_CODE_RE.exec(bounded)) !== null) {
-		add(m[0].replace(/\s+/g, ' '), 'error')
-	}
-
-	TOPIC_TAG_RE.lastIndex = 0
-	while ((m = TOPIC_TAG_RE.exec(bounded)) !== null) {
-		add(m[1], 'topic')
-	}
-
-	KNOWN_TECH_RE.lastIndex = 0
-	while ((m = KNOWN_TECH_RE.exec(bounded)) !== null) {
-		add(m[0], 'tech')
-	}
-
-	BACKTICK_RE.lastIndex = 0
-	while ((m = BACKTICK_RE.exec(bounded)) !== null) {
-		const sym = m[1].trim()
-		if (sym.length >= 2 && sym.length <= 48 && !/\s{2,}/.test(sym)) {
-			add(sym, classifyBacktickToken(sym))
-		}
-	}
-
-	PACKAGE_HYPHEN_RE.lastIndex = 0
-	while ((m = PACKAGE_HYPHEN_RE.exec(bounded)) !== null) {
-		const pkg = m[1]
-		if (pkg.length >= 4 && !/^\d+-\d+$/.test(pkg)) add(pkg, 'tech')
-	}
-
-	return [...found.values()]
-}
-
-/** The relation one document expresses about one entity. */
-function relationForMention(entity, hasAnyError, entityCount, text) {
-	if (FIX_CUE_RE.test(text) && (hasAnyError || entity.kind === 'error' || entity.kind === 'file')) {
-		return { relation: 'fixes', weight: 1.35 }
-	}
-	if ((entity.kind === 'error' || hasAnyError) && CAUSE_CUE_RE.test(text)) {
-		return { relation: 'causes', weight: 1.25 }
-	}
-	if (entityCount > 1) return { relation: 'co_occur', weight: 1.0 }
-	return { relation: 'mentions', weight: 1.0 }
-}
-
-/** Inclusive fact scope helper: project scope can optionally include global `person` facts. */
 function inclusiveFactScope(scope, includePerson = false) {
-	if (scope === undefined || scope === null) return { sql: '', args: [] }
+	if (scope === undefined || scope === null) {
+		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
+	}
+	if (scope.kind === SCOPE_ALL) return { sql: '', args: [] }
 	if (scope.kind === SCOPE_PROJECT) {
 		if (includePerson) {
 			return {
@@ -166,24 +31,14 @@ function inclusiveFactScope(scope, includePerson = false) {
 	if (scope.kind === SCOPE_PERSON) {
 		return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 	}
-	return { sql: '', args: [] }
+	return { sql: ' AND scope_kind = ? AND scope_key = ?', args: [SCOPE_PERSON, PERSON_SCOPE_KEY] }
 }
 
-function relationBoost(relation) {
-	if (relation === 'fixes') return 1.35
-	if (relation === 'causes') return 1.25
-	return 1.0
-}
-
-/** The stronger of two relations, so a merge never downgrades a `fixes`. */
-function strongerRelation(left, right) {
-	return (RELATION_RANK[right] ?? 0) > (RELATION_RANK[left] ?? 0) ? right : left
-}
 
 /**
- * Create graph and bi-temporal fact methods attached to one opened store.
+ * Create bi-temporal fact methods attached to one opened store.
  */
-export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter }) {
+export function createGraphMethods({ prepare, now, inTransaction, assertNoSecret, tierFilter, onDeleteFactIds = null }) {
 	// Detect schema v6 `mem_fact.origin` column once so both pre-merge v5 and v6 work seamlessly.
 	const factTableCols = new Set(
 		prepare('PRAGMA table_info(mem_fact)')
@@ -191,215 +46,6 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			.map((col) => col.name),
 	)
 	const hasOriginCol = factTableCols.has('origin')
-
-	// Node ids are stable for the life of a database, so the second mention of
-	const nodeIdCache = new Map()
-
-	const upsertNodeStmt = () =>
-		prepare(
-			`INSERT INTO mem_node (scope_key, norm_name, display_name, kind, degree)
-			VALUES (?, ?, ?, ?, 1)
-			ON CONFLICT(scope_key, norm_name) DO UPDATE SET
-				degree = degree + 1,
-				display_name = CASE WHEN length(excluded.display_name) > length(mem_node.display_name) THEN excluded.display_name ELSE mem_node.display_name END
-			RETURNING id`,
-		)
-
-	const updateNodeStmt = () =>
-		prepare(
-			`UPDATE mem_node SET
-				degree = degree + 1,
-				display_name = CASE WHEN length(?) > length(display_name) THEN ? ELSE display_name END
-			WHERE id = ?`,
-		)
-
-	const insertMentionStmt = () =>
-		prepare(
-			`INSERT INTO mem_mention (node_id, ref_type, ref_id, relation, weight, ts)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(node_id, ref_type, ref_id) DO UPDATE SET
-				weight = MAX(mem_mention.weight, excluded.weight),
-				ts = MAX(mem_mention.ts, excluded.ts),
-				relation = CASE
-					WHEN mem_mention.relation = 'fixes' OR excluded.relation = 'fixes' THEN 'fixes'
-					WHEN mem_mention.relation = 'causes' OR excluded.relation = 'causes' THEN 'causes'
-					WHEN mem_mention.relation = 'co_occur' OR excluded.relation = 'co_occur' THEN 'co_occur'
-					ELSE 'mentions'
-				END`,
-		)
-
-	/** The `mem_node` row for one entity, counting this mention. */
-	function resolveNodeId(effectiveScope, entity) {
-		const key = effectiveScope + '\0' + entity.normName
-		const cachedId = nodeIdCache.get(key)
-		if (cachedId !== undefined) {
-			const info = updateNodeStmt().run(entity.displayName, entity.displayName, cachedId)
-			if (Number(info.changes ?? 0) > 0) return cachedId
-			nodeIdCache.delete(key)
-		}
-		const row = upsertNodeStmt().get(effectiveScope, entity.normName, entity.displayName, entity.kind)
-		if (!row || !Number.isFinite(Number(row.id))) return null
-		const id = Number(row.id)
-		if (nodeIdCache.size >= NODE_ID_CACHE_MAX) nodeIdCache.clear()
-		nodeIdCache.set(key, id)
-		return id
-	}
-
-	/**
-	 * Extract entities from `text` and write one mention per (entity, document).
-	 */
-	function indexEntitiesForRef({ refType, refId, text, scopeKey = '', ts, extraEntities = [] }) {
-		if (!refType || !refId) return 0
-		const entities = extractEntities(text, extraEntities)
-		if (entities.length === 0) return 0
-		const effectiveScope = typeof scopeKey === 'string' ? scopeKey : ''
-		const stamp = Number.isFinite(ts) ? ts : now()
-		const hasAnyError = entities.some((entity) => entity.kind === 'error')
-
-		const mentionStmt = insertMentionStmt()
-		let written = 0
-		for (const entity of entities) {
-			const nodeId = resolveNodeId(effectiveScope, entity)
-			if (nodeId === null) continue
-			const { relation, weight } = relationForMention(entity, hasAnyError, entities.length, text)
-			mentionStmt.run(nodeId, refType, refId, relation, weight, stamp)
-			written += 1
-		}
-		return written
-	}
-
-	/** 1-hop & 2-hop associative graph expansion starting from entities in `query`. */
-	function expandGraph(options = {}) {
-		const query = typeof options.query === 'string' ? options.query.trim() : ''
-		const rawScores = new Map()
-		const factScores = new Map()
-		const digestScores = new Map()
-		if (query === '') {
-			return { seedEntities: [], neighborEntities: [], rawScores, factScores, digestScores }
-		}
-
-		const extracted = extractEntities(query)
-		const candidateNames = new Set(extracted.map((e) => e.normName))
-		// Also match clean lowercase words in the query directly against existing graph nodes.
-		for (const token of query.toLowerCase().replace(/["'`()*:^~+]/g, ' ').split(/\s+/)) {
-			const cleaned = normEntityName(token)
-			if (cleaned.length >= 2) candidateNames.add(cleaned)
-		}
-		if (candidateNames.size === 0) {
-			return { seedEntities: [], neighborEntities: [], rawScores, factScores, digestScores }
-		}
-
-		const names = [...candidateNames].slice(0, 12)
-		const scopeScoped = options.scope && options.scope.kind === SCOPE_PROJECT && typeof options.scope.key === 'string' && options.scope.key !== ''
-		const scopeSql = scopeScoped ? ' AND (scope_key = ? OR scope_key = ?)' : ''
-		const scopeArgs = scopeScoped ? [options.scope.key, PERSON_SCOPE_KEY] : []
-
-		const seedNodes = prepare(
-			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE norm_name IN (SELECT value FROM json_each(?))' +
-				scopeSql,
-		).all(JSON.stringify(names), ...scopeArgs)
-
-		if (seedNodes.length === 0) {
-			return { seedEntities: [], neighborEntities: [], rawScores, factScores, digestScores }
-		}
-
-		const hasSince = Number.isFinite(options.since)
-		const sinceSql = hasSince ? ' AND ts >= ?' : ''
-		const sinceArgs = hasSince ? [options.since] : []
-
-		const addRefScore = (refType, refId, score) => {
-			if (!refId || !(score > 0)) return
-			const target = refType === 'raw' ? rawScores : refType === 'fact' ? factScores : refType === 'digest' ? digestScores : null
-			if (target === null) return
-			target.set(refId, (target.get(refId) ?? 0) + score)
-		}
-
-		const seedIds = new Set(seedNodes.map((n) => Number(n.id)))
-		const neighborWeights = new Map()
-
-		// Hop 1: the documents each seed entity is mentioned in. The covering
-		// index answers this without touching the table and without sorting.
-		const mentionByNodeStmt = prepare(
-			'SELECT ref_type AS refType, ref_id AS refId, relation, weight, ts FROM mem_mention WHERE node_id = ?' +
-				sinceSql +
-				' ORDER BY weight DESC, ts DESC LIMIT 64',
-		)
-		const bridgeRefs = new Map()
-		for (const node of seedNodes) {
-			const nodeId = Number(node.id)
-			const damping = 1 / Math.log2(2 + Math.max(1, Number(node.degree ?? 1)))
-			const mentions = mentionByNodeStmt.all(nodeId, ...sinceArgs)
-			for (const mention of mentions) {
-				const score = Number(mention.weight ?? 1) * damping
-				addRefScore(mention.refType, mention.refId, score)
-				const key = mention.refType + '\0' + mention.refId
-				const known = bridgeRefs.get(key)
-				if (known === undefined) {
-					bridgeRefs.set(key, { refType: mention.refType, refId: mention.refId, score })
-				} else {
-					known.score += score
-				}
-			}
-		}
-
-		// Bridge: the other entities that appear in those same documents. A seed
-		const topRefs = [...bridgeRefs.values()].sort((a, b) => b.score - a.score).slice(0, 32)
-		const refsByType = new Map()
-		for (const ref of topRefs) {
-			const list = refsByType.get(ref.refType)
-			if (list === undefined) refsByType.set(ref.refType, [])
-			refsByType.get(ref.refType).push(ref)
-		}
-		for (const [refType, refs] of refsByType) {
-			const scoreByRefId = new Map(refs.map((ref) => [ref.refId, ref.score]))
-			const rows = prepare(
-				'SELECT ref_id AS refId, node_id AS nodeId, relation FROM mem_mention' +
-					' WHERE ref_type = ? AND ref_id IN (SELECT value FROM json_each(?))',
-			).all(refType, JSON.stringify(refs.map((ref) => ref.refId)))
-			for (const row of rows) {
-				const otherId = Number(row.nodeId)
-				if (seedIds.has(otherId)) continue
-				const base = scoreByRefId.get(row.refId)
-				if (base === undefined) continue
-				neighborWeights.set(otherId, (neighborWeights.get(otherId) ?? 0) + base * relationBoost(row.relation))
-			}
-		}
-
-		// Hop 2: expand top-10 neighbor entities to discover connected 2-hop refs.
-		const topNeighbors = [...neighborWeights.entries()]
-			.sort((a, b) => b[1] - a[1])
-			.slice(0, 10)
-
-		const neighborEntities = []
-		if (topNeighbors.length > 0) {
-			const nIds = topNeighbors.map(([id]) => id)
-			const nMetaRows = prepare(
-				'SELECT id, norm_name AS normName, display_name AS displayName, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?))',
-			).all(JSON.stringify(nIds))
-			const nMeta = new Map(nMetaRows.map((r) => [Number(r.id), r]))
-
-			for (const [nId, hop1Score] of topNeighbors) {
-				const meta = nMeta.get(nId)
-				if (meta) neighborEntities.push(meta.displayName)
-				const degDamp = 1 / Math.log2(2 + Math.max(1, Number(meta?.degree ?? 1)))
-				const mentions = mentionByNodeStmt.all(nId, ...sinceArgs)
-				for (const mention of mentions) {
-					// Discount 2-hop score relative to direct 1-hop hits.
-					const hop2Score = 0.45 * hop1Score * Number(mention.weight ?? 1) * degDamp
-					addRefScore(mention.refType, mention.refId, hop2Score)
-				}
-			}
-		}
-
-		return {
-			seedEntities: seedNodes.map((n) => n.displayName),
-			neighborEntities,
-			rawScores,
-			factScores,
-			digestScores,
-		}
-	}
-
 	const DEFAULT_COALESCE_WINDOW_MS = 10 * 60 * 1000
 	const FACT_REVISION_KEY = 'mem_fact_revision'
 
@@ -526,13 +172,6 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				if (tokens !== '') {
 					prepare('INSERT INTO mem_fact_fts (rowid, tokens) VALUES (?, ?)').run(rowid, tokens)
 				}
-				indexEntitiesForRef({
-					refType: 'fact',
-					refId: existing.id,
-					text: summary,
-					scopeKey,
-					ts: eventTs,
-				})
 				bumpFactRevision()
 				return { id: existing.id, supersededId: null, unchanged: false, coalesced: true }
 			}
@@ -594,13 +233,6 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				prepare('INSERT INTO mem_fact_fts (rowid, tokens) VALUES (?, ?)').run(Number(info.lastInsertRowid), tokens)
 			}
 
-			indexEntitiesForRef({
-				refType: 'fact',
-				refId: id,
-				text: summary,
-				scopeKey,
-				ts: eventTs,
-			})
 
 			bumpFactRevision()
 			return { id, supersededId, unchanged: false, coalesced: false }
@@ -632,6 +264,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			confidence: row.confidence,
 			pinned: row.pinned === 1,
 			origin: typeof row.origin === 'string' && row.origin !== '' ? row.origin : 'doc',
+			bm25Score: Number.isFinite(row.score) ? Math.max(0, Number(row.score)) : null,
 		}
 	}
 
@@ -711,8 +344,9 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			let coalesced = 0
 			let retired = 0
 			const ids = []
+			const idByKey = Object.create(null)
 
-			for (const fact of deduped.values()) {
+			for (const [key, fact] of deduped.entries()) {
 				const res = upsertFact({
 					scopeKind,
 					scopeKey,
@@ -727,6 +361,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 					coalesceWindowMs,
 				})
 				ids.push(res.id)
+				idByKey[key] = res.id
 				if (res.unchanged) unchanged += 1
 				else if (res.coalesced) coalesced += 1
 				else upserted += 1
@@ -751,7 +386,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			}
 
 			if (retired > 0) bumpFactRevision()
-			return { upserted, unchanged, coalesced, retired, ids }
+			return { upserted, unchanged, coalesced, retired, ids, idByKey }
 		})
 	}
 
@@ -891,7 +526,7 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			const pool = Math.min(Math.max(offset + limit, 80), 400)
 			const matched = searchFacts({
 				query,
-				scope: options.scope,
+				scope: options.scope ?? ALL_SCOPE,
 				includeHistory: status !== 'active',
 				limit: pool,
 			})
@@ -965,6 +600,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			typeof options.month === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(options.month)
 				? options.month
 				: null
+		const since = Number.isFinite(options.since) ? Number(options.since) : null
+		const until = Number.isFinite(options.until) ? Number(options.until) : null
 		const onlyChanged = options.onlyChanged === true
 		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
 		const parsed = query !== '' ? buildSegmentedQuery(query) : null
@@ -1080,8 +717,20 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		const baseArgs = [...queryArgs, ...tier.args]
 		const monthSql = (alias) =>
 			`strftime('%Y-%m', ${alias}.validFrom / 1000.0, 'unixepoch', 'localtime')`
-		const monthClause = month === null ? '' : ` AND ${monthSql('c')} = ?`
-		const monthArgs = month === null ? [] : [month]
+		let timeClause = ''
+		const timeArgs = []
+		if (month !== null) {
+			timeClause += ` AND ${monthSql('c')} = ?`
+			timeArgs.push(month)
+		}
+		if (since !== null) {
+			timeClause += ' AND c.validFrom >= ?'
+			timeArgs.push(since)
+		}
+		if (until !== null) {
+			timeClause += ' AND c.validFrom <= ?'
+			timeArgs.push(until)
+		}
 
 		let cursorSql = ''
 		const cursorArgs = []
@@ -1108,14 +757,14 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			'c.pinned DESC,' +
 			(query !== '' ? ' c._tier ASC, c._score DESC,' : '') +
 			' c.validFrom DESC, c.id DESC'
-		const pageArgs = [...baseArgs, ...monthArgs, ...cursorArgs, limit + 1]
+		const pageArgs = [...baseArgs, ...timeArgs, ...cursorArgs, limit + 1]
 		const offsetSql = cursor === null && offset > 0 ? ' OFFSET ?' : ''
 		if (offsetSql !== '') pageArgs.push(offset)
 		const raw = prepare(
 			baseSql +
 				' SELECT c.* FROM filtered_no_month c' +
 				' WHERE 1 = 1' +
-				monthClause +
+				timeClause +
 				cursorSql +
 				' ORDER BY ' +
 				orderSql +
@@ -1128,8 +777,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 			prepare(
 				baseSql +
 					' SELECT COUNT(*) AS total FROM filtered_no_month c WHERE 1 = 1' +
-					monthClause,
-			).get(...baseArgs, ...monthArgs)?.total ?? 0,
+					timeClause,
+			).get(...baseArgs, ...timeArgs)?.total ?? 0,
 		)
 		const rows = pageRaw.map((row) => ({
 			...decodeFact(row),
@@ -1141,8 +790,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				` SELECT COALESCE(SUM(c._activeFlag), 0) AS activeCount,
 					COALESCE(SUM(CASE WHEN c._activeFlag = 0 THEN 1 ELSE 0 END), 0) AS supersededCount,
 					COUNT(*) AS allCount FROM candidates c WHERE 1 = 1` +
-				monthClause,
-		).get(...baseArgs, ...monthArgs)
+				timeClause,
+		).get(...baseArgs, ...timeArgs)
 		const months = prepare(
 			baseSql +
 				` SELECT DISTINCT ${monthSql('c')} AS month
@@ -1191,132 +840,25 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 	}
 
 	/**
-	 * Resolve direct entities and 1-hop knowledge-graph neighbors linked to a set of fact ids.
-	 */
-	function getFactRelations(factIds = []) {
-		const clean = Array.isArray(factIds) ? [...new Set(factIds.filter((s) => typeof s === 'string' && s !== ''))] : []
-		if (clean.length === 0) return { entities: [], neighbors: [] }
-		const directRows = prepare(
-			"SELECT DISTINCT node_id AS nodeId FROM mem_mention WHERE ref_type = 'fact' AND ref_id IN (SELECT value FROM json_each(?))",
-		).all(JSON.stringify(clean))
-		const directIds = new Set(directRows.map((row) => Number(row.nodeId)).filter((id) => Number.isFinite(id)))
-		if (directIds.size === 0) return { entities: [], neighbors: [] }
-
-		const idList = [...directIds].slice(0, 16)
-		const directNodes = prepare(
-			'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?)) ORDER BY degree DESC',
-		).all(JSON.stringify(idList))
-
-		// The documents those entities appear in, heaviest first.
-		const mentionByNodeStmt = prepare(
-			'SELECT ref_type AS refType, ref_id AS refId, relation, weight FROM mem_mention WHERE node_id = ? ORDER BY weight DESC, ts DESC LIMIT 80',
-		)
-		const refs = new Map()
-		for (const nodeId of idList) {
-			for (const mention of mentionByNodeStmt.all(nodeId)) {
-				const key = mention.refType + '\0' + mention.refId
-				const weight = Number(mention.weight ?? 1)
-				const known = refs.get(key)
-				if (known === undefined || weight > known.weight) {
-					refs.set(key, { refType: mention.refType, refId: mention.refId, weight })
-				}
-			}
-		}
-		const topRefs = [...refs.values()].sort((a, b) => b.weight - a.weight).slice(0, 80)
-
-		// The other entities those documents mention, which is what makes them neighbours.
-		const neighborScores = new Map()
-		const refsByType = new Map()
-		for (const ref of topRefs) {
-			const list = refsByType.get(ref.refType)
-			if (list === undefined) refsByType.set(ref.refType, [])
-			refsByType.get(ref.refType).push(ref.refId)
-		}
-		for (const [refType, refIds] of refsByType) {
-			const rows = prepare(
-				'SELECT node_id AS nodeId, relation, weight FROM mem_mention' +
-					' WHERE ref_type = ? AND ref_id IN (SELECT value FROM json_each(?))',
-			).all(refType, JSON.stringify(refIds))
-			for (const row of rows) {
-				const other = Number(row.nodeId)
-				if (!Number.isFinite(other) || directIds.has(other)) continue
-				const prev = neighborScores.get(other) ?? { weight: 0, relation: 'mentions' }
-				prev.weight += Number(row.weight ?? 1)
-				prev.relation = strongerRelation(prev.relation, row.relation)
-				neighborScores.set(other, prev)
-			}
-		}
-
-		const topNeighborIds = [...neighborScores.entries()]
-			.sort((a, b) => b[1].weight - a[1].weight)
-			.slice(0, 16)
-			.map(([id]) => id)
-		let neighbors = []
-		if (topNeighborIds.length > 0) {
-			const rows = prepare(
-				'SELECT id, norm_name AS normName, display_name AS displayName, kind, degree FROM mem_node WHERE id IN (SELECT value FROM json_each(?))',
-			).all(JSON.stringify(topNeighborIds))
-			const byId = new Map(rows.map((r) => [Number(r.id), r]))
-			const directHasErrorOrFile = directNodes.some((n) => n.kind === 'error' || n.kind === 'file')
-			neighbors = topNeighborIds
-				.map((id) => {
-					const r = byId.get(id)
-					if (!r) return null
-					let rel = neighborScores.get(id)?.relation ?? 'co_occur'
-					// Suppress low-value single-occurrence backtick symbol noise.
-					if (r.kind === 'symbol' && Number(r.degree ?? 1) <= 1 && (rel === 'mentions' || rel === 'co_occur')) {
-						return null
-					}
-					if ((rel === 'fixes' || rel === 'causes') && r.kind === 'symbol' && !directHasErrorOrFile) {
-						rel = 'co_occur'
-					}
-					return {
-						name: r.displayName,
-						normName: r.normName,
-						kind: r.kind,
-						relation: rel,
-					}
-				})
-				.filter(Boolean)
-				.slice(0, 10)
-		}
-
-		return {
-			entities: directNodes.map((n) => ({
-				name: n.displayName,
-				normName: n.normName,
-				kind: n.kind,
-				degree: Number(n.degree ?? 1),
-			})),
-			neighbors,
-		}
-	}
-
-	/**
-	 * Fast summary counts for the fact ledger and entity graph.
+	 * Fast summary counts for the fact ledger.
 	 */
 	function getGraphSummary() {
 		const f = prepare(
 			'SELECT SUM(CASE WHEN valid_to IS NULL THEN 1 ELSE 0 END) AS activeFacts, SUM(CASE WHEN valid_to IS NOT NULL THEN 1 ELSE 0 END) AS supersededFacts, COUNT(*) AS totalFacts FROM mem_fact',
 		).get()
-		const n = prepare('SELECT COUNT(*) AS nodes FROM mem_node').get()
-		const e = prepare('SELECT COUNT(*) AS edges FROM mem_mention').get()
 		return {
 			activeFacts: Number(f?.activeFacts ?? 0),
 			supersededFacts: Number(f?.supersededFacts ?? 0),
 			totalFacts: Number(f?.totalFacts ?? 0),
-			nodes: Number(n?.nodes ?? 0),
-			edges: Number(e?.edges ?? 0),
 		}
 	}
-
 	/** Compact superseded fact history while keeping active and pinned rows intact. */
 	function pruneHistoricalFacts({ maxPerKey = 5, maxAgeMs = 90 * 86_400_000, now: nowMs = now() } = {}) {
 		const keepPerKey = Number.isFinite(maxPerKey) ? Math.max(0, Math.floor(maxPerKey)) : 5
 		const maxAge = Number.isFinite(maxAgeMs) ? Math.max(0, maxAgeMs) : 90 * 86_400_000
 		const stamp = Number.isFinite(nowMs) ? nowMs : now()
 		const cutoff = stamp - maxAge
-		const removed = inTransaction(() => {
+		const { removed, deletedIds } = inTransaction(() => {
 			const rows = prepare(
 				'SELECT rowid, id, scope_kind AS scopeKind, scope_key AS scopeKey, subject, predicate, object, valid_to AS validTo FROM mem_fact WHERE valid_to IS NOT NULL AND pinned = 0 ORDER BY valid_from DESC, rowid DESC',
 			).all()
@@ -1340,77 +882,30 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 				group.objects.add(row.object)
 				group.kept += 1
 			}
-			if (doomed.length === 0) return 0
+			if (doomed.length === 0) return { removed: 0, deletedIds: [] }
 			const deleteFts = prepare('DELETE FROM mem_fact_fts WHERE rowid = ?')
-			const deleteMentions = prepare("DELETE FROM mem_mention WHERE ref_type = 'fact' AND ref_id = ?")
 			const deleteFact = prepare('DELETE FROM mem_fact WHERE rowid = ?')
 			let count = 0
+			const ids = []
 			for (const row of doomed) {
 				deleteFts.run(row.rowid)
-				deleteMentions.run(row.id)
 				const info = deleteFact.run(row.rowid)
-				count += Number(info.changes ?? 0)
+				if (Number(info.changes ?? 0) > 0) {
+					count += Number(info.changes ?? 0)
+					ids.push(row.id)
+				}
 			}
-			if (count > 0) bumpFactRevision()
-			return count
+			if (count > 0) {
+				bumpFactRevision()
+			}
+			return { removed: count, deletedIds: ids }
 		})
+		if (deletedIds.length > 0 && typeof onDeleteFactIds === 'function') {
+			try { onDeleteFactIds(deletedIds) } catch {}
+		}
 		return { removed }
 	}
-
-	/** Delete pre-existing wrapper/error/ref/hash/event noise nodes and their mentions. */
-	function pruneNoisyGraphNodes() {
-		const result = inTransaction(() => {
-			const rows = prepare('SELECT id, norm_name AS normName, kind FROM mem_node').all()
-			const deleteMentions = prepare('DELETE FROM mem_mention WHERE node_id = ?')
-			const deleteNode = prepare('DELETE FROM mem_node WHERE id = ?')
-			let nodesRemoved = 0
-			let mentionsRemoved = 0
-			for (const row of rows) {
-				if (!isNoisyEntityName(row.normName, row.kind)) continue
-				const mentionInfo = deleteMentions.run(row.id)
-				mentionsRemoved += Number(mentionInfo.changes ?? 0)
-				const nodeInfo = deleteNode.run(row.id)
-				nodesRemoved += Number(nodeInfo.changes ?? 0)
-			}
-			return { nodesRemoved, mentionsRemoved }
-		})
-		nodeIdCache.clear()
-		return result
-	}
-
-	/** Remove mentions pointing to permanently deleted raws and prune isolated nodes. */
-	function pruneOrphanGraphEdges(options = {}) {
-		const minMentions = Number.isInteger(options?.minMentions) && options.minMentions > 0 ? options.minMentions : 2
-		const result = inTransaction(() => {
-			const edgeDel = prepare(
-				"DELETE FROM mem_mention WHERE ref_type = 'raw' AND NOT EXISTS (SELECT 1 FROM raw WHERE raw.id = mem_mention.ref_id)",
-			).run()
-			let weakEdgesRemoved = 0
-			if (minMentions > 1) {
-				const weakEdgeDel = prepare(
-					'DELETE FROM mem_mention WHERE node_id IN (SELECT node_id FROM mem_mention GROUP BY node_id HAVING COUNT(*) < ?)',
-				).run(minMentions)
-				weakEdgesRemoved = Number(weakEdgeDel.changes ?? 0)
-			}
-			const nodeDel = prepare(
-				'DELETE FROM mem_node WHERE NOT EXISTS (SELECT 1 FROM mem_mention WHERE mem_mention.node_id = mem_node.id)',
-			).run()
-			return {
-				edgesRemoved: Number(edgeDel.changes ?? 0),
-				weakEdgesRemoved,
-				nodesRemoved: Number(nodeDel.changes ?? 0),
-				minMentions,
-			}
-		})
-		// Every cached id may now be gone; the UPDATE-then-check fallback would
-		// catch it anyway, and clearing costs one lookup.
-		nodeIdCache.clear()
-		return result
-	}
-
 	return {
-		indexEntitiesForRef,
-		expandGraph,
 		upsertFact,
 		retractFact,
 		restoreFact,
@@ -1421,11 +916,8 @@ export function createGraphMethods({ db, prepare, now, inTransaction, assertNoSe
 		listFactsTimeline,
 		pinFact,
 		getFactRevision,
-		getFactRelations,
 		getGraphSummary,
 		pruneHistoricalFacts,
-		pruneNoisyGraphNodes,
-		pruneOrphanGraphEdges,
 	}
 }
 

@@ -1,5 +1,8 @@
 /** KV-Cache preserving standing-memory snapshots with dynamic `<memory-delta>` tail. */
 
+import { extractFactsFromMarkdown } from './consolidate.js'
+import { stripHtmlComments } from './muse-files.js'
+
 /** Prompt section carrying mid-session memory deltas at the dynamic tail. */
 export const MEMORY_DELTA_SECTION = 'soul:memory-delta'
 export const MEMORY_DELTA_SECTION_ORDER = 10130
@@ -16,8 +19,7 @@ function escapeReminder(text) {
 
 function substantiveLines(markdown) {
 	if (typeof markdown !== 'string' || markdown.trim() === '') return []
-	return markdown
-		.replace(/<!--[\s\S]*?-->/g, '')
+	return stripHtmlComments(markdown)
 		.split(/\r?\n/)
 		.map((line) => line.trim())
 		.filter((line) => line !== '' && !/^#{1,6}\s+/.test(line))
@@ -117,6 +119,50 @@ function renderMemoryDelta(snapshot, current) {
 	].join('\n')
 }
 
+function normalizeDeltaFactPart(value) {
+	return String(value ?? '').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function computeVisibleDeltaFacts(snapshot, current, renderedDelta) {
+	if (typeof renderedDelta !== 'string' || renderedDelta === '') return []
+	const addedLines = renderedDelta
+		.split(/\r?\n/)
+		.filter((line) => line.startsWith('+ '))
+		.map((line) => normalizeDeltaFactPart(line.slice(2)))
+	if (addedLines.length === 0) return []
+
+	const wsSubject =
+		typeof current?.workspaceName === 'string' && current.workspaceName.trim() !== ''
+			? current.workspaceName.trim()
+			: '项目记忆'
+	const factKey = (f) =>
+		normalizeDeltaFactPart(f.subject) + '\0' + normalizeDeltaFactPart(f.predicate) + '\0' + normalizeDeltaFactPart(f.object)
+
+	const baseKeys = new Set([
+		...extractFactsFromMarkdown(snapshot?.baseGlobal ?? '', '全局偏好').map(factKey),
+		...extractFactsFromMarkdown(snapshot?.baseWorkspace ?? '', wsSubject).map(factKey),
+	])
+	const currentFacts = [
+		...extractFactsFromMarkdown(current?.globalMemory ?? '', '全局偏好'),
+		...extractFactsFromMarkdown(current?.workspaceMemory ?? '', wsSubject),
+	]
+
+	const visible = []
+	const seen = new Set()
+	for (const f of currentFacts) {
+		const k = factKey(f)
+		if (baseKeys.has(k) || seen.has(k)) continue
+		const normPred = normalizeDeltaFactPart(f.predicate)
+		const normObj = normalizeDeltaFactPart(f.object)
+		if (!normPred || !normObj) continue
+		const isVisible = addedLines.some((ln) => ln.includes(normPred) && ln.includes(normObj))
+		if (!isVisible) continue
+		seen.add(k)
+		visible.push({ subject: f.subject, predicate: f.predicate, object: f.object })
+	}
+	return visible
+}
+
 /**
  * Create a bounded per-session standing snapshot cache.
  */
@@ -138,12 +184,12 @@ export function createStandingSnapshotCache(options = {}) {
 	function resolve(sessionId, current) {
 		const standingText = typeof current?.standingText === 'string' ? current.standingText : ''
 		if (typeof sessionId !== 'string' || sessionId === '') {
-			return { standing: standingText, delta: '', frozen: false, changed: false }
+			return { standing: standingText, delta: '', visibleDeltaFacts: [], frozen: false, changed: false }
 		}
 
 		const existing = snapshots.get(sessionId)
 		if (existing === undefined) {
-			if (standingText.trim() === '') return { standing: '', delta: '', frozen: false, changed: false }
+			if (standingText.trim() === '') return { standing: '', delta: '', visibleDeltaFacts: [], frozen: false, changed: false }
 			const fresh = {
 				staticStanding: standingText,
 				baseGlobal: current?.globalMemory ?? '',
@@ -152,7 +198,7 @@ export function createStandingSnapshotCache(options = {}) {
 				baseWorkspaceTopics: Array.isArray(current?.workspaceTopics) ? [...current.workspaceTopics] : [],
 			}
 			touch(sessionId, fresh)
-			return { standing: fresh.staticStanding, delta: '', frozen: true, changed: false }
+			return { standing: fresh.staticStanding, delta: '', visibleDeltaFacts: [], frozen: true, changed: false }
 		}
 
 		touch(sessionId, existing)
@@ -161,13 +207,15 @@ export function createStandingSnapshotCache(options = {}) {
 			(current?.globalMemory ?? '') === existing.baseGlobal &&
 			(current?.workspaceMemory ?? '') === existing.baseWorkspace
 		) {
-			return { standing: existing.staticStanding, delta: '', frozen: true, changed: false }
+			return { standing: existing.staticStanding, delta: '', visibleDeltaFacts: [], frozen: true, changed: false }
 		}
 
 		const delta = renderMemoryDelta(existing, current ?? {})
+		const visibleDeltaFacts = computeVisibleDeltaFacts(existing, current ?? {}, delta)
 		return {
 			standing: existing.staticStanding,
 			delta,
+			visibleDeltaFacts,
 			frozen: true,
 			changed: delta !== '',
 		}

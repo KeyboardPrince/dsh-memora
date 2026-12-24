@@ -10,6 +10,7 @@ import {
 	MUSE_LEGACY_IDENTITY_BACKUP,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
 	ensureMuseFiles,
+	extractTopicLinks,
 	isSubstantiveMarkdown,
 	listWorkspaceMemories,
 	parseIdentityCard,
@@ -118,7 +119,7 @@ test('ensureMuseFiles performs one-time lossless migration from legacy files and
 		const globalMem = readMuseFile(paths.globalMemory).content
 		assert.match(globalMem, /## 关于你/)
 		assert.match(globalMem, /偏好结论先行/)
-		assert.match(globalMem, /## 跨项目记忆/)
+		assert.match(globalMem, /## 跨项目规则/)
 		assert.match(globalMem, /跨项目都在推进 dsh 插件/)
 
 		// Workspace MEMORY.md created under ~/.dsh/soul/workspaces/
@@ -565,4 +566,45 @@ test('resolveWorkspaceMemoryLocation rejects a regex-breaking scopeKey without t
 	} finally {
 		rmSync(home, { recursive: true, force: true })
 	}
+})
+
+test('extractTopicLinks returns only prose topic links with decoded slugs and line numbers', () => {
+	const markdown = [
+		'# Memory',
+		'<!--',
+		'[hidden-comment](topics/hidden-comment.md)',
+		'-->',
+		'- [Deploy](topics/deploy.md)',
+		'- [发布](./topics/%E5%8F%91%E5%B8%83.md)',
+		'- [Fragment](topics/fragment.md#section)',
+		'- [NoExt](topics/deploy)',
+		'- `[inline](topics/inline.md)`',
+		'- ``[double-inline](topics/double-inline.md)``',
+		'<!-- [comment](topics/comment.md) -->',
+		'```md',
+		'[fenced](topics/fenced.md)',
+		'```',
+		'~~~md',
+		'[tilde-fenced](topics/tilde-fenced.md)',
+		'~~~',
+		'- ![image](topics/image.md)',
+		'- [asset](topics/arch.png)',
+		'- [query](topics/query.md?x=1)',
+		'- [bad-escape](topics/%E0%A4%A.md)',
+	'- [TitledNoExt](topics/deploy "guide")',
+	'- [TitledMd](topics/deploy.md "guide")',
+	'- [TitledParen](topics/deploy.md (guide))',
+	'- [Angle](<topics/deploy.md>)',
+	].join('\n')
+
+	assert.deepEqual(extractTopicLinks(markdown), [
+		{ href: 'topics/deploy.md', slug: 'deploy', line: 5 },
+		{ href: './topics/%E5%8F%91%E5%B8%83.md', slug: '发布', line: 6 },
+		{ href: 'topics/fragment.md#section', slug: 'fragment', line: 7 },
+		{ href: 'topics/deploy', slug: 'deploy', line: 8 },
+	{ href: 'topics/deploy', slug: 'deploy', line: 22 },
+	{ href: 'topics/deploy.md', slug: 'deploy', line: 23 },
+	{ href: 'topics/deploy.md', slug: 'deploy', line: 24 },
+	{ href: 'topics/deploy.md', slug: 'deploy', line: 25 },
+	])
 })

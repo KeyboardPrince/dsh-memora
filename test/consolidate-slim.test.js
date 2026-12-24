@@ -1,5 +1,4 @@
 import { PROTECTED_LABELS, consolidateMemory, consolidateMemoryWithSemantic, deduplicateMarkdown, extractFactsFromMarkdown, normalizeFactPredicate, parseKeyValueBullet } from '../src/consolidate.js'
-import { extractEntities } from '../src/graph.js'
 import { GLOBAL_MEMORY_PROMPT_MAX_CHARS, listTopicMemories, listTopicNames, readMuseFile, resetMuseFileCache, resolveMusePaths, resolveWorkspaceMemoryLocation, writeMuseFile } from '../src/muse-files.js'
 import { PANEL_ROUTE, createPanelHandler } from '../src/panel.js'
 import { searchRaws } from '../src/retrieve.js'
@@ -742,71 +741,10 @@ test('undoConsolidation rejects invalid snapshotId without creating an orphan ba
 // --- merged from phase3.test.js ---
 /**
  * Tests for Phase 3 memory architecture upgrades:
- * - Deterministic engineering entity extraction & 2-Hop SQLite graph expansion
- * - Multi-hop associative recall bridging disconnected turns with zero shared words
  * - Bi-temporal structured fact versioning (`valid_from` / `valid_to` / `supersedes_id` / point-in-time)
  * - Zero-LLM Sleep-Time Consolidation (deduplication, budget-overflow auto-sharding, fact sync, dry-run)
  * - Workbench API `op: 'consolidate'` integration
  */
-
-test('extractEntities identifies files, error codes, backtick symbols, tech packages, and topic tags', () => {
-	const ents = extractEntities(
-		'在 Windows NTFS 上排查 `src/db.js` 出现 SQLITE_BUSY，引入 sqlite-vec 并参考 [专题:database] 与 `busy_timeout`。',
-	)
-	const norms = new Set(ents.map((e) => e.normName))
-	assert.ok(norms.has('src/db.js'))
-	assert.ok(norms.has('sqlite_busy'))
-	assert.ok(norms.has('sqlite-vec'))
-	assert.ok(norms.has('windows'))
-	assert.ok(norms.has('ntfs'))
-	assert.ok(norms.has('database'))
-	assert.ok(norms.has('busy_timeout'))
-})
-
-test('2-Hop SQLite entity graph bridges disconnected turns sharing zero literal keywords with the query', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'dsh-phase3-graph-'))
-	const store = openStore(join(dir, 'mind.db'))
-	try {
-		// Turn A links SQLITE_BUSY <-> src/db.js
-		const turnA = store.insertRaw({
-			text: 'Windows NTFS 并发写时触发 SQLITE_BUSY 锁库异常，初步定位在 src/db.js',
-			role: ROLE_USER,
-			ts: 1000,
-		})
-		// Turn B links src/db.js <-> busy_timeout (does NOT mention SQLITE_BUSY at all!)
-		const turnB = store.insertRaw({
-			text: '给 src/db.js 加上 `busy_timeout` 和 `synchronous=NORMAL` 之后并发写入彻底稳住了',
-			role: ROLE_ASSISTANT,
-			ts: 2000,
-		})
-		// Unrelated noise
-		store.insertRaw({
-			text: '中午吃了一碗牛肉面，非常好吃',
-			role: ROLE_USER,
-			ts: 3000,
-		})
-
-		const expanded = store.expandGraph({ query: 'SQLITE_BUSY 怎么稳住的' })
-		assert.ok(expanded.seedEntities.some((e) => e.toUpperCase() === 'SQLITE_BUSY'))
-		assert.ok(expanded.rawScores.has(turnA), 'Hop 1 reaches Turn A')
-		assert.ok(expanded.rawScores.has(turnB), 'Hop 2 bridges via src/db.js to Turn B!')
-
-		// End-to-end hybrid search surfaces BOTH Turn A and Turn B even without vector embeddings.
-		const res = searchRaws(store, { query: 'SQLITE_BUSY', limit: 5 })
-		const ids = res.rows.map((r) => r.id)
-		assert.ok(ids.includes(turnA), 'direct hit Turn A ranked')
-		assert.ok(ids.includes(turnB), '2-hop associated fix Turn B surfaced')
-
-		// Purging Turn A cleans orphan graph edges.
-		store.softDeleteRaw(turnA)
-		store.purgeDeletedRaws({ all: true })
-		const pruned = store.pruneOrphanGraphEdges()
-		assert.equal(pruned.edgesRemoved, 0, 'purgeDeletedRaws already cleaned deleted raw edges')
-	} finally {
-		store.close()
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
 
 test('bi-temporal mem_fact versions evolving decisions, supports point-in-time queries, and keeps audit history', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-phase3-fact-'))
@@ -971,4 +909,50 @@ test('consolidateMemory deduplicates superseded bullets, auto-shards overflow se
 		store.close()
 		rmSync(home, { recursive: true, force: true })
 	}
+})
+
+test('deduplicateMarkdown preserves distinct topic index links', () => {
+	const md = [
+		'# 全体记忆',
+		'',
+		'## 专题目录',
+		'- [近义专题甲](topics/近义专题甲.md)',
+		'- [近义专题乙](topics/近义专题乙.md)',
+		'',
+	].join('\n')
+	const dedup = deduplicateMarkdown(md)
+	assert.equal(dedup.items.length, 0)
+	assert.equal(dedup.retired.length, 0)
+	assert.ok(dedup.content.includes('- [近义专题甲](topics/近义专题甲.md)'))
+	assert.ok(dedup.content.includes('- [近义专题乙](topics/近义专题乙.md)'))
+})
+
+test('deduplicateMarkdown still deduplicates identical topic index links', () => {
+	const md = [
+		'# 全体记忆',
+		'',
+		'## 专题目录',
+		'- [近义专题甲](topics/近义专题甲.md)',
+		'- [近义专题甲](topics/近义专题甲.md)',
+		'',
+	].join('\n')
+	const dedup = deduplicateMarkdown(md)
+	assert.equal(dedup.retired.length, 1)
+	assert.equal((dedup.content.match(/- \[近义专题甲\]\(topics\/近义专题甲\.md\)/g) ?? []).length, 1)
+})
+
+test('deduplicateMarkdown treats key-value bullets linking distinct topics as unrelated', () => {
+	const md = [
+		'# 全体记忆',
+		'',
+		'## 当前状态',
+		'- 归档：[topics/a.md](topics/a.md)',
+		'- 归档：[topics/b.md](topics/b.md)',
+		'',
+	].join('\n')
+	const dedup = deduplicateMarkdown(md)
+	assert.equal(dedup.items.length, 0)
+	assert.equal(dedup.retired.length, 0)
+	assert.ok(dedup.content.includes('- 归档：[topics/a.md](topics/a.md)'))
+	assert.ok(dedup.content.includes('- 归档：[topics/b.md](topics/b.md)'))
 })

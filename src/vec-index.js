@@ -731,6 +731,8 @@ export function createFlatVectorIndex(db, options = {}) {
 		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
 		const hasSince = Number.isFinite(options.since)
 		const sinceTs = hasSince ? options.since : -Infinity
+		const hasUntil = Number.isFinite(options.until)
+		const untilTs = hasUntil ? options.until : Infinity
 
 		let targetScopeId = 0
 		if (options.scope && (options.scope.kind === 'project' || options.scope.kind === 'person')) {
@@ -782,6 +784,7 @@ export function createFlatVectorIndex(db, options = {}) {
 				if (alive[i] === 0) continue
 				if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
 				if (hasSince && ts[i] < sinceTs) continue
+				if (hasUntil && ts[i] > untilTs) continue
 				if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
 
 				const offset = i * dim
@@ -850,6 +853,7 @@ export function createFlatVectorIndex(db, options = {}) {
 				if (alive[i] === 0) continue
 				if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
 				if (hasSince && ts[i] < sinceTs) continue
+				if (hasUntil && ts[i] > untilTs) continue
 				if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
 
 				const offset = i * dim
@@ -895,6 +899,8 @@ export function createFlatVectorIndex(db, options = {}) {
 		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
 		const hasSince = Number.isFinite(options.since)
 		const sinceTs = hasSince ? options.since : -Infinity
+		const hasUntil = Number.isFinite(options.until)
+		const untilTs = hasUntil ? options.until : Infinity
 		let targetScopeId = 0
 		if (options.scope && (options.scope.kind === 'project' || options.scope.kind === 'person')) {
 			const key = options.scope.kind === 'project' ? options.scope.key : ''
@@ -948,6 +954,7 @@ export function createFlatVectorIndex(db, options = {}) {
 				if (alive[i] === 0) continue
 				if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
 				if (hasSince && ts[i] < sinceTs) continue
+				if (hasUntil && ts[i] > untilTs) continue
 				if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
 				const offset = i * dim
 				let bestDot = -2147483648
@@ -1022,6 +1029,7 @@ export function createFlatVectorIndex(db, options = {}) {
 			if (alive[i] === 0) continue
 			if (targetScopeId !== 0 && scopeIds[i] !== targetScopeId) continue
 			if (hasSince && ts[i] < sinceTs) continue
+			if (hasUntil && ts[i] > untilTs) continue
 			if (targetRoleId !== 0 && roleIds[i] !== targetRoleId) continue
 			const offset = i * dim
 			let best = -Infinity

@@ -1,7 +1,11 @@
 /** Host wiring for the 5 core model tools (`mind_*`): */
 
+import { dirname } from 'node:path'
+
+import { resolveMemoryBudget } from './config.js'
 import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
+import { recordMemorySearchEvent } from './recall-observability.js'
 import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
 import {
 	museGlobalMemoryTool,
@@ -12,8 +16,46 @@ import {
 	recordSecretBlocked,
 	writeModeSubtitle,
 } from './muse-tools.js'
-import { MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
-import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
+import { mergeContextWindows, MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
+import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
+import { computeCodeDrift } from './store-raw.js'
+import { captureGitFileBlobs } from './tool-digest.js'
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** Parse a time bound (epoch ms, numeric string, YYYY-MM-DD local closed bound, or ISO 8601). */
+export function parseTimeBound(value, edge = 'start') {
+	if (typeof value === 'number') {
+		if (Number.isFinite(value)) return { ok: true, ts: value }
+		return { ok: false, code: 'invalid_time_bound', message: `Invalid numeric timestamp: ${value}` }
+	}
+	if (typeof value !== 'string' || value.trim() === '') {
+		return { ok: false, code: 'invalid_time_bound', message: 'Time bound must be a non-empty date string or epoch ms.' }
+	}
+	const str = value.trim()
+	if (/^-?\d+$/.test(str)) {
+		const num = Number(str)
+		if (Number.isFinite(num)) return { ok: true, ts: num }
+	}
+	const dateMatch = DATE_ONLY_RE.exec(str)
+	if (dateMatch) {
+		const y = Number(dateMatch[1])
+		const m = Number(dateMatch[2])
+		const d = Number(dateMatch[3])
+		const dt = edge === 'end'
+			? new Date(y, m - 1, d, 23, 59, 59, 999)
+			: new Date(y, m - 1, d, 0, 0, 0, 0)
+		if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+			return { ok: false, code: 'invalid_time_bound', message: `Invalid calendar date: ${str}` }
+		}
+		return { ok: true, ts: dt.getTime() }
+	}
+	const parsed = Date.parse(str)
+	if (!Number.isFinite(parsed)) {
+		return { ok: false, code: 'invalid_time_bound', message: `Invalid date/time string: ${str}` }
+	}
+	return { ok: true, ts: parsed }
+}
 
 /** Track which tools are mounted in which scope, and why a mount failed. */
 export function createToolStatusTracker(expectedCount) {
@@ -92,24 +134,50 @@ export function createModelToolRegistrations(deps) {
 	const {
 		defineTool,
 		memoryEnabled,
+		memoryWriteEnabled = memoryEnabled,
+		sessionWriteAllowed = () => true,
 		projectRootForSession,
 		getStore,
 		embedQuery,
 		onIdentitySaved,
 		recentTurnRawIdsForSession,
 		onMemoryRetired,
+		onSemanticWrite,
+		budgetConfig,
+		observabilityHome,
 	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
-		defineTool(gateMemoryWrite(definition, memoryEnabled, isWrite))
-	/** Any of the three write shapes counts as a write, so the switch can gate them too. */
+		defineTool(
+			gateMemoryWrite(definition, memoryEnabled, isWrite, (exec, args) => {
+				if (memoryWriteEnabled() === false && args?.user_requested !== true) {
+					return {
+						ok: false,
+						code: 'memory_auto_record_off',
+						message: '自动记录已关闭；仅当用户明确要求（user_requested=true）时模型才可写入，你仍可在工作台手动编辑。',
+					}
+				}
+				const sessionId = exec?.agent?.session?.id ?? exec?.session?.id ?? ''
+				if (typeof sessionId === 'string' && sessionId !== '' && sessionWriteAllowed(sessionId) === false) {
+					return {
+						ok: false,
+						code: 'session_read_only',
+						message: '当前会话处于只读或暂停模式，模型不能写入记忆。',
+					}
+				}
+				return null
+			}),
+		)
+	/** Any of the four write shapes counts as a write, so the switch can gate them too. */
 	const isWrite = (args) => {
 		const a = args ?? {}
 		return (
 			(a.text !== undefined && a.text !== null) ||
 			(a.old_text !== undefined && a.old_text !== null) ||
 			(a.new_text !== undefined && a.new_text !== null) ||
-			(a.append !== undefined && a.append !== null)
+			(a.append !== undefined && a.append !== null) ||
+			(a.upsert_key !== undefined && a.upsert_key !== null) ||
+			(a.value !== undefined && a.value !== null)
 		)
 	}
 
@@ -200,11 +268,6 @@ export function createModelToolRegistrations(deps) {
 				.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
 				.all(JSON.stringify(ids))
 			if (retiredRows.length === 0) return
-			for (const r of retiredRows) {
-				if (typeof store.deleteAuxEmbedding === 'function') {
-					try { store.deleteAuxEmbedding('fact', r.id) } catch {}
-				}
-			}
 			onMemoryRetired({
 				factIds: retiredRows.map((r) => r.id),
 				labels: retiredRows.map((r) => r.summary),
@@ -224,12 +287,13 @@ export function createModelToolRegistrations(deps) {
 	}
 
 	/** Attach the turn before and after each hit, from the hit's own session. */
-	const withNeighbors = (store, rows, anchors) => {
+	const withNeighbors = (store, rows, anchors, options = {}) => {
 		const keptIds = new Set(rows.map((row) => row.id))
+		const maxTs = Number.isFinite(options?.maxTs) ? options.maxTs : undefined
 		return rows.map((row) => {
 			const anchor = anchors.get(row.id)
 			if (anchor === undefined) return row
-			const { prev, next } = store.getRawNeighbors(anchor.sessionId, anchor.seq)
+			const { prev, next } = store.getRawNeighbors(anchor.sessionId, anchor.seq, maxTs !== undefined ? { maxTs } : undefined)
 			const context = {}
 			if (prev !== null && !keptIds.has(prev.id)) context.prev = { role: prev.role, text: clipNeighbor(prev.text) }
 			if (next !== null && !keptIds.has(next.id)) context.next = { role: next.role, text: clipNeighbor(next.text) }
@@ -254,19 +318,20 @@ export function createModelToolRegistrations(deps) {
 			return
 		}
 		const reason = typeof args?.reason === 'string' ? args.reason.trim() : ''
+		const isUpsert = result.mode === 'upsert'
 		recordDocWrite(store, {
 			actor: 'model',
 			kind: 'doc_write',
 			target,
 			title: reason !== '' ? reason : fallbackTitle,
-			subtitle: writeModeSubtitle(result.mode, args?.section),
+			subtitle: writeModeSubtitle(result.mode, args?.section, args?.upsert_key),
 			mode: result.mode,
 			file: result.file,
 			scopeKey: result.scopeKey ?? '',
 			section: args?.section,
-			oldText: args?.old_text,
-			newText: args?.new_text,
-			appendText: args?.append,
+			oldText: isUpsert ? (result.replacedLine ?? undefined) : args?.old_text,
+			newText: isUpsert ? (result.replacedLine !== null ? result.writtenLine : undefined) : args?.new_text,
+			appendText: isUpsert ? (result.replacedLine === null ? result.writtenLine : undefined) : args?.append,
 			charCount: result.charCount,
 			prevCharCount: result.prevCharCount,
 			truncatedInPrompt: result.truncatedInPrompt,
@@ -295,7 +360,11 @@ export function createModelToolRegistrations(deps) {
 				: []
 		const sourceRawIds =
 			writing && typeof recentTurnRawIdsForSession === 'function' ? recentTurnRawIdsForSession(session?.id) : []
-		const opts = writing ? { store, sourceRawIds } : undefined
+		const budgetLimit = resolveMemoryBudget(budgetConfig, {
+			scopeKind: isProject ? SCOPE_PROJECT : SCOPE_PERSON,
+			scopeKey: isProject ? projectScope?.key : undefined,
+		})
+		const opts = writing ? { store, sourceRawIds, budgetLimit } : { budgetLimit }
 		const result = isProject
 			? museWorkspaceMemoryTool(resolveSoulHome(), { projectRoot: root ?? '', scopeKey: projectScope?.key ?? '' }, args, opts)
 			: museGlobalMemoryTool(resolveSoulHome(), args, opts)
@@ -303,6 +372,16 @@ export function createModelToolRegistrations(deps) {
 			notifyRetiredScopeFacts(store, beforeFacts, isProject ? '项目记忆已更新' : '全局记忆已更新')
 		}
 		const topic = typeof result?.topic === 'string' && result.topic !== '' ? result.topic : ''
+		if (writing && result?.ok && result?.wrote && session?.id && typeof onSemanticWrite === 'function') {
+			const writtenRefs = []
+			if (topic !== '') {
+				writtenRefs.push(isProject ? 'topic:workspace:' + topic : 'topic:global:' + topic)
+			}
+			for (const fid of Array.isArray(result.writtenFactIds) ? result.writtenFactIds : []) {
+				if (typeof fid === 'string' && fid !== '') writtenRefs.push('fact:' + fid)
+			}
+			if (writtenRefs.length > 0) onSemanticWrite(session.id, writtenRefs)
+		}
 		const target = isProject
 			? (topic ? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic : 'ws:' + (projectScope?.key ?? ''))
 			: (topic ? 'topic:global:' + topic : 'global-memory')
@@ -321,16 +400,21 @@ export function createModelToolRegistrations(deps) {
 					{
 						name: 'mind_project_note_write',
 						description:
-							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的长期记忆（这是什么 / 当前状态 / 关键约定与踩坑）。' +
+							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的 L0 常驻记忆（项目定位 / 当前高层状态 / 核心边界）。' +
 							'对话里出现值得长期记住的项目进展、结论或约定时，主动调用更新；也可以不带任何写入参数只读。' +
-							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+							'L0/L1 分层：长细节、操作步骤或历史复盘写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
+							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新当前状态时请优先用 old_text + new_text 原地替换旧状态行。' +
+							'写入四选一：upsert_key + value + section（按小节与键名严格单槽更新，状态/配置键首选）、old_text + new_text（把原文里唯一出现的一处替换掉）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '本项目 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
 							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
-							section: { type: 'string', description: '可选小节标题（如「## 当前状态」）：追加到该小节末尾，不存在则新建该小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							upsert_key: { type: 'string', description: '单槽覆盖的键名（1–80 字，不含冒号/换行/**），需与 section 和 value 一起传。' },
+							value: { type: 'string', description: '单槽覆盖的新值（1–400 字单行），需与 section 和 upsert_key 一起传。' },
+							section: { type: 'string', description: '可选小节标题（如「## 当前高层状态」）：用于 append 目标小节或 upsert 必填小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
+							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
 						},
 						output,
 						async execute(args, exec) {
@@ -351,16 +435,21 @@ export function createModelToolRegistrations(deps) {
 					{
 						name: 'mind_global_note_write',
 						description:
-							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目记忆」放跨工作区的重要结论与长期安排。' +
+							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目规则」放跨工作区的重要结论与长期安排。' +
 							'单个工作区的细节写「本项目记忆」。不带任何写入参数 = 读取当前全体记忆与各工作区记忆摘要。' +
-							'写入三选一：old_text + new_text（把原文里唯一出现的一处替换掉，日常小改动首选）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目记忆」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+							'L0/L1 分层：长细节、操作步骤或专题规范写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
+							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新状态或偏好时请优先用 old_text + new_text 原地替换旧条目。' +
+							'写入四选一：upsert_key + value + section（按小节与键名严格单槽更新，状态/配置键首选）、old_text + new_text（把原文里唯一出现的一处替换掉）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目规则」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
 						parameters: {
 							text: { type: 'string', description: '全体 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
 							...REPLACE_PARAMS,
 							append: { type: 'string', description: '要追加的正文。' },
-							section: { type: 'string', description: '可选小节标题（如「## 关于你」）：追加到该小节末尾，不存在则新建该小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算，可按需检索与展开。' },
+							upsert_key: { type: 'string', description: '单槽覆盖的键名（1–80 字，不含冒号/换行/**），需与 section 和 value 一起传。' },
+							value: { type: 'string', description: '单槽覆盖的新值（1–400 字单行），需与 section 和 upsert_key 一起传。' },
+							section: { type: 'string', description: '可选小节标题（如「## 关于你」「## 跨项目规则」）：用于 append 目标小节或 upsert 必填小节。' },
+							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
+							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
 						},
 						output,
 						async execute(args, exec) {
@@ -377,7 +466,7 @@ export function createModelToolRegistrations(deps) {
 		'mind_identity_write',
 		(tools) =>
 			tools.register(
-				defineTool({
+				defineMemoryTool({
 					name: 'mind_identity_write',
 					description:
 						'读取或按用户明确要求更新 IDENTITY.md（你的名字、对用户的称呼、角色设定、风格气质、Emoji）。' +
@@ -395,7 +484,7 @@ export function createModelToolRegistrations(deps) {
 						trackDocWrite(result, args, 'identity', '更新了 IDENTITY.md')
 						return result
 					},
-				}),
+				}, isWrite),
 			),
 		'dsh-memora: 身份文件工具',
 	)
@@ -404,7 +493,7 @@ export function createModelToolRegistrations(deps) {
 		'mind_soul_write',
 		(tools) =>
 			tools.register(
-				defineTool({
+				defineMemoryTool({
 					name: 'mind_soul_write',
 					description:
 						'读取或按用户明确要求更新 SOUL.md（核心原则、行为边界、语言与表达规范）。' +
@@ -422,7 +511,7 @@ export function createModelToolRegistrations(deps) {
 						trackDocWrite(result, args, 'soul', '更新了 SOUL.md')
 						return result
 					},
-				}),
+				}, isWrite),
 			),
 		'dsh-memora: 原则文件工具',
 	)
@@ -434,51 +523,167 @@ export function createModelToolRegistrations(deps) {
 				defineTool({
 					name: 'mind_memory_search',
 					description:
+						'自动预召回不含历史对话原话与工程流水；当上下文缺少历史讨论细节、既往修复记录，或用户提到“上次/之前”时，请主动调用本工具。' +
 						'在本地原话库中按关键词与语义搜索历史对话原话，用于追溯用户或助手以前具体说过什么。' +
 						'query 尽量写简短的核心名词、实体或主题词（例如「下拉菜单」「数据库备份」），比整句更容易命中；多个词用空格隔开时要求同一条原话里都出现。' +
 						'每条结果都带 ts（毫秒时间戳）与 date（YYYY-MM-DD HH:mm），用来判断新旧结论的先后；传 days 可只看最近几天的原话。' +
 						'命中会附带 context：同一会话里紧邻的前一句（prev）与后一句（next），用来读懂这句话的来龙去脉，不要断章取义；已被本次命中覆盖的邻句不会重复出现。' +
 						'长原话的 text 只保留首尾，截断时会带 textTruncated=true 与 textChars；精确命中片段看 matchedExcerpt。',
 					parameters: {
-						query: { type: 'string', description: '要搜的核心关键词或短语，尽量简短精确。' },
+						query: { type: 'string', description: '要搜的核心关键词或短语（与 anchor_raw_id 互斥，二选一）。支持引号短语与 -排除词。' },
+						anchor_raw_id: { type: 'string', description: '按原话 ID 展开同会话前后上下文（与 query 互斥，仅允许搭配 context_depth 与 scope）。' },
+						context_depth: { type: 'integer', description: '可选：前后各展开多少条同会话原话（1～8；查询模式默认 1，锚点模式默认 3）。' },
+						mode: { type: 'string', description: '可选：exact（严格字面匹配）或 hybrid（混合 RRF）；省略时对引号/代码标识符/报错串自动走 exact。' },
+						role: { type: 'string', description: '可选：按发言角色过滤（user 或 assistant）。' },
 						scope: {
 							type: 'string',
 							description: '检索范围：auto（默认，先查当前工作区，无命中时自动回退全局）或 all（跨所有工作区搜索）。',
 						},
 						days: {
 							type: 'integer',
-							description: '可选：只返回最近这么多天内的原话（例如 7 = 最近 7 天）。',
+							description: '可选：只返回最近这么多天内的原话（与 since 互斥）。',
 						},
+						since: { type: 'string', description: '可选：原话与摘要记录时间下界（YYYY-MM-DD、ISO 时间或毫秒时间戳）。' },
+						until: { type: 'string', description: '可选：原话与摘要记录时间上界（YYYY-MM-DD、ISO 时间或毫秒时间戳）。' },
+						as_of: { type: 'string', description: '可选：将事实快照回溯到指定时点（YYYY-MM-DD、ISO 时间或毫秒时间戳），同时作为原话/摘要默认上界。' },
+						include_history: { type: 'boolean', description: '可选：是否包含已替代的历史事实并附带演进链。' },
 					},
 					output,
 					async execute(args, exec) {
+						const startedAt = Date.now()
+						const result = await (async () => {
+						const a = args ?? {}
 						const session = exec?.agent?.session
-						const query = typeof args.query === 'string' ? args.query.trim() : ''
-						if (query === '') return { ok: false, code: 'empty_query', message: '没有搜索词。' }
-						const daysRaw = args?.days
-						const days = Number.isInteger(daysRaw) ? daysRaw : Number.parseInt(String(daysRaw ?? ''), 10)
-						if (daysRaw !== undefined && daysRaw !== null && (!Number.isInteger(days) || days <= 0)) {
-							return { ok: false, code: 'invalid_days', message: 'days 必须是正整数（表示最近多少天）。' }
+						const query = typeof a.query === 'string' ? a.query.trim() : ''
+						const anchorRawId = typeof a.anchor_raw_id === 'string' ? a.anchor_raw_id.trim() : ''
+						const hasQuery = query !== ''
+						const hasAnchor = anchorRawId !== ''
+						if ((!hasQuery && !hasAnchor) || (hasQuery && hasAnchor)) {
+							return {
+								ok: false,
+								code: 'invalid_arguments',
+								message: 'query 与 anchor_raw_id 必须且只能传一个。',
+								examples: [
+									{ query: 'ECONNRESET_TIMEOUT', mode: 'exact' },
+									{ anchor_raw_id: 'r_example123', context_depth: 3 },
+								],
+							}
 						}
-						const since = Number.isInteger(days) && days > 0 ? Date.now() - days * DAY_MS : null
 						const store = getStore()
 						const root = projectRootForSession(session)
 						const projectScope = root ? scopeForRoot(root) : null
-						const wantAll = args?.scope === 'all'
-						const primaryScope = wantAll || !projectScope ? undefined : projectScope
+						const wantAll = a.scope === 'all'
+						const primaryScope = wantAll
+							? ALL_SCOPE
+							: (projectScope ?? { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY })
+
+						// Validate context_depth (integer 1..8 when provided)
+						let contextDepth = hasAnchor ? 3 : 1
+						if (a.context_depth !== undefined && a.context_depth !== null) {
+							if (!Number.isInteger(a.context_depth) || a.context_depth < 1 || a.context_depth > 8) {
+								return {
+									ok: false,
+									code: 'invalid_arguments',
+									message: 'context_depth 必须是 1 到 8 之间的整数。',
+								}
+							}
+							contextDepth = a.context_depth
+						}
+
+						// --- ANCHOR CONTEXT MODE ---
+						if (hasAnchor) {
+							const disallowed = ['mode', 'since', 'until', 'days', 'as_of', 'role', 'include_history'].filter(
+								(k) => a[k] !== undefined && a[k] !== null,
+							)
+							if (disallowed.length > 0) {
+								return {
+									ok: false,
+									code: 'invalid_arguments',
+									message: `锚点上下文模式不支持以下参数：${disallowed.join(', ')}`,
+									examples: [{ anchor_raw_id: anchorRawId, context_depth: 3, scope: 'auto' }],
+								}
+							}
+							const resolved = store.resolveRawAnchorContext({
+								anchorId: anchorRawId,
+								depth: contextDepth,
+								scope: primaryScope,
+								includePerson: true,
+							})
+							if (!resolved.ok) return resolved
+							return {
+								ok: true,
+								mode: 'anchor_context',
+								anchor: searchRowOf(resolved.anchor),
+								before: resolved.before.map(searchRowOf),
+								after: resolved.after.map(searchRowOf),
+								filters: { scope: wantAll ? 'all' : 'auto', contextDepth },
+							}
+						}
+
+						const modeArg = typeof a.mode === 'string' && a.mode.trim() !== '' ? a.mode.trim() : undefined
+						if (modeArg !== undefined && modeArg !== 'auto' && modeArg !== 'exact' && modeArg !== 'hybrid') {
+							return { ok: false, code: 'invalid_arguments', message: 'mode 仅支持 exact、hybrid 或 auto。' }
+						}
+						const role = typeof a.role === 'string' && a.role.trim() !== '' ? a.role.trim() : undefined
+						if (role !== undefined && role !== 'user' && role !== 'assistant') {
+							return { ok: false, code: 'invalid_arguments', message: 'role 仅支持 user 或 assistant。' }
+						}
+						const daysRaw = a.days
+						const hasDays = daysRaw !== undefined && daysRaw !== null
+						const days = Number.isInteger(daysRaw) ? daysRaw : Number.parseInt(String(daysRaw ?? ''), 10)
+						if (hasDays && (!Number.isInteger(days) || days <= 0)) {
+							return { ok: false, code: 'invalid_days', message: 'days 必须是正整数（表示最近多少天）。' }
+						}
+						const hasSince = a.since !== undefined && a.since !== null && String(a.since).trim() !== ''
+						if (hasDays && hasSince) {
+							return { ok: false, code: 'invalid_time_range', message: 'days 与 since 不能同时传入。' }
+						}
+						let sinceTs = hasDays ? Date.now() - days * DAY_MS : null
+						if (hasSince) {
+							const parsedSince = parseTimeBound(a.since, 'start')
+							if (!parsedSince.ok) return parsedSince
+							sinceTs = parsedSince.ts
+						}
+						let untilTs = null
+						if (a.until !== undefined && a.until !== null && String(a.until).trim() !== '') {
+							const parsedUntil = parseTimeBound(a.until, 'end')
+							if (!parsedUntil.ok) return parsedUntil
+							untilTs = parsedUntil.ts
+						}
+						let asOfTs = null
+						if (a.as_of !== undefined && a.as_of !== null && String(a.as_of).trim() !== '') {
+							const parsedAsOf = parseTimeBound(a.as_of, 'end')
+							if (!parsedAsOf.ok) return parsedAsOf
+							asOfTs = parsedAsOf.ts
+						}
+						if (sinceTs !== null && untilTs !== null && sinceTs > untilTs) {
+							return { ok: false, code: 'invalid_time_range', message: '时间范围非法：要求 since <= until。' }
+						}
+						if (untilTs !== null && asOfTs !== null && untilTs > asOfTs) {
+							return { ok: false, code: 'invalid_time_range', message: '时间范围非法：要求 until <= as_of。' }
+						}
+						if (sinceTs !== null && asOfTs !== null && sinceTs > asOfTs) {
+							return { ok: false, code: 'invalid_time_range', message: '时间范围非法：要求 since <= as_of。' }
+						}
+						const effectiveUntil = untilTs ?? asOfTs ?? null
+						const includeHistory = a.include_history === true
 						const queryVector = typeof embedQuery === 'function' ? await embedQuery(query).catch(() => null) : null
-						// `since` is pushed straight into SQL/index queries so `days` never
-						// gets crowded out by older matches.
 						const limit = 8
 
 						const result = searchRaws(store, {
 							query,
+							mode: modeArg,
+							role,
 							scope: primaryScope,
 							includePerson: true,
-							since: since ?? undefined,
+							since: sinceTs ?? undefined,
+							until: effectiveUntil ?? undefined,
 							queryVector,
 							limit,
 						})
+						if (result.invalidQuery) {
+							return { ok: false, code: result.invalidQuery.code, message: result.invalidQuery.message }
+						}
 						const rows = []
 						const anchors = new Map()
 						const pushRow = (row) => {
@@ -488,12 +693,15 @@ export function createModelToolRegistrations(deps) {
 						}
 						result.rows.forEach(pushRow)
 						let fallbackScope = null
-						if (primaryScope && rows.length === 0) {
+						if (!wantAll && projectScope && rows.length === 0) {
 							const globalRes = searchRaws(store, {
 								query,
+								mode: modeArg,
+								role,
 								scope: undefined,
 								includePerson: true,
-								since: since ?? undefined,
+								since: sinceTs ?? undefined,
+								until: effectiveUntil ?? undefined,
 								queryVector,
 								limit,
 							})
@@ -502,11 +710,42 @@ export function createModelToolRegistrations(deps) {
 								fallbackScope = 'all'
 							}
 						}
+						const effectiveScope = wantAll || fallbackScope === 'all' ? ALL_SCOPE : primaryScope
 						const kept = rows.slice(0, limit)
-						const answered = withNeighbors(store, kept, anchors)
+						const maxTsOpt = effectiveUntil !== null ? { maxTs: effectiveUntil } : undefined
+						let answered = kept
+						let contextSpans = null
+						let contextTruncated = false
+						if (contextDepth === 1) {
+							answered = withNeighbors(store, kept, anchors, maxTsOpt)
+						} else if (typeof store.getRawContextWindow === 'function') {
+							const windows = []
+							for (const row of kept) {
+								const anchor = anchors.get(row.id)
+								if (!anchor) continue
+								const win = store.getRawContextWindow({
+									sessionId: anchor.sessionId,
+									seq: anchor.seq,
+									depthBefore: contextDepth,
+									depthAfter: contextDepth,
+									scope: effectiveScope,
+									includePerson: true,
+									maxTs: effectiveUntil ?? undefined,
+								})
+								windows.push({
+									sessionId: anchor.sessionId,
+									rows: [...win.before.map(searchRowOf), row, ...win.after.map(searchRowOf)],
+								})
+							}
+							const merged = mergeContextWindows(windows, { maxTotalRows: 24 })
+							contextSpans = merged.spans
+							contextTruncated = merged.truncated
+						}
 						const home = resolveSoulHome()
+						const notesSkippedReason =
+							asOfTs !== null ? 'as_of_active' : (sinceTs !== null || effectiveUntil !== null ? 'time_range_active' : null)
 						const notes =
-							since === null
+							sinceTs === null && effectiveUntil === null && asOfTs === null
 								? searchMuseNotes(home, {
 										query,
 										scopeKey: projectScope?.key,
@@ -514,25 +753,48 @@ export function createModelToolRegistrations(deps) {
 										limit: 4,
 									})
 								: []
-						const effectiveScope = fallbackScope === 'all' ? undefined : primaryScope
-						const digests =
+						const rawDigests =
 							typeof store.searchToolDigests === 'function'
-								? store
-										.searchToolDigests({
-											query,
-											scope: effectiveScope,
-											includePerson: true,
-											since: since ?? undefined,
-											limit: 3,
-										})
-										.map((d) => ({
-											id: d.id,
-											summary: d.summary,
-											entities: d.entities,
-											ts: d.ts,
-											date: formatRowDate(d.ts),
-										}))
+								? store.searchToolDigests({
+										query,
+										scope: effectiveScope,
+										includePerson: true,
+										since: sinceTs ?? undefined,
+										until: effectiveUntil ?? undefined,
+										limit: 3,
+									})
 								: []
+						const driftPaths = new Set()
+						for (const d of rawDigests) {
+							const blobs = d.meta?.fileBlobs
+							if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
+								for (const p of Object.keys(blobs)) driftPaths.add(p)
+							}
+						}
+						const currentWorkingBlobs =
+							root && driftPaths.size > 0 ? captureGitFileBlobs(root, [...driftPaths]) : {}
+						const digests = rawDigests.map((d) => {
+							const drift = computeCodeDrift(d, currentWorkingBlobs)
+							return {
+								id: d.id,
+								summary: d.summary,
+								entities: d.entities,
+								status: d.status ?? null,
+								taskHint: d.taskHint ?? null,
+								meta: d.meta ?? null,
+								sourceRawIds: d.sourceRawIds ?? [],
+								episodeId: d.episodeId ?? null,
+								supersededBy: d.supersededBy ?? null,
+								supersessionReason: d.supersessionReason ?? null,
+								codeDrifted: drift.drifted,
+								gitBranch: d.gitBranch ?? null,
+								gitHead: d.gitHead ?? null,
+								resolution: d.meta?.resolution ?? null,
+								ts: d.ts,
+								date: formatRowDate(d.ts),
+							}
+						})
+						const factIncludeHistory = includeHistory && asOfTs === null
 						const facts =
 							typeof store.searchFacts === 'function'
 								? store
@@ -540,15 +802,20 @@ export function createModelToolRegistrations(deps) {
 											query,
 											scope: effectiveScope,
 											includePerson: true,
+											atTs: asOfTs ?? undefined,
+											includeHistory: factIncludeHistory,
 											limit: 4,
 										})
 										.map((f) => ({
 											id: f.id,
+											scopeKind: f.scopeKind,
+											scopeKey: f.scopeKey,
 											subject: f.subject,
 											predicate: f.predicate,
 											object: f.object,
 											summary: f.summary,
 											validFrom: f.validFrom,
+											validTo: f.validTo ?? null,
 											date: formatRowDate(f.validFrom),
 											active: f.active,
 										}))
@@ -561,30 +828,38 @@ export function createModelToolRegistrations(deps) {
 								const auxHits = store.searchAuxByVector({
 									vector: queryVector,
 									scope: effectiveScope,
-									refTypes: ['fact', 'digest', 'topic'],
+									refTypes: sinceTs !== null || effectiveUntil !== null || asOfTs !== null ? ['fact', 'digest'] : ['fact', 'digest', 'topic'],
 									limit: 8,
 									minScore: MIN_VECTOR_SIMILARITY,
 									includePerson: true,
+									atTs: asOfTs ?? undefined,
+									includeHistory: factIncludeHistory,
 								})
 								for (const hit of auxHits) {
 									if (hit.refType === 'fact' && facts.length < 6 && !facts.some((f) => f.id === hit.refId) && store.db) {
 										const row = store.db
 											.prepare(
-												'SELECT id, subject, predicate, object, summary, valid_from AS validFrom, event_ts AS eventTs FROM mem_fact WHERE id = ? AND valid_to IS NULL',
+												'SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, subject, predicate, object, summary, valid_from AS validFrom, valid_to AS validTo, event_ts AS eventTs FROM mem_fact WHERE id = ?',
 											)
 											.get(hit.refId)
 										if (row) {
-											const fTs = row.validFrom ?? row.eventTs ?? hit.ts ?? null
-											if (since === null || (Number.isFinite(fTs) && fTs >= since)) {
+											const validAtAsOf =
+												asOfTs === null
+													? factIncludeHistory || row.validTo === null
+													: Number(row.validFrom) <= asOfTs && (row.validTo === null || Number(row.validTo) > asOfTs)
+											if (validAtAsOf) {
 												facts.push({
 													id: row.id,
+													scopeKind: row.scopeKind,
+													scopeKey: row.scopeKey,
 													subject: row.subject,
 													predicate: row.predicate,
 													object: row.object,
 													summary: row.summary,
 													validFrom: row.validFrom,
+													validTo: row.validTo ?? null,
 													date: formatRowDate(row.validFrom),
-													active: true,
+													active: row.validTo === null,
 													similarity: hit.similarity,
 												})
 											}
@@ -595,29 +870,26 @@ export function createModelToolRegistrations(deps) {
 										!digests.some((d) => d.id === hit.refId) &&
 										store.db
 									) {
-										const row = store.db
-											.prepare(
-												'SELECT id, summary, entities, ts FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NULL',
-											)
-											.get(hit.refId)
-										if (row && (since === null || (Number.isFinite(row.ts) && row.ts >= since))) {
-											let entities = []
-											try {
-												const parsed = JSON.parse(row.entities ?? '[]')
-												if (Array.isArray(parsed)) entities = parsed.filter((e) => typeof e === 'string' && e !== '')
-											} catch {
-												entities = []
-											}
+										const decoded = typeof store.getToolDigest === 'function' ? store.getToolDigest(hit.refId) : null
+										const row =
+											decoded && decoded.deletedAt == null && decoded.retiredAt == null ? decoded : null
+										const inSince = sinceTs === null || (Number.isFinite(row?.ts) && row.ts >= sinceTs)
+										const inUntil = effectiveUntil === null || (Number.isFinite(row?.ts) && row.ts <= effectiveUntil)
+										if (row && inSince && inUntil) {
 											digests.push({
 												id: row.id,
 												summary: row.summary,
-												entities,
+												entities: row.entities ?? [],
+												status: row.status ?? null,
+												taskHint: row.taskHint ?? null,
+												meta: row.meta ?? null,
+												sourceRawIds: row.sourceRawIds ?? [],
 												ts: row.ts,
 												date: formatRowDate(row.ts),
 												similarity: hit.similarity,
 											})
 										}
-									} else if (hit.refType === 'topic' && since === null && notes.length < 4) {
+									} else if (hit.refType === 'topic' && sinceTs === null && effectiveUntil === null && asOfTs === null && notes.length < 4) {
 										const parsed = parseTopicAuxRef(hit.refId)
 										if (!parsed) continue
 										const already = notes.some(
@@ -650,6 +922,35 @@ export function createModelToolRegistrations(deps) {
 								// Best-effort aux vector enrichment.
 							}
 						}
+
+						if (includeHistory && facts.length > 0 && typeof store.getFactHistory === 'function') {
+							const chainCache = new Map()
+							for (const f of facts) {
+								const sk = f.scopeKind ?? SCOPE_PERSON
+								const sv = sk === SCOPE_PROJECT ? (f.scopeKey ?? '') : PERSON_SCOPE_KEY
+								const cacheKey = `${sk}\0${sv}\0${String(f.subject).toLowerCase()}\0${String(f.predicate).toLowerCase()}`
+								let chain = chainCache.get(cacheKey)
+								if (chain === undefined) {
+									try {
+										chain = store
+											.getFactHistory({ subject: f.subject, predicate: f.predicate, scope: { kind: sk, key: sv } })
+											.map((h) => ({
+												id: h.id,
+												object: h.object,
+												summary: h.summary,
+												validFrom: h.validFrom,
+												validTo: h.validTo ?? null,
+												active: h.validTo === null,
+											}))
+									} catch {
+										chain = []
+									}
+									chainCache.set(cacheKey, chain)
+								}
+								f.history = chain
+							}
+						}
+
 						if (typeof store.recordTopicHit === 'function') {
 							const countedTopics = new Set()
 							for (const note of notes) {
@@ -667,21 +968,40 @@ export function createModelToolRegistrations(deps) {
 						}
 
 						const totalHits = kept.length + notes.length + digests.length + facts.length
+						if (kept.length > 0 && typeof store.touchRawUsage === 'function') {
+							try {
+								store.touchRawUsage(kept.map((r) => r.id))
+							} catch {
+								// Best-effort usage renewal.
+							}
+						}
 
-						// A search is a real memory action, so the stream records it —
-						// the query and a bounded hit preview, never the whole answer.
+						const filters = {
+							mode: modeArg ?? 'auto',
+							effectiveMode: result.effectiveMode ?? 'hybrid',
+							autoRoutedExact: result.autoRoutedExact === true,
+							role: role ?? null,
+							scope: wantAll ? 'all' : (fallbackScope ?? 'auto'),
+							since: sinceTs,
+							until: effectiveUntil,
+							asOf: asOfTs,
+							includeHistory,
+							contextDepth,
+							contextBounds: { minTs: null, maxTs: effectiveUntil },
+						}
+
 						try {
 							store.recordActivity({
 								actor: 'model',
 								kind: 'search',
 								title: '检索原话「' + query + '」',
 								subtitle:
-									'命中 ' + totalHits + ' 条' + (since === null ? '' : ' · 最近 ' + days + ' 天'),
+									'命中 ' + totalHits + ' 条' + (!hasDays ? '' : ' · 最近 ' + days + ' 天'),
 								target: '',
 								detail: {
 									query,
 									scope: wantAll ? 'all' : 'auto',
-									days: since === null ? null : days,
+									days: hasDays ? days : null,
 									hits: totalHits,
 									rows: kept.slice(0, 5).map((row) => ({
 										id: row.id,
@@ -700,7 +1020,9 @@ export function createModelToolRegistrations(deps) {
 								ok: true,
 								query,
 								hits: 0,
-								message: since === null ? '原话库里没找到相关记录。' : '最近 ' + days + ' 天内没找到相关原话。',
+								filters,
+								...(notesSkippedReason ? { notesSkippedReason } : {}),
+								message: sinceTs === null ? '原话库里没找到相关记录。' : '指定时间范围内没找到相关原话。',
 								hint: '可尝试换用更短的核心名词或实体词重试。',
 							}
 						}
@@ -708,13 +1030,54 @@ export function createModelToolRegistrations(deps) {
 							ok: true,
 							query,
 							hits: totalHits,
+							filters,
 							...(fallbackScope ? { fallbackScope } : {}),
+							...(notesSkippedReason ? { notesSkippedReason } : {}),
 							rows: answered,
+							...(contextSpans !== null ? { contextSpans, contextTruncated } : {}),
 							...(notes.length > 0 ? { notes } : {}),
 							...(facts.length > 0 ? { facts } : {}),
 							...(digests.length > 0 ? { digests } : {}),
 						}
 						return payload
+						})()
+						if (result && result.ok === true) {
+							try {
+								const durationMs = Math.max(0, Date.now() - startedAt)
+								const a = args ?? {}
+								let obsTarget = null
+								if (observabilityHome !== undefined) {
+									obsTarget = { home: observabilityHome }
+								} else {
+									const store = getStore()
+									const dbPath = typeof store?.db?.location === 'function' ? store.db.location() : null
+									if (typeof dbPath === 'string' && dbPath !== '' && dbPath !== ':memory:') {
+										obsTarget = { mindDir: dirname(dbPath) }
+									}
+								}
+								if (obsTarget !== null) {
+									recordMemorySearchEvent(
+										{
+											sessionId: exec?.agent?.session?.id ?? exec?.session?.id ?? '',
+											mode: typeof a.mode === 'string' && a.mode.trim() !== '' ? a.mode.trim() : 'hybrid',
+											isAnchor: typeof a.anchor_raw_id === 'string' && a.anchor_raw_id.trim() !== '',
+											hits: Number.isFinite(result.hits)
+												? result.hits
+												: result.mode === 'anchor_context'
+													? 1 + (Array.isArray(result.before) ? result.before.length : 0) + (Array.isArray(result.after) ? result.after.length : 0)
+													: Array.isArray(result.rows)
+														? result.rows.length
+														: 0,
+											durationMs,
+										},
+										obsTarget,
+									)
+								}
+							} catch {
+								// Observability is strictly best-effort and must never affect search results.
+							}
+						}
+						return result
 					},
 				}),
 			),
@@ -949,11 +1312,6 @@ export function createModelToolRegistrations(deps) {
 									if (!fact) continue
 									affectedIds.push(item.id)
 									affectedItems.push({ id: item.id, summary: String(fact.summary ?? item.id).slice(0, 120) })
-									if (typeof store.deleteAuxEmbedding === 'function') {
-										try {
-											store.deleteAuxEmbedding('fact', item.id)
-										} catch {}
-									}
 								}
 							} else if (action === 'purge_trash') {
 								let beforeTrashed = []
