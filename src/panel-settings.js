@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { atomicWriteFileStrict } from './atomic-write.js'
 import { resolveMindDir } from './identity.js'
+import { normalizeRecallPreset } from './recall-presets.js'
 import { DEFAULT_RAW_KEEP_DAYS, normalizeRawKeepDays } from './raw-keep.js'
 
 /** File under `mind/` holding panel-wide settings. */
@@ -50,20 +51,75 @@ function readSettingsFile(filePath) {
 const SETTINGS_CACHE_TTL_MS = 1000
 const settingsCache = new Map()
 let settingsGeneration = 0
+const MAX_RECALL_MUTES = 200
+const MAX_RECALL_MUTE_CHARS = 240
+const MAX_DREAM_MODEL_CHARS = 200
+const MAX_DREAM_EFFORT_CHARS = 32
+
+function normalizeDreamModel(value) {
+	if (typeof value !== 'string') return null
+	const trimmed = value.trim()
+	if (trimmed === '' || trimmed.length > MAX_DREAM_MODEL_CHARS || !trimmed.includes('/')) return null
+	const slash = trimmed.indexOf('/')
+	if (slash <= 0 || slash === trimmed.length - 1) return null
+	return trimmed
+}
+
+function normalizeDreamEffort(value) {
+	if (typeof value !== 'string') return ''
+	const trimmed = value.trim()
+	if (trimmed.length > MAX_DREAM_EFFORT_CHARS) return ''
+	return trimmed
+}
+
+function normalizeRecallMutedRefs(value) {
+	if (!Array.isArray(value)) return []
+	const out = []
+	const seen = new Set()
+	for (const item of value) {
+		if (typeof item !== 'string') continue
+		const ref = item.trim()
+		if (ref === '' || ref.length > MAX_RECALL_MUTE_CHARS || seen.has(ref)) continue
+		seen.add(ref)
+		out.push(ref)
+		if (out.length >= MAX_RECALL_MUTES) break
+	}
+	return out
+}
 
 function normalizePanelSettings(parsed) {
 	const enabled = parsed === null ? true : parsed.enabled !== false
+	const autoRecord = parsed === null ? true : parsed.autoRecord !== false
 	const rawSlim = parsed === null ? true : parsed.rawSlim !== false
-	const autoConsolidate = parsed === null ? true : parsed.autoConsolidate !== false
+	// Legacy profiles had separate archive and housekeeping switches. Both now map
+	// to one user-facing auto-maintenance switch; either old off value stays off.
+	const autoConsolidate =
+		parsed === null
+			? true
+			: parsed.autoConsolidate !== false && parsed.idleMaintenance !== false
+	const proactiveRecall = parsed === null ? true : parsed.proactiveRecall !== false
 	const rawKeepDays = parsed === null ? DEFAULT_RAW_KEEP_DAYS : normalizeRawKeepDays(parsed.rawKeepDays)
 	const trashDays =
 		parsed !== null && Number.isInteger(parsed.trashDays) && parsed.trashDays >= 0 ? parsed.trashDays : 30
-	const out = { enabled, rawSlim, rawKeepDays, trashDays, autoConsolidate }
-	if (parsed !== null && typeof parsed.proactiveRecall === 'boolean') {
-		out.proactiveRecall = parsed.proactiveRecall
-	}
-	if (parsed !== null && typeof parsed.idleMaintenance === 'boolean') {
-		out.idleMaintenance = parsed.idleMaintenance
+	const recallPreset = normalizeRecallPreset(parsed?.recallPreset)
+	const recallMutedRefs = normalizeRecallMutedRefs(parsed?.recallMutedRefs)
+	const dreamModel = parsed === null ? null : normalizeDreamModel(parsed.dreamModel)
+	const dreamEffort = parsed === null ? '' : normalizeDreamEffort(parsed.dreamEffort)
+	const autoDream = parsed !== null && parsed.autoDream === true
+	const out = {
+		enabled,
+		autoRecord,
+		rawSlim,
+		rawKeepDays,
+		trashDays,
+		autoConsolidate,
+		idleMaintenance: autoConsolidate,
+		proactiveRecall,
+		recallPreset,
+		recallMutedRefs,
+		dreamModel,
+		dreamEffort,
+		autoDream,
 	}
 	if (parsed !== null && Number.isInteger(parsed.aiSlimDays) && parsed.aiSlimDays >= 1) {
 		out.aiSlimDays = parsed.aiSlimDays
@@ -139,10 +195,28 @@ export function writePanelSettings(patch, homeOrOptions) {
 	const current = readSettingsFile(filePath) ?? {}
 	const next = { ...current }
 	if (typeof patch?.enabled === 'boolean') next.enabled = patch.enabled
+	if (typeof patch?.autoRecord === 'boolean') next.autoRecord = patch.autoRecord
 	if (typeof patch?.rawSlim === 'boolean') next.rawSlim = patch.rawSlim
-	if (typeof patch?.autoConsolidate === 'boolean') next.autoConsolidate = patch.autoConsolidate
+	if (typeof patch?.autoConsolidate === 'boolean') {
+		next.autoConsolidate = patch.autoConsolidate
+		next.idleMaintenance = patch.autoConsolidate
+	}
 	if (typeof patch?.proactiveRecall === 'boolean') next.proactiveRecall = patch.proactiveRecall
-	if (typeof patch?.idleMaintenance === 'boolean') next.idleMaintenance = patch.idleMaintenance
+	if (typeof patch?.idleMaintenance === 'boolean') {
+		next.idleMaintenance = patch.idleMaintenance
+		next.autoConsolidate = patch.idleMaintenance
+	}
+	if (patch?.recallPreset !== undefined) next.recallPreset = normalizeRecallPreset(patch.recallPreset)
+	if (patch?.recallMutedRefs !== undefined) next.recallMutedRefs = normalizeRecallMutedRefs(patch.recallMutedRefs)
+	if (patch?.dreamModel !== undefined) {
+		next.dreamModel = patch.dreamModel === null ? null : normalizeDreamModel(patch.dreamModel)
+	}
+	if (patch?.dreamEffort !== undefined) {
+		next.dreamEffort = normalizeDreamEffort(patch.dreamEffort)
+	}
+	if (typeof patch?.autoDream === 'boolean') {
+		next.autoDream = patch.autoDream
+	}
 	if (patch?.aiSlimDays !== undefined) {
 		const n = Math.floor(Number(patch.aiSlimDays))
 		if (Number.isFinite(n) && n >= 1) next.aiSlimDays = n

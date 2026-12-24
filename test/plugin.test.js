@@ -340,6 +340,102 @@ test('memory switch off disables standing injection, turn ingestion, and memory 
 	}
 })
 
+test('autoRecord off keeps standing memory readable but skips ingestion and needs an explicit write request', async () => {
+	const home = temporaryHome()
+	writePanelSettings({ autoRecord: false }, home)
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好：中文回答\n')
+	const { ctx, sections, listeners, definitions, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		const session = fakeSession('s-auto-record-off')
+		await assemble(listeners, { agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		assert.match(standing, /中文回答/, 'existing memory is still injected')
+
+		playSession(listeners, session, [
+			userMessageEvent(1, '这是一句在自动记录关闭时不能入库的长期约定'),
+			turnEndEvent(2),
+		])
+		assert.equal(existsSync(join(home, 'mind', 'mind.db')), false, 'no new transcript is persisted')
+
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const denied = await globalTool.execute({ append: '- 自动写入' }, { agent: { session } })
+		assert.equal(denied.code, 'memory_auto_record_off')
+		const explicit = await globalTool.execute(
+			{ append: '- 用户明确要求记住', user_requested: true },
+			{ agent: { session } },
+		)
+		assert.equal(explicit.ok, true, 'an explicit user request may still write')
+	} finally {
+		disposeAll()
+	}
+})
+
+test('session read-only mode keeps standing memory but skips ingestion and blocks explicit model writes', async () => {
+	const home = temporaryHome()
+	const paths = resolveMusePaths(home)
+	mkdirSync(paths.root, { recursive: true })
+	writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好：只在只读会话里读取\n')
+	const { ctx, sections, listeners, definitions, injections, disposeAll } = fakeContext()
+	try {
+		apply(ctx)
+		let panelFetch = null
+		const connectionInject = injections.find((entry) => entry.deps.includes('connection'))
+		assert.ok(connectionInject, 'the plugin injects its connection route')
+		connectionInject.callback({
+			connection: {
+				fetch: {
+					register(definition) {
+						panelFetch = definition.fetch
+						return () => {}
+					},
+				},
+			},
+			effect(fn) {
+				return fn()
+			},
+		})
+		assert.equal(typeof panelFetch, 'function')
+
+		const setMode = await panelFetch(
+			new Request('http://host' + PANEL_ROUTE, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ op: 'set-session-mode', sessionId: 's-ro', mode: 'read-only' }),
+			}),
+		)
+		assert.equal((await setMode.json()).mode, 'read-only')
+
+		const session = fakeSession('s-ro')
+		await assemble(listeners, { agent: { session } })
+		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		assert.match(standing, /只在只读会话里读取/, 'read-only sessions still receive existing memory')
+
+		playSession(listeners, session, [
+			userMessageEvent(1, '只读会话中的这句话不能进入长期记忆'),
+			turnEndEvent(2),
+		])
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		try {
+			const row = store.db.prepare('SELECT COUNT(*) AS count FROM raw').get()
+			assert.equal(Number(row.count), 0, 'read-only sessions do not ingest new turns')
+		} finally {
+			store.close()
+		}
+
+		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
+		const blocked = await globalTool.execute(
+			{ append: '- 不应写入', user_requested: true },
+			{ agent: { session } },
+		)
+		assert.equal(blocked.code, 'session_read_only')
+	} finally {
+		disposeAll()
+	}
+})
+
 test('a model write records its reason as the activity title, and a read records nothing', async () => {
 	const home = temporaryHome()
 	const { ctx, definitions, disposeAll } = fakeContext()
@@ -503,9 +599,10 @@ test('mind_memory_search bounds long raw text while preserving the match excerpt
 
 test('the maintenance notice keeps its trigger rules concise and stays short', () => {
 	const cjk = [...MUSE_MAINTAIN_NOTICE].filter((ch) => /[\u4e00-\u9fff]/.test(ch)).length
-	assert.ok(cjk >= 60 && cjk <= 100, 'the notice stays under 100 字, not a second copy of the tool schemas (' + cjk + ')')
+	assert.ok(cjk >= 60 && cjk <= 135, 'the notice stays concise, not a second copy of the tool schemas (' + cjk + ')')
 	assert.equal(MUSE_MAINTAIN_NOTICE.includes('\n'), false, 'it is one paragraph')
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_search/)
+	assert.match(MUSE_MAINTAIN_NOTICE, /自动预召回仅含高置信度事实与专题/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /MEMORY\.md/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /仅在用户明确要求时修改/)
 	assert.match(MUSE_MAINTAIN_NOTICE, /mind_memory_manage/)
@@ -909,7 +1006,7 @@ test('a host without ctx.tools still starts the plugin and never advertises the 
 	}
 })
 
-test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) and drops assistant chatter/closers', () => {
+test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) and collapses consecutive assistant messages to the final reply', () => {
 	const home = temporaryHome()
 	const { ctx, listeners, disposeAll } = fakeContext()
 	try {
@@ -932,7 +1029,7 @@ test('rawSlim matches learned noise tokens via normalizeAck (with punctuation) a
 		const store = openStore(join(home, 'mind', 'mind.db'))
 		const texts = store.listRaw({ limit: 20 }).map((r) => r.text)
 		store.close()
-		assert.deepEqual(texts.sort(), ['已将日志级别改成 warn。', '把日志级别改成 warn'])
+		assert.deepEqual(texts.sort(), ['好的，有需要随时告诉我。', '把日志级别改成 warn'])
 	} finally {
 		disposeAll()
 	}
@@ -971,7 +1068,8 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 	const { ctx, sections, listeners, injections, disposeAll } = fakeContext()
 	try {
 		const seed = openStore(join(home, 'mind', 'mind.db'))
-		const rawId = seed.insertRaw({ text: '生产数据库冷备路径统一放到 D 盘冷备目录', role: 'user', ts: Date.now() })
+		const fact = seed.upsertFact({ scopeKind: 'person', subject: '生产数据库', predicate: '冷备路径', object: 'D 盘冷备目录', eventTs: Date.now() })
+		const rawId = seed.insertRaw({ text: '生产数据库冷备路径统一放到 D 盘冷备目录', role: 'user', ts: Date.now(), })
 		seed.close()
 
 		let registeredPanelFetch = null
@@ -1014,12 +1112,12 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 			'no duplicate systemPrompt injection when agent/pre-step handled the turn',
 		)
 
-		// Retire the injected raw via panel route -> queues one-shot obsolete notice!
+		// Retire the injected fact via panel route -> queues one-shot obsolete notice!
 		const retRes = await registeredPanelFetch(
 			new Request('http://host' + PANEL_ROUTE, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ op: 'retire-raw', id: rawId }),
+				body: JSON.stringify({ op: 'fact-retract', id: fact.id }),
 			}),
 		)
 		assert.equal(retRes.status, 200)
@@ -1041,7 +1139,7 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 		// Legacy host fallback (no agent/pre-step fired): RECALL_SECTION delivers recall + one-shot obsolete notice
 		const legacySession = fakeSession('s-legacy-fallback')
 		const store = openStore(join(home, 'mind', 'mind.db'))
-		const legacyRawId = store.insertRaw({ text: '灰度发布前必须先跑端到端冒烟测试', role: 'user', ts: Date.now() })
+		const legacyFact = store.upsertFact({ scopeKind: 'person', subject: '灰度发布', predicate: '前置要求', object: '必须先跑端到端冒烟测试', eventTs: Date.now() })
 		store.close()
 		playSession(listeners, legacySession, [userMessageEvent(1, '帮我确认一下灰度发布前必须先跑什么测试', 'u-leg-1')])
 		await assemble(listeners, { agent: { session: legacySession } })
@@ -1053,7 +1151,7 @@ test('agent/pre-step injects message-mode recall & one-shot obsolete notice, and
 			new Request('http://host' + PANEL_ROUTE, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ op: 'retire-raw', id: legacyRawId }),
+				body: JSON.stringify({ op: 'fact-retract', id: legacyFact.id }),
 			}),
 		)
 		playSession(listeners, legacySession, [userMessageEvent(2, '好的', 'u-leg-2')])
@@ -1467,13 +1565,13 @@ test('adaptive proactive recall skips junk/short prompts, surfaces high-confiden
 				type: 'user/message',
 				seq: 2,
 				time: Date.now(),
-				data: { id: 'u2', source: { kind: 'user' }, content: [{ type: 'text', text: '帮我确认一下数据库备份和 SQLite WAL 约定' }] },
+				data: { id: 'u2', source: { kind: 'user' }, content: [{ type: 'text', text: 'SQLite WAL 调优' }] },
 			},
 		])
 		await p2Assemble(listeners, { agent: { session } })
 		const recall1 = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session } })
-		assert.match(recall1, /相关历史线索/)
-		assert.match(recall1, /专题:database|D 盘冷备目录/)
+		assert.match(recall1, /相关长期线索/)
+		assert.match(recall1, /专题:database/)
 
 		// Turn 3: asking again in the same session does NOT re-inject identical refs.
 		emitEvents(listeners, session, [
@@ -1481,18 +1579,20 @@ test('adaptive proactive recall skips junk/short prompts, surfaces high-confiden
 				type: 'user/message',
 				seq: 3,
 				time: Date.now(),
-				data: { id: 'u3', source: { kind: 'user' }, content: [{ type: 'text', text: '再确认一下数据库备份和 SQLite WAL 约定' }] },
+				data: { id: 'u3', source: { kind: 'user' }, content: [{ type: 'text', text: '再查一下 SQLite WAL 调优' }] },
 			},
 		])
 		await p2Assemble(listeners, { agent: { session } })
 		const recall2 = sections.find((s) => s.name === RECALL_SECTION).text({ agent: { session } })
 		assert.equal(recall2, '', 'already-injected refs are deduplicated within the session')
 
-		// Standalone call sanity check with explicit vector.
+		// Standalone call sanity check against semantic topic (raw turns stay out of proactive recall).
 		const st = openStore(join(home, 'mind', 'mind.db'))
 		try {
-			const res = runProactiveRecall({ store: st, home, prompt: '上次数据库备份路径放哪了' })
+			const res = runProactiveRecall({ store: st, home, prompt: 'SQLite WAL 调优' })
 			assert.ok(res.clues.length >= 1)
+			const rawOnly = runProactiveRecall({ store: st, home, prompt: '上次数据库备份路径放哪了' })
+			assert.equal(rawOnly.refs.some((r) => r.startsWith('raw:')), false)
 		} finally {
 			st.close()
 		}
@@ -1546,6 +1646,40 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 		apply(ctx)
 		const searchTool = definitions.find((d) => d.name === 'mind_memory_search')
 		const session = { id: 's-digest', header: {} }
+		const seedStore = openStore(join(home, 'mind', 'mind.db'))
+		seedStore.upsertFact({
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			subject: '全库项目事实',
+			predicate: 'scope_all_probe',
+			object: '项目 facts 必须参与全库搜索',
+		})
+		seedStore.upsertFact({
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			subject: '无项目隔离探针',
+			predicate: 'auto_scope_probe',
+			object: '无项目会话不得自动跨项目搜索',
+		})
+		seedStore.insertRaw({
+			text: '无项目隔离探针：项目原话不得进入 person auto scope',
+			role: 'user',
+			ts: Date.now(),
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			sessionId: 'other-session',
+		})
+		seedStore.insertToolDigest({
+			sessionId: 'other-session',
+			seq: 1,
+			ts: Date.now(),
+			scopeKind: 'project',
+			scopeKey: 'other_project',
+			summary: '无项目隔离探针：项目工程摘要不得进入 person auto scope',
+			entities: [],
+			taskHint: '无项目隔离探针',
+		})
+		seedStore.close()
 
 		emitEvents(listeners, session, [
 			{ type: 'user/message', seq: 1, time: Date.now(), data: { id: 'u1', source: { kind: 'user' }, content: [{ type: 'text', text: '修一下数据库报错' }] } },
@@ -1560,6 +1694,15 @@ test('zero-LLM tool_digest captures file edits, commands, errors, scrubs secrets
 		assert.ok(Array.isArray(hit.digests) && hit.digests.length >= 1, 'engineering digest returned by mind_memory_search')
 		assert.match(hit.digests[0].summary, /store-raw\.js/)
 		assert.match(hit.digests[0].summary, /SQLITE_BUSY/)
+		const allFactHit = await searchTool.execute({ query: '全库项目事实', scope: 'all' }, { agent: { session } })
+		assert.equal(allFactHit.ok, true)
+		assert.ok(
+			allFactHit.facts.some((fact) => fact.object.includes('项目 facts 必须参与全库搜索')),
+			'scope=all must include project-scoped facts',
+		)
+		const autoScopeHit = await searchTool.execute({ query: '无项目隔离探针' }, { agent: { session } })
+		assert.equal(autoScopeHit.ok, true)
+		assert.equal(autoScopeHit.hits, 0, 'no-project auto scope must stay person-only across all memory legs')
 	} finally {
 		disposeAll()
 	}

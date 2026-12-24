@@ -1,15 +1,24 @@
 /** dsh-memora — host entry. */
 
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { Config } from './src/config.js'
+import { Config, resolveMemoryBudget, validateConfig } from './src/config.js'
+import {
+	countIncrementalRaws,
+	listDreamScopes,
+	readDreamMeta,
+	runDeepDream,
+	shouldRunDreamForScope,
+} from './src/deep-dream.js'
 import { migrateLegacySoulDir, resolveSoulDbPath, resolveSoulDir } from './src/db.js'
 import { resolveDefineTool } from './src/define-tool.js'
+import { createDreamModelCache, resolveLlm } from './src/dream-models.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
-import { EMBED_MODEL_ENV, EMBED_READY } from './src/embed-protocol.js'
+import { EMBED_MODEL_ENV, EMBED_READY, EMBED_TEXT_NORMALIZATION_VERSION } from './src/embed-protocol.js'
 import {
 	createModelToolRegistrations,
 	createToolStatusTracker,
@@ -33,8 +42,8 @@ import { createSessionBuffer, isInheritedForkEvent, isSubagentSession } from './
 import {
 	ensureMuseFiles,
 	getStandingSourceStamp,
+	listTopicEntries,
 	listTopicMemories,
-	listTopicNames,
 	listWorkspaceMemories,
 	readMuseFile,
 	renderMuseMemoryStanding,
@@ -42,21 +51,24 @@ import {
 	resolveWorkspaceMemoryLocation,
 } from './src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
-import { hasAssistantSubstance, isAssistantNoise, isJunkRaw, normalizeAck } from './src/noise.js'
+import { isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
-	MAX_PROACTIVE_CLUES,
 	DEFAULT_RECALL_BUDGET_MS,
 	buildProactiveRecall,
 	buildRecallQueryWindows,
+	buildStandingFactKeys,
+	deduplicateSemanticItems,
 	embedRecallQueryWindows,
 	extractRecallQuery,
 	formatObsoleteNotice,
 	formatRecallInjection,
 	shouldProactiveRecall,
 } from './src/proactive.js'
+import { recallProfile } from './src/recall-presets.js'
+import { recordProactiveDelivery } from './src/recall-observability.js'
 import { normalizeRawKeepDays } from './src/raw-keep.js'
 import { DEFAULT_IDLE_MINUTES, runIdleMaintenance, shouldRunIdleMaintenance } from './src/maintenance.js'
 import { slimExpiredAiRaws } from './src/skeleton-slim.js'
@@ -68,7 +80,8 @@ import {
 	createStandingSnapshotCache,
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
-import { createToolDigestBuffer } from './src/tool-digest.js'
+import { captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
+import { determineEpisodeAssignment } from './src/store-raw.js'
 
 const defineTool = await resolveDefineTool()
 
@@ -95,6 +108,83 @@ export const COMPACTION_EVENT_TYPES = new Set([
 /** Max unembedded raw fragments backfilled per pass. */
 export const EMBED_BACKFILL_LIMIT = 200
 export const EMBED_BACKFILL_SLICE = 32
+
+/** Backfill `aux_vec` embeddings for all `mem_fact` rows (active and historical). */
+export async function backfillFactAuxEmbeddings({
+	db,
+	store,
+	embedPassage,
+	pageSize = 200,
+	sliceSize = EMBED_BACKFILL_SLICE,
+	shouldContinue = null,
+} = {}) {
+	if (!db || !store || typeof embedPassage !== 'function' || typeof store.upsertAuxEmbedding !== 'function') {
+		return 0
+	}
+	const hashText = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
+	const limit = Math.max(1, Number.isInteger(pageSize) ? pageSize : 200)
+	const batch = Math.max(1, Number.isInteger(sliceSize) ? sliceSize : EMBED_BACKFILL_SLICE)
+	let indexed = 0
+	let cursor = 0
+	for (;;) {
+		if (typeof shouldContinue === 'function' && !shouldContinue()) break
+		let rows = []
+		try {
+			rows = db
+				.prepare(
+					`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
+					FROM mem_fact f
+					WHERE f.rowid > ?
+					ORDER BY f.rowid ASC LIMIT ?`,
+				)
+				.all(cursor, limit)
+		} catch {
+			break
+		}
+		if (rows.length === 0) break
+		cursor = Number(rows[rows.length - 1]._rowid)
+		const pending = []
+		for (const f of rows) {
+			if (!f?.id || !f?.summary) continue
+			const textHash = hashText(f.summary)
+			const meta = typeof store.getAuxEmbeddingMeta === 'function' ? store.getAuxEmbeddingMeta('fact', f.id) : null
+			if (meta && meta.textHash === textHash) continue
+			pending.push({
+				refId: f.id,
+				scopeKind: f.scopeKind ?? SCOPE_PERSON,
+				scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY,
+				text: f.summary,
+				textHash,
+				ts: f.ts,
+			})
+		}
+		for (let i = 0; i < pending.length; i += batch) {
+			if (typeof shouldContinue === 'function' && !shouldContinue()) break
+			const slice = pending.slice(i, i + batch)
+			const vectors = await embedPassage(slice.map((item) => item.text)).catch(() => null)
+			if (!Array.isArray(vectors)) break
+			for (let j = 0; j < slice.length; j += 1) {
+				if (!vectors[j]) continue
+				try {
+					store.upsertAuxEmbedding({
+						refType: 'fact',
+						refId: slice[j].refId,
+						scopeKind: slice[j].scopeKind,
+						scopeKey: slice[j].scopeKey,
+						textHash: slice[j].textHash,
+						embedding: vectors[j],
+						ts: slice[j].ts,
+					})
+					indexed += 1
+				} catch {
+					// Ignore individual aux upsert failure.
+				}
+			}
+		}
+		if (rows.length < limit) break
+	}
+	return indexed
+}
 
 export { Config }
 
@@ -125,6 +215,8 @@ function errorForWarning(error) {
  * Mount the `dsh-memora` plugin onto a DeepSeek Harness context.
  */
 export function apply(ctx, config = {}) {
+	const validatedConfig = validateConfig(config)
+	const budgetConfig = validatedConfig.value ?? {}
 	try {
 		migrateLegacySoulDir()
 	} catch (error) {
@@ -137,6 +229,8 @@ export function apply(ctx, config = {}) {
 	let embedBackfillRunning = false
 	let embedBackfillPending = false
 	let modelFingerprintChecked = false
+	const dreamModelCache = createDreamModelCache(() => resolveLlm(ctx), { ttlMs: 60_000, timeoutMs: 3_000 })
+	const dreamInFlightByScope = new Map()
 
 	const sha1Hash = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
 	const currentEmbedModelId = () => process.env[EMBED_MODEL_ENV] || 'Xenova/bge-small-zh-v1.5'
@@ -161,13 +255,23 @@ export function apply(ctx, config = {}) {
 		const panel = safePanelSettings()
 		return panel ? panel[key] !== false : true
 	}
+	const autoRecordEnabled = () => memoryEnabled() && panelFlag('autoRecord')
+	const memoryWriteEnabled = () => autoRecordEnabled()
 	const panelInt = (key, min, fallback) => {
 		const v = safePanelSettings()?.[key]
 		return Number.isInteger(v) && v >= min ? v : fallback
 	}
 	const rawSlimEnabled = () => panelFlag('rawSlim')
 	const proactiveRecallEnabled = () => panelFlag('proactiveRecall')
-	const idleMaintenanceEnabled = () => panelFlag('idleMaintenance')
+	const autoMaintenanceEnabled = () => panelFlag('autoConsolidate')
+	const effectiveRecallPreset = () => {
+		const preset = safePanelSettings()?.recallPreset
+		return preset === 'restrained' || preset === 'active' ? preset : 'balanced'
+	}
+	const effectiveRecallMutedRefs = () => {
+		const refs = safePanelSettings()?.recallMutedRefs
+		return Array.isArray(refs) ? refs.filter((ref) => typeof ref === 'string' && ref.trim() !== '') : []
+	}
 	const effectiveRawKeepDays = () => normalizeRawKeepDays(safePanelSettings()?.rawKeepDays)
 	const effectiveAiSlimDays = () => panelInt('aiSlimDays', 1, 30)
 	const effectiveTrashDays = () => panelInt('trashDays', 0, 30)
@@ -252,6 +356,10 @@ export function apply(ctx, config = {}) {
 	ctx.effect(() => {
 		return () => {
 			accepting = false
+			for (const controller of dreamInFlightByScope.values()) {
+				try { controller.abort('plugin_unloaded') } catch {}
+			}
+			dreamInFlightByScope.clear()
 			embedder.close()
 			if (store !== null) {
 				try {
@@ -350,7 +458,9 @@ export function apply(ctx, config = {}) {
 		}
 		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
 		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
-		const currentFp = currentEmbedModelId() + ':' + probe[0].length
+		const embedModelId = currentEmbedModelId()
+		const normalization = /bge-.*-zh/i.test(embedModelId) ? ':norm' + EMBED_TEXT_NORMALIZATION_VERSION : ''
+		const currentFp = embedModelId + ':' + probe[0].length + normalization
 		const storedFp = opened.getModelFingerprint()
 		if (!storedFp) {
 			opened.setModelFingerprint(currentFp)
@@ -366,6 +476,7 @@ export function apply(ctx, config = {}) {
 			try {
 				opened.withTransaction?.(() => {
 					opened.db.exec('UPDATE raw SET embedding = NULL; UPDATE raw_chunk SET embedding = NULL; DELETE FROM aux_vec')
+					opened.setFullEmbedRebuildPending?.(true)
 				})
 				opened.setModelFingerprint(currentFp)
 				modelFingerprintChecked = true
@@ -420,32 +531,15 @@ export function apply(ctx, config = {}) {
 			return indexed
 		}
 		const pageSize = Math.max(200, EMBED_BACKFILL_LIMIT * 4)
-		let indexed = 0
+		let indexed = await backfillFactAuxEmbeddings({
+			db: opened.db,
+			store: opened,
+			embedPassage: (texts) => embedder.embed(texts, { mode: 'passage' }).catch(() => null),
+			pageSize,
+			sliceSize: EMBED_BACKFILL_SLICE,
+			shouldContinue: () => accepting && store !== null,
+		})
 		let cursor = 0
-		for (;;) {
-			let rows = []
-			try {
-				rows = opened.db
-					.prepare(
-						`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
-						FROM mem_fact f
-						WHERE f.valid_to IS NULL AND f.rowid > ?
-						ORDER BY f.rowid ASC LIMIT ?`,
-					)
-					.all(cursor, pageSize)
-			} catch {
-				break
-			}
-			if (rows.length === 0) break
-			cursor = Number(rows[rows.length - 1]._rowid)
-			const pending = []
-			for (const f of rows) {
-				if (f?.id && f?.summary) enqueueAux(pending, 'fact', f.id, f.scopeKind ?? SCOPE_PERSON, f.scopeKey ?? PERSON_SCOPE_KEY, f.summary, f.ts)
-			}
-			indexed += await flushPending(pending)
-			if (rows.length < pageSize) break
-		}
-		cursor = 0
 		for (;;) {
 			let rows = []
 			try {
@@ -525,14 +619,20 @@ export function apply(ctx, config = {}) {
 							}
 						}
 
+						const fullRebuild = store.isFullEmbedRebuildPending?.() === true
+						const backfillOpts = {
+							limit: EMBED_BACKFILL_LIMIT,
+							...(fullRebuild ? { coldDays: 0 } : {}),
+						}
+
 						await backfillRows(
-							store.listRawWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+							store.listRawWithoutEmbedding(backfillOpts),
 							(pairs) => store.setRawEmbeddingsBatch(pairs),
 							true,
 						)
 						if (accepting && store !== null && typeof store.listRawChunksWithoutEmbedding === 'function') {
 							await backfillRows(
-								store.listRawChunksWithoutEmbedding({ limit: EMBED_BACKFILL_LIMIT }),
+								store.listRawChunksWithoutEmbedding(backfillOpts),
 								(pairs) => store.setRawChunkEmbeddingsBatch(pairs),
 								false,
 							)
@@ -543,6 +643,12 @@ export function apply(ctx, config = {}) {
 						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
 						if (hitLimit && embeddedThisPass > 0 && accepting) {
 							embedBackfillPending = true
+						} else if (fullRebuild && !hitLimit && accepting) {
+							try {
+								store.setFullEmbedRebuildPending?.(false)
+							} catch {
+								// Best-effort clear of rebuild flag.
+							}
 						}
 					} while (embedBackfillPending && accepting)
 				} catch (error) {
@@ -561,7 +667,7 @@ export function apply(ctx, config = {}) {
 		const idleMs = Number.isFinite(envIdleMs) && envIdleMs >= 60_000 ? envIdleMs : DEFAULT_IDLE_MINUTES * 60_000
 		const timer = setInterval(() => {
 			const now = Date.now()
-			if (!accepting || !memoryEnabled() || !idleMaintenanceEnabled()) return
+			if (!accepting || !memoryEnabled() || !autoMaintenanceEnabled()) return
 			if (!shouldRunIdleMaintenance({ enabled: true, now, lastActivityAt, lastRunAt: lastIdleRunAt, idleMs })) return
 			lastIdleRunAt = now
 			try {
@@ -573,7 +679,8 @@ export function apply(ctx, config = {}) {
 					now,
 					aiSlimDays: effectiveAiSlimDays(),
 					trashDays: effectiveTrashDays(),
-					autoConsolidate: panelFlag('autoConsolidate'),
+					autoConsolidate: autoMaintenanceEnabled(),
+					budgetConfig,
 					onResumeIndex: () => {
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					},
@@ -585,6 +692,65 @@ export function apply(ctx, config = {}) {
 		try { timer.unref?.() } catch {}
 		return () => clearInterval(timer)
 	}, 'dsh-memora: idle maintenance')
+
+	// Independent idle Deep Dream scheduler (strict opt-in; never mixed into sync runIdleMaintenance).
+	ctx.effect(() => {
+		const timer = setInterval(() => {
+			if (!accepting || !memoryEnabled() || !autoRecordEnabled()) return
+			const settings = safePanelSettings()
+			const dreamModel = typeof settings?.dreamModel === 'string' ? settings.dreamModel.trim() : ''
+			if (!settings || settings.enabled === false || settings.autoRecord === false || !dreamModel.includes('/') || settings.autoDream !== true) {
+				return
+			}
+			const llm = resolveLlm(ctx)
+			if (!llm || typeof llm.stream !== 'function') return
+			if (store === null && !existsSync(resolveSoulDbPath())) return
+			let opened
+			try {
+				opened = getStore()
+			} catch {
+				return
+			}
+			const now = Date.now()
+			const idleMs = DEFAULT_IDLE_MINUTES * 60_000
+			if (lastActivityAt <= 0 || now - lastActivityAt < idleMs) return
+			const home = resolveSoulHome()
+			const scopes = listDreamScopes(home, opened)
+			for (const scope of scopes) {
+				if (!accepting) break
+				const lockKey = scope.scopeKind + ':' + scope.scopeKey
+				if (dreamInFlightByScope.has(lockKey)) continue
+				const meta = readDreamMeta(opened, scope.scopeKind, scope.scopeKey)
+				const newRaws = countIncrementalRaws(opened, scope.scopeKind, scope.scopeKey, meta.lastRowId)
+				if (!shouldRunDreamForScope({ lastAt: meta.lastAt, attemptAt: meta.attemptAt, newRaws, now })) continue
+				const controller = new AbortController()
+				dreamInFlightByScope.set(lockKey, controller)
+				void (async () => {
+					try {
+						const liveStore = getStore()
+						await runDeepDream({
+							home,
+							store: liveStore,
+							llm,
+							modelValue: dreamModel,
+							effort: settings.dreamEffort || '',
+							scopeKind: scope.scopeKind,
+							scopeKey: scope.scopeKey,
+							signal: controller.signal,
+						})
+					} catch (error) {
+						logSafely(ctx.logger, 'warn', 'dsh-memora: Deep Dream auto run failed: ' + errorForWarning(error))
+					} finally {
+						if (dreamInFlightByScope.get(lockKey) === controller) {
+							dreamInFlightByScope.delete(lockKey)
+						}
+					}
+				})()
+			}
+		}, 5 * 60_000)
+		try { timer.unref?.() } catch {}
+		return () => clearInterval(timer)
+	}, 'dsh-memora: idle deep dream')
 
 	let sections = { head: '', tail: '' }
 	// Per-agent assembled blocks. A single shared slot let one session overwrite
@@ -658,18 +824,20 @@ export function apply(ctx, config = {}) {
 			let workspaceMemory = ''
 			let workspaceName = ''
 			let workspaceTopics = []
+			let workspaceScopeKey = ''
 			if (typeof projectRoot === 'string' && projectRoot !== '') {
 				const loc = resolveWorkspaceMemoryLocation(home, { projectRoot })
 				if (loc !== null) {
+					workspaceScopeKey = loc.scopeKey
 					const wsFile = readMuseFile(loc.path)
 					if (wsFile.exists) {
 						workspaceMemory = wsFile.content
 						workspaceName = loc.workspaceName
 					}
-					workspaceTopics = listTopicNames(home, { scopeKey: loc.scopeKey })
+					workspaceTopics = listTopicEntries(home, { scopeKey: loc.scopeKey })
 				}
 			}
-			const globalTopics = listTopicNames(home)
+			const globalTopics = listTopicEntries(home)
 			const globalMemory = globalFile.exists ? globalFile.content : ''
 			const rendered = renderMuseMemoryStanding({
 				globalMemory,
@@ -677,21 +845,27 @@ export function apply(ctx, config = {}) {
 				workspaceName,
 				globalTopics,
 				workspaceTopics,
+				globalMaxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PERSON }),
+				workspaceMaxChars: resolveMemoryBudget(budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: workspaceScopeKey }),
 			})
 			const resolved = standingSnapshots.resolve(session?.id, {
 				standingText: rendered,
 				globalMemory,
 				workspaceMemory,
 				workspaceName,
-				globalTopics,
-				workspaceTopics,
+				globalTopics: globalTopics.map((e) => e.name),
+				workspaceTopics: workspaceTopics.map((e) => e.name),
 			})
-			const answer = { standing: resolved.standing, delta: resolved.delta }
+			const answer = {
+				standing: resolved.standing,
+				delta: resolved.delta,
+				visibleDeltaFacts: Array.isArray(resolved.visibleDeltaFacts) ? resolved.visibleDeltaFacts : [],
+			}
 			if (sessionId !== '') rememberStandingStamp(sessionId, { stamp, ...answer })
 			return answer
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: standing memory block failed: ' + errorForWarning(error))
-			return { standing: '', delta: '' }
+			return { standing: '', delta: '', visibleDeltaFacts: [] }
 		}
 	}
 
@@ -710,12 +884,12 @@ export function apply(ctx, config = {}) {
 	const getSessionMode = (sessionId) => {
 		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
 		const mode = sessionModeBySession.get(sessionId)
-		return mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+		return mode === 'read-only' || mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
 	}
 
 	const setSessionMode = (sessionId, mode) => {
 		if (typeof sessionId !== 'string' || sessionId === '') return 'normal'
-		const normalized = mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
+		const normalized = mode === 'read-only' || mode === 'no-recall' || mode === 'paused' ? mode : 'normal'
 		if (normalized === 'normal') {
 			sessionModeBySession.delete(sessionId)
 		} else {
@@ -737,7 +911,8 @@ export function apply(ctx, config = {}) {
 		const entry = lastTurnRecallBySession.get(sessionId) ?? turnRecallBySession.get(sessionId)
 		if (!entry || !Array.isArray(entry.items)) return []
 		const opened = store
-		return entry.items.map((it) => {
+		const mutedRefs = new Set(effectiveRecallMutedRefs())
+		return entry.items.filter((it) => !mutedRefs.has(it?.ref)).map((it) => {
 			const ref = typeof it.ref === 'string' ? it.ref : ''
 			const sep = ref.indexOf(':')
 			const kind = sep > 0 ? ref.slice(0, sep) : (it.kind || '')
@@ -765,6 +940,8 @@ export function apply(ctx, config = {}) {
 				summary: typeof it.line === 'string' ? it.line : '',
 				ts: Number.isFinite(it.ts) ? it.ts : null,
 				scopeKind: it.scopeKind ?? 'person',
+				reasonKind: typeof it.reasonKind === 'string' ? it.reasonKind : '',
+				reasonTerms: Array.isArray(it.reasonTerms) ? it.reasonTerms.slice(0, 3) : [],
 				retired,
 			}
 		})
@@ -850,25 +1027,20 @@ export function apply(ctx, config = {}) {
 
 		let toWrite = prepared
 		if (slim && prepared.length > 0) {
-			// First drop user acks/learned noise and pure assistant progress/courtesy noise,
+			// Drop tool-calling assistant fragments unconditionally and user acks/learned noise.
 			const filtered = []
 			for (const cur of prepared) {
-				if (cur.role === 'assistant' && isAssistantNoise(cur.text)) continue
+				if (cur.role === 'assistant' && cur.hasToolCall === true) continue
 				if (cur.role === 'user' && (isJunkRaw(cur.text) || (learned && learned.has(normalizeAck(cur.text))))) {
 					continue
 				}
 				filtered.push(cur)
 			}
+			// Collapse consecutive remaining assistant fragments to the final reply.
 			const collapsed = []
 			for (let i = 0; i < filtered.length; i += 1) {
 				const cur = filtered[i]
 				if (cur.role === 'assistant' && i + 1 < filtered.length && filtered[i + 1].role === 'assistant') {
-					const next = filtered[i + 1]
-					// Never let a short follow-up or second part overwrite an earlier substantive reply.
-					if (hasAssistantSubstance(cur.text) && (!hasAssistantSubstance(next.text) || Array.from(cur.text.trim()).length >= 80)) {
-						collapsed.push(cur)
-						continue
-					}
 					continue
 				}
 				collapsed.push(cur)
@@ -905,6 +1077,7 @@ export function apply(ctx, config = {}) {
 				scopeKind: scope.kind,
 				scopeKey: scope.key,
 				role: frag.role ?? null,
+				dedup: slim,
 			})
 		}
 
@@ -933,7 +1106,7 @@ export function apply(ctx, config = {}) {
 	const prepareRecallForTurn = async ({ session, promptOverride = '' } = {}) => {
 		const sessionId = typeof session?.id === 'string' ? session.id : ''
 		const sessionMode = getSessionMode(sessionId)
-		if (!memoryEnabled() || sessionId === '' || sessionMode !== 'normal') {
+		if (!memoryEnabled() || sessionId === '' || sessionMode === 'no-recall' || sessionMode === 'paused') {
 			return {
 				prompt: '',
 				items: [],
@@ -956,11 +1129,13 @@ export function apply(ctx, config = {}) {
 
 		let items = []
 		if (proactiveRecallEnabled() && shouldProactiveRecall(prompt)) {
+			const recallPreset = effectiveRecallPreset()
+			const mutedRefs = effectiveRecallMutedRefs()
 			turnCounter += 1
 			const turnId = buffer.beginTurn(sessionId, 't_' + turnCounter)
 			const home = resolveSoulHome()
 			const root = projectRootForSession(session)
-			const scope = root ? scopeForRoot(root) : undefined
+			const scope = root ? scopeForRoot(root) : { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
 			// Long prompts are searched window by window so an ask buried in the
 			const windows = buildRecallQueryWindows(prompt)
@@ -981,6 +1156,8 @@ export function apply(ctx, config = {}) {
 					for (let i = 0; i < windows.length; i += 1) windowVectors[i] = embedded.vectors[i] ?? null
 				}
 			}
+			const snap = standingSnapshotFor({ session })
+			const standingFactKeys = buildStandingFactKeys(snap.standing, snap.visibleDeltaFacts)
 			if (windows.length <= 1) {
 				const recalled = buildProactiveRecall({
 					store: opened,
@@ -989,40 +1166,19 @@ export function apply(ctx, config = {}) {
 					scope,
 					queryVector: windowVectors[0] ?? null,
 					preExtractedQuery: extractRecallQuery(windows[0] ?? prompt),
+					standingFactKeys,
 					buffer,
 					sessionId,
 					turnId,
+					recallPreset,
+					mutedRefs,
 				})
 				items = recalled.items
 			} else {
-				// One shared raw-vector pass for ALL window vectors: the corpus is
-				// scanned once (max similarity across windows), not once per window.
-				let rawVectorHits = []
-				let useShared = false
-				if (opened !== null && typeof opened.searchRawByVectorMulti === 'function') {
-					const vectors = windowVectors.filter((v) => v !== null && v !== undefined)
-					if (vectors.length > 0) {
-						// Attempted once → the corpus is scanned once for all windows.
-						useShared = true
-						try {
-							rawVectorHits = opened.searchRawByVectorMulti({
-								vectors,
-								scope,
-								includePerson: true,
-								topK: 12,
-								query: sharedKeywordQuery || extractRecallQuery(prompt),
-							})
-						} catch {
-							rawVectorHits = []
-						}
-					}
-				}
 				const byRef = new Map()
 				for (let i = 0; i < windows.length; i += 1) {
-					// Yield periodically so a very long message never freezes the host.
 					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
 					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
-					// Embedded windows already have a semantic vector; sharing one
 					const windowQuery = extractRecallQuery(windows[i])
 					const keywordQuery = hasWindowVector && sharedKeywordQuery !== '' ? sharedKeywordQuery : windowQuery
 					const recalled = buildProactiveRecall({
@@ -1032,15 +1188,16 @@ export function apply(ctx, config = {}) {
 						gateText: windows[i],
 						scope,
 						queryVector: windowVectors[i] ?? null,
-						rawVectorHits: useShared && hasWindowVector ? rawVectorHits : [],
-						skipRawVectorSearch: useShared,
 						preExtractedQuery: windowQuery,
 						keywordQuery,
 						keywordCache,
+						standingFactKeys,
 						buffer,
 						sessionId,
 						turnId,
 						markRefs: false,
+						recallPreset,
+						mutedRefs,
 					})
 					for (const item of recalled.items) {
 						const key = item.ref ?? item.kind + ':' + (item.id ?? item.line)
@@ -1048,10 +1205,9 @@ export function apply(ctx, config = {}) {
 						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) byRef.set(key, item)
 					}
 				}
-				items = [...byRef.values()]
+				items = deduplicateSemanticItems([...byRef.values()])
 					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
-					.slice(0, MAX_PROACTIVE_CLUES)
-				// Mark only the FINAL injected refs once — not each window's kept set,
+					.slice(0, recallProfile(recallPreset).maxClues)
 				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
 					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
 				}
@@ -1123,6 +1279,7 @@ export function apply(ctx, config = {}) {
 								const alreadyInMessages =
 									messagesArr !== null &&
 									messagesArr.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'recall')
+								let injectedNow = false
 								if (!alreadyInMessages) {
 									const recallMsg = {
 										role: 'user',
@@ -1131,8 +1288,20 @@ export function apply(ctx, config = {}) {
 									}
 									if (injectFn !== null) injectFn(recallMsg)
 									else messagesArr.push(recallMsg)
+									injectedNow = true
 								}
 								entry.preStepInjected = true
+								if (injectedNow && Array.isArray(entry.items) && entry.items.length > 0) {
+									recordProactiveDelivery(
+										{
+											channel: 'pre_step',
+											sessionId,
+											preset: effectiveRecallPreset(),
+											items: entry.items,
+										},
+										{ home: resolveSoulHome() },
+									)
+								}
 								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
 								if (assembled) assembled.recall = ''
 							}
@@ -1229,12 +1398,14 @@ export function apply(ctx, config = {}) {
 				toolDigests.clear(session?.id)
 				return
 			}
+			const captureForWrite =
+				autoRecordEnabled() && getSessionMode(session?.id) !== 'read-only'
 			const prevPrompt = buffer.latestPrompt(session?.id)
 			buffer.record(session, event)
 			if (buffer.latestPrompt(session?.id) !== prevPrompt) {
 				turnRecallBySession.delete(session?.id)
 			}
-			toolDigests.record(session?.id, event)
+			if (captureForWrite) toolDigests.record(session?.id, event)
 			if (event?.type === 'turn/end') {
 				const recallEntry = turnRecallBySession.get(session?.id)
 				if (recallEntry && Array.isArray(recallEntry.items) && recallEntry.items.length > 0) {
@@ -1244,6 +1415,11 @@ export function apply(ctx, config = {}) {
 				}
 				turnRecallBySession.delete(session?.id)
 				lastActivityAt = Date.now()
+				if (!captureForWrite) {
+					buffer.clear(session?.id)
+					toolDigests.clear(session?.id)
+					return
+				}
 				const fragments = buffer.pending(session?.id)
 				buffer.clear(session?.id)
 				const insertedRawIds = fragments.length > 0 ? ingestTurn(session, fragments) : []
@@ -1256,7 +1432,64 @@ export function apply(ctx, config = {}) {
 						const opened = getStore()
 						const root = projectRootForSession(session)
 						const scope = root ? scopeForRoot(root) : { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-						opened.insertToolDigest({
+						let gitBranch = digest.meta?.git?.branch ?? null
+						let gitHead = digest.meta?.git?.head ?? null
+						let fileBlobs = {}
+						const safeRoot = root ? root.replaceAll('\\', '/') : ''
+						const runGit = (args) => {
+							if (!root) return null
+							try {
+								return execFileSync('git', ['-c', `safe.directory=${safeRoot}`, ...args], {
+									cwd: root,
+									encoding: 'utf8',
+									timeout: 150,
+									stdio: ['ignore', 'pipe', 'ignore'],
+								}).trim()
+							} catch {
+								return null
+							}
+						}
+						if (root) {
+							if (!gitBranch) {
+								const b = runGit(['rev-parse', '--abbrev-ref', 'HEAD'])
+								if (b && b !== 'HEAD') gitBranch = b
+							}
+							if (!gitHead) {
+								const h = runGit(['rev-parse', 'HEAD'])
+								if (h && /^[0-9a-f]{7,64}$/i.test(h)) gitHead = h
+							}
+							const editedFiles = Array.isArray(digest.meta?.files) ? digest.meta.files : []
+							if (editedFiles.length > 0) {
+								fileBlobs = captureGitFileBlobs(root, editedFiles)
+							}
+						}
+						const meta = {
+							...(digest.meta ?? {}),
+							...(Object.keys(fileBlobs).length > 0 ? { fileBlobs } : {}),
+						}
+						const isGitAncestor = (oldHead, newHead) => {
+							if (!root || !oldHead || !newHead) return null
+							try {
+								execFileSync('git', ['-c', `safe.directory=${safeRoot}`, 'merge-base', '--is-ancestor', oldHead, newHead], {
+									cwd: root,
+									timeout: 150,
+									stdio: 'ignore',
+								})
+								return true
+							} catch (err) {
+								return err?.status === 1 ? false : null
+							}
+						}
+						const activeTurns = session?.id ? opened.listActiveEpisodeTurnsForSession(session.id, scope.kind, scope.key) : []
+						const epAssign = determineEpisodeAssignment(activeTurns, {
+							ts: digest.ts,
+							taskHint: digest.taskHint,
+							gitBranch,
+							gitHead,
+							meta,
+						})
+						if (epAssign.splitReason) meta.episodeSplitReason = epAssign.splitReason
+						const digestId = opened.insertToolDigest({
 							sessionId: session?.id ?? null,
 							seq: digest.seq,
 							ts: digest.ts,
@@ -1266,9 +1499,22 @@ export function apply(ctx, config = {}) {
 							entities: digest.entities,
 							taskHint: digest.taskHint,
 							status: digest.status,
-							meta: digest.meta,
+							meta,
+							episodeId: epAssign.episodeId,
+							gitBranch,
+							gitHead,
 							sourceRawIds: insertedRawIds,
 						})
+						if (digestId) {
+							if (digest.status === 'error') {
+								opened.annotateRegressedErrors(digestId)
+							} else {
+								opened.resolvePriorDigestErrors(digestId, { isGitAncestor })
+								if (digest.status === 'ok') {
+									opened.markSupersededDigests(digestId, { isGitAncestor })
+								}
+							}
+						}
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					} catch (error) {
 						logSafely(ctx.logger, 'warn', 'dsh-memora: 写工程摘要失败：' + errorForWarning(error))
@@ -1313,11 +1559,23 @@ export function apply(ctx, config = {}) {
 	const modelToolRegistrations = createModelToolRegistrations({
 		defineTool,
 		memoryEnabled,
+		memoryWriteEnabled,
+		sessionWriteAllowed: (sessionId) => {
+			const mode = getSessionMode(sessionId)
+			return mode !== 'read-only' && mode !== 'paused'
+		},
 		projectRootForSession,
 		getStore,
 		embedQuery,
+		budgetConfig,
+		observabilityHome: resolveSoulHome(),
 		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
 		onMemoryRetired,
+		onSemanticWrite: (sid, refs) => {
+			if (!sid || !Array.isArray(refs) || refs.length === 0) return
+			const tid = buffer.turnId(sid) || ('write_' + Date.now())
+			buffer.markInjectedRefs(sid, refs, tid)
+		},
 		onIdentitySaved: () => {
 			resetIdentityCache()
 			refreshIdentity()
@@ -1357,7 +1615,11 @@ export function apply(ctx, config = {}) {
 						body = agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
 					}
 					const toolsLive = toolTracker.isLiveFor(agent)
-					const notice = toolsLive ? MUSE_MAINTAIN_NOTICE : ''
+					const agentSessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
+					const sessionMode = getSessionMode(agentSessionId)
+					const writeAllowed =
+						autoRecordEnabled() && sessionMode !== 'read-only' && sessionMode !== 'paused'
+					const notice = toolsLive && writeAllowed ? MUSE_MAINTAIN_NOTICE : ''
 					if (body && notice) return body + '\n\n' + notice
 					return body || notice
 				},
@@ -1399,7 +1661,20 @@ export function apply(ctx, config = {}) {
 					if (assembled === undefined || assembled.recall === null) return ''
 					const body = assembled.recall
 					assembled.recall = null
-					if (turnRecall && body !== '') turnRecall.sectionConsumed = true
+					if (turnRecall && body !== '') {
+						turnRecall.sectionConsumed = true
+						if (Array.isArray(turnRecall.items) && turnRecall.items.length > 0) {
+							recordProactiveDelivery(
+								{
+									channel: 'system_prompt',
+									sessionId,
+									preset: effectiveRecallPreset(),
+									items: turnRecall.items,
+								},
+								{ home: resolveSoulHome() },
+							)
+						}
+					}
 					return body
 				},
 			}),
@@ -1415,6 +1690,7 @@ export function apply(ctx, config = {}) {
 						registerPanel(scope, {
 							getStore,
 							home: resolveSoulHome(),
+							budgetConfig,
 							closeStore: () => {
 								const current = store
 								store = null
@@ -1456,6 +1732,9 @@ export function apply(ctx, config = {}) {
 								resetIdentityCache()
 								refreshIdentity()
 							},
+							getLlm: () => resolveLlm(ctx),
+							dreamModelCache,
+							inFlightByScope: dreamInFlightByScope,
 						}),
 					'dsh-memora: panel',
 				)
