@@ -4,6 +4,10 @@ import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, relative } from 'node:path'
 
+import { resolveMemoryBudget } from './config.js'
+import { runDeepDream } from './deep-dream.js'
+import { createDreamModelCache, resolveDreamModelEfforts } from './dream-models.js'
+import { runDreamSelftest } from './dream-selftest.js'
 import {
 	consolidateMemory,
 	consolidateMemoryWithSemantic,
@@ -14,6 +18,10 @@ import {
 	splitIntoSections,
 } from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
+import { parseTimeBound } from './host-tools.js'
+import { recordRecallMuteEvent } from './recall-observability.js'
+import { computeCodeDrift } from './store-raw.js'
+import { captureGitFileBlobs, projectDigestForPanel } from './tool-digest.js'
 import { findProjectRootOrNull, resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
@@ -21,6 +29,7 @@ import {
 	defaultWorkspaceMemoryTemplate,
 	deleteTopicMemory,
 	deleteWorkspaceMemory,
+	effectiveCharCount,
 	ensureMuseFiles,
 	isValidWorkspaceScopeKey,
 	listTopicMemories,
@@ -60,6 +69,7 @@ import {
 	writeModeSubtitle,
 } from './muse-tools.js'
 import { cleanExpiredRaws, normalizeRawKeepDays } from './raw-keep.js'
+import { RECALL_PRESET_VALUES } from './recall-presets.js'
 import { computeHealthReminders, runIdleMaintenance, syncDocumentLedger } from './maintenance.js'
 import { previewExpiredAiRaws, slimExpiredAiRaws } from './skeleton-slim.js'
 import { inspectConsolidateSnapshot, listConsolidateSnapshots, undoConsolidation } from './slim-snapshots.js'
@@ -138,7 +148,17 @@ function readRecentActivity(store) {
 
 /** Characters of one Markdown document, counted the way the budget counts them. */
 function charCountOf(content) {
-	return Array.from(String(content ?? '').trim()).length
+	return effectiveCharCount(content)
+}
+
+/**
+ * The global `MEMORY.md` is addressed by the workbench document key
+ * (`global-memory`) and by the older file names (`global`, `memory`,
+ * `memory.md`). All of them mean the same document, and a host half newer or
+ * older than the cached client bundle must still save it.
+ */
+function isGlobalMemoryFile(file) {
+	return file === 'global' || file === 'global-memory' || file === 'memory' || file === 'memory.md'
 }
 
 /** The activity `target` of one of the four Markdown documents. */
@@ -146,7 +166,7 @@ function documentTarget(file, scopeKey) {
 	if (file === 'identity' || file === 'identity.md') return 'identity'
 	if (file === 'soul' || file === 'soul.md') return 'soul'
 	if (file === 'workspace') return typeof scopeKey === 'string' && scopeKey !== '' ? 'ws:' + scopeKey : ''
-	if (file === 'global' || file === 'memory' || file === 'memory.md') return 'global-memory'
+	if (isGlobalMemoryFile(file)) return 'global-memory'
 	return ''
 }
 
@@ -439,8 +459,8 @@ function readMuseView(home, project, store, options = {}) {
 	return {
 		dataDir: paths.root,
 		budgets: {
-			globalMemory: GLOBAL_MEMORY_PROMPT_MAX_CHARS,
-			workspaceMemory: WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+			globalMemory: resolveMemoryBudget(options.budgetConfig, { scopeKind: SCOPE_PERSON }),
+			workspaceMemory: resolveMemoryBudget(options.budgetConfig, { scopeKind: SCOPE_PROJECT, scopeKey: wsLoc?.scopeKey ?? targetScopeKey }),
 		},
 		soul,
 		identity: {
@@ -585,23 +605,29 @@ function factDetailOf(store, row) {
 		}
 		history.push({ ...item, duplicateCount: 1 })
 	}
-	const relations =
-		typeof store.getFactRelations === 'function'
-			? store.getFactRelations(rawHistory.map((item) => item.id))
-			: { entities: [], neighbors: [] }
 	const sourceIds = [...new Set(rawHistory.flatMap((item) => item.sourceRawIds ?? []))].slice(0, 8)
-	const sourceRaws =
+	const fetchedRaws =
 		sourceIds.length > 0 && typeof store.getRawsByIds === 'function'
-			? store.getRawsByIds(sourceIds).map(rawRowOf)
+			? store.getRawsByIds(sourceIds, { includeDeleted: true, includeRetired: true })
 			: []
+	const byId = new Map(fetchedRaws.map((item) => [item.id, item]))
+	const sourceRaws = sourceIds.map((id) => {
+		const raw = byId.get(id)
+		if (!raw) return { id, tombstone: true, status: 'missing' }
+		if (raw.deletedAt !== null && raw.deletedAt !== undefined) {
+			return { id, tombstone: true, status: 'deleted', deletedAt: raw.deletedAt, ts: raw.ts ?? null, role: raw.role ?? 'user' }
+		}
+		if (raw.retiredAt !== null && raw.retiredAt !== undefined) {
+			return { id, tombstone: true, status: 'retired', retiredAt: raw.retiredAt, ts: raw.ts ?? null, role: raw.role ?? 'user' }
+		}
+		return rawRowOf(raw)
+	})
 	return {
 		key: factDetailKey(row),
 		rowId: row?.id ?? '',
 		history,
 		rawHistory,
 		rawHistoryCount: rawHistory.length,
-		entities: relations.entities,
-		neighbors: relations.neighbors,
 		sourceRaws,
 	}
 }
@@ -726,19 +752,58 @@ function rawQueryOf(params) {
 	const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 	const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
 	const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
-	const since = days > 0 ? Date.now() - days * DAY_MS : undefined
-	return { query, role, deleted, retired, status, id, limit, offset, days, since }
+	const modeParam = (params.get('mode') ?? '').trim().toLowerCase()
+	const hasExplicitMode = modeParam === 'exact' || modeParam === 'hybrid'
+	const mode = modeParam === 'hybrid' ? 'hybrid' : 'exact'
+	const sinceParam = (params.get('since') ?? '').trim()
+	const untilParam = (params.get('until') ?? '').trim()
+	if (days > 0 && sinceParam !== '') {
+		return { invalidTimeRange: true, message: 'days and since are mutually exclusive' }
+	}
+	let since = days > 0 ? Date.now() - days * DAY_MS : undefined
+	if (sinceParam !== '') {
+		const parsed = parseTimeBound(sinceParam, 'start')
+		if (!parsed.ok) return { invalidTimeRange: true, message: parsed.message }
+		since = parsed.ts
+	}
+	let until
+	if (untilParam !== '') {
+		const parsed = parseTimeBound(untilParam, 'end')
+		if (!parsed.ok) return { invalidTimeRange: true, message: parsed.message }
+		until = parsed.ts
+	}
+	if (since !== undefined && until !== undefined && since > until) {
+		return { invalidTimeRange: true, message: 'since must be <= until' }
+	}
+	return { query, role, deleted, retired, status, id, limit, offset, days, since, until, mode, hasExplicitMode }
+}
+
+function resolveRawTierScope(params) {
+	const scopeParam = (params.get('scope') ?? '').trim()
+	const scopeKeyParam = (params.get('scopeKey') ?? '').trim()
+	if (scopeParam === 'global' || scopeParam === 'person') {
+		return { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	}
+	if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+		return { kind: SCOPE_PROJECT, key: scopeKeyParam }
+	}
+	return undefined
 }
 
 function rawPageOf(store, params) {
-	const { query, role, deleted, status, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, status, id, limit, offset, since, until } = parsed
+	const tierScope = resolveRawTierScope(params)
 
 	const page = store.listRawPage({
 		query,
-		role: deleted ? '' : role,
+		role,
 		includeDeleted: deleted,
 		status,
-		since: deleted ? undefined : since,
+		since,
+		until,
+		scope: tierScope,
 		limit,
 		offset,
 		id: id || undefined,
@@ -759,12 +824,17 @@ function rawPageOf(store, params) {
 
 /** The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional vector RRF. */
 async function hybridRawPage(store, params, embedQuery) {
-	const { query, role, deleted, retired, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, retired, id, limit, offset, since, until } = parsed
 	if (query.trim() === '' || deleted || retired || id !== '') return null
 
 	let queryVector = null
 	const semanticDisabled = params.get('semantic') === '0'
 	const semanticOnly = params.get('semanticOnly') === '1'
+	const compact = params.get('compact') === '1'
+	const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
+	const detailId = (params.get('detailId') ?? '').trim()
 	if (!semanticDisabled && typeof embedQuery === 'function') {
 		try {
 			queryVector = await embedQuery(query)
@@ -776,13 +846,7 @@ async function hybridRawPage(store, params, embedQuery) {
 		queryVector && (ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)),
 	)
 
-	const scopeParam = params.get('scope') ?? ''
-	const scopeKeyParam = params.get('scopeKey') ?? ''
-	let tierScope
-	if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-	else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
-		tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
-	}
+	const tierScope = resolveRawTierScope(params)
 
 	let hits = []
 	try {
@@ -791,10 +855,13 @@ async function hybridRawPage(store, params, embedQuery) {
 		const pool = Math.max(offset + limit + 1, 51)
 		hits = searchRaws(store, {
 			query,
+			mode: 'hybrid',
 			scope: tierScope,
+			includePerson: tierScope ? false : true,
 			queryVector: hasValidVector ? queryVector : undefined,
 			role: role || undefined,
 			since,
+			until,
 			limit: pool,
 			includeMatchKind: true,
 			semanticOnly,
@@ -805,8 +872,27 @@ async function hybridRawPage(store, params, embedQuery) {
 	const filtered = role === '' ? hits : hits.filter((row) => (row.role ?? 'user') === role)
 	const total = filtered.length
 	const snippetTerms = extractSearchTerms(query, { dropStopWords: true })
-	const rows = filtered.slice(offset, offset + limit).map((row) => rawRowOf(row, snippetTerms))
+	const rows = filtered.slice(offset, offset + limit).map((row) => rawRowOf(row, snippetTerms, { compact }))
 	const hasMore = filtered.length > offset + limit
+	let detail = null
+	if (includeDetail && offset === 0 && rows.length > 0) {
+		const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+		if (target && typeof store.getRaw === 'function') {
+			const full = store.getRaw(target.id, { includeDeleted: true })
+			if (full) {
+				if (detailId !== '' && target.id === detailId && full.deletedAt == null && full.retiredAt == null) {
+					try {
+						store.touchRawUsage?.([full.id])
+					} catch {}
+				}
+				detail = rawRowOf(full, snippetTerms, { compact: false })
+				detail.refCount =
+					typeof store.countRawCitations === 'function'
+						? Number(store.countRawCitations(target.id, { activeOnly: true }) ?? 0)
+						: 0
+			}
+		}
+	}
 
 	return {
 		rows,
@@ -815,23 +901,32 @@ async function hybridRawPage(store, params, embedQuery) {
 		limit,
 		offset,
 		hasMore,
+		nextOffset: hasMore ? offset + rows.length : null,
+		nextCursor: null,
+		revision: '',
 		// `total` is the candidate-pool size, not a COUNT(*): the hybrid page can
 		// only say whether more rows exist.
 		approximateTotal: true,
+		paginationMode: 'pool',
+		mode: 'hybrid',
+		...(compact ? { compact: true } : {}),
+		...(detail ? { detail } : {}),
 		counts: rawCountsOf(store),
 		cleanup: [],
 	}
 }
 
 async function pagedRawPage(store, params, embedQuery) {
-	const { query, role, deleted, retired, status, id, limit, offset, since } = rawQueryOf(params)
+	const parsed = rawQueryOf(params)
+	if (parsed.invalidTimeRange) return parsed
+	const { query, role, deleted, retired, status, id, limit, offset, since, until, mode } = parsed
 	const semanticOnly = params.get('semanticOnly') === '1'
 	const queryText = query.trim()
 	const terms = queryText === '' ? [] : extractSearchTerms(query, { dropStopWords: true })
 	if (queryText !== '' && terms.length === 0) terms.push(queryText)
 	if (semanticOnly) {
 		const related = await hybridRawPage(store, params, embedQuery)
-		if (related === null) return null
+		if (related === null || related.invalidTimeRange) return related
 		const rows = (related.rows || []).map((row) => ({
 			...rawRowOf(row, terms, { compact: true }),
 			related: true,
@@ -842,12 +937,16 @@ async function pagedRawPage(store, params, embedQuery) {
 			raws: rows,
 			compact: true,
 			approximateTotal: true,
+			paginationMode: 'pool',
 			nextCursor: null,
 			hasMore: related.hasMore === true,
 		}
 	}
+	if (mode === 'hybrid' && queryText !== '' && !deleted && !retired && id === '') {
+		return hybridRawPage(store, params, embedQuery)
+	}
 
-	if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
+	if (queryText !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
 		store.syncSegmentedFts?.()
 	}
 	const cursorRaw = (params.get('cursor') ?? '').trim()
@@ -865,30 +964,28 @@ async function pagedRawPage(store, params, embedQuery) {
 			return { stale: true, revision }
 		}
 		let page
-		if (query.trim() !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
-			const scopeParam = params.get('scope') ?? ''
-			const scopeKeyParam = params.get('scopeKey') ?? ''
-			let tierScope
-			if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
-			else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
-				tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
-			}
+		const tierScope = resolveRawTierScope(params)
+		if (queryText !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
 			page = store.searchRawLiteralPage({
 				query,
+				exact: true,
 				scope: tierScope,
-				includePerson: true,
+				includePerson: tierScope ? false : true,
 				role: role || undefined,
 				since,
+				until,
 				limit,
 				offset,
 				cursor,
 			})
-		} else if (query.trim() === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
+		} else if (queryText === '' && id === '' && typeof store.listRawBrowsePage === 'function') {
 			page = store.listRawBrowsePage({
-				role: deleted ? '' : role,
+				role,
 				status,
 				includeDeleted: deleted,
-				since: deleted ? undefined : since,
+				since,
+				until,
+				scope: tierScope,
 				limit,
 				offset,
 				cursor,
@@ -898,16 +995,20 @@ async function pagedRawPage(store, params, embedQuery) {
 		}
 		const compactRows = page.rows.map((row) => {
 			const compactRow = rawRowOf(row, terms, { compact: true })
-			if (query.trim() !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
+			if (queryText !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
 			return compactRow
 		})
 		let detail = null
+		let touchDetailId = ''
 		if (includeDetail && compactRows.length > 0) {
 			const target =
 				(detailId !== '' && compactRows.find((row) => row.id === detailId)) || compactRows[0]
 			if (target && typeof store.getRaw === 'function') {
 				const full = store.getRaw(target.id, { includeDeleted: true })
 				if (full) {
+					if (detailId !== '' && target.id === detailId && full.deletedAt == null && full.retiredAt == null) {
+						touchDetailId = full.id
+					}
 					detail = rawRowOf(full, terms, { compact: false })
 					detail.refCount =
 						typeof store.countRawCitations === 'function'
@@ -922,11 +1023,17 @@ async function pagedRawPage(store, params, embedQuery) {
 			page,
 			rows: compactRows,
 			detail,
+			touchDetailId,
 			counts: rawCountsOf(store),
 		}
 	}
 	const snapshot = typeof store.readSnapshot === 'function' ? store.readSnapshot(work) : work()
 	if (snapshot.stale) return snapshot
+	if (snapshot.touchDetailId && typeof store.touchRawUsage === 'function') {
+		try {
+			store.touchRawUsage([snapshot.touchDetailId])
+		} catch {}
+	}
 	const page = snapshot.page
 	return {
 		rows: snapshot.rows,
@@ -940,30 +1047,36 @@ async function pagedRawPage(store, params, embedQuery) {
 		detail: snapshot.detail,
 		compact: true,
 		approximateTotal: false,
+		paginationMode: 'cursor',
+		mode: 'exact',
 		counts: snapshot.counts,
 		cleanup: [],
 	}
 }
 
-function digestListRowOf(row, terms) {
+function digestListRowOf(row, terms, userText = null) {
 	const { sourceRawIds: _sourceRawIds, ...rest } = row
-	const meta = row.meta && typeof row.meta === 'object' ? row.meta : {}
+	const projected = projectDigestForPanel(row, userText)
+	const meta = projected.meta && typeof projected.meta === 'object' ? projected.meta : {}
 	const extra = []
-	for (const field of ['files', 'commands', 'errors', 'deliverables']) {
+	for (const field of ['files', 'commands', 'errors', 'deliverables', 'symbols', 'failingTests']) {
 		const value = meta[field]
 		const list = Array.isArray(value) ? value : value === undefined ? [] : [value]
 		for (const item of list) {
 			if (typeof item === 'string') extra.push(item)
 			else if (item && typeof item === 'object') {
-				for (const key of ['path', 'file', 'name', 'filename', 'cmd', 'command', 'message', 'error', 'reason', 'summary', 'title']) {
+				for (const key of ['path', 'file', 'name', 'filename', 'description', 'displayCmd', 'cmd', 'command', 'message', 'error', 'reason', 'summary', 'title']) {
 					if (typeof item[key] === 'string') extra.push(item[key])
 				}
 			}
 		}
 	}
-	const searchable = [String(row.summary ?? ''), String(row.taskHint ?? ''), ...extra].join(' ')
+	const searchable = [String(row.summary ?? ''), String(projected.summaryDisplay ?? ''), String(row.taskHint ?? ''), String(projected.taskHintDisplay ?? ''), ...extra].join(' ')
 	return {
 		...rest,
+		...(projected.meta !== null ? { meta: projected.meta } : {}),
+		taskHintDisplay: projected.taskHintDisplay,
+		summaryDisplay: projected.summaryDisplay,
 		snippet: rawSnippetOf({ text: searchable }, terms),
 	}
 }
@@ -983,7 +1096,26 @@ async function pagedDigestPage(store, params) {
 	else if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 	const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
 	const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
-	const since = days > 0 ? Date.now() - days * DAY_MS : undefined
+	const sinceParam = (params.get('since') ?? '').trim()
+	const untilParam = (params.get('until') ?? '').trim()
+	if (days > 0 && sinceParam !== '') {
+		return { invalidTimeRange: true, message: 'days and since are mutually exclusive' }
+	}
+	let since = days > 0 ? Date.now() - days * DAY_MS : undefined
+	if (sinceParam !== '') {
+		const parsed = parseTimeBound(sinceParam, 'start')
+		if (!parsed.ok) return { invalidTimeRange: true, message: `invalid since: ${sinceParam}` }
+		since = parsed.ts
+	}
+	let until
+	if (untilParam !== '') {
+		const parsed = parseTimeBound(untilParam, 'end')
+		if (!parsed.ok) return { invalidTimeRange: true, message: `invalid until: ${untilParam}` }
+		until = parsed.ts
+	}
+	if (since !== undefined && until !== undefined && since > until) {
+		return { invalidTimeRange: true, message: 'since must be <= until' }
+	}
 	const cursorRaw = (params.get('cursor') ?? '').trim()
 	const cursor = cursorRaw === '' ? null : decodeRawCursor(cursorRaw)
 	if (cursorRaw !== '' && cursor === null) return { invalidCursor: true }
@@ -1005,6 +1137,7 @@ async function pagedDigestPage(store, params) {
 			scope: tierScope,
 			status,
 			since,
+			until,
 			limit,
 			offset,
 			cursor,
@@ -1016,10 +1149,12 @@ async function pagedDigestPage(store, params) {
 			const target = exact || (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
 			const full = exact || page.rows.find((row) => row.id === target.id) || target
 			const turnRaws = typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(full) : []
+			const turnRawList = Array.isArray(turnRaws) ? turnRaws : []
+			const userRaw = turnRawList.find((r) => r && r.role === 'user' && typeof r.text === 'string' && r.text.trim() !== '')
 			detail = {
 				id: full.id,
-				row: digestListRowOf(full, terms),
-				turnRaws: Array.isArray(turnRaws) ? turnRaws.map(rawRowOf) : [],
+				row: digestListRowOf(full, terms, userRaw ? userRaw.text : null),
+				turnRaws: turnRawList.map(rawRowOf),
 			}
 		}
 		return { stale: false, revision, page, rows, detail }
@@ -1066,7 +1201,242 @@ export function createPanelHandler(options = {}) {
 		openExternalDir,
 		closeStore,
 		reopenStore,
+		budgetConfig,
+		getLlm,
+		dreamModelCache,
+		inFlightByScope,
 	} = options
+
+	const modelCache =
+		dreamModelCache && typeof dreamModelCache.list === 'function'
+			? dreamModelCache
+			: createDreamModelCache(() => (typeof getLlm === 'function' ? getLlm() : null), { ttlMs: 60_000, timeoutMs: 3_000 })
+	const dreamLocks = inFlightByScope instanceof Map ? inFlightByScope : new Map()
+	let dreamSelftestRunning = false
+
+	const dreamUndoneKey = (snapshotId) => 'dream:undone:' + snapshotId
+
+	const isDreamSnapshotUndone = (store, snapshotId) => {
+		if (!store?.db || typeof store.db.prepare !== 'function' || !snapshotId) return false
+		try {
+			const row = store.db.prepare('SELECT value FROM meta WHERE key = ?').get(dreamUndoneKey(snapshotId))
+			if (row) return true
+		} catch {}
+		try {
+			const rows = store.db.prepare("SELECT detail_json, reverted FROM activity WHERE kind = 'dream'").all()
+			for (const r of rows) {
+				if (!r || Number(r.reverted) !== 1) continue
+				try {
+					const detail = JSON.parse(String(r.detail_json ?? '{}'))
+					if (detail?.snapshotId === snapshotId) return true
+				} catch {}
+			}
+		} catch {}
+		return false
+	}
+
+	const markDreamActivitiesReverted = (store, snapshotId) => {
+		if (!store?.db || typeof store.db.prepare !== 'function' || !snapshotId) return
+		try {
+			const rows = store.db.prepare("SELECT id, detail_json, reverted FROM activity WHERE kind = 'dream' AND reverted = 0").all()
+			for (const r of rows) {
+				try {
+					const detail = JSON.parse(String(r.detail_json ?? '{}'))
+					if (detail?.snapshotId === snapshotId) {
+						store.markActivityReverted?.(r.id)
+					}
+				} catch {}
+			}
+		} catch {}
+	}
+
+	const collectUndoneDreamSnapshotIds = (store) => {
+		const undone = new Set()
+		if (!store?.db || typeof store.db.prepare !== 'function') return undone
+		try {
+			const metaRows = store.db.prepare("SELECT key FROM meta WHERE key LIKE 'dream:undone:%'").all()
+			for (const r of metaRows) {
+				if (r && typeof r.key === 'string') undone.add(r.key.slice('dream:undone:'.length))
+			}
+		} catch {}
+		try {
+			const actRows = store.db.prepare("SELECT detail_json FROM activity WHERE kind = 'dream' AND reverted = 1").all()
+			for (const r of actRows) {
+				try {
+					const detail = JSON.parse(String(r?.detail_json ?? '{}'))
+					if (detail && typeof detail.snapshotId === 'string' && detail.snapshotId !== '') undone.add(detail.snapshotId)
+				} catch {}
+			}
+		} catch {}
+		return undone
+	}
+
+	const unmarkDreamSnapshotUndone = (store, targetSnapshotId) => {
+		if (!store?.db || typeof store.db.prepare !== 'function' || !targetSnapshotId) return
+		try {
+			store.db.prepare('DELETE FROM meta WHERE key = ?').run(dreamUndoneKey(targetSnapshotId))
+		} catch {}
+		try {
+			const rows = store.db.prepare("SELECT id, detail_json FROM activity WHERE kind = 'dream' AND reverted = 1").all()
+			for (const r of rows) {
+				try {
+					const detail = JSON.parse(String(r.detail_json ?? '{}'))
+					if (detail?.snapshotId === targetSnapshotId) {
+						store.db.prepare('UPDATE activity SET reverted = 0 WHERE id = ?').run(r.id)
+					}
+				} catch {}
+			}
+		} catch {}
+	}
+
+	const attachSnapshotWorkspaceNames = (rows, resolvedHome, project = null) => {
+		if (!Array.isArray(rows) || rows.length === 0) return rows
+		const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+		for (const row of rows) {
+			const s = row?.summary
+			const scopeKind = s?.scopeKind
+			const scopeKey = s?.scopeKey
+			if (scopeKind === SCOPE_PROJECT && typeof scopeKey === 'string' && scopeKey !== '') {
+				const name = resolveWsName(scopeKind, scopeKey) || scopeKey
+				row.workspaceName = name
+				if (s) s.workspaceName = name
+			} else if (row && !('workspaceName' in row)) {
+				row.workspaceName = null
+			}
+		}
+		return rows
+	}
+
+	const computeSnapshotRisk = (resolvedHome, inspected) => {
+		const targetFiles = new Set((Array.isArray(inspected?.files) ? inspected.files : []).map((f) => f.relPath).filter(Boolean))
+		const newerSnapshotIds = []
+		let newerOverlapCount = 0
+		if (targetFiles.size > 0 && Number.isFinite(inspected?.createdAtMs)) {
+			try {
+				const recent = listConsolidateSnapshots(resolvedHome, { limit: 100 })
+				const overlappingFiles = new Set()
+				for (const s of recent) {
+					if (!s || s.snapshotId === inspected.snapshotId) continue
+					if ((s.kind || s.summary?.kind) === 'pre-undo') continue
+					if ((Number(s.createdAtMs) || 0) <= inspected.createdAtMs) continue
+					const sFiles = Array.isArray(s.relPaths) ? s.relPaths : []
+					let matched = false
+					for (const rp of sFiles) {
+						if (targetFiles.has(rp)) {
+							matched = true
+							overlappingFiles.add(rp)
+						}
+					}
+					if (matched && newerSnapshotIds.length < 3) newerSnapshotIds.push(s.snapshotId)
+				}
+				newerOverlapCount = overlappingFiles.size
+			} catch {}
+		}
+		return {
+			hasNewerSnapshots: newerOverlapCount > 0,
+			newerOverlapCount,
+			newerSnapshotIds,
+			hasPostHashes: inspected?.hasPostHashes === true,
+			postHashMismatchCount: Number(inspected?.postHashMismatchCount) || 0,
+		}
+	}
+
+	const listDreamSnapshots = (resolvedHome, store = null, project = null) => {
+		try {
+			const all = listConsolidateSnapshots(resolvedHome, { limit: 25, kind: 'dream' })
+			const filtered = store?.db
+				? (() => {
+						const undoneIds = collectUndoneDreamSnapshotIds(store)
+						return all.filter((s) => !undoneIds.has(s.snapshotId))
+					})()
+				: all
+			return attachSnapshotWorkspaceNames(filtered, resolvedHome, project)
+		} catch {
+			return []
+		}
+	}
+
+	const mapSnapshotErrorMessage = (code, fallback) => {
+		if (code === 'invalid_snapshot_id') return '无效的快照标识'
+		if (code === 'snapshot_not_found') return '找不到对应的 Deep Dream 快照'
+		if (code === 'snapshot_corrupt') return '快照文件损坏或无法读取'
+		if (code === 'invalid_snapshot_path') return '快照包含越界路径，已拒绝恢复'
+		if (code === 'backup_failed') return '撤回前自动备份失败'
+		if (code === 'restore_failed') return '恢复文件时发生错误'
+		if (code === 'not_dream_snapshot') return '该快照不是 Deep Dream 快照，拒绝撤回'
+		if (code === 'already_reverted') return '该次 Deep Dream 已撤回'
+		if (code === 'ledger_sync_failed') return '文件已恢复但事实账本同步失败'
+		return fallback || '撤回 Deep Dream 快照失败'
+	}
+
+	const undoDreamSnapshotSafe = (resolvedHome, store, snapshotId) => {
+		const inspected = inspectConsolidateSnapshot(resolvedHome, snapshotId, { includeDiff: false })
+		if (!inspected.ok) {
+			return {
+				ok: false,
+				code: inspected.code,
+				error: mapSnapshotErrorMessage(inspected.code, inspected.error),
+				status: inspected.code === 'snapshot_not_found' ? 404 : 400,
+			}
+		}
+		if (inspected.kind !== 'dream') {
+			return {
+				ok: false,
+				code: 'not_dream_snapshot',
+				error: mapSnapshotErrorMessage('not_dream_snapshot'),
+				status: 400,
+			}
+		}
+		if (isDreamSnapshotUndone(store, snapshotId)) {
+			return {
+				ok: false,
+				code: 'already_reverted',
+				error: mapSnapshotErrorMessage('already_reverted'),
+				status: 409,
+			}
+		}
+		const result = undoConsolidation({ home: resolvedHome, snapshotId, backupCurrent: true })
+		if (!result.ok) {
+			return {
+				ok: false,
+				code: result.code,
+				error: mapSnapshotErrorMessage(result.code, result.error),
+				status: result.code === 'snapshot_not_found' ? 404 : 500,
+			}
+		}
+		const snapMeta = inspected.meta && typeof inspected.meta === 'object' ? inspected.meta : {}
+		const scopeKind = snapMeta.scopeKind === SCOPE_PROJECT ? SCOPE_PROJECT : SCOPE_PERSON
+		const scopeKey = scopeKind === SCOPE_PROJECT ? String(snapMeta.scopeKey ?? '') : PERSON_SCOPE_KEY
+		const synced = syncMuseScopeFacts({
+			home: resolvedHome,
+			store,
+			scopeKind,
+			scopeKey,
+			coalesceWindowMs: 0,
+		})
+		if (synced === null) {
+			return {
+				ok: false,
+				code: 'ledger_sync_failed',
+				error: mapSnapshotErrorMessage('ledger_sync_failed'),
+				status: 500,
+			}
+		}
+		markDreamActivitiesReverted(store, snapshotId)
+		try {
+			store?.db
+				?.prepare(
+					'INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+				)
+				.run(dreamUndoneKey(snapshotId), String(Date.now()), Date.now())
+		} catch {}
+		return { ok: true, result, status: 200 }
+	}
+
+	const readMuse = (h, p, s, extraOpts = {}) => readMuseView(h, p, s, { ...extraOpts, budgetConfig })
+	const budgetOptsFor = (scopeKind, scopeKey) => ({
+		budgetLimit: resolveMemoryBudget(budgetConfig, { scopeKind, scopeKey }),
+	})
 
 	const buildWorkspaceNameResolver = (resolvedHome, project) => {
 		const map = new Map()
@@ -1105,7 +1475,7 @@ export function createPanelHandler(options = {}) {
 		if (healthCache !== null && healthCache.key === key && now - healthCache.at < HEALTH_CACHE_TTL_MS) {
 			return healthCache.value
 		}
-		const value = computeHealthReminders({ home, store })
+		const value = computeHealthReminders({ home, store, budgetConfig })
 		healthCache = { key, at: now, value }
 		return value
 	}
@@ -1157,11 +1527,6 @@ export function createPanelHandler(options = {}) {
 					.prepare('SELECT id, summary FROM mem_fact WHERE valid_to IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
 					.all(JSON.stringify(before.map((f) => f.id)))
 				if (retiredRows.length > 0) {
-					for (const r of retiredRows) {
-						if (typeof store.deleteAuxEmbedding === 'function') {
-							try { store.deleteAuxEmbedding('fact', r.id) } catch {}
-						}
-					}
 					notifyRetired({
 						factIds: retiredRows.map((r) => r.id),
 						labels: retiredRows.map((r) => r.summary),
@@ -1191,12 +1556,17 @@ export function createPanelHandler(options = {}) {
 		const store = getStore()
 		const project = projectFromCwd(cwd)
 		const settings = readPanelSettings(home)
-		const muse = readMuseView(home, project, store)
+		const sessionId = params?.get ? (params.get('sessionId') ?? '') : ''
+		const sessionMode = typeof getSessionMode === 'function' ? getSessionMode(sessionId) : 'normal'
+		const muse = readMuse(home, project, store)
 		const resolveWsName = buildWorkspaceNameResolver(home, project)
 		const vector = vectorStateOf(embeddingStatus)
 		const vectorHealthy =
 			vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
 		const raw = rawPageOf(store, params ?? new URLSearchParams())
+		if (raw.invalidTimeRange) {
+			return { ok: false, code: 'invalid_time_range', error: raw.message, message: raw.message }
+		}
 		const decorateRaw = (row) => {
 			if (row.scopeKind === SCOPE_PROJECT) row.workspaceName = resolveWsName(row.scopeKind, row.scopeKey)
 			return row
@@ -1208,11 +1578,14 @@ export function createPanelHandler(options = {}) {
 			ok: true,
 			enabled: settings.enabled,
 			settings,
+			sessionId,
+			sessionMode,
 			muse,
 			vector,
 			raw,
 			engine,
 			reminders: healthView.reminders,
+			diagnostics: healthView.diagnostics,
 			health: healthView.health,
 			status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 			stats: {
@@ -1233,6 +1606,23 @@ export function createPanelHandler(options = {}) {
 			const params = url.searchParams
 			const cwd = resolveCwd(params.get('cwd'))
 			const view = params.get('view') ?? ''
+			if (view === 'dream-models') {
+				const forceRefresh = params.get('refresh') === '1' || params.get('forceRefresh') === '1'
+				const res = await modelCache.list({ forceRefresh })
+				return json({ ok: true, ...res })
+			}
+			if (view === 'dream-model-efforts') {
+				const model = (params.get('model') ?? '').trim()
+				const llm = typeof getLlm === 'function' ? getLlm() : null
+				const info = await resolveDreamModelEfforts(llm, model, { timeoutMs: 3_000 })
+				return json({ ok: true, model, ...info })
+			}
+			if (view === 'dream-snapshots') {
+				const resolvedHome = home ?? resolveSoulHome()
+				let opened = null
+				try { opened = typeof getStore === 'function' ? getStore() : null } catch {}
+				return json({ ok: true, dreamSnapshots: listDreamSnapshots(resolvedHome, opened) })
+			}
 			if (view === 'raw-detail') {
 				const store = getStore()
 				const project = projectFromCwd(cwd)
@@ -1240,11 +1630,61 @@ export function createPanelHandler(options = {}) {
 				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
 				const row = typeof store.getRaw === 'function' ? store.getRaw(id, { includeDeleted: true }) : null
 				if (row === null) return json({ ok: false, error: '找不到原话' }, 404)
+				if (row.deletedAt == null && row.retiredAt == null) {
+					try {
+						if (typeof store.touchRawUsage === 'function') store.touchRawUsage([row.id])
+					} catch {}
+				}
 				const q = params.get('q') ?? ''
 				const terms = q.trim() === '' ? [] : extractSearchTerms(q, { dropStopWords: true })
 				const detail = rawRowOf(row, terms, { compact: false })
 				if (detail.scopeKind === SCOPE_PROJECT) detail.workspaceName = buildWorkspaceNameResolver(home, project)(detail.scopeKind, detail.scopeKey)
 				return json({ ok: true, row: detail })
+			}
+			if (view === 'health') {
+				const store = getStore()
+				const healthView = readHealthView(store)
+				return json({
+					ok: true,
+					reminders: healthView.reminders,
+					diagnostics: healthView.diagnostics,
+					health: healthView.health,
+				})
+			}
+			if (view === 'raw-context') {
+				const store = getStore()
+				const project = projectFromCwd(cwd)
+				const id = (params.get('id') ?? '').trim()
+				if (id === '') return json({ ok: false, error: '缺少原话 id' }, 400)
+				const depthRaw = Number.parseInt(params.get('depth') ?? '', 10)
+				const depth = Number.isInteger(depthRaw) ? Math.max(1, Math.min(8, depthRaw)) : 2
+				const scopeParam = params.get('scope') ?? ''
+				const scopeKeyParam = params.get('scopeKey') ?? ''
+				let tierScope
+				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+				else if (scopeParam === 'workspace' && scopeKeyParam !== '' && isValidWorkspaceScopeKey(scopeKeyParam)) {
+					tierScope = { kind: SCOPE_PROJECT, key: scopeKeyParam }
+				}
+				const ctx = store.resolveRawAnchorContext({ anchorId: id, depth, scope: tierScope, includePerson: true })
+				if (!ctx.ok) {
+					return json(
+						{ ok: false, code: ctx.code, status: ctx.status, anchorId: ctx.anchorId },
+						ctx.status === 'not_found' ? 404 : 400,
+					)
+				}
+				const resolveWsName = buildWorkspaceNameResolver(home, project)
+				const mapRow = (row) => {
+					const out = rawRowOf(row, [], { compact: false })
+					if (out.scopeKind === SCOPE_PROJECT) out.workspaceName = resolveWsName(out.scopeKind, out.scopeKey)
+					return out
+				}
+				return json({
+					ok: true,
+					depth,
+					anchor: mapRow(ctx.anchor),
+					before: (ctx.before || []).map(mapRow),
+					after: (ctx.after || []).map(mapRow),
+				})
 			}
 			if (view === 'raw' || view === 'raws' || params.get('raws') === '1') {
 				const store = getStore()
@@ -1257,6 +1697,9 @@ export function createPanelHandler(options = {}) {
 				if (params.get('paged') === '1') {
 					const page = await pagedRawPage(store, params, embedQuery)
 					if (page === null) return json({ ok: false, error: '原话分页不可用' }, 500)
+					if (page.invalidTimeRange) {
+						return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
+					}
 					if (page.invalidCursor) {
 						return json({ ok: false, code: 'invalid_cursor', error: '无效的原话分页位置' }, 400)
 					}
@@ -1278,7 +1721,17 @@ export function createPanelHandler(options = {}) {
 					if (page.detail) decorateRaw(page.detail)
 					return json({ ok: true, ...page })
 				}
-				const page = (await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params)
+				const rq = rawQueryOf(params)
+				if (rq.invalidTimeRange) {
+					return json({ ok: false, code: 'invalid_time_range', error: rq.message, message: rq.message }, 400)
+				}
+				const page =
+					rq.hasExplicitMode && rq.mode === 'exact' && rq.query.trim() !== '' && !rq.deleted && !rq.retired && rq.id === ''
+						? await pagedRawPage(store, params, embedQuery)
+						: ((await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params))
+				if (page && page.invalidTimeRange) {
+					return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
+				}
 				for (const row of page.rows || []) decorateRaw(row)
 				return json({ ok: true, ...page, raw: page })
 			}
@@ -1286,7 +1739,7 @@ export function createPanelHandler(options = {}) {
 				const store = getStore()
 				const project = projectFromCwd(cwd)
 				const settings = readPanelSettings(home)
-				const muse = readMuseView(home, project, store, { inspectorOnly: true })
+				const muse = readMuse(home, project, store, { inspectorOnly: true })
 				const vector = vectorStateOf(embeddingStatus)
 				const vectorHealthy =
 					vector.state === EMBED_READY || vector.state === EMBED_LOADING || vector.state === EMBED_IDLE
@@ -1305,6 +1758,7 @@ export function createPanelHandler(options = {}) {
 					sessionMode,
 					recalled: Array.isArray(recalled) ? recalled : [],
 					reminders: healthView.reminders,
+					diagnostics: healthView.diagnostics,
 					health: healthView.health,
 					status: { vector: vectorHealthy ? 'on' : 'off', db: 'ok', tools: toolStateOf(toolStatus) },
 				})
@@ -1349,6 +1803,28 @@ export function createPanelHandler(options = {}) {
 				if (monthRaw !== '' && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(monthRaw)) {
 					return json({ ok: false, code: 'invalid_month', error: '无效的时间线月份' }, 400)
 				}
+				const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
+				const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
+				const sinceParam = (params.get('since') ?? '').trim()
+				const untilParam = (params.get('until') ?? '').trim()
+				if (days > 0 && sinceParam !== '') {
+					return json({ ok: false, code: 'invalid_time_range', error: 'days and since are mutually exclusive' }, 400)
+				}
+				let since = days > 0 ? Date.now() - days * DAY_MS : undefined
+				if (sinceParam !== '') {
+					const parsedSince = parseTimeBound(sinceParam, 'start')
+					if (!parsedSince.ok) return json({ ok: false, code: 'invalid_time_range', error: parsedSince.message }, 400)
+					since = parsedSince.ts
+				}
+				let until
+				if (untilParam !== '') {
+					const parsedUntil = parseTimeBound(untilParam, 'end')
+					if (!parsedUntil.ok) return json({ ok: false, code: 'invalid_time_range', error: parsedUntil.message }, 400)
+					until = parsedUntil.ts
+				}
+				if (since !== undefined && until !== undefined && since > until) {
+					return json({ ok: false, code: 'invalid_time_range', error: 'since must be <= until' }, 400)
+				}
 				let tierScope
 				if (scopeParam === 'global') tierScope = { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 				else if ((scopeParam === 'workspace' || explicitScopeKey !== '') && scopeKeyParam !== '') {
@@ -1386,6 +1862,8 @@ export function createPanelHandler(options = {}) {
 									grouped: status === 'all',
 									scope: tierScope,
 									month: monthRaw === '' ? undefined : monthRaw,
+									since,
+									until,
 									onlyChanged,
 									cursor,
 									limit,
@@ -1466,8 +1944,6 @@ export function createPanelHandler(options = {}) {
 					history: detail.history,
 					rawHistory: detail.rawHistory,
 					rawHistoryCount: detail.rawHistoryCount,
-					entities: detail.entities,
-					neighbors: detail.neighbors,
 					sourceRaws: detail.sourceRaws,
 				})
 			}
@@ -1479,11 +1955,13 @@ export function createPanelHandler(options = {}) {
 				if (digest === null) return json({ ok: false, error: '找不到工程摘要' }, 404)
 				const turnRawsList =
 					typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(digest) : []
+				const safeTurnRaws = Array.isArray(turnRawsList) ? turnRawsList : []
+				const userRaw = safeTurnRaws.find((r) => r && r.role === 'user' && typeof r.text === 'string' && r.text.trim() !== '')
 				return json({
 					ok: true,
 					id,
-					row: digestListRowOf(digest, []),
-					turnRaws: Array.isArray(turnRawsList) ? turnRawsList.map(rawRowOf) : [],
+					row: digestListRowOf(digest, [], userRaw ? userRaw.text : null),
+					turnRaws: safeTurnRaws.map(rawRowOf),
 				})
 			}
 			if (view === 'digests') {
@@ -1494,6 +1972,9 @@ export function createPanelHandler(options = {}) {
 					const page = await pagedDigestPage(store, params)
 					if (page.invalidScope) {
 						return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+					}
+					if (page.invalidTimeRange) {
+						return json({ ok: false, code: 'invalid_time_range', error: page.message || '无效的时间范围' }, 400)
 					}
 					if (page.invalidCursor) {
 						return json({ ok: false, code: 'invalid_cursor', error: '无效的工程摘要分页位置' }, 400)
@@ -1532,23 +2013,76 @@ export function createPanelHandler(options = {}) {
 				const statusParam = params.get('status') ?? 'active'
 				const daysRaw = Number.parseInt(params.get('days') ?? '', 10)
 				const days = Number.isInteger(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 3650) : 0
-				const since = days > 0 ? Date.now() - days * DAY_MS : undefined
+				const sinceParam = (params.get('since') ?? '').trim()
+				const untilParam = (params.get('until') ?? '').trim()
+				if (days > 0 && sinceParam !== '') {
+					return json({ ok: false, code: 'invalid_time_range', error: 'days and since are mutually exclusive' }, 400)
+				}
+				let since = days > 0 ? Date.now() - days * DAY_MS : undefined
+				if (sinceParam !== '') {
+					const parsed = parseTimeBound(sinceParam, 'start')
+					if (!parsed.ok) return json({ ok: false, code: 'invalid_time_range', error: `invalid since: ${sinceParam}` }, 400)
+					since = parsed.ts
+				}
+				let until
+				if (untilParam !== '') {
+					const parsed = parseTimeBound(untilParam, 'end')
+					if (!parsed.ok) return json({ ok: false, code: 'invalid_time_range', error: `invalid until: ${untilParam}` }, 400)
+					until = parsed.ts
+				}
+				if (since !== undefined && until !== undefined && since > until) {
+					return json({ ok: false, code: 'invalid_time_range', error: 'since must be <= until' }, 400)
+				}
+				const groupBy = params.get('groupBy') ?? ''
 				const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
 				const offsetRaw = Number.parseInt(params.get('offset') ?? '', 10)
 				const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
 				const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
+				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				if (groupBy === 'episode' && typeof store.listToolEpisodes === 'function') {
+					const epPage = store.listToolEpisodes({
+						scope: tierScope,
+						limit,
+						offset,
+					})
+					const rows = epPage.rows.map((ep) => ({
+						...ep,
+						workspaceName: resolveWsName(ep.scopeKind, ep.scopeKey),
+					}))
+					return json({
+						ok: true,
+						groupBy: 'episode',
+						rows,
+						total: epPage.total,
+						limit,
+						offset,
+						hasMore: offset + rows.length < epPage.total,
+					})
+				}
 				const page = store.listToolDigests({
 					query: q,
 					scope: tierScope,
 					status: statusParam,
 					since,
+					until,
 					limit,
 					offset,
 				})
-				const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+				const driftPaths = new Set()
+				for (const row of page.rows) {
+					const blobs = row.meta?.fileBlobs
+					if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
+						for (const p of Object.keys(blobs)) driftPaths.add(p)
+					}
+				}
+				const projectRoot = project?.root ?? null
+				const currentWorkingBlobs =
+					projectRoot && driftPaths.size > 0 ? captureGitFileBlobs(projectRoot, [...driftPaths]) : {}
 				const rows = page.rows.map((row, index) => {
+					const drift = computeCodeDrift(row, currentWorkingBlobs)
 					const out = {
 						...row,
+						codeDrifted: drift.drifted,
 						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
 					}
 					if (index === 0 && typeof store.getDigestTurnRaws === 'function') {
@@ -1566,7 +2100,11 @@ export function createPanelHandler(options = {}) {
 					hasMore: offset + rows.length < page.total,
 				})
 			}
-			return json(buildFullState(cwd, params))
+			const fullState = buildFullState(cwd, params)
+			if (fullState && fullState.ok === false && fullState.code === 'invalid_time_range') {
+				return json(fullState, 400)
+			}
+			return json(fullState)
 		} catch (error) {
 			if (error instanceof PanelSettingsCorruptError) {
 				return json({ ok: false, code: error.code, error: panelFailureMessage(error) }, 500)
@@ -1612,7 +2150,7 @@ export function createPanelHandler(options = {}) {
 			} else if (file === 'identity' || file === 'identity.md') {
 				targetPath = paths.identity
 				label = 'IDENTITY.md'
-			} else if (file === 'global' || file === 'memory' || file === 'memory.md') {
+			} else if (isGlobalMemoryFile(file)) {
 				targetPath = paths.globalMemory
 				label = 'MEMORY.md'
 			} else if (file === 'workspace') {
@@ -1651,7 +2189,7 @@ export function createPanelHandler(options = {}) {
 			if (file === 'soul' || file === 'soul.md' || file === 'identity' || file === 'identity.md') {
 				resetIdentityCache()
 				if (typeof onIdentitySaved === 'function') onIdentitySaved()
-			} else if (file === 'global' || file === 'memory' || file === 'memory.md') {
+			} else if (isGlobalMemoryFile(file)) {
 				syncScopeFactsAndNotify(
 					store,
 					{ home: resolvedHome, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY },
@@ -1784,7 +2322,38 @@ export function createPanelHandler(options = {}) {
 			return json({ ok: true, deleted: result.deleted, muse: readMuseView(home, project, store) })
 		},
 		'set-enabled': boolSettingOp('enabled', (s) => ({ enabled: s.enabled })),
+		'set-auto-record': boolSettingOp('autoRecord', (s) => ({ autoRecord: s.autoRecord })),
 		'set-proactive-recall': boolSettingOp('proactiveRecall'),
+		'set-recall-preset': ({ body }) => {
+			if (!RECALL_PRESET_VALUES.includes(body.recallPreset)) {
+				return json({ ok: false, error: '无效的召回风格' }, 400)
+			}
+			const settings = writePanelSettings({ recallPreset: body.recallPreset }, home)
+			return json({ ok: true, settings })
+		},
+		'mute-recall-ref': ({ body }) => {
+			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''
+			if (ref === '') return json({ ok: false, error: '缺少要屏蔽的记忆标识' }, 400)
+			const current = readPanelSettings(home)
+			const muted = new Set(Array.isArray(current.recallMutedRefs) ? current.recallMutedRefs : [])
+			muted.add(ref)
+			const settings = writePanelSettings({ recallMutedRefs: [...muted] }, home)
+			recordRecallMuteEvent({ action: 'mute', ref, count: settings.recallMutedRefs.length }, { home })
+			return json({ ok: true, ref, settings })
+		},
+		'unmute-recall-ref': ({ body }) => {
+			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''
+			const current = readPanelSettings(home)
+			const next = (Array.isArray(current.recallMutedRefs) ? current.recallMutedRefs : []).filter((x) => x !== ref)
+			const settings = writePanelSettings({ recallMutedRefs: next }, home)
+			recordRecallMuteEvent({ action: 'unmute', ref, count: settings.recallMutedRefs.length }, { home })
+			return json({ ok: true, ref, settings })
+		},
+		'clear-recall-mutes': () => {
+			const settings = writePanelSettings({ recallMutedRefs: [] }, home)
+			recordRecallMuteEvent({ action: 'clear', count: 0 }, { home })
+			return json({ ok: true, settings })
+		},
 		'set-auto-consolidate': boolSettingOp('autoConsolidate'),
 		'fact-upsert': ({ body, project, store }) => {
 			const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
@@ -1812,9 +2381,6 @@ export function createPanelHandler(options = {}) {
 					pinned: body.pinned === true,
 				})
 				if (result.supersededId) {
-					if (typeof store.deleteAuxEmbedding === 'function') {
-						try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
-					}
 					notifyRetired({
 						factIds: [result.supersededId],
 						labels: [subject + ' · ' + predicate],
@@ -1863,8 +2429,8 @@ export function createPanelHandler(options = {}) {
 							const toolArgs = { append: bullet }
 							if (sectionArg !== '' && sectionArg !== '会话摘录' && sectionArg !== '项目结论') toolArgs.section = sectionArg
 							const toolResult = scopeKind === SCOPE_PROJECT
-								? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey }, toolArgs, { store })
-								: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+								? museWorkspaceMemoryTool(resolvedHome, { projectRoot: project?.root ?? '', scopeKey }, toolArgs, { store, ...budgetOptsFor(SCOPE_PROJECT, scopeKey) })
+								: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 							docWrite = toolResult.ok ? { ok: true, updated: false, file: toolResult.file } : { ok: false, error: toolResult.message || '写入记忆文档失败' }
 						}
 					} catch (error) {
@@ -1899,9 +2465,6 @@ export function createPanelHandler(options = {}) {
 			}
 			const fact = store.retractFact(id)
 			if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
-			if (typeof store.deleteAuxEmbedding === 'function') {
-				try { store.deleteAuxEmbedding('fact', id) } catch {}
-			}
 			// Keep the source memory document in sync when the matching bullet exists:
 			// an obsolete conclusion must not silently reappear from a later doc sync.
 			let docSynced = false
@@ -2147,6 +2710,7 @@ export function createPanelHandler(options = {}) {
 						dryRun,
 						selectedIds,
 						embedPassages: embed,
+						budgetConfig,
 					})
 				: consolidateMemory({
 						home: resolvedHome,
@@ -2156,6 +2720,7 @@ export function createPanelHandler(options = {}) {
 						allWorkspaces,
 						dryRun,
 						selectedIds,
+						budgetConfig,
 					})
 			const retiredRawRows = readRetiredRawRows(store, { allWorkspaces, scopeKey: allWorkspaces ? '' : scopeKey })
 			report.retiredRawCount = retiredRawRows.length
@@ -2170,15 +2735,50 @@ export function createPanelHandler(options = {}) {
 				}
 			}
 			report.trashedRetiredRaws = trashedRetiredRaws
-			const snapshots = listConsolidateSnapshots(resolvedHome, { limit: 10 })
+			const snapshots = attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 10 }), resolvedHome, project)
+			if (!dryRun) invalidateHealthCache()
 			return json({ ok: true, report, snapshots, muse: readMuseView(home, project, store) })
 		},
 		'consolidate-undo': ({ body, project, store }) => {
 			const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
 			if (snapshotId === '') return json({ ok: false, error: '缺少要撤回的整理快照' }, 400)
 			const resolvedHome = home ?? resolveSoulHome()
+			const inspected = inspectConsolidateSnapshot(resolvedHome, snapshotId, { includeDiff: false })
+			if (!inspected.ok) {
+				return json({ ok: false, code: inspected.code, error: inspected.error || '无法撤回该次整理' }, inspected.code === 'snapshot_not_found' ? 404 : 400)
+			}
+			if (inspected.kind === 'dream') {
+				const undone = undoDreamSnapshotSafe(resolvedHome, store, snapshotId)
+				if (!undone.ok) {
+					return json({ ok: false, code: undone.code, error: undone.error }, undone.status)
+				}
+				try {
+					store.recordActivity?.({
+						actor: 'user',
+						kind: 'dream_undo',
+						title: '撤回了一次 Deep Dream',
+						subtitle: snapshotId,
+						target: 'global-memory',
+						detail: { snapshotId, restored: undone.result.restored ?? [], removed: undone.result.removed ?? [] },
+					})
+				} catch {}
+				invalidateHealthCache()
+				return json({
+					ok: true,
+					...undone.result,
+					snapshots: attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 20 }), resolvedHome, project),
+					dreamSnapshots: listDreamSnapshots(resolvedHome, store, project),
+					activity: readRecentActivity(store),
+					muse: readMuseView(home, project, store),
+				})
+			}
 			const result = undoConsolidation({ home: resolvedHome, snapshotId, backupCurrent: true })
-			if (!result.ok) return json({ ok: false, error: result.error || '无法撤回该次整理' }, 404)
+			if (!result.ok) {
+				return json({ ok: false, code: result.code, error: result.error || '无法撤回该次整理' }, result.code === 'snapshot_not_found' ? 404 : 500)
+			}
+			if (inspected.kind === 'pre-undo' && inspected.meta?.targetKind === 'dream' && typeof inspected.meta?.targetSnapshotId === 'string') {
+				unmarkDreamSnapshotUndone(store, inspected.meta.targetSnapshotId)
+			}
 			try {
 				syncDocumentLedger({ home: resolvedHome, store })
 			} catch {
@@ -2203,19 +2803,38 @@ export function createPanelHandler(options = {}) {
 					detail: { snapshotId, restored: result.restored ?? [], removed: result.removed ?? [] },
 				})
 			} catch {}
-			return json({ ok: true, ...result, snapshots: listConsolidateSnapshots(resolvedHome, { limit: 10 }), muse: readMuseView(home, project, store) })
+			invalidateHealthCache()
+			return json({
+				ok: true,
+				...result,
+				snapshots: attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 20 }), resolvedHome, project),
+				dreamSnapshots: listDreamSnapshots(resolvedHome, store, project),
+				muse: readMuseView(home, project, store),
+			})
 		},
-		'consolidate-snapshots': ({ body }) => {
+		'consolidate-snapshots': ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
-			return json({ ok: true, snapshots: listConsolidateSnapshots(resolvedHome, { limit: 20 }) })
+			if (body?.kind === 'dream') {
+				return json({ ok: true, snapshots: listDreamSnapshots(resolvedHome, store, project) })
+			}
+			return json({ ok: true, snapshots: attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 20 }), resolvedHome, project) })
 		},
-		'consolidate-snapshot-inspect': ({ body }) => {
+		'consolidate-snapshot-inspect': ({ body, project, store }) => {
 			const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
 			if (snapshotId === '') return json({ ok: false, error: '缺少要检查的快照标识' }, 400)
 			const resolvedHome = home ?? resolveSoulHome()
 			const result = inspectConsolidateSnapshot(resolvedHome, snapshotId)
-			if (result.ok) return json(result)
-			return json(result, result.code === 'snapshot_not_found' ? 404 : 400)
+			if (!result.ok) {
+				return json(result, result.code === 'snapshot_not_found' ? 404 : 400)
+			}
+			const resolveWsName = buildWorkspaceNameResolver(resolvedHome, project)
+			const workspaceName =
+				result.scopeKind === SCOPE_PROJECT && result.scopeKey
+					? (resolveWsName(result.scopeKind, result.scopeKey) || result.scopeKey)
+					: null
+			const undone = result.kind === 'dream' ? isDreamSnapshotUndone(store, snapshotId) : null
+			const risk = computeSnapshotRisk(resolvedHome, result)
+			return json({ ...result, workspaceName, undone, risk })
 		},
 		'maintenance-run': ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()
@@ -2233,15 +2852,21 @@ export function createPanelHandler(options = {}) {
 				trashDays: settings && Number.isInteger(settings.trashDays) ? settings.trashDays : 30,
 				autoConsolidate: settings ? settings.autoConsolidate !== false : false,
 				onResumeIndex: typeof onResumeIndex === 'function' ? onResumeIndex : undefined,
+				budgetConfig,
 			})
-			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store }), muse: readMuseView(home, project, store) })
+			invalidateHealthCache()
+			return json({ ok: true, report, ...computeHealthReminders({ home: resolvedHome, store, budgetConfig }), muse: readMuse(home, project, store) })
 		},
 		'cleanup-legacy-tables': ({ body, store }) => {
 			if (typeof store.cleanupLegacyTables !== 'function') return json({ ok: false, error: '当前存储版本不支持清理历史废弃表' }, 400)
 			const result = store.cleanupLegacyTables({ dryRun: body.dryRun === true })
 			return json({ ok: true, ...result })
 		},
-		'set-idle-maintenance': boolSettingOp('idleMaintenance'),
+		'set-idle-maintenance': ({ body }) => {
+			const enabled = typeof body.idleMaintenance === 'boolean' ? body.idleMaintenance : body.autoConsolidate !== false
+			const settings = writePanelSettings({ autoConsolidate: enabled }, home)
+			return json({ ok: true, settings })
+		},
 		'set-ai-slim-days': ({ body, store }) => {
 			const daysNum = Math.floor(Number(body.aiSlimDays))
 			if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650) return json({ ok: false, error: 'AI 长回复瘦身天数必须是 1~3650 的整数' }, 400)
@@ -2281,7 +2906,6 @@ export function createPanelHandler(options = {}) {
 					forceVersion: body.forceVersion === true,
 				})
 				if (result.supersededId) {
-					try { store.deleteAuxEmbedding('fact', result.supersededId) } catch {}
 					notifyRetired({ factIds: [result.supersededId], labels: [subject + ' · ' + predicate], items: [{ ref: 'fact:' + result.supersededId, id: result.supersededId, summary: subject + ' · ' + predicate, reason: '已被新结论取代' }] })
 				}
 				recordPanelActivity(store, { actor: 'user', kind: 'fact_write', title: '从原话收进时间线：' + subject + ' · ' + predicate, subtitle: text.slice(0, 48), target: scopeKind === SCOPE_PROJECT ? 'ws:' + scopeKey : 'global-memory', detail: { id: result.id, subject, predicate, object: text, sourceRawIds: [rawId] } })
@@ -2298,15 +2922,18 @@ export function createPanelHandler(options = {}) {
 			}
 			const docProjectRoot = docScopeKey !== '' && docScopeKey === project?.key ? (project?.root ?? '') : ''
 			const result = wantWorkspace
-				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: docProjectRoot, scopeKey: docScopeKey }, toolArgs, { store })
-				: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+				? museWorkspaceMemoryTool(resolvedHome, { projectRoot: docProjectRoot, scopeKey: docScopeKey }, toolArgs, { store, ...budgetOptsFor(SCOPE_PROJECT, docScopeKey) })
+				: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 			if (!result.ok) return json({ ok: false, error: result.message || '收进记忆失败', code: result.code }, 400)
 			try { recordDocWrite(store, { actor: 'user', kind: topicName !== '' ? 'topic_write' : 'quick_note', target: topicName !== '' ? (wantWorkspace ? 'topic:ws:' + docScopeKey + ':' + topicName : 'topic:global:' + topicName) : (wantWorkspace ? 'ws:' + docScopeKey : 'global-memory'), title: '从原话收进记忆', subtitle: '原话 ' + rawId, mode: 'append', file: result.file, scopeKey: result.scopeKey ?? '', appendText, charCount: result.charCount, prevCharCount: result.prevCharCount, truncatedInPrompt: result.truncatedInPrompt }) } catch {}
-			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuseView(home, project, store) })
+			return json({ ok: true, target: wantWorkspace ? 'workspace' : 'global', topic: topicName || null, file: result.file, muse: readMuse(home, project, store) })
 		},
 		'set-session-mode': ({ body }) => {
 			const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
-			const mode = body.mode === 'no-recall' || body.mode === 'paused' ? body.mode : 'normal'
+			const mode =
+				body.mode === 'read-only' || body.mode === 'no-recall' || body.mode === 'paused'
+					? body.mode
+					: 'normal'
 			if (sessionId === '') return json({ ok: false, error: '缺少会话标识' }, 400)
 			if (typeof setSessionMode !== 'function') return json({ ok: false, error: '当前宿主不支持按会话切换记忆模式' }, 400)
 			const saved = setSessionMode(sessionId, mode)
@@ -2380,9 +3007,9 @@ export function createPanelHandler(options = {}) {
 							resolvedHome,
 							{ projectRoot, scopeKey },
 							toolArgs,
-							{ store },
+							{ store, ...budgetOptsFor(SCOPE_PROJECT, scopeKey) },
 						)
-					: museGlobalMemoryTool(resolvedHome, toolArgs, { store })
+					: museGlobalMemoryTool(resolvedHome, toolArgs, { store, ...budgetOptsFor(SCOPE_PERSON) })
 			const actTarget =
 				topicName !== ''
 					? (target === 'workspace' ? 'topic:ws:' + scopeKey + ':' + topicName : 'topic:global:' + topicName)
@@ -2437,8 +3064,25 @@ export function createPanelHandler(options = {}) {
 			if (entry === null) return json({ ok: false, error: '找不到这条动态，可能已被新的记录顶掉' }, 400)
 			if (entry.reverted) return json({ ok: false, error: '这条动态已经撤回过了' }, 400)
 			const detail = entry.detail ?? {}
+			if (entry.kind === 'dream' && typeof detail.snapshotId === 'string' && detail.snapshotId !== '') {
+				const resolvedHome = home ?? resolveSoulHome()
+				const undone = undoDreamSnapshotSafe(resolvedHome, store, detail.snapshotId)
+				if (!undone.ok) {
+					return json({ ok: false, code: undone.code, error: undone.error }, undone.status)
+				}
+				store.markActivityReverted(id)
+				invalidateHealthCache()
+				return json({
+					ok: true,
+					restored: undone.result.restored ?? [],
+					removed: undone.result.removed ?? [],
+					dreamSnapshots: listDreamSnapshots(resolvedHome, store),
+					activity: readRecentActivity(store),
+					muse: readMuseView(home, project, store),
+				})
+			}
 			const mode = entry.kind === 'quick_note' ? 'append' : detail.mode
-			if (mode !== 'replace' && mode !== 'append') {
+			if (mode !== 'replace' && mode !== 'append' && mode !== 'upsert') {
 				return json({ ok: false, error: '这条动态不支持撤回' }, 400)
 			}
 			const resolvedHome = home ?? resolveSoulHome()
@@ -2447,7 +3091,7 @@ export function createPanelHandler(options = {}) {
 			const current = readMuseFile(targetPath)
 			if (!current.exists) return json({ ok: false, error: '目标文档已不存在，没有撤回' }, 400)
 
-			const isReplace = mode === 'replace'
+			const isReplace = mode === 'replace' || (mode === 'upsert' && typeof detail.oldText === 'string' && detail.oldText !== '')
 			const needle = isReplace ? detail.newText : detail.appendText
 			if (typeof needle !== 'string' || (isReplace ? needle === '' || typeof detail.oldText !== 'string' : needle.trim() === '')) {
 				return fail(isReplace ? '这条动态缺少可定位的改动内容，无法安全撤回' : '这条动态缺少可定位的追加内容，无法安全撤回')
@@ -2482,6 +3126,150 @@ export function createPanelHandler(options = {}) {
 				return json({ ok: false, error: error?.message || String(error) }, 500)
 			}
 		},
+		'dream-models': async ({ body }) => {
+			const res = await modelCache.list({ forceRefresh: body?.forceRefresh === true })
+			return json({ ok: true, ...res })
+		},
+		'dream-model-efforts': async ({ body }) => {
+			const model = trimmed(body?.model)
+			const llm = typeof getLlm === 'function' ? getLlm() : null
+			const info = await resolveDreamModelEfforts(llm, model, { timeoutMs: 3_000 })
+			return json({ ok: true, model, ...info })
+		},
+		'set-dream-settings': ({ body }) => {
+			const patch = {}
+			if (body?.dreamModel !== undefined) {
+				if (body.dreamModel === null || body.dreamModel === '') {
+					patch.dreamModel = null
+				} else if (typeof body.dreamModel === 'string') {
+					const trimmedModel = body.dreamModel.trim()
+					const slash = trimmedModel.indexOf('/')
+					if (trimmedModel.length > 200 || slash <= 0 || slash === trimmedModel.length - 1) {
+						return json({ ok: false, code: 'invalid_model', error: '模型标识必须为 provider/model 格式' }, 400)
+					}
+					patch.dreamModel = trimmedModel
+				} else {
+					return json({ ok: false, code: 'invalid_model', error: '模型标识必须为 provider/model 格式' }, 400)
+				}
+			}
+			if (body?.dreamEffort !== undefined) {
+				patch.dreamEffort = typeof body.dreamEffort === 'string' ? body.dreamEffort.trim() : ''
+			}
+			if (typeof body?.autoDream === 'boolean') {
+				patch.autoDream = body.autoDream
+			}
+			const settings = writePanelSettings(patch, home)
+			return json({ ok: true, settings })
+		},
+		'dream-selftest': async ({ body, request }) => {
+			if (dreamSelftestRunning) {
+				return json({ ok: false, code: 'selftest_busy', error: '正在进行模型体检，请稍候' }, 409)
+			}
+			const llm = typeof getLlm === 'function' ? getLlm() : null
+			const settings = readPanelSettings(home)
+			const modelValue = trimmed(body?.model) || settings.dreamModel || ''
+			const effort = body?.effort !== undefined ? trimmed(body.effort) : settings.dreamEffort
+			dreamSelftestRunning = true
+			try {
+				const result = await runDreamSelftest({
+					llm,
+					modelValue,
+					effort,
+					signal: request?.signal,
+				})
+				if (!result.ok) {
+					return json(result, result.code === 'invalid_model' ? 400 : (result.code === 'dream_aborted' ? 499 : 503))
+				}
+				return json(result)
+			} finally {
+				dreamSelftestRunning = false
+			}
+		},
+		'dream-run': async ({ body, project, store, request }) => {
+			const resolvedHome = home ?? resolveSoulHome()
+			const settings = readPanelSettings(resolvedHome)
+			const modelValue = trimmed(body?.model) || settings.dreamModel || ''
+			if (!modelValue || !modelValue.includes('/')) {
+				return json({ ok: false, code: 'invalid_model', error: '请先选择 Deep Dream 模型' }, 400)
+			}
+			const effort = body?.effort !== undefined ? trimmed(body.effort) : settings.dreamEffort
+			const reqScope = trimmed(body?.scope)
+			const reqScopeKey = trimmed(body?.scopeKey)
+			let scopeKind = SCOPE_PERSON
+			let scopeKey = PERSON_SCOPE_KEY
+			if (reqScope === 'workspace' || reqScope === 'project' || (reqScopeKey !== '' && reqScope !== 'global' && reqScope !== 'person')) {
+				const targetKey = reqScopeKey || project?.key || ''
+				if (!targetKey || !isValidWorkspaceScopeKey(targetKey)) {
+					return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
+				}
+				scopeKind = SCOPE_PROJECT
+				scopeKey = targetKey
+			}
+			const lockKey = scopeKind + ':' + scopeKey
+			if (dreamLocks.has(lockKey)) {
+				return json({ ok: false, code: 'dream_busy', error: '该范围正在执行 Deep Dream，请稍候' }, 409)
+			}
+			const llm = typeof getLlm === 'function' ? getLlm() : null
+			const controller = new AbortController()
+			const onAbort = () => { if (!controller.signal.aborted) controller.abort('request_aborted') }
+			if (request?.signal) {
+				try { request.signal.addEventListener('abort', onAbort, { once: true }) } catch {}
+			}
+			dreamLocks.set(lockKey, controller)
+			try {
+				const result = await runDeepDream({
+					home: resolvedHome,
+					store,
+					llm,
+					modelValue,
+					effort,
+					scopeKind,
+					scopeKey,
+					signal: controller.signal,
+				})
+				invalidateHealthCache()
+				return json({
+					...result,
+					muse: readMuseView(home, project, store),
+					snapshots: attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 10 }), resolvedHome, project),
+					dreamSnapshots: listDreamSnapshots(resolvedHome, store, project),
+					activity: readRecentActivity(store),
+				}, result.ok ? 200 : (result.code === 'conflict' ? 409 : 400))
+			} finally {
+				if (request?.signal) {
+					try { request.signal.removeEventListener('abort', onAbort) } catch {}
+				}
+				if (dreamLocks.get(lockKey) === controller) dreamLocks.delete(lockKey)
+			}
+		},
+		'dream-undo': ({ body, project, store }) => {
+			const snapshotId = trimmed(body?.snapshotId)
+			if (!snapshotId) return json({ ok: false, error: '缺少要撤回的 Deep Dream 快照' }, 400)
+			const resolvedHome = home ?? resolveSoulHome()
+			const undone = undoDreamSnapshotSafe(resolvedHome, store, snapshotId)
+			if (!undone.ok) {
+				return json({ ok: false, code: undone.code, error: undone.error }, undone.status)
+			}
+			try {
+				store.recordActivity?.({
+					actor: 'user',
+					kind: 'dream_undo',
+					title: '撤回了一次 Deep Dream',
+					subtitle: snapshotId,
+					target: 'global-memory',
+					detail: { snapshotId, restored: undone.result.restored ?? [], removed: undone.result.removed ?? [] },
+				})
+			} catch {}
+			invalidateHealthCache()
+			return json({
+				ok: true,
+				...undone.result,
+				snapshots: attachSnapshotWorkspaceNames(listConsolidateSnapshots(resolvedHome, { limit: 10 }), resolvedHome, project),
+				dreamSnapshots: listDreamSnapshots(resolvedHome, store, project),
+				activity: readRecentActivity(store),
+				muse: readMuseView(home, project, store),
+			})
+		},
 		'export-backup': ({ body, store }) => {
 			const filename = backupFileName()
 			const bytes = backupDatabase(store)
@@ -2515,6 +3303,12 @@ export function createPanelHandler(options = {}) {
 			})
 		},
 		'import-archive': ({ body, project, store }) => {
+			if (dreamLocks.size > 0) {
+				for (const controller of dreamLocks.values()) {
+					try { controller.abort('import_archive') } catch {}
+				}
+				return json({ ok: false, code: 'dream_busy', error: '正在执行 Deep Dream，已发送中止请求，请稍后重试导入归档' }, 409)
+			}
 			const raw = typeof body?.archiveBase64 === 'string' ? body.archiveBase64.trim() : ''
 			if (raw === '') return json({ ok: false, error: '缺少归档内容', code: 'missing_archive' }, 400)
 			const compact = raw.replace(/\s+/g, '')
@@ -2571,14 +3365,16 @@ export function createPanelHandler(options = {}) {
 		const project = projectFromCwd(cwd)
 
 		try {
-			const store = getStore()
+			const storeOptional =
+				op === 'dream-models' || op === 'dream-model-efforts' || op === 'set-dream-settings' || op === 'dream-selftest'
 			if (typeof op !== 'string' || !Object.hasOwn(POST_HANDLERS, op)) {
 				return json({ ok: false, error: '不支持的操作：' + String(op) }, 400)
 			}
+			const store = storeOptional ? null : getStore()
 			try {
-				return await POST_HANDLERS[op]({ body, cwd, project, store })
+				return await POST_HANDLERS[op]({ body, cwd, project, store, request })
 			} finally {
-				invalidateHealthCache()
+				if (!storeOptional) invalidateHealthCache()
 			}
 		} catch (error) {
 			if (error instanceof PanelSettingsCorruptError) {

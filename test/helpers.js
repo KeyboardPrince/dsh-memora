@@ -200,7 +200,7 @@ export const PANEL_OPS = [
   'muse-save', 'muse-delete', 'topic-save', 'topic-delete', 'consolidate', 'fact-upsert',
   'fact-pin', 'set-enabled', 'set-proactive-recall', 'set-raw-slim', 'set-raw-keep-days', 'set-trash-days',
   'forget-raw', 'restore-raw', 'undo-forget', 'cleanup-raws', 'purge-trash', 'export-markdown',
-  'export-json', 'export-backup', 'export-archive', 'import-json', 'import-archive', 'set-auto-consolidate',
+  'export-json', 'export-backup', 'export-archive', 'import-json', 'import-archive', 'set-auto-consolidate', 'set-auto-record',
   'quick-note', 'revert-activity',
 ]
 
@@ -576,7 +576,7 @@ export function fullState(overrides) {
   return Object.assign({
     ok: true,
     enabled: true,
-    settings: { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30 },
+    settings: { enabled: true, autoRecord: true, rawSlim: true, rawKeepDays: 7, trashDays: 30, autoConsolidate: true, proactiveRecall: true, recallPreset: 'balanced', recallMutedRefs: [] },
     muse,
     vector: { state: 'ready' },
     status: {
@@ -615,10 +615,10 @@ export function trashPage() {
   return rawPage({ rows, raws: rows, total: 1, counts: { user: 1, all: 2, deleted: 1 } })
 }
 
-/** What the panel route answers for each of the seventeen operations. */
+/** What the panel route answers for each supported UI operation. */
 export function postAnswer(body) {
   const op = body && body.op
-  const settings = { enabled: true, rawSlim: true, rawKeepDays: 7, trashDays: 30 }
+  const settings = { enabled: true, autoRecord: true, rawSlim: true, rawKeepDays: 7, trashDays: 30, autoConsolidate: true, proactiveRecall: true, recallPreset: 'balanced', recallMutedRefs: [] }
   switch (op) {
     case 'muse-save': return { ok: true, muse: fullState().muse }
     case 'muse-delete': return { ok: true, deleted: true, muse: fullState().muse }
@@ -628,7 +628,13 @@ export function postAnswer(body) {
     case 'fact-upsert': return { ok: true, result: { id: 'f_new', supersededId: 'f_old', unchanged: false }, history: [ { id: 'f_old', scopeKind: body.scopeKind || 'person', scopeKey: body.scopeKey || 'person', subject: body.subject, predicate: body.predicate, object: 'PostgreSQL', validFrom: NOW - 86_400_000, validTo: NOW, active: false, pinned: false, sourceRawIds: ['r1'] }, { id: 'f_new', scopeKind: body.scopeKind || 'person', scopeKey: body.scopeKey || 'person', subject: body.subject, predicate: body.predicate, object: body.object, validFrom: NOW, validTo: null, active: true, pinned: Boolean(body.pinned), sourceRawIds: ['r1'] }, ], }
     case 'fact-pin': return { ok: true, fact: { id: body.id, pinned: Boolean(body.pinned) } }
     case 'set-enabled': return { ok: true, enabled: body.enabled, settings: Object.assign({}, settings, { enabled: body.enabled }) }
+    case 'set-auto-record': return { ok: true, autoRecord: body.autoRecord, settings: Object.assign({}, settings, { autoRecord: body.autoRecord }) }
+    case 'set-auto-consolidate': return { ok: true, settings: Object.assign({}, settings, { autoConsolidate: body.autoConsolidate, idleMaintenance: body.autoConsolidate }) }
+    case 'set-session-mode': return { ok: true, sessionId: body.sessionId, mode: body.mode }
     case 'set-proactive-recall': return { ok: true, settings: Object.assign({}, settings, { proactiveRecall: body.proactiveRecall }) }
+    case 'set-recall-preset': return { ok: true, settings: Object.assign({}, settings, { recallPreset: body.recallPreset }) }
+    case 'mute-recall-ref': return { ok: true, ref: body.ref, settings: Object.assign({}, settings, { recallMutedRefs: settings.recallMutedRefs.concat([body.ref]) }) }
+    case 'clear-recall-mutes': return { ok: true, settings: Object.assign({}, settings, { recallMutedRefs: [] }) }
     case 'set-raw-slim': return { ok: true, settings: Object.assign({}, settings, { rawSlim: body.rawSlim }) }
     case 'set-raw-keep-days': return { ok: true, settings: Object.assign({}, settings, { rawKeepDays: body.rawKeepDays }), cleaned: { counts: { softDeleted: 2 } } }
     case 'set-trash-days': return { ok: true, settings: Object.assign({}, settings, { trashDays: body.trashDays }), purged: 0 }
@@ -681,10 +687,10 @@ export async function mount(options) {
         if (url.indexOf('view=timeline') >= 0) return { json: async () => ({ ok: true, rows: [ { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, versionCount: 2, sourceRawIds: ['r1'] }, ], total: 1, counts: { active: 1, superseded: 1, all: 2 }, hasMore: false, }), }
         if (url.indexOf('view=fact-history') >= 0) return { json: async () => ({ ok: true, history: [ { id: 'f_1', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'PostgreSQL', validFrom: NOW - 86_400_000, validTo: NOW - 1000, active: false, pinned: false, sourceRawIds: ['r1'] }, { id: 'f_2', scopeKind: 'project', scopeKey: 'demo-abc', subject: '存储架构', predicate: '数据库', object: 'SQLite WAL', validFrom: NOW - 1000, validTo: null, active: true, pinned: true, sourceRawIds: ['r1'] }, ], entities: [{ name: 'SQLite', normName: 'sqlite', kind: 'tech', degree: 3 }], neighbors: [{ name: 'src/db.js', normName: 'src/db.js', kind: 'file', relation: 'fixes' }], sourceRaws: [rawRow()], }), }
         if (url.indexOf('view=digests') >= 0) return { json: async () => ({ ok: true, rows: [{ id: 'd_1', ts: NOW - 1200, summary: '修改了 src/db.js，解决 SQLITE_BUSY', entities: ['src/db.js', 'SQLITE_BUSY'] }], total: 1, hasMore: false, revision: 'r1', detail: { id: 'd_1', turnRaws: [] }, }), }
-    if (url.indexOf('raws=1') >= 0) return { json: async () => (url.indexOf('role=deleted') >= 0 ? trashPage() : rawPage()) }
+    if (url.indexOf('raws=1') >= 0) return { json: async () => ((url.indexOf('role=deleted') >= 0 || url.indexOf('status=deleted') >= 0) ? trashPage() : rawPage()) }
     return { json: async () => fullState() }
   }
-  const props = { t: tOf(plugin) }
+  const props = Object.assign({ t: tOf(plugin) }, opts.props || {})
   const tree = await mini.render(plugin.panel, props)
   return { mini, plugin, props, calls, timers, tree }
 }

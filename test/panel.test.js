@@ -110,6 +110,40 @@ test('muse-save and muse-delete manage Markdown docs and reject secrets', async 
 	}
 })
 
+test('muse-save accepts every document key the workbench can send', async () => {
+	const env = makeEnv()
+	try {
+		const cases = [
+			['identity', 'identity'],
+			['soul', 'soul'],
+			['global-memory', 'global-memory'],
+			['global', 'global-memory'],
+			['memory', 'global-memory'],
+			['memory.md', 'global-memory'],
+		]
+		for (const [file, target] of cases) {
+			const saved = await env.post({ op: 'muse-save', file, content: '# 文档\n内容：' + file + '\n' })
+			assert.equal(saved.status, 200, 'the route saves ' + file + ' -> ' + String(saved.body.error))
+			assert.equal(saved.body.ok, true, 'the route accepts the key ' + file)
+		}
+		assert.match(readFileSync(resolveMusePaths(env.home).globalMemory, 'utf8'), /内容：memory\.md/, 'every global key writes the global document')
+		const targets = env.store.db
+			.prepare("SELECT target FROM activity WHERE kind = 'doc_write' ORDER BY id ASC")
+			.all()
+			.map((row) => row.target)
+		assert.deepEqual(
+			targets,
+			cases.map((item) => item[1]),
+			'each key lands on its own activity target',
+		)
+		const unknown = await env.post({ op: 'muse-save', file: 'settings', content: 'x' })
+		assert.equal(unknown.status, 400)
+		assert.equal(unknown.body.ok, false, 'an unknown key still fails loudly')
+	} finally {
+		env.cleanup()
+	}
+})
+
 test('raw management: raws=1 listing, forget-raw, undo, restore, cleanup-raws, purge-trash', async () => {
 	const env = makeEnv()
 	try {
@@ -413,7 +447,24 @@ test('settings updates and export/backup operations succeed', async () => {
 		await env.post({ op: 'set-raw-keep-days', rawKeepDays: 14 })
 		await env.post({ op: 'set-trash-days', trashDays: 7 })
 		const settings = readPanelSettings(env.home)
-		assert.deepEqual(settings, { enabled: false, rawSlim: false, rawKeepDays: 14, trashDays: 7, autoConsolidate: true })
+		assert.equal(settings.enabled, false)
+		assert.equal(settings.rawSlim, false)
+		assert.equal(settings.rawKeepDays, 14)
+		assert.equal(settings.trashDays, 7)
+		assert.equal(settings.autoConsolidate, true)
+		assert.equal(settings.autoRecord, true)
+		assert.equal(settings.recallPreset, 'balanced')
+		assert.equal((await env.post({ op: 'set-auto-record', autoRecord: false })).body.autoRecord, false)
+		assert.equal((await env.post({ op: 'set-recall-preset', recallPreset: 'active' })).body.settings.recallPreset, 'active')
+		assert.equal((await env.post({ op: 'set-recall-preset', recallPreset: 'bogus' })).body.ok, false)
+		await env.post({ op: 'mute-recall-ref', ref: 'fact:f1' })
+		await env.post({ op: 'mute-recall-ref', ref: 'fact:f1' })
+		await env.post({ op: 'mute-recall-ref', ref: 'topic:global:deploy' })
+		assert.deepEqual(readPanelSettings(env.home).recallMutedRefs, ['fact:f1', 'topic:global:deploy'])
+		assert.deepEqual((await env.post({ op: 'clear-recall-mutes' })).body.settings.recallMutedRefs, [])
+		const merged = await env.post({ op: 'set-auto-consolidate', autoConsolidate: false })
+		assert.equal(merged.body.settings.autoConsolidate, false)
+		assert.equal(merged.body.settings.idleMaintenance, false)
 
 		writePanelSettings({ enabled: true }, env.home)
 		const md = await env.post({ op: 'export-markdown' })
@@ -900,7 +951,7 @@ test('op consolidate respects explicit scopeKey for a non-active workspace (Scre
 	}
 })
 
-test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy empty-shell digests (Screenshot #3 fix)', async () => {
+test('op cleanup-raws removes user acks and legacy empty-shell digests while leaving assistant rows untouched', async () => {
 	const env = makeEnv()
 	try {
 		const uAck = env.store.insertRaw({ text: '收到！', role: ROLE_USER })
@@ -915,14 +966,14 @@ test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy e
 		const res = await env.post({ op: 'cleanup-raws' })
 		assert.equal(res.status, 200)
 		assert.equal(res.body.ok, true)
-		assert.equal(res.body.rawsCleaned, 3)
+		assert.equal(res.body.rawsCleaned, 1)
 		assert.equal(res.body.digestsCleaned, 1)
-		assert.equal(res.body.cleaned, 4)
-		assert.equal(res.body.removed, 4)
+		assert.equal(res.body.cleaned, 2)
+		assert.equal(res.body.removed, 2)
 
 		assert.equal(env.store.getRaw(uAck), null)
-		assert.equal(env.store.getRaw(aProgress), null)
-		assert.equal(env.store.getRaw(aCloser), null)
+		assert.ok(env.store.getRaw(aProgress))
+		assert.ok(env.store.getRaw(aCloser))
 		assert.ok(env.store.getRaw(uKeep))
 		assert.ok(env.store.getRaw(aKeep))
 
@@ -934,24 +985,47 @@ test('op cleanup-raws removes user acks, assistant chatter/closers, and legacy e
 	}
 })
 
-test('workbench Quotes Search without embedder uses segmented FTS + graph instead of LIKE', async () => {
+test('panel raw-detail and includeDetail touch raw usage only on exact detailId match, never on fallback row 0', async () => {
+	const env = makeEnv()
+	try {
+		const r1 = env.store.insertRaw({ text: '第一条需要保留的长原话记录说明。', role: ROLE_USER, ts: 1000 })
+		const r2 = env.store.insertRaw({ text: '第二条需要保留的长原话记录说明。', role: ROLE_USER, ts: 2000 })
+
+		// Fallback to compactRows[0] when detailId is missing or mismatched must NOT touch row 0.
+		await env.get('raws=1&paged=1&includeDetail=1&limit=10')
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+		await env.get('raws=1&paged=1&includeDetail=1&detailId=non-existent&limit=10')
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+
+		// Exact detailId match touches only that row.
+		await env.get('raws=1&paged=1&includeDetail=1&detailId=' + encodeURIComponent(r1) + '&limit=10')
+		assert.equal(env.store.getRaw(r1).useCount, 1)
+		assert.equal(env.store.getRaw(r2).useCount, 0)
+
+		// Explicit raw-detail view touches live row.
+		await env.get('view=raw-detail&id=' + encodeURIComponent(r2))
+		assert.equal(env.store.getRaw(r2).useCount, 1)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('workbench Quotes Search without embedder uses segmented FTS instead of LIKE', async () => {
 	const env = makeEnv({ embedQuery: async () => null })
 	try {
 		const backupRaw = env.store.insertRaw({ text: '数据库备份路径统一放到 D 盘冷备目录', role: ROLE_USER })
 		const hop1 = env.store.insertRaw({ text: '在 src/db.js 触发了 SQLITE_BUSY 锁库', role: ROLE_USER })
-		const hop2 = env.store.insertRaw({ text: '给 src/db.js 加上 busy_timeout 参数就稳了', role: 'assistant' })
+		env.store.insertRaw({ text: '给 src/db.js 加上 busy_timeout 参数就稳了', role: 'assistant' })
 
 		// Multi-word no-space Chinese query that would fail literal LIKE '%D盘 备份%'
 		const segPage = await env.get('raws=1&q=' + encodeURIComponent('D盘 备份') + '&limit=20')
 		assert.equal(segPage.status, 200)
 		assert.ok(segPage.body.rows.some((r) => r.id === backupRaw), 'segmented FTS finds D盘 备份 without embedder')
 
-		// 2-hop graph expansion surfaces busy_timeout fix even though it has no SQLITE_BUSY literal
-		const graphPage = await env.get('raws=1&q=SQLITE_BUSY&limit=20')
-		assert.equal(graphPage.status, 200)
-		const ids = graphPage.body.rows.map((r) => r.id)
-		assert.ok(ids.includes(hop1))
-		assert.ok(ids.includes(hop2), '2-hop graph neighbor surfaced in workbench search without embedder')
+		// Exact identifier search still hits literal row without graph expansion
+		const literalPage = await env.get('raws=1&q=SQLITE_BUSY&limit=20')
+		assert.equal(literalPage.status, 200)
+		assert.ok(literalPage.body.rows.map((r) => r.id).includes(hop1))
 	} finally {
 		env.cleanup()
 	}
@@ -1423,6 +1497,7 @@ test('panel exposes session mode/recall, switches modes, promotes a raw quote, a
 		assert.equal(setMode.body.mode, 'paused')
 		assert.equal(env.modes.get('sess-1'), 'paused')
 		assert.equal((await env.post({ op: 'set-session-mode', sessionId: 'sess-1', mode: 'bogus' })).body.mode, 'normal')
+		assert.equal((await env.post({ op: 'set-session-mode', sessionId: 'sess-1', mode: 'read-only' })).body.mode, 'read-only')
 		assert.equal((await env.post({ op: 'set-session-mode', sessionId: 'sess-1', mode: 'no-recall' })).body.mode, 'no-recall')
 
 		// promote raw to global memory doc
@@ -1673,7 +1748,7 @@ test('audit fix 3: v7 migration vacuums and truncates WAL; cleanupLegacyTables r
 		const before = statSync(dbPath).size
 		const upgraded = openDatabase(dbPath)
 		try {
-			assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 7)
+			assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 8)
 			assert.equal(Number(upgraded.prepare('PRAGMA freelist_count').get().freelist_count), 0, 'freelist emptied by VACUUM')
 		} finally {
 			upgraded.close()
@@ -2034,4 +2109,80 @@ test('shard fix 1: extractBlockDateMs handles explained parentheses, all date fo
 	assert.equal(extractBlockDateMs(firstBlock(['- **条目（2026-12-14 三个提交）**：后来 2026-12-15 复验'])), Date.UTC(2026, 11, 15), 'latest date within the entry wins')
 	assert.equal(extractBlockDateMs(firstBlock(['- 主行 2026-12-14', '  - 子项 2026-12-16'])), Date.UTC(2026, 11, 16), 'child text dates participate in latest-date selection')
 	assert.equal(extractBlockDateMs(firstBlock(['- 没有任何日期的条目'])), Number.POSITIVE_INFINITY)
+})
+
+test('panel state exposes read-only topic diagnostics', async () => {
+	const env = makeEnv()
+	try {
+		const paths = resolveMusePaths(env.home)
+		writeMuseFile(paths.globalMemory, '- [Missing](topics/missing.md)\n')
+		const { status, body } = await env.get()
+		assert.equal(status, 200)
+		assert.ok(body.diagnostics.some((item) => item.kind === 'broken_topic_link'))
+		const inspector = await env.get('view=inspector')
+		assert.ok(inspector.body.diagnostics.some((item) => item.kind === 'broken_topic_link'))
+		const health = await env.get('view=health')
+		assert.ok(health.body.diagnostics.some((item) => item.kind === 'broken_topic_link'))
+		await env.post({ op: 'muse-save', file: 'global', content: '# 全体记忆\n' })
+		const repaired = await env.get()
+		assert.equal(repaired.body.diagnostics.some((item) => item.kind === 'broken_topic_link'), false)
+	} finally {
+		env.cleanup()
+	}
+})
+
+test('view=digests supports since/until date range filtering (paged and non-paged)', async () => {
+	const env = makeEnv()
+	try {
+		const tsDec10 = Date.parse('2026-12-10T10:00:00.000Z')
+		const tsDec20 = Date.parse('2026-12-20T10:00:00.000Z')
+		const tsDec25 = Date.parse('2026-12-25T10:00:00.000Z')
+		env.store.insertToolDigest({
+			sessionId: 's-range',
+			seq: 1,
+			ts: tsDec10,
+			scopeKind: 'person',
+			scopeKey: 'default',
+			summary: '修改 old.js',
+			taskHint: '早期修改',
+			entities: ['old.js'],
+		})
+		env.store.insertToolDigest({
+			sessionId: 's-range',
+			seq: 2,
+			ts: tsDec20,
+			scopeKind: 'person',
+			scopeKey: 'default',
+			summary: '修改 mid.js',
+			taskHint: '中间修改',
+			entities: ['mid.js'],
+		})
+		env.store.insertToolDigest({
+			sessionId: 's-range',
+			seq: 3,
+			ts: tsDec25,
+			scopeKind: 'person',
+			scopeKey: 'default',
+			summary: '修改 new.js',
+			taskHint: '最新修改',
+			entities: ['new.js'],
+		})
+
+		const paged = await env.get('view=digests&paged=1&since=2026-12-18&until=2026-12-22')
+		assert.equal(paged.status, 200)
+		assert.equal(paged.body.total, 1)
+		assert.equal(paged.body.rows.length, 1)
+		assert.equal(paged.body.rows[0].taskHint, '中间修改')
+
+		const unpaged = await env.get('view=digests&since=2026-12-18&until=2026-12-22')
+		assert.equal(unpaged.status, 200)
+		assert.equal(unpaged.body.rows.length, 1)
+		assert.equal(unpaged.body.rows[0].taskHint, '中间修改')
+
+		const badRange = await env.get('view=digests&paged=1&since=2026-12-25&until=2026-12-10')
+		assert.equal(badRange.status, 400)
+		assert.equal(badRange.body.code, 'invalid_time_range')
+	} finally {
+		env.cleanup()
+	}
 })
