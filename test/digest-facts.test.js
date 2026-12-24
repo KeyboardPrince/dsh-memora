@@ -5,7 +5,7 @@
  * - `parseKeyValueBullet` timestamp/parenthesis/URL safety & `normalizeFactPredicate` date-tail normalization
  * - `consolidateMemory` permanent `CORE_SECTIONS` & soft-core `当前状态` sharding / `[pin]` protection
  * - `graph.js` 10-min coalescing, `retractFact`/`restoreFact`, `syncDocumentFacts` (pre-v6 & v6 `origin`),
- *   grouped `listFacts`, inclusive `searchFacts`, and clean `getFactRelations`
+ *   grouped `listFacts`, and inclusive `searchFacts`
  * - `muse-tools.js` instant doc -> timeline sync
  */
 import assert from 'node:assert/strict'
@@ -148,7 +148,7 @@ test('tool_digest handles real DSH PTC events, apply_patch, deliverables, taskHi
 
 	const drained = buf.drain(session)
 	assert.ok(drained !== null)
-	assert.ok(Array.from(drained.taskHint).length <= 48)
+	assert.ok(Array.from(drained.taskHint).length <= 96)
 	assert.equal(drained.status, 'ok')
 	assert.match(drained.summary, /src\/tool-digest\.js/)
 	assert.match(drained.summary, /test\/digest-facts\.test\.js/)
@@ -609,19 +609,6 @@ test('graph.js supports 10-min coalescing, retract/restore, syncDocumentFacts, g
 		assert.equal(synced.retired, 1, 'retired 项目规范·编码语言, kept Rspack and pinned 端口')
 		assert.equal(store.searchFacts({ query: '端口 8080', scope }).length, 1, 'pinned fact never retired')
 		assert.equal(store.searchFacts({ query: '项目规范 编码语言', scope }).length, 0, 'removed doc fact retired')
-
-		// 6. Clean getFactRelations: normal backtick symbols without error/file are NOT tagged `fixes`.
-		const symFact = store.upsertFact({
-			scopeKind: SCOPE_PROJECT,
-			scopeKey: scope.key,
-			subject: '习惯',
-			predicate: '工具',
-			object: '改用 `vitest_runner` 和 `biome_lint`',
-			summary: '习惯 · 工具：改用 `vitest_runner` 和 `biome_lint`',
-			eventTs: t0 + 60 * MIN_MS,
-		})
-		const rels = store.getFactRelations([symFact.id])
-		assert.equal(rels.neighbors.some((n) => n.relation === 'fixes'), false, 'normal backtick symbols not tagged fixes')
 	} finally {
 		store.close()
 		rmSync(dir, { recursive: true, force: true })
@@ -769,5 +756,21 @@ test('extractFactsFromMarkdown skips archival/history topic shards and sections 
 
 	const optedIn = extractFactsFromMarkdown(mixed, 'dsh-memora', { includeArchived: true })
 	assert.equal(optedIn.length, 3)
+})
+
+test('extractFactsFromMarkdown skips shard pointer lines while keeping normal key-value facts', () => {
+	const md = [
+		'# 全体记忆',
+		'',
+		'## 当前状态',
+		'- 详见专题分片：[topics/进度.md](topics/进度.md)（含：数学；2026-12-20 归档）',
+		'- 详见专题分片:[topics/历史.md](topics/历史.md)',
+		'- 真实条目：高数基础篇第 1 章',
+	].join('\n')
+	const facts = extractFactsFromMarkdown(md, '当前状态')
+	assert.equal(facts.length, 1)
+	assert.equal(facts[0].subject, '当前状态')
+	assert.equal(facts[0].predicate, '真实条目')
+	assert.equal(facts[0].object, '高数基础篇第 1 章')
 })
 

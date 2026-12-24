@@ -1,5 +1,5 @@
-import { SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
-import { isAssistantNoise, isJunkRaw, normalizeAck } from './noise.js'
+import { SCOPE_ALL, SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
+import { isEmbeddableRawText, isJunkRaw, normalizeAck, normalizeForDedup } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
 import { cosineSimilarity, normalizeVector } from './vec-index.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from './tokenize.js'
@@ -8,10 +8,163 @@ import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
 import { encodeVectorCompact } from './vec-index.js'
 import { createGraphMethods } from './graph.js'
 import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
-import { isLegacyShellOnlyDigest } from './tool-digest.js'
+import { charBigramSimilarity, isContinuationTaskHint, isLegacyShellOnlyDigest, normalizeCommandKey } from './tool-digest.js'
+import { parseRawSearchQuery } from './retrieve.js'
 
 export { isLegacyShellOnlyDigest as isLegacyEmptyShellDigest } from './tool-digest.js'
 
+const DAY_MS = 86_400_000
+const DEDUP_WINDOW_MS = 7 * DAY_MS
+const DEDUP_CANDIDATE_LIMIT = 25
+export const DEFAULT_COLD_VECTOR_DAYS = 14
+export const DEFAULT_EPISODE_CONFIG = {
+	idleGapMs: 20 * 60 * 1000,
+	bigramThreshold: 0.2,
+}
+
+const POST_COMMIT_VERIFY_CATEGORIES = new Set(['测试', '代码检查', '构建'])
+
+function parentDirOf(filePath) {
+	const norm = String(filePath ?? '').replaceAll('\\', '/').trim()
+	const idx = norm.lastIndexOf('/')
+	return idx > 0 ? norm.slice(0, idx) : ''
+}
+
+function extractCmdTargets(commands) {
+	const out = new Set()
+	for (const c of Array.isArray(commands) ? commands : []) {
+		if (!c || typeof c !== 'object') continue
+		const norm = normalizeCommandKey(c.cmd ?? '')
+		if (norm !== '') out.add(norm)
+	}
+	return out
+}
+
+function mintEpisodeId(incoming) {
+	const seed = incoming?.id ?? String(incoming?.ts ?? Date.now())
+	const suffix = Math.random().toString(36).slice(2, 8)
+	return 'ep_' + String(seed).replace(/^d_/, '').slice(0, 12) + '_' + suffix
+}
+
+export function resolveActiveEpisodeHint(episodeTurns) {
+	const turns = Array.isArray(episodeTurns) ? [...episodeTurns] : []
+	turns.sort((a, b) => (Number(a?.ts ?? 0) - Number(b?.ts ?? 0)) || (Number(a?.seq ?? 0) - Number(b?.seq ?? 0)))
+	let latestNonEmpty = ''
+	for (const t of turns) {
+		const hint = typeof t?.taskHint === 'string' ? t.taskHint.trim() : ''
+		if (hint === '') continue
+		latestNonEmpty = hint
+		if (!isContinuationTaskHint(hint)) return hint
+	}
+	return latestNonEmpty
+}
+
+export function determineEpisodeAssignment(activeEpisodeTurns, incoming, config = {}) {
+	const turns = Array.isArray(activeEpisodeTurns) ? activeEpisodeTurns : []
+	const idleGapMs = Number.isFinite(config?.idleGapMs) && config.idleGapMs > 0 ? config.idleGapMs : DEFAULT_EPISODE_CONFIG.idleGapMs
+	const bigramThreshold = Number.isFinite(config?.bigramThreshold) ? config.bigramThreshold : DEFAULT_EPISODE_CONFIG.bigramThreshold
+
+	if (turns.length === 0) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'no_session_or_first' }
+	}
+	const latest = turns[turns.length - 1]
+	const currentEpisodeId = latest.episodeId || mintEpisodeId(latest)
+
+	if (latest.gitBranch && incoming?.gitBranch && latest.gitBranch !== incoming.gitBranch) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'branch_switch' }
+	}
+
+	const incomingMeta = incoming?.meta && typeof incoming.meta === 'object' ? incoming.meta : {}
+	const incomingFiles = Array.isArray(incomingMeta.files) ? incomingMeta.files.filter((f) => typeof f === 'string' && f !== '') : []
+	const incomingCmds = Array.isArray(incomingMeta.commands) ? incomingMeta.commands.filter((c) => c && typeof c === 'object') : []
+
+	let commitTurn = null
+	for (let i = turns.length - 1; i >= 0; i -= 1) {
+		const cmds = Array.isArray(turns[i]?.meta?.commands) ? turns[i].meta.commands : []
+		if (cmds.some((c) => c?.category === 'Git 提交')) {
+			commitTurn = turns[i]
+			break
+		}
+	}
+	if (commitTurn !== null) {
+		const committedHead = typeof commitTurn.gitHead === 'string' ? commitTurn.gitHead.trim() : ''
+		const isAmendOrPush = incomingCmds.some((c) => c.category === 'Git 推送' || (c.category === 'Git 提交' && typeof c.cmd === 'string' && c.cmd.includes('--amend')))
+		const isPostCommitVerify =
+			incomingFiles.length === 0 &&
+			incomingCmds.length > 0 &&
+			incomingCmds.every((c) => POST_COMMIT_VERIFY_CATEGORIES.has(c.category)) &&
+			committedHead !== '' &&
+			incoming?.gitHead === committedHead
+		if (!isAmendOrPush && !isPostCommitVerify) {
+			return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'commit_sealed' }
+		}
+		if (isPostCommitVerify) {
+			return { episodeId: currentEpisodeId, isNewEpisode: false, splitReason: null }
+		}
+	}
+
+	if (Number.isFinite(incoming?.ts) && Number.isFinite(latest?.ts) && incoming.ts - latest.ts > idleGapMs) {
+		return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'idle_gap' }
+	}
+
+	if (!isContinuationTaskHint(incoming?.taskHint)) {
+		const epFiles = new Set()
+		const epDirs = new Set()
+		const epCmds = new Set()
+		let hasOpenError = false
+		for (const t of turns) {
+			if (t?.status === 'error') hasOpenError = true
+			const tf = Array.isArray(t?.meta?.files) ? t.meta.files : []
+			for (const f of tf) {
+				if (typeof f !== 'string' || f === '') continue
+				epFiles.add(f)
+				const d = parentDirOf(f)
+				if (d !== '') epDirs.add(d)
+			}
+			for (const cmd of extractCmdTargets(t?.meta?.commands)) epCmds.add(cmd)
+		}
+		const fileOverlap = incomingFiles.filter((f) => epFiles.has(f)).length
+		const incomingDirs = incomingFiles.map(parentDirOf).filter(Boolean)
+		const dirOverlap = incomingDirs.filter((d) => epDirs.has(d)).length
+		const inCmds = extractCmdTargets(incomingCmds)
+		let cmdOverlap = 0
+		for (const c of inCmds) if (epCmds.has(c)) cmdOverlap += 1
+
+		const activeHint = resolveActiveEpisodeHint(turns)
+		const sim = charBigramSimilarity(activeHint, incoming.taskHint)
+		const resolvesOpenError = hasOpenError && incomingCmds.some((c) => c.ok === true && POST_COMMIT_VERIFY_CATEGORIES.has(c.category))
+
+		if (fileOverlap === 0 && dirOverlap === 0 && cmdOverlap === 0 && sim < bigramThreshold && !resolvesOpenError) {
+			return { episodeId: mintEpisodeId(incoming), isNewEpisode: true, splitReason: 'topic_and_artifact_reset' }
+		}
+	}
+
+	return { episodeId: currentEpisodeId, isNewEpisode: false, splitReason: null }
+}
+
+export function computeCodeDrift(digest, currentWorkingBlobs) {
+	const fileBlobs = digest?.meta?.fileBlobs
+	if (!fileBlobs || typeof fileBlobs !== 'object' || Array.isArray(fileBlobs)) {
+		return { drifted: null, changedFiles: [] }
+	}
+	if (!currentWorkingBlobs || typeof currentWorkingBlobs !== 'object' || Array.isArray(currentWorkingBlobs)) {
+		return { drifted: null, changedFiles: [] }
+	}
+	if (Object.keys(currentWorkingBlobs).length === 0) {
+		return { drifted: null, changedFiles: [] }
+	}
+	const changedFiles = []
+	let compared = 0
+	for (const [relPath, oldOid] of Object.entries(fileBlobs)) {
+		if (typeof oldOid !== 'string' || oldOid === '') continue
+		const curOid = currentWorkingBlobs[relPath]
+		compared += 1
+		if (typeof curOid !== 'string' || curOid === '' || curOid !== oldOid) changedFiles.push(relPath)
+	}
+	if (compared === 0) return { drifted: null, changedFiles: [] }
+	return { drifted: changedFiles.length > 0, changedFiles }
+}
+export const EMBED_FULL_REBUILD_META_KEY = 'embed_full_rebuild'
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const TOPIC_HEAT_META_KEY = 'topic_heat_v1'
@@ -80,9 +233,17 @@ function extraRawFilters(options = {}, qualified = false) {
 		sql += ' AND ' + prefix + 'ts >= ?'
 		args.push(options.since)
 	}
+	if (Number.isFinite(options.until)) {
+		sql += ' AND ' + prefix + 'ts <= ?'
+		args.push(options.until)
+	}
 	if (typeof options.role === 'string' && options.role !== '') {
 		sql += ' AND ' + prefix + 'role = ?'
 		args.push(options.role)
+	}
+	if (typeof options.sessionId === 'string' && options.sessionId !== '') {
+		sql += ' AND ' + prefix + 'session_id = ?'
+		args.push(options.sessionId)
 	}
 	return { sql, args }
 }
@@ -124,6 +285,11 @@ function decodeDigestRow(row) {
 		sourceRawIds,
 		status: row.status ?? null,
 		meta,
+		episodeId: row.episodeId ?? null,
+		supersededBy: row.supersededBy ?? null,
+		supersessionReason: row.supersessionReason ?? null,
+		gitBranch: row.gitBranch ?? null,
+		gitHead: row.gitHead ?? null,
 		deletedAt: row.deletedAt ?? null,
 		retiredAt: row.retiredAt ?? null,
 	}
@@ -131,40 +297,62 @@ function decodeDigestRow(row) {
 
 function digestSearchText(row) {
 	const meta = parseJsonObject(row.metaJson) ?? row.meta ?? {}
-	const parts = []
-	const add = (value) => {
-		if (typeof value === 'string' && value.trim() !== '') parts.push(value.trim())
+	const highValue = []
+	const longCmds = []
+	const addHigh = (value) => {
+		if (typeof value === 'string' && value.trim() !== '') highValue.push(value.trim())
 		else if (value && typeof value === 'object') {
-			for (const key of ['path', 'file', 'name', 'filename', 'cmd', 'command', 'message', 'error', 'reason', 'summary', 'title']) {
-				if (typeof value[key] === 'string' && value[key].trim() !== '') parts.push(value[key].trim())
+			for (const key of ['path', 'file', 'name', 'filename', 'description', 'displayCmd', 'message', 'error', 'reason', 'summary', 'title']) {
+				if (typeof value[key] === 'string' && value[key].trim() !== '') highValue.push(value[key].trim())
 			}
 		}
 	}
-	for (const field of ['files', 'commands', 'errors', 'deliverables']) {
-		const value = meta[field]
-		if (Array.isArray(value)) value.forEach(add)
-		else add(value)
+	const addCmd = (value) => {
+		if (!value || typeof value !== 'object') return
+		for (const key of ['cmd', 'command']) {
+			if (typeof value[key] === 'string' && value[key].trim() !== '') longCmds.push(value[key].trim())
+		}
 	}
-	if (meta.error !== undefined) add(meta.error)
-	return parts.join(' ')
+	for (const field of ['files', 'symbols', 'errors', 'failingTests', 'deliverables']) {
+		const value = meta[field]
+		if (Array.isArray(value)) value.forEach(addHigh)
+		else addHigh(value)
+	}
+	if (Array.isArray(meta.commands)) {
+		meta.commands.forEach(addHigh)
+		meta.commands.forEach(addCmd)
+	} else if (meta.commands) {
+		addHigh(meta.commands)
+		addCmd(meta.commands)
+	}
+	if (meta.git && typeof meta.git === 'object') {
+		addHigh(meta.git.branch)
+		addHigh(meta.git.subject)
+	}
+	if (meta.error !== undefined) addHigh(meta.error)
+	if (typeof row.gitBranch === 'string' && row.gitBranch.trim() !== '') highValue.push(row.gitBranch.trim())
+	return {
+		highValue: highValue.join(' '),
+		longCmds: longCmds.join(' '),
+	}
 }
 
 function digestTokenInput(row) {
 	const entities = parseJsonArray(row.entities).filter((e) => typeof e === 'string' && e !== '')
-	const metaText = digestSearchText(row)
-	return (
-		String(row.summary ?? '') +
-		' ' +
-		entities.join(' ') +
-		(row.taskHint ? ' ' + row.taskHint : '') +
-		(metaText ? ' ' + metaText : '')
-	)
+	const { highValue, longCmds } = digestSearchText(row)
+	const parts = []
+	if (row.taskHint) parts.push(row.taskHint)
+	if (highValue) parts.push(highValue)
+	if (row.summary) parts.push(String(row.summary))
+	if (entities.length > 0) parts.push(entities.join(' '))
+	if (longCmds) parts.push(longCmds)
+	return parts.join(' ')
 }
 
 const DIGEST_COLS =
-	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, deleted_at AS deletedAt, retired_at AS retiredAt'
+	'id, session_id AS sessionId, seq, ts, scope_kind AS scopeKind, scope_key AS scopeKey, summary, entities, task_hint AS taskHint, source_raw_ids AS sourceRawIds, status, meta_json AS metaJson, episode_id AS episodeId, superseded_by AS supersededBy, supersession_reason AS supersessionReason, git_branch AS gitBranch, git_head AS gitHead, deleted_at AS deletedAt, retired_at AS retiredAt'
 const DIGEST_COLS_TD =
-	'td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, td.task_hint AS taskHint, td.source_raw_ids AS sourceRawIds, td.status, td.meta_json AS metaJson, td.deleted_at AS deletedAt, td.retired_at AS retiredAt'
+	'td.id, td.session_id AS sessionId, td.seq, td.ts, td.scope_kind AS scopeKind, td.scope_key AS scopeKey, td.summary, td.entities, td.task_hint AS taskHint, td.source_raw_ids AS sourceRawIds, td.status, td.meta_json AS metaJson, td.episode_id AS episodeId, td.superseded_by AS supersededBy, td.supersession_reason AS supersessionReason, td.git_branch AS gitBranch, td.git_head AS gitHead, td.deleted_at AS deletedAt, td.retired_at AS retiredAt'
 
 export function createRawMethods({
 	db,
@@ -187,7 +375,17 @@ export function createRawMethods({
 	cachePath = null,
 }) {
 	const vecIndex = createFlatVectorIndex(db, { cachePath })
-	const graphMethods = createGraphMethods({ db, prepare, now, inTransaction, assertNoSecret, tierFilter })
+	const graphMethods = createGraphMethods({
+		db,
+		prepare,
+		now,
+		inTransaction,
+		assertNoSecret,
+		tierFilter,
+		onDeleteFactIds: (ids) => {
+			for (const id of ids) deleteAuxEmbedding('fact', id)
+		},
+	})
 	let ftsSegSyncedRowid = -1
 	const hasTrigramFts = Boolean(
 		db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_fts'").get(),
@@ -541,6 +739,33 @@ export function createRawMethods({
 		}
 		assertNoSecret(text)
 		ensureWatermarkLoaded()
+		const sessionId = input.sessionId ?? null
+		const seq = input.seq ?? null
+		const ts = input.ts ?? now()
+		const scopeKind = input.scopeKind ?? SCOPE_PERSON
+		const scopeKey = input.scopeKey ?? PERSON_SCOPE_KEY
+		const role = input.role ?? null
+
+		if (input.dedup !== false && Number.isFinite(ts)) {
+			const norm = normalizeForDedup(text)
+			if (norm !== '') {
+				const candidates = prepare(
+					'SELECT id, text FROM raw WHERE ' +
+						LIVE_FILTER +
+						" AND scope_kind = ? AND scope_key = ? AND COALESCE(role, '') = ? AND COALESCE(session_id, '') = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC, rowid DESC LIMIT ?",
+				).all(scopeKind, scopeKey, role ?? '', sessionId ?? '', ts - DEDUP_WINDOW_MS, ts + DEDUP_WINDOW_MS, DEDUP_CANDIDATE_LIMIT)
+				for (const cand of candidates) {
+					if (normalizeForDedup(cand.text) === norm) {
+						prepare(
+							'UPDATE raw SET ts = MAX(ts, ?), seq = CASE WHEN ? IS NOT NULL THEN MAX(COALESCE(seq, -1), ?) ELSE seq END WHERE id = ? AND ' +
+								LIVE_FILTER,
+						).run(ts, seq, seq, cand.id)
+						return cand.id
+					}
+				}
+			}
+		}
+
 		const id = input.id ?? mintRawId()
 		const info = prepare(
 			`INSERT INTO raw (id, text, session_id, seq, ts, scope_kind, scope_key, topic_key, embedding, role)
@@ -548,13 +773,13 @@ export function createRawMethods({
 		).run(
 			id,
 			text,
-			input.sessionId ?? null,
-			input.seq ?? null,
-			input.ts ?? now(),
-			input.scopeKind ?? SCOPE_PERSON,
-			input.scopeKey ?? PERSON_SCOPE_KEY,
+			sessionId,
+			seq,
+			ts,
+			scopeKind,
+			scopeKey,
 			input.topicKey ?? null,
-			input.role ?? null,
+			role,
 		)
 		const rowid = Number(info.lastInsertRowid)
 		const tokens = tokenizeForIndex(text)
@@ -564,13 +789,6 @@ export function createRawMethods({
 		if (text.length > CHUNK_TRIGGER_CHARS) {
 			syncChunksForRaw(id, text)
 		}
-		graphMethods.indexEntitiesForRef({
-			refType: 'raw',
-			refId: id,
-			text,
-			scopeKey: input.scopeKey ?? PERSON_SCOPE_KEY,
-			ts: input.ts ?? now(),
-		})
 		if (rowid === ftsSegSyncedRowid + 1) {
 			ftsSegSyncedRowid = rowid
 		}
@@ -664,7 +882,10 @@ export function createRawMethods({
 			return true
 		})
 		if (changed) {
-			vecIndex.restore(id)
+			const hasEmbedding = prepare(
+				'SELECT 1 FROM raw WHERE id = ? AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))',
+			).get(id)
+			if (hasEmbedding) vecIndex.restore(id)
 			if (vecIndex.stats().loaded) {
 				if (row.embedding) {
 					const vec = decodeVector(row.embedding)
@@ -681,7 +902,11 @@ export function createRawMethods({
 		return false
 	}
 
-	const FACT_CITED_RAW_SUBQUERY =
+	const ALL_FACT_CITED_RAW_SUBQUERY =
+		'SELECT DISTINCT j.value FROM mem_fact mf,' +
+		" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
+		" WHERE mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL"
+	const ACTIVE_FACT_CITED_RAW_SUBQUERY =
 		'SELECT DISTINCT j.value FROM mem_fact mf,' +
 		" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
 		" WHERE mf.valid_to IS NULL AND mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]' AND j.value IS NOT NULL"
@@ -701,7 +926,7 @@ export function createRawMethods({
 					'UPDATE raw SET deleted_at = ? WHERE ' +
 						LIVE_FILTER +
 						' AND id NOT IN (' +
-						FACT_CITED_RAW_SUBQUERY +
+						ALL_FACT_CITED_RAW_SUBQUERY +
 						') AND id NOT IN (' +
 						DIGEST_CITED_RAW_SUBQUERY +
 						') RETURNING id',
@@ -710,12 +935,12 @@ export function createRawMethods({
 			return prepare(
 				'UPDATE raw SET deleted_at = ? WHERE ' +
 					LIVE_FILTER +
-					' AND ts IS NOT NULL AND ts <= ? AND id NOT IN (' +
-					FACT_CITED_RAW_SUBQUERY +
+					' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?) AND id NOT IN (' +
+					ALL_FACT_CITED_RAW_SUBQUERY +
 					') AND id NOT IN (' +
 					DIGEST_CITED_RAW_SUBQUERY +
 					') RETURNING id',
-			).all(at, cutoff)
+			).all(at, cutoff, cutoff)
 		})
 		const ids = rows.map((row) => row.id)
 		if (ids.length > 0) vecIndex.markDeletedMany(ids)
@@ -728,7 +953,10 @@ export function createRawMethods({
 			? prepare('UPDATE raw SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(id)
 			: prepare('UPDATE raw SET deleted_at = NULL WHERE id = ? AND deleted_at = ?').run(id, at)
 		if (result.changes > 0) {
-			vecIndex.restore(id)
+			const hasEmbedding = prepare(
+				'SELECT 1 FROM raw WHERE id = ? AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))',
+			).get(id)
+			if (hasEmbedding) vecIndex.restore(id)
 			// A skeleton-unloaded long reply had its chunk rows removed; rebuild
 			// the offset rows from the preserved raw text so it is fully usable.
 			const row = prepare('SELECT id, text, ts, scope_key AS scopeKey FROM raw WHERE id = ?').get(id)
@@ -736,33 +964,20 @@ export function createRawMethods({
 				const hasChunk = prepare('SELECT 1 FROM raw_chunk WHERE raw_id = ? LIMIT 1').get(id)
 				if (hasChunk === undefined) syncChunksForRaw(id, row.text)
 			}
-			if (row) {
-				const hasMention = prepare("SELECT 1 FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ? LIMIT 1").get(id)
-				if (hasMention === undefined) {
-					graphMethods.indexEntitiesForRef({
-						refType: 'raw',
-						refId: id,
-						text: row.text,
-						scopeKey: row.scopeKey ?? '',
-						ts: row.ts ?? now(),
-					})
-				}
-			}
 			return true
 		}
 		return false
 	}
 
-	/** Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and remove their chunk rows, vector-index slots and graph mentions. */
+	/** Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and remove their chunk rows and vector-index slots. */
 	function unloadRawsForSlim(ids, options = {}) {
 		const list = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
-		if (list.length === 0) return { unloadedIds: [], chunksRemoved: 0, mentionsRemoved: 0 }
+		if (list.length === 0) return { unloadedIds: [], chunksRemoved: 0 }
 		const at = Number.isFinite(options.at) ? options.at : now()
 		const hard = options.hard === true
 		const jsonIds = JSON.stringify(list)
 		const unloadedIds = []
 		let chunksRemoved = 0
-		let mentionsRemoved = 0
 		inTransaction(() => {
 			if (hard) {
 				const rows = prepare(
@@ -770,13 +985,11 @@ export function createRawMethods({
 				).all(jsonIds)
 				const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
 				const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
-				const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
 				const rawDel = prepare('DELETE FROM raw WHERE id = ? AND ' + LIVE_FILTER)
 				for (const row of rows) {
 					if (rawDel.run(row.id).changes > 0) {
 						unloadedIds.push(row.id)
 						chunksRemoved += Number(chunkDel.run(row.id).changes ?? 0)
-						mentionsRemoved += Number(mentionDel.run(row.id).changes ?? 0)
 						try {
 							segDel.run(row.rowid)
 						} catch {
@@ -795,9 +1008,6 @@ export function createRawMethods({
 					chunksRemoved = Number(
 						prepare('DELETE FROM raw_chunk WHERE raw_id IN (SELECT value FROM json_each(?))').run(jsonUnloaded).changes ?? 0,
 					)
-					mentionsRemoved = Number(
-						prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id IN (SELECT value FROM json_each(?))").run(jsonUnloaded).changes ?? 0,
-					)
 				}
 			}
 		})
@@ -806,13 +1016,8 @@ export function createRawMethods({
 				if (typeof vecIndex.forgetParent === 'function') vecIndex.forgetParent(id)
 				else vecIndex.markDeleted(id)
 			}
-			try {
-				graphMethods.pruneOrphanGraphEdges()
-			} catch {
-				// Graph pruning is best-effort for mocked schemas.
-			}
 		}
-		return { unloadedIds, chunksRemoved, mentionsRemoved }
+		return { unloadedIds, chunksRemoved }
 	}
 
 	function purgeDeletedRawsDetailed(options = {}) {
@@ -876,7 +1081,6 @@ export function createRawMethods({
 				const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
 				const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid IN (SELECT value FROM json_each(?))')
 				const chunkDel = prepare('DELETE FROM raw_chunk WHERE raw_id = ?')
-				const mentionDel = prepare("DELETE FROM mem_mention WHERE ref_type = 'raw' AND ref_id = ?")
 				const removedRowids = []
 				for (const entry of doomed) {
 					const changes = stmt.run(entry.id).changes
@@ -884,7 +1088,6 @@ export function createRawMethods({
 						removed += changes
 						removedRowids.push(entry.rowid)
 						chunkDel.run(entry.id)
-						mentionDel.run(entry.id)
 					}
 				}
 				if (removedRowids.length > 0) segDel.run(JSON.stringify(removedRowids))
@@ -1006,8 +1209,6 @@ export function createRawMethods({
 			if (explicitRole !== null && row.role !== explicitRole) continue
 			if (row.role === 'user') {
 				if (isUserNoise(row.text)) candidateIds.push(row.id)
-			} else if (row.role === 'assistant') {
-				if (isAssistantNoise(row.text)) candidateIds.push(row.id)
 			}
 		}
 
@@ -1064,6 +1265,14 @@ export function createRawMethods({
 		if (id === null && Number.isFinite(options.since)) {
 			where.push('raw.ts >= ?')
 			args.push(options.since)
+		}
+		if (id === null && Number.isFinite(options.until)) {
+			where.push('raw.ts <= ?')
+			args.push(options.until)
+		}
+		if (id === null && options.scope && typeof options.scope.kind === 'string' && typeof options.scope.key === 'string') {
+			where.push('raw.scope_kind = ? AND raw.scope_key = ?')
+			args.push(options.scope.kind, options.scope.key)
 		}
 		const clause = ' WHERE ' + where.join(' AND ')
 		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
@@ -1240,12 +1449,38 @@ export function createRawMethods({
 	function searchRawLiteralPage(options = {}) {
 		const query = typeof options.query === 'string' ? options.query.trim() : ''
 		if (query === '') return listRawBrowsePage(options)
-		const parsed = options.forceLike === true ? null : buildSegmentedQuery(query)
+		const isExact = options.exact === true
+		const exactParsed = isExact ? (options.parsedQuery ?? parseRawSearchQuery(query)) : null
+		if (isExact && (!exactParsed || !exactParsed.ok)) {
+			return {
+				rows: [],
+				total: 0,
+				hasMore: false,
+				nextCursor: null,
+				invalidQuery: { code: exactParsed?.code ?? 'invalid_query', message: exactParsed?.message ?? 'Invalid query.' },
+			}
+		}
+		const searchInput = isExact ? exactParsed.positiveQuery : query
+		const parsed = options.forceLike === true ? null : buildSegmentedQuery(searchInput)
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
 		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
 		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, true)
 		const cursor = options.cursor && typeof options.cursor === 'object' ? options.cursor : null
+
+		let exactSql = ''
+		const exactArgs = []
+		if (isExact) {
+			for (const term of [...exactParsed.quotedPhrases, ...exactParsed.positiveTerms]) {
+				exactSql += ' AND instr(lower(raw.text), lower(?)) > 0'
+				exactArgs.push(term)
+			}
+			for (const excl of exactParsed.excludedTerms) {
+				exactSql += ' AND instr(lower(raw.text), lower(?)) = 0'
+				exactArgs.push(excl)
+			}
+		}
+
 		let ctes = []
 		let queryArgs = []
 		if (parsed !== null) {
@@ -1257,7 +1492,7 @@ export function createRawMethods({
 				)`,
 			)
 			queryArgs.push(parsed.andMatch)
-			if (parsed.quorumMatch !== null) {
+			if (!isExact && parsed.quorumMatch !== null) {
 				ctes.push(
 					`quorum_hits AS (
 						SELECT rowid AS raw_rowid, -bm25(raw_fts_seg) AS score
@@ -1267,7 +1502,7 @@ export function createRawMethods({
 				)
 				queryArgs.push(parsed.quorumMatch)
 			}
-			if (parsed.orMatch !== null) {
+			if (!isExact && parsed.orMatch !== null) {
 				const noQuorum = parsed.quorumMatch !== null
 					? ' AND rowid NOT IN (SELECT raw_rowid FROM quorum_hits)'
 					: ''
@@ -1281,8 +1516,8 @@ export function createRawMethods({
 				queryArgs.push(parsed.orMatch)
 			}
 			const branches = ['SELECT raw_rowid, score, 0 AS tier FROM and_hits']
-			if (parsed.quorumMatch !== null) branches.push('SELECT raw_rowid, score, 1 AS tier FROM quorum_hits')
-			if (parsed.orMatch !== null) branches.push('SELECT raw_rowid, score, 2 AS tier FROM or_hits')
+			if (!isExact && parsed.quorumMatch !== null) branches.push('SELECT raw_rowid, score, 1 AS tier FROM quorum_hits')
+			if (!isExact && parsed.orMatch !== null) branches.push('SELECT raw_rowid, score, 2 AS tier FROM or_hits')
 			ctes.push(`matched AS (${branches.join(' UNION ALL ')})`)
 			ctes.push(
 				`candidates AS (
@@ -1290,7 +1525,16 @@ export function createRawMethods({
 						matched.score AS _score, matched.tier AS _tier
 					FROM matched
 					JOIN raw ON raw.rowid = matched.raw_rowid
-					WHERE raw.${LIVE_FILTER}${tier.sql}${extra.sql}
+					WHERE raw.${LIVE_FILTER}${tier.sql}${extra.sql}${exactSql}
+				)`,
+			)
+		} else if (isExact) {
+			ctes.push(
+				`candidates AS (
+					SELECT raw.rowid AS _rowid, ${RAW_COLUMNS_QUALIFIED},
+						0.0 AS _score, 0 AS _tier
+					FROM raw
+					WHERE raw.${LIVE_FILTER}${tier.sql}${extra.sql}${exactSql}
 				)`,
 			)
 		} else {
@@ -1311,10 +1555,10 @@ export function createRawMethods({
 			queryArgs.push(...patterns, ...patterns)
 		}
 		const baseSql = 'WITH ' + ctes.join(',\n')
-		const baseArgs = [...queryArgs, ...tier.args, ...extra.args]
+		const baseArgs = [...queryArgs, ...tier.args, ...extra.args, ...exactArgs]
 		const total = Number(prepare(baseSql + ' SELECT COUNT(*) AS n FROM candidates').get(...baseArgs)?.n ?? 0)
 		if (total === 0 && parsed !== null) {
-			return searchRawLiteralPage({ ...options, forceLike: true })
+			return searchRawLiteralPage({ ...options, forceLike: true, parsedQuery: exactParsed })
 		}
 		let cursorSql = ''
 		const cursorArgs = []
@@ -1389,6 +1633,18 @@ export function createRawMethods({
 		if (Number.isFinite(options.since)) {
 			where.push('raw.ts >= ?')
 			args.push(options.since)
+		}
+		if (Number.isFinite(options.until)) {
+			where.push('raw.ts <= ?')
+			args.push(options.until)
+		}
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') {
+			where.push('raw.session_id = ?')
+			args.push(options.sessionId)
+		}
+		if (options.scope && typeof options.scope.kind === 'string' && typeof options.scope.key === 'string') {
+			where.push('raw.scope_kind = ? AND raw.scope_key = ?')
+			args.push(options.scope.kind, options.scope.key)
 		}
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
 		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
@@ -1490,6 +1746,7 @@ export function createRawMethods({
 	}
 
 	function searchRawByVector(options = {}) {
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') return []
 		const vector = options.vector
 		if (!ArrayBuffer.isView(vector) && !Array.isArray(vector)) return []
 		const topK = options.topK ?? DEFAULT_RAW_LIST_LIMIT
@@ -1504,6 +1761,7 @@ export function createRawMethods({
 				vector,
 				scope: options.scope,
 				since: options.since,
+				until: options.until,
 				role: options.role,
 				topK,
 				minSimilarity: options.minSimilarity,
@@ -1512,6 +1770,7 @@ export function createRawMethods({
 				vector,
 				scope: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY },
 				since: options.since,
+				until: options.until,
 				role: options.role,
 				topK,
 				minSimilarity: options.minSimilarity,
@@ -1536,6 +1795,7 @@ export function createRawMethods({
 				vector,
 				scope: options.scope,
 				since: options.since,
+				until: options.until,
 				role: options.role,
 				topK,
 				minSimilarity: options.minSimilarity,
@@ -1569,6 +1829,7 @@ export function createRawMethods({
 		const minSim = Number.isFinite(options.minSimilarity) ? options.minSimilarity : -Infinity
 		for (const row of listEmbeddedRaw({ scope: options.scope, includePerson })) {
 			if (Number.isFinite(options.since) && !(Number.isFinite(row.ts) && row.ts >= options.since)) continue
+			if (Number.isFinite(options.until) && !(Number.isFinite(row.ts) && row.ts <= options.until)) continue
 			if (typeof options.role === 'string' && options.role !== '' && row.role !== options.role) continue
 			const similarity = cosineSimilarity(vector, row.vector)
 			if (!Number.isFinite(similarity) || similarity < minSim) continue
@@ -1589,6 +1850,7 @@ export function createRawMethods({
 
 	/** Vector search with several query vectors in one call (shared one-pass). */
 	function searchRawByVectorMulti(options = {}) {
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') return []
 		const vectors = Array.isArray(options.vectors) ? options.vectors : []
 		if (vectors.length === 0) return []
 		const topK = options.topK ?? DEFAULT_RAW_LIST_LIMIT
@@ -1596,8 +1858,8 @@ export function createRawMethods({
 		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT
 		let ranked = null
 		if (isProjectScoped && includePerson) {
-			const projHits = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
-			const personHits = vecIndex.searchMulti({ vectors, scope: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
+			const projHits = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, until: options.until, role: options.role, topK, minSimilarity: options.minSimilarity })
+			const personHits = vecIndex.searchMulti({ vectors, scope: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }, since: options.since, until: options.until, role: options.role, topK, minSimilarity: options.minSimilarity })
 			if (projHits !== null && personHits !== null) {
 				const merged = new Map()
 				for (const h of projHits) merged.set(h.id, { ...h, _boosted: h.similarity * 1.08 })
@@ -1610,7 +1872,7 @@ export function createRawMethods({
 					.slice(0, topK)
 			}
 		} else {
-			ranked = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, role: options.role, topK, minSimilarity: options.minSimilarity })
+			ranked = vecIndex.searchMulti({ vectors, scope: options.scope, since: options.since, until: options.until, role: options.role, topK, minSimilarity: options.minSimilarity })
 		}
 		if (ranked === null || ranked.length === 0) return []
 		const ids = ranked.map((hit) => hit.id)
@@ -1635,23 +1897,95 @@ export function createRawMethods({
 	}
 
 	function listRawWithoutEmbedding(options = {}) {
-		return prepare(
-				'SELECT ' + RAW_COLUMNS + ' FROM raw' +
-					' WHERE embedding IS NULL AND ' + LIVE_FILTER +
-					' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
-					' ORDER BY ts DESC, rowid DESC LIMIT ?',
-			)
-			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
+		const limit = Math.max(1, Number.isFinite(options.limit) ? Math.floor(options.limit) : DEFAULT_RAW_LIST_LIMIT)
+		const coldDays = Number.isFinite(options.coldDays) ? options.coldDays : DEFAULT_COLD_VECTOR_DAYS
+		const useWindow = Number.isFinite(coldDays) && coldDays > 0
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = useWindow ? nowMs - Math.floor(coldDays) * DAY_MS : null
+		const windowSql = useWindow ? ' AND (ts > ? OR (last_used_at IS NOT NULL AND last_used_at > ?))' : ''
+		const windowArgs = useWindow ? [cutoff, cutoff] : []
+		const pageSize = Math.max(limit * 2, 50)
+		const out = []
+		let cursorTs = null
+		let cursorRowid = null
+		let scanningNullTs = false
+		for (;;) {
+			let rows
+			if (scanningNullTs) {
+				if (useWindow) break
+				rows = cursorRowid === null
+					? prepare(
+						'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+							' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+							' AND ts IS NULL' +
+							' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+							' ORDER BY rowid DESC LIMIT ?',
+					).all(pageSize)
+					: prepare(
+						'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+							' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+							' AND ts IS NULL AND rowid < ?' +
+							' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+							' ORDER BY rowid DESC LIMIT ?',
+					).all(cursorRowid, pageSize)
+			} else if (cursorTs === null) {
+				rows = prepare(
+					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+						' AND ts IS NOT NULL' + windowSql +
+						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+						' ORDER BY ts DESC, rowid DESC LIMIT ?',
+				).all(...windowArgs, pageSize)
+			} else {
+				rows = prepare(
+					'SELECT rowid AS _rowid, ' + RAW_COLUMNS + ' FROM raw' +
+						' WHERE embedding IS NULL AND ' + LIVE_FILTER +
+						' AND ts IS NOT NULL' + windowSql +
+						' AND (ts < ? OR (ts = ? AND rowid < ?))' +
+						' AND NOT EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id)' +
+						' ORDER BY ts DESC, rowid DESC LIMIT ?',
+				).all(...windowArgs, cursorTs, cursorTs, cursorRowid, pageSize)
+			}
+			for (const row of rows) {
+				const { _rowid, ...clean } = row
+				if (isEmbeddableRawText(clean.text)) {
+					out.push(clean)
+					if (out.length >= limit) return out
+				}
+			}
+			if (rows.length < pageSize) {
+				if (scanningNullTs || useWindow) break
+				scanningNullTs = true
+				cursorRowid = null
+				continue
+			}
+			const last = rows[rows.length - 1]
+			if (scanningNullTs) {
+				cursorRowid = Number(last._rowid)
+			} else {
+				cursorTs = Number(last.ts)
+				cursorRowid = Number(last._rowid)
+			}
+		}
+		return out
 	}
 
 	function listRawChunksWithoutEmbedding(options = {}) {
+		const limit = options.limit ?? DEFAULT_RAW_LIST_LIMIT
+		const coldDays = Number.isFinite(options.coldDays) ? options.coldDays : DEFAULT_COLD_VECTOR_DAYS
+		const useWindow = Number.isFinite(coldDays) && coldDays > 0
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = useWindow ? nowMs - Math.floor(coldDays) * DAY_MS : null
+		const windowSql = useWindow ? ' AND (r.ts > ? OR (r.last_used_at IS NOT NULL AND r.last_used_at > ?))' : ''
+		const args = useWindow ? [cutoff, cutoff, limit] : [limit]
 		return prepare(
 				'SELECT rc.id AS id, rc.raw_id AS rawId, rc.chunk_index AS chunkIndex, ' + CHUNK_READ_TEXT_SQL + ' AS text' +
 					' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id' +
 					' WHERE rc.embedding IS NULL AND rc.skip_embed = 0 AND r.' + LIVE_FILTER +
+					windowSql +
 					' ORDER BY r.ts DESC, rc.chunk_index ASC LIMIT ?',
 			)
-			.all(options.limit ?? DEFAULT_RAW_LIST_LIMIT)
+			.all(...args)
 	}
 
 	function setRawChunkEmbeddingsBatch(entries) {
@@ -1755,12 +2089,12 @@ export function createRawMethods({
 		}
 	}
 
-	/** Drop derived vectors whose source row is no longer active. */
+	/** Drop orphan derived vectors whose source row was physically removed (or digest deleted/retired). */
 	function pruneStaleAuxEmbeddings() {
 		const changes = prepare(
 			`DELETE FROM aux_vec
-			WHERE (ref_type = 'fact' AND EXISTS (
-					SELECT 1 FROM mem_fact f WHERE f.id = aux_vec.ref_id AND f.valid_to IS NOT NULL
+			WHERE (ref_type = 'fact' AND NOT EXISTS (
+					SELECT 1 FROM mem_fact f WHERE f.id = aux_vec.ref_id
 				))
 				OR (ref_type = 'digest' AND EXISTS (
 					SELECT 1 FROM tool_digest d
@@ -1786,7 +2120,12 @@ export function createRawMethods({
 		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8
 		const minScore = Number.isFinite(options.minScore) ? options.minScore : -Infinity
 		const includePerson = options.includePerson !== false
-		const scope = options.scope
+		const scope =
+			options.scope?.kind === SCOPE_PROJECT ||
+			options.scope?.kind === SCOPE_PERSON ||
+			options.scope?.kind === SCOPE_ALL
+				? options.scope
+				: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
 		const refTypeSet = Array.isArray(options.refTypes) && options.refTypes.length > 0
 			? new Set(options.refTypes)
 			: options.refTypes instanceof Set && options.refTypes.size > 0
@@ -1795,10 +2134,20 @@ export function createRawMethods({
 
 		const hits = []
 		const dim = qUnit.length
-		const inactiveFacts =
-			refTypeSet === null || refTypeSet.has('fact')
-				? new Set(prepare('SELECT id FROM mem_fact WHERE valid_to IS NOT NULL').all().map((row) => row.id))
-				: null
+		const hasAtTs = Number.isFinite(options.atTs)
+		const includeHistory = options.includeHistory === true
+		let inactiveFacts = null
+		if (refTypeSet === null || refTypeSet.has('fact')) {
+			if (hasAtTs) {
+				inactiveFacts = new Set(
+					prepare('SELECT id FROM mem_fact WHERE valid_from > ? OR (valid_to IS NOT NULL AND valid_to <= ?)')
+						.all(options.atTs, options.atTs)
+						.map((row) => row.id),
+				)
+			} else if (!includeHistory) {
+				inactiveFacts = new Set(prepare('SELECT id FROM mem_fact WHERE valid_to IS NOT NULL').all().map((row) => row.id))
+			}
+		}
 		const inactiveDigests =
 			refTypeSet === null || refTypeSet.has('digest')
 				? new Set(
@@ -1807,23 +2156,32 @@ export function createRawMethods({
 							.map((row) => row.id),
 					)
 				: null
+		let count = 0
+		let sum = 0
+		let sumSq = 0
 		for (const entry of auxMap.values()) {
 			if (refTypeSet !== null && !refTypeSet.has(entry.refType)) continue
 			if (entry.refType === 'fact' && inactiveFacts !== null && inactiveFacts.has(entry.refId)) continue
 			if (entry.refType === 'digest' && inactiveDigests !== null && inactiveDigests.has(entry.refId)) continue
 			if (entry.unitVec.length !== dim) continue
-			if (scope?.kind === SCOPE_PROJECT) {
+			if (scope.kind === SCOPE_ALL) {
+				// Explicit all-scope search: no project filter.
+			} else if (scope.kind === SCOPE_PROJECT) {
 				const matchProj = entry.scopeKind === SCOPE_PROJECT && entry.scopeKey === scope.key
 				const matchPerson = includePerson && entry.scopeKind === SCOPE_PERSON
 				if (!matchProj && !matchPerson) continue
-			} else if (scope?.kind === SCOPE_PERSON) {
+			} else if (scope.kind === SCOPE_PERSON) {
 				if (entry.scopeKind !== SCOPE_PERSON) continue
 			}
 
 			let dot = 0
 			const v = entry.unitVec
 			for (let d = 0; d < dim; d += 1) dot += qUnit[d] * v[d]
-			if (!Number.isFinite(dot) || dot < minScore) continue
+			if (!Number.isFinite(dot)) continue
+			count += 1
+			sum += dot
+			sumSq += dot * dot
+			if (dot < minScore) continue
 			const sortScore = scope?.kind === SCOPE_PROJECT && entry.scopeKind === SCOPE_PROJECT ? dot * 1.06 : dot
 			hits.push({
 				refType: entry.refType,
@@ -1837,13 +2195,22 @@ export function createRawMethods({
 			})
 		}
 
+		const bgMean = count > 0 ? sum / count : 0
+		const bgStd = count > 1 ? Math.sqrt(Math.max(0, sumSq / count - bgMean * bgMean)) : 0
+		const denom = Math.max(bgStd, 0.03)
 		hits.sort((a, b) => b._sort - a._sort || b.ts - a.ts)
-		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => item)
+		return hits.slice(0, limit).map(({ _sort: _s, ...item }) => ({
+			...item,
+			corpusSize: count,
+			bgMean,
+			bgStd,
+			zScore: (item.similarity - bgMean) / denom,
+		}))
 	}
 
 	const DIGEST_REVISION_KEY = 'tool_digest_revision'
 	const DIGEST_FTS_SCHEMA_KEY = 'tool_digest_fts_schema'
-	const DIGEST_FTS_SCHEMA_VERSION = 2
+	const DIGEST_FTS_SCHEMA_VERSION = 4
 	function bumpDigestRevision() {
 		const prev = getMetaValue(DIGEST_REVISION_KEY)
 		let next = 1n
@@ -1864,7 +2231,7 @@ export function createRawMethods({
 		if (getMetaInt(DIGEST_FTS_SCHEMA_KEY) >= DIGEST_FTS_SCHEMA_VERSION) return 0
 		if (typeof db.isTransaction === 'boolean' && db.isTransaction) return 0
 		const rows = prepare(
-			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL',
+			'SELECT rowid, id, summary, entities, task_hint AS taskHint, meta_json AS metaJson, git_branch AS gitBranch FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL',
 		).all()
 		inTransaction(() => {
 			prepare('DELETE FROM tool_digest_fts').run()
@@ -1897,10 +2264,15 @@ export function createRawMethods({
 				? input.metaJson
 				: null
 		const ts = Number.isFinite(input.ts) ? input.ts : now()
+		const episodeId = typeof input.episodeId === 'string' && input.episodeId.trim() !== '' ? input.episodeId.trim() : null
+		const supersededBy = typeof input.supersededBy === 'string' && input.supersededBy.trim() !== '' ? input.supersededBy.trim() : null
+		const supersessionReason = typeof input.supersessionReason === 'string' && input.supersessionReason.trim() !== '' ? input.supersessionReason.trim() : null
+		const gitBranch = typeof input.gitBranch === 'string' && input.gitBranch.trim() !== '' ? input.gitBranch.trim() : null
+		const gitHead = typeof input.gitHead === 'string' && input.gitHead.trim() !== '' ? input.gitHead.trim() : null
 
 		const info = prepare(
-			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities, deleted_at, retired_at, task_hint, source_raw_ids, status, meta_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+			`INSERT INTO tool_digest (id, session_id, seq, ts, scope_kind, scope_key, summary, entities, deleted_at, retired_at, task_hint, source_raw_ids, status, meta_json, episode_id, superseded_by, supersession_reason, git_branch, git_head)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			id,
 			input.sessionId ?? null,
@@ -1914,20 +2286,17 @@ export function createRawMethods({
 			sourceRawIds !== null ? JSON.stringify(sourceRawIds) : null,
 			status,
 			metaJson,
+			episodeId,
+			supersededBy,
+			supersessionReason,
+			gitBranch,
+			gitHead,
 		)
-		const tokenInput = digestTokenInput({ summary, entities, taskHint, metaJson })
+		const tokenInput = digestTokenInput({ summary, entities, taskHint, metaJson, gitBranch })
 		const tokens = tokenizeForIndex(tokenInput)
 		if (tokens !== '') {
 			prepare('INSERT INTO tool_digest_fts (rowid, tokens) VALUES (?, ?)').run(Number(info.lastInsertRowid), tokens)
 		}
-		graphMethods.indexEntitiesForRef({
-			refType: 'digest',
-			refId: id,
-			text: summary,
-			scopeKey: input.scopeKey ?? PERSON_SCOPE_KEY,
-			ts,
-			extraEntities: entities,
-		})
 		bumpDigestRevision()
 		return id
 	}
@@ -1953,7 +2322,7 @@ export function createRawMethods({
 	function unretireToolDigest(id) {
 		if (typeof id !== 'string' || id === '') return false
 		const row = prepare(
-			'SELECT rowid, summary, entities, task_hint AS taskHint FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
+			'SELECT rowid, summary, entities, task_hint AS taskHint, meta_json AS metaJson, git_branch AS gitBranch FROM tool_digest WHERE id = ? AND deleted_at IS NULL AND retired_at IS NOT NULL',
 		).get(id)
 		if (!row) return false
 		return inTransaction(() => {
@@ -1992,7 +2361,7 @@ export function createRawMethods({
 		if (clean.length === 0) return []
 		const tier = selectScopeFilter(options.scope, options.includePerson === true)
 		const extra = extraRawFilters(options, false)
-		const filter = options.includeRetired === true ? NOT_DELETED : LIVE_FILTER
+		const filter = options.includeDeleted === true ? '1=1' : options.includeRetired === true ? NOT_DELETED : LIVE_FILTER
 		return prepare(
 			'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND ' + filter + tier.sql + extra.sql,
 		).all(JSON.stringify(clean), ...tier.args, ...extra.args)
@@ -2071,11 +2440,25 @@ export function createRawMethods({
 			extraSql += ' AND td.ts >= ?'
 			extraArgs.push(options.since)
 		}
+		if (Number.isFinite(options.until)) {
+			extraSql += ' AND td.ts <= ?'
+			extraArgs.push(options.until)
+		}
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') {
+			extraSql += ' AND td.session_id = ?'
+			extraArgs.push(options.sessionId)
+		}
 		const liveSql = ' AND ' + digestStatusClause(options, 'td.')
+		const excludeSuperseded = options.excludeSuperseded === true
+		if (excludeSuperseded) {
+			extraSql += ' AND td.superseded_by IS NULL'
+		}
+		const rankMode = options.rankMode === 'rrf' ? 'rrf' : 'bm25_grouped'
 		const isProjectScoped = options.scope?.kind === SCOPE_PROJECT && includePerson
-		const orderExpr = isProjectScoped
+		const baseOrderExpr = isProjectScoped
 			? " (CASE WHEN td.scope_kind = 'project' THEN 1.15 ELSE 1.0 END) * (-bm25(tool_digest_fts)) DESC, td.ts DESC"
 			: ' score DESC, td.ts DESC'
+		const orderExpr = ' (td.superseded_by IS NOT NULL) ASC,' + baseOrderExpr
 		const sql =
 			'SELECT ' + DIGEST_COLS_TD + ', -bm25(tool_digest_fts) AS score' +
 			' FROM tool_digest_fts JOIN tool_digest td ON td.rowid = tool_digest_fts.rowid' +
@@ -2102,6 +2485,29 @@ export function createRawMethods({
 				if (andHits.length >= limit) break
 			}
 		}
+		const hasActive = andHits.some((r) => r.supersededBy == null)
+		const hasSuperseded = andHits.some((r) => r.supersededBy != null)
+		if (hasActive && hasSuperseded) {
+			if (rankMode === 'rrf') {
+				const k = 60
+				const recencyOrder = [...andHits].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))
+				const recencyRank = new Map(recencyOrder.map((r, i) => [r.id, i]))
+				const scored = andHits.map((r, i) => ({
+					row: r,
+					active: r.supersededBy == null ? 0 : 1,
+					score: 1 / (k + i + 1) + 1 / (k + (recencyRank.get(r.id) ?? i) + 1),
+				}))
+				scored.sort((a, b) => a.active - b.active || b.score - a.score || (b.row.ts ?? 0) - (a.row.ts ?? 0))
+				return scored.map((s) => s.row)
+			}
+			const activeRows = []
+			const supRows = []
+			for (const r of andHits) {
+				if (r.supersededBy == null) activeRows.push(r)
+				else supRows.push(r)
+			}
+			return [...activeRows, ...supRows]
+		}
 		return andHits
 	}
 
@@ -2119,6 +2525,7 @@ export function createRawMethods({
 				includeDeleted: options.includeDeleted,
 				status: options.status,
 				since: options.since,
+				until: options.until,
 				limit: pool,
 			})
 			return {
@@ -2137,6 +2544,10 @@ export function createRawMethods({
 		if (Number.isFinite(options.since)) {
 			where.push('ts >= ?')
 			args.push(options.since)
+		}
+		if (Number.isFinite(options.until)) {
+			where.push('ts <= ?')
+			args.push(options.until)
 		}
 		const clause = ' WHERE ' + where.join(' AND ')
 		const rows = prepare(
@@ -2161,6 +2572,10 @@ export function createRawMethods({
 		const liveSql = ' AND ' + digestStatusClause(options, 'td.')
 		const sinceSql = Number.isFinite(options.since) ? ' AND td.ts >= ?' : ''
 		const sinceArgs = Number.isFinite(options.since) ? [options.since] : []
+		const untilSql = Number.isFinite(options.until) ? ' AND td.ts <= ?' : ''
+		const untilArgs = Number.isFinite(options.until) ? [options.until] : []
+		const timeSql = sinceSql + untilSql
+		const timeArgs = [...sinceArgs, ...untilArgs]
 		const parsed = query === '' ? null : buildSegmentedQuery(query)
 		const ctes = []
 		const queryArgs = []
@@ -2177,7 +2592,7 @@ export function createRawMethods({
 					SELECT td.rowid AS _rowid, ${DIGEST_COLS_TD},
 						0.0 AS _score, 0 AS _tier
 					FROM tool_digest td
-					WHERE 1 = 1${liveSql}${tierSql}${sinceSql}${extraSql}
+					WHERE 1 = 1${liveSql}${tierSql}${timeSql}${extraSql}
 				)`,
 			)
 		} else {
@@ -2220,7 +2635,7 @@ export function createRawMethods({
 					SELECT td.rowid AS _rowid, ${DIGEST_COLS_TD},
 						matched.score AS _score, matched.tier AS _tier
 					FROM matched JOIN tool_digest td ON td.rowid = matched.digest_rowid
-					WHERE 1 = 1${liveSql}${tierSql}${sinceSql}
+					WHERE 1 = 1${liveSql}${tierSql}${timeSql}
 				)`,
 			)
 			cursorMode = 'rank'
@@ -2228,8 +2643,8 @@ export function createRawMethods({
 		const baseSql = 'WITH ' + ctes.join(',\n')
 		const baseArgs =
 			cursorMode === 'rank'
-				? [...queryArgs, ...tier.args, ...sinceArgs]
-				: [...tier.args, ...sinceArgs, ...queryArgs]
+				? [...queryArgs, ...tier.args, ...timeArgs]
+				: [...tier.args, ...timeArgs, ...queryArgs]
 		const total = Number(prepare(baseSql + ' SELECT COUNT(*) AS n FROM candidates').get(...baseArgs)?.n ?? 0)
 		let cursorSql = ''
 		const cursorArgs = []
@@ -2284,6 +2699,392 @@ export function createRawMethods({
 		return row ? decodeDigestRow(row) : null
 	}
 
+	function cmdVerifyKind(category) {
+		if (category === '测试') return 'test'
+		if (category === '构建') return 'build'
+		if (category === '代码检查') return 'lint'
+		if (category === '脚本运行') return 'script'
+		return 'other'
+	}
+
+	function isFullSuiteCmdNorm(cmdNorm, verifyKind) {
+		if (verifyKind !== 'test' || !cmdNorm) return false
+		return !/(?:\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|_test\.(?:py|go)|test_[^\s]+\.py|\s--(?:grep|testNamePattern|filter|-test)\b|-k\s+|-run\s+)/i.test(cmdNorm)
+	}
+
+	function sigsMatch(oldSig, newSig) {
+		if (!oldSig || !newSig) return false
+		if (oldSig.verifyKind !== newSig.verifyKind) return false
+		if (oldSig.cmdNorm && newSig.cmdNorm && oldSig.cmdNorm === newSig.cmdNorm) return true
+		const oldFails = Array.isArray(oldSig.failingTests) ? oldSig.failingTests : []
+		const newFails = Array.isArray(newSig.failingTests) ? newSig.failingTests : []
+		if (oldFails.length > 0 && newFails.some((t) => oldFails.includes(t))) return true
+		const oldCodes = Array.isArray(oldSig.codes) ? oldSig.codes : []
+		const newCodes = Array.isArray(newSig.codes) ? newSig.codes : []
+		if (oldSig.targetPath && oldSig.targetPath === newSig.targetPath && oldCodes.some((c) => newCodes.includes(c))) return true
+		return false
+	}
+
+	function writeDigestMeta(id, meta, newStatus = null) {
+		const metaJson = JSON.stringify(meta)
+		if (newStatus !== null) {
+			prepare('UPDATE tool_digest SET status = ?, meta_json = ? WHERE id = ?').run(newStatus, metaJson, id)
+		} else {
+			prepare('UPDATE tool_digest SET meta_json = ? WHERE id = ?').run(metaJson, id)
+		}
+	}
+
+	function resolvePriorDigestErrors(newDigestId, opts = {}) {
+		const newRow = getToolDigest(newDigestId)
+		if (!newRow || !newRow.sessionId) return { resolvedIds: [], updated: [] }
+		const newMeta = newRow.meta && typeof newRow.meta === 'object' ? { ...newRow.meta } : {}
+		const passingCmds = (Array.isArray(newMeta.commands) ? newMeta.commands : [])
+			.filter((c) => c && c.ok === true)
+			.map((c) => {
+				const verifyKind = cmdVerifyKind(c.category)
+				const cmdNorm = normalizeCommandKey(c.cmd ?? '')
+				return { raw: c, verifyKind, cmdNorm, isFullSuite: isFullSuiteCmdNorm(cmdNorm, verifyKind) }
+			})
+		if (passingCmds.length === 0) return { resolvedIds: [], updated: [] }
+
+		const isGitAncestor = typeof opts?.isGitAncestor === 'function' ? opts.isGitAncestor : () => null
+		const openErrors = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND status = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts < ? ORDER BY ts DESC, seq DESC LIMIT 50',
+		).all(newRow.scopeKind, newRow.scopeKey, newRow.sessionId, 'error', newRow.ts).map(decodeDigestRow)
+		if (openErrors.length === 0) return { resolvedIds: [], updated: [] }
+		const newFiles = Array.isArray(newMeta.files) ? newMeta.files : []
+		const resolvedIds = []
+		const updated = []
+
+		inTransaction(() => {
+			for (const old of openErrors) {
+				const oldMeta = old.meta && typeof old.meta === 'object' ? { ...old.meta } : {}
+				if (old.gitBranch && newRow.gitBranch && old.gitBranch !== newRow.gitBranch) continue
+				let ancestorVerified = false
+				if (old.gitHead && newRow.gitHead && old.gitHead !== newRow.gitHead) {
+					const anc = isGitAncestor(old.gitHead, newRow.gitHead)
+					if (anc === false) {
+						oldMeta.resolution = {
+							state: 'invalidated_by_git_change',
+							byDigestId: newRow.id,
+							at: newRow.ts,
+							tier: 'git',
+							byCmd: null,
+							reason: 'non_ancestor_head',
+						}
+						writeDigestMeta(old.id, oldMeta, null)
+						updated.push({ oldId: old.id, state: 'invalidated_by_git_change', tier: 'git' })
+						continue
+					}
+					if (anc === true) ancestorVerified = true
+				}
+
+				const oldSigs = Array.isArray(oldMeta.errorSigs) ? oldMeta.errorSigs : []
+				const oldCmds = Array.isArray(oldMeta.commands) ? oldMeta.commands : []
+				const oldFiles = Array.isArray(oldMeta.files) ? oldMeta.files : []
+				const oldFails = Array.isArray(oldMeta.failingTests) ? oldMeta.failingTests : []
+				const interveningEdit = () => {
+					if (newFiles.length > 0 || ancestorVerified) return true
+					const between = prepare(
+						'SELECT meta_json AS metaJson FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts > ? AND ts < ? LIMIT 50',
+					).all(newRow.scopeKind, newRow.scopeKey, newRow.sessionId, old.ts, newRow.ts)
+					return between.some((r) => {
+						const m = parseJsonObject(r.metaJson)
+						return Array.isArray(m?.files) && m.files.length > 0
+					})
+				}
+
+				let outcome = null
+				const sigCandidates = oldSigs.length > 0 ? oldSigs : [null]
+				for (const sig of sigCandidates) {
+					const oldVerifyKind = sig?.verifyKind ?? cmdVerifyKind(oldCmds.find((c) => c && c.ok === false)?.category)
+					const oldCmdNorm = sig?.cmdNorm ?? normalizeCommandKey(oldCmds.find((c) => c && c.ok === false)?.cmd ?? '')
+					const oldIsFullSuite = sig?.isFullSuite ?? isFullSuiteCmdNorm(oldCmdNorm, oldVerifyKind)
+					const oldTests = oldCmds.find((c) => c && c.ok === false && cmdVerifyKind(c.category) === oldVerifyKind)?.tests ?? null
+					const oldCodes = Array.isArray(sig?.codes) ? sig.codes : []
+
+					const compatible = passingCmds.filter((c) => c.verifyKind === oldVerifyKind && oldVerifyKind !== 'other')
+					if (compatible.length === 0) continue
+					const valid = compatible.filter((cand) => {
+						const t = cand.raw.tests
+						if (cand.verifyKind !== 'test' || !t || typeof t !== 'object') return true
+						return !(t.executed === 0 || t.passed === 0 || Number(t.failed ?? 0) > 0)
+					})
+					if (valid.length === 0) continue
+					const exact = valid.find((cand) => oldCmdNorm && cand.cmdNorm === oldCmdNorm)
+					const fullSuite = valid.find((cand) => cand.isFullSuite)
+					const chosen = oldIsFullSuite ? fullSuite ?? exact ?? valid[0] : exact ?? fullSuite ?? valid[0]
+
+					let state = null
+					let tier = 'cmd'
+					let reason = 'matched'
+					if (!interveningEdit()) {
+						state = 'passed_without_edit'
+						reason = 'no_edit_in_between'
+					} else {
+						const tNew = chosen.raw.tests
+						const skipDelta =
+							chosen.verifyKind === 'test' &&
+							oldTests &&
+							tNew &&
+							((Number(tNew.skipped ?? 0) > Number(oldTests.skipped ?? 0)) ||
+								(oldIsFullSuite && chosen.isFullSuite && Number.isFinite(tNew.executed) && Number.isFinite(oldTests.executed) && tNew.executed < oldTests.executed))
+						if (skipDelta) {
+							state = 'partially_fixed'
+							reason = 'scope_or_skip_changed'
+						} else if ((oldCmdNorm && chosen.cmdNorm === oldCmdNorm) || chosen.isFullSuite) {
+							state = 'fixed'
+							tier = 'cmd'
+							reason = chosen.isFullSuite ? 'full_suite_passed' : 'same_cmd_passed'
+						} else if (oldIsFullSuite && !chosen.isFullSuite) {
+							const coveredAll = oldFails.length > 0 && oldFails.every((f) => chosen.cmdNorm.toLowerCase().includes(f.toLowerCase()))
+							if (coveredAll) {
+								state = 'fixed'
+								tier = 'test'
+								reason = 'failing_tests_covered'
+							} else {
+								state = 'partially_fixed'
+								tier = 'test'
+								reason = 'narrow_pass_for_full_suite'
+							}
+						} else if (oldCodes.length > 0 && oldFiles.some((f) => newFiles.includes(f))) {
+							state = 'likely_fixed'
+							tier = 'code_file'
+							reason = 'shared_file_same_verify_kind'
+						}
+					}
+					if (!state) continue
+					outcome = { state, tier, reason, chosen }
+					break
+				}
+				if (!outcome) continue
+				const { state, tier, reason, chosen } = outcome
+				oldMeta.resolution = {
+					state,
+					byDigestId: newRow.id,
+					at: newRow.ts,
+					tier,
+					byCmd: chosen.raw.cmd ?? null,
+					reason,
+				}
+				// Strict invariant: ONLY state === 'fixed' transitions status column to 'fixed'.
+				writeDigestMeta(old.id, oldMeta, state === 'fixed' ? 'fixed' : null)
+				updated.push({ oldId: old.id, state, tier })
+				if (state === 'fixed') resolvedIds.push(old.id)
+			}
+			if (resolvedIds.length > 0) {
+				newMeta.resolvedErrorIds = resolvedIds
+				writeDigestMeta(newRow.id, newMeta, null)
+			}
+			if (updated.length > 0) bumpDigestRevision()
+		})
+		return { resolvedIds, updated }
+	}
+
+	function annotateRegressedErrors(newErrorDigestId) {
+		const newErr = getToolDigest(newErrorDigestId)
+		if (!newErr || newErr.status !== 'error' || !newErr.sessionId) return []
+		const newMeta = newErr.meta && typeof newErr.meta === 'object' ? { ...newErr.meta } : {}
+		const newSigs = Array.isArray(newMeta.errorSigs) ? newMeta.errorSigs : []
+		if (newSigs.length === 0) return []
+
+		const priorFixed = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND status = ? AND deleted_at IS NULL AND retired_at IS NULL AND ts < ? ORDER BY ts DESC, seq DESC LIMIT 50',
+		).all(newErr.scopeKind, newErr.scopeKey, newErr.sessionId, 'fixed', newErr.ts).map(decodeDigestRow)
+		if (priorFixed.length === 0) return []
+
+		const reopenedIds = []
+		inTransaction(() => {
+			for (const old of priorFixed) {
+				if ((old.gitBranch ?? null) !== (newErr.gitBranch ?? null)) continue
+				const oldMeta = old.meta && typeof old.meta === 'object' ? { ...old.meta } : {}
+				const oldSigs = Array.isArray(oldMeta.errorSigs) ? oldMeta.errorSigs : []
+				const matched = oldSigs.some((os) => newSigs.some((ns) => sigsMatch(os, ns)))
+				if (!matched) continue
+				oldMeta.reopenedBy = newErr.id
+				oldMeta.reopenedAt = newErr.ts
+				// Append-only invariant: NEVER flip old.status back to 'error'.
+				writeDigestMeta(old.id, oldMeta, null)
+				reopenedIds.push(old.id)
+			}
+			if (reopenedIds.length > 0) {
+				newMeta.regressionOf = reopenedIds[0]
+				writeDigestMeta(newErr.id, newMeta, null)
+				bumpDigestRevision()
+			}
+		})
+		return reopenedIds
+	}
+
+	function listActiveEpisodeTurnsForSession(sessionId, scopeKind, scopeKey) {
+		if (typeof sessionId !== 'string' || sessionId === '') return []
+		const latest = prepare(
+			'SELECT episode_id AS episodeId FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC, seq DESC LIMIT 1',
+		).get(scopeKind, scopeKey, sessionId)
+		if (!latest?.episodeId) return []
+		return prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE scope_kind = ? AND scope_key = ? AND session_id = ? AND episode_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts ASC, seq ASC',
+		).all(scopeKind, scopeKey, sessionId, latest.episodeId).map(decodeDigestRow)
+	}
+
+	function listToolEpisodes(options = {}) {
+		const includePerson = options.includePerson !== false
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 50
+		const offset = Number.isInteger(options.offset) && options.offset >= 0 ? options.offset : 0
+		const tier = selectScopeFilter(options.scope ?? (options.scopeKind ? { kind: options.scopeKind, key: options.scopeKey } : null), includePerson)
+		const where = ['deleted_at IS NULL', 'retired_at IS NULL']
+		const args = []
+		if (tier.sql !== '') {
+			where.push(tier.sql.replace(/^\s*AND\s+/i, ''))
+			args.push(...tier.args)
+		}
+		if (typeof options.sessionId === 'string' && options.sessionId !== '') {
+			where.push('session_id = ?')
+			args.push(options.sessionId)
+		}
+		const rows = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE ' + where.join(' AND ') + ' ORDER BY ts ASC, seq ASC',
+		).all(...args).map(decodeDigestRow)
+
+		const groups = new Map()
+		for (const row of rows) {
+			const key = row.episodeId ?? row.id
+			let list = groups.get(key)
+			if (!list) {
+				list = []
+				groups.set(key, list)
+			}
+			list.push(row)
+		}
+		const episodes = []
+		for (const [episodeId, turns] of groups) {
+			const first = turns[0]
+			const last = turns[turns.length - 1]
+			const filesSet = new Set()
+			for (const t of turns) {
+				for (const f of Array.isArray(t.meta?.files) ? t.meta.files : []) {
+					if (typeof f === 'string' && f !== '') filesSet.add(f)
+				}
+			}
+			const hasError = turns.some((t) => t.status === 'error')
+			const hasFixed = turns.some((t) => t.status === 'fixed')
+			const title = resolveActiveEpisodeHint(turns) || first.summary
+			episodes.push({
+				episodeId,
+				sessionId: first.sessionId,
+				scopeKind: first.scopeKind,
+				scopeKey: first.scopeKey,
+				title,
+				turnCount: turns.length,
+				startTs: first.ts,
+				endTs: last.ts,
+				gitBranch: last.gitBranch ?? first.gitBranch ?? null,
+				status: hasError ? 'error' : hasFixed ? 'fixed' : last.status ?? 'ok',
+				files: [...filesSet],
+				turns,
+			})
+		}
+		episodes.sort((a, b) => b.endTs - a.endTs)
+		return {
+			rows: episodes.slice(offset, offset + limit),
+			total: episodes.length,
+		}
+	}
+
+	function recomputeEpisodesForSession(sessionId, config = {}) {
+		if (typeof sessionId !== 'string' || sessionId === '') return 0
+		const rows = prepare(
+			'SELECT ' + DIGEST_COLS + ' FROM tool_digest WHERE session_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts ASC, seq ASC',
+		).all(sessionId).map(decodeDigestRow)
+		if (rows.length === 0) return 0
+		let activeTurns = []
+		let updated = 0
+		const updateStmt = prepare('UPDATE tool_digest SET episode_id = ?, meta_json = ? WHERE id = ?')
+		inTransaction(() => {
+			for (const row of rows) {
+				const assign = determineEpisodeAssignment(activeTurns, row, config)
+				const meta = row.meta && typeof row.meta === 'object' ? { ...row.meta } : {}
+				const prevReason = meta.episodeSplitReason ?? null
+				const nextReason = assign.splitReason ?? null
+				if (row.episodeId !== assign.episodeId || prevReason !== nextReason) {
+					meta.episodeSplitReason = nextReason
+					updateStmt.run(assign.episodeId, JSON.stringify(meta), row.id)
+					updated += 1
+				}
+				const nextRow = { ...row, episodeId: assign.episodeId }
+				if (assign.isNewEpisode) activeTurns = [nextRow]
+				else activeTurns.push(nextRow)
+			}
+			if (updated > 0) bumpDigestRevision()
+		})
+		return updated
+	}
+
+	function markSupersededDigests(newDigestId, opts = {}) {
+		const newRow = getToolDigest(newDigestId)
+		if (!newRow || newRow.status !== 'ok' || newRow.deletedAt != null || newRow.retiredAt != null) return []
+		const newBranch = typeof newRow.gitBranch === 'string' ? newRow.gitBranch.trim() : ''
+		if (newBranch === '') return []
+		const newHead = typeof newRow.gitHead === 'string' ? newRow.gitHead.trim() : ''
+		if (newHead === '') return []
+		const newBlobs = newRow.meta?.fileBlobs && typeof newRow.meta.fileBlobs === 'object' ? newRow.meta.fileBlobs : null
+		if (!newBlobs || Object.keys(newBlobs).length === 0) return []
+		const isGitAncestor = typeof opts.isGitAncestor === 'function' ? opts.isGitAncestor : () => false
+		const candidates = prepare(
+			'SELECT ' + DIGEST_COLS +
+			' FROM tool_digest' +
+			' WHERE scope_kind = ? AND scope_key = ? AND git_branch = ?' +
+			' AND ts < ? AND deleted_at IS NULL AND retired_at IS NULL AND superseded_by IS NULL' +
+			' ORDER BY ts DESC LIMIT 100',
+		).all(newRow.scopeKind, newRow.scopeKey, newBranch, newRow.ts).map(decodeDigestRow)
+
+		const updateStmt = prepare(
+			'UPDATE tool_digest SET superseded_by = ?, supersession_reason = ?, meta_json = ? WHERE id = ?',
+		)
+		const supersededIds = []
+		const now = Date.now()
+		inTransaction(() => {
+			for (const oldRow of candidates) {
+				if (oldRow.id === newRow.id) continue
+				if (oldRow.sessionId === newRow.sessionId) continue
+				if (oldRow.status === 'error' || oldRow.status === 'fixed') continue
+				if (Array.isArray(oldRow.meta?.fixed) && oldRow.meta.fixed.length > 0) continue
+				if (oldRow.meta?.resolution?.state === 'fixed') continue
+				if (oldRow.supersededBy != null) continue
+				const oldBranch = typeof oldRow.gitBranch === 'string' ? oldRow.gitBranch.trim() : ''
+				if (oldBranch === '' || oldBranch !== newBranch) continue
+				const oldHead = typeof oldRow.gitHead === 'string' ? oldRow.gitHead.trim() : ''
+				if (oldHead === '') continue
+				const oldBlobs = oldRow.meta?.fileBlobs && typeof oldRow.meta.fileBlobs === 'object' ? oldRow.meta.fileBlobs : null
+				if (!oldBlobs) continue
+				const oldFiles = Object.keys(oldBlobs)
+				if (oldFiles.length === 0) continue
+				const overlapFiles = oldFiles.filter((f) => typeof newBlobs[f] === 'string' && newBlobs[f] !== '')
+				if (overlapFiles.length !== oldFiles.length) continue
+				if (overlapFiles.some((f) => oldBlobs[f] === newBlobs[f])) continue
+				let ancestor = false
+				try {
+					ancestor = isGitAncestor(oldHead, newHead) === true
+				} catch {
+					ancestor = false
+				}
+				if (!ancestor) continue
+				const meta = oldRow.meta && typeof oldRow.meta === 'object' ? { ...oldRow.meta } : {}
+				meta.supersession = {
+					byDigestId: newRow.id,
+					at: now,
+					reason: 'ancestry_blob_replaced',
+					ancestorVerified: true,
+					changedBlobs: overlapFiles,
+				}
+				updateStmt.run(newRow.id, 'ancestry_blob_replaced', JSON.stringify(meta), oldRow.id)
+				supersededIds.push(oldRow.id)
+			}
+			if (supersededIds.length > 0) bumpDigestRevision()
+		})
+		return supersededIds
+	}
+
 	function getEngineStats() {
 		const outer = !db.isTransaction
 		if (outer) db.exec('BEGIN DEFERRED')
@@ -2306,8 +3107,6 @@ export function createRawMethods({
 				activeFacts: g.activeFacts,
 				supersededFacts: g.supersededFacts,
 				totalFacts: g.totalFacts,
-				nodes: g.nodes,
-				edges: g.edges,
 			}
 		} catch (error) {
 			if (outer) {
@@ -2328,21 +3127,184 @@ export function createRawMethods({
 		return row?.seq ?? null
 	}
 
-	function getRawNeighbors(sessionId, seq) {
+	function getRawNeighbors(sessionId, seq, options = {}) {
 		if (typeof sessionId !== 'string' || sessionId === '' || !Number.isFinite(seq)) {
 			return { prev: null, next: null }
 		}
-		const side = (clause, order) =>
-			prepare(
-				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
-					' AND seq ' + clause + ' ? ORDER BY seq ' + order + ' LIMIT 1',
-			).get(sessionId, seq) ?? null
+		const hasMaxTs = Number.isFinite(options?.maxTs)
+		const tsClause = hasMaxTs ? ' AND ts <= ?' : ''
+		const side = (clause, order) => {
+			const args = hasMaxTs ? [sessionId, seq, options.maxTs] : [sessionId, seq]
+			return (
+				prepare(
+					'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
+						' AND seq ' + clause + ' ?' + tsClause + ' ORDER BY seq ' + order + ' LIMIT 1',
+				).get(...args) ?? null
+			)
+		}
 		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
+	}
+
+	function getRawContextWindow(options = {}) {
+		const sessionId = options.sessionId
+		const seq = options.seq
+		if (typeof sessionId !== 'string' || sessionId === '' || !Number.isFinite(seq)) {
+			return { before: [], after: [] }
+		}
+		const depthBefore = Math.max(0, Math.min(8, Number.isInteger(options.depthBefore) ? options.depthBefore : 3))
+		const depthAfter = Math.max(0, Math.min(8, Number.isInteger(options.depthAfter) ? options.depthAfter : 3))
+		const includePerson = options.includePerson !== false
+		const tier = selectScopeFilter(options.scope, includePerson)
+		const hasMaxTs = Number.isFinite(options.maxTs)
+		const tsClause = hasMaxTs ? ' AND ts <= ?' : ''
+		const runSide = (clause, order, limit) => {
+			if (limit <= 0) return []
+			const args = [sessionId, seq, ...tier.args]
+			if (hasMaxTs) args.push(options.maxTs)
+			args.push(limit)
+			return prepare(
+				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
+					' AND seq ' + clause + ' ?' + tier.sql + tsClause + ' ORDER BY seq ' + order + ' LIMIT ?',
+			).all(...args)
+		}
+		const before = runSide('<', 'DESC', depthBefore).reverse()
+		const after = runSide('>', 'ASC', depthAfter)
+		return { before, after }
+	}
+
+	function resolveRawAnchorContext(options = {}) {
+		const anchorId = typeof options.anchorId === 'string' ? options.anchorId.trim() : ''
+		if (anchorId === '') {
+			return { ok: false, code: 'anchor_unavailable', status: 'not_found', anchorId }
+		}
+		const row = getRaw(anchorId, { includeDeleted: true })
+		if (!row) {
+			return { ok: false, code: 'anchor_unavailable', status: 'not_found', anchorId }
+		}
+		if (row.deletedAt !== null && row.deletedAt !== undefined) {
+			return { ok: false, code: 'anchor_unavailable', status: 'deleted', anchorId }
+		}
+		if (row.retiredAt !== null && row.retiredAt !== undefined) {
+			return { ok: false, code: 'anchor_unavailable', status: 'retired', anchorId }
+		}
+		const scope = options.scope
+		const includePerson = options.includePerson !== false
+		if (scope && scope.kind !== SCOPE_ALL) {
+			let inScope = false
+			if (scope.kind === SCOPE_PROJECT) {
+				inScope =
+					(row.scopeKind === SCOPE_PROJECT && row.scopeKey === scope.key) ||
+					(includePerson && row.scopeKind === SCOPE_PERSON)
+			} else if (scope.kind === SCOPE_PERSON) {
+				inScope = row.scopeKind === SCOPE_PERSON
+			}
+			if (!inScope) {
+				return { ok: false, code: 'anchor_unavailable', status: 'out_of_scope', anchorId }
+			}
+		}
+		const depth = Number.isInteger(options.depth) ? Math.max(1, Math.min(8, options.depth)) : 3
+		const { before, after } = getRawContextWindow({
+			sessionId: row.sessionId,
+			seq: row.seq,
+			depthBefore: depth,
+			depthAfter: depth,
+			scope,
+			includePerson,
+			maxTs: options.maxTs,
+		})
+		return { ok: true, anchor: row, before, after }
+	}
+
+	function getRawVectorStatus(ids, options = {}) {
+		const list = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
+		const result = new Map()
+		if (list.length === 0) return result
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const coldDays = Number.isFinite(options.coldDays) && options.coldDays >= 1 ? Math.floor(options.coldDays) : DEFAULT_COLD_VECTOR_DAYS
+		const cutoff = nowMs - coldDays * DAY_MS
+		const rows = prepare(
+			'SELECT r.id, r.text, r.ts, r.last_used_at, ' +
+				'(r.embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = r.id AND rc.embedding IS NOT NULL)) AS hasVec ' +
+				'FROM raw r WHERE r.id IN (SELECT value FROM json_each(?)) AND r.' + LIVE_FILTER,
+		).all(JSON.stringify(list))
+		for (const row of rows) {
+			const hasAnyVector = Boolean(row.hasVec)
+			const embeddable = isEmbeddableRawText(row.text)
+			const baseTs = Number.isFinite(row.ts) ? row.ts : 0
+			const activityTs = Number.isFinite(row.last_used_at) ? Math.max(baseTs, row.last_used_at) : baseTs
+			const coldEligibleNoVector = !hasAnyVector && embeddable && Number.isFinite(row.ts) && activityTs <= cutoff
+			result.set(row.id, { hasAnyVector, embeddable, coldEligibleNoVector })
+		}
+		return result
+	}
+
+	function touchRawUsage(ids, options = {}) {
+		const list = Array.isArray(ids)
+			? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))]
+			: []
+		if (list.length === 0) return 0
+		const at = Number.isFinite(options.now) ? options.now : now()
+		const throttleMs = Number.isFinite(options.throttleMs) && options.throttleMs >= 0 ? options.throttleMs : DAY_MS
+		const stmt = prepare(
+			'UPDATE raw SET use_count = COALESCE(use_count, 0) + 1, last_used_at = ?' +
+				' WHERE id = ? AND ' + LIVE_FILTER +
+				' AND (last_used_at IS NULL OR (? - last_used_at) >= ?)',
+		)
+		let touched = 0
+		inTransaction(() => {
+			for (const id of list) {
+				touched += Number(stmt.run(at, id, at, throttleMs).changes ?? 0)
+			}
+		})
+		return touched
+	}
+
+	function isFullEmbedRebuildPending() {
+		return getMetaInt(EMBED_FULL_REBUILD_META_KEY) === 1
+	}
+
+	function setFullEmbedRebuildPending(flag) {
+		setMetaInt(EMBED_FULL_REBUILD_META_KEY, flag ? 1 : 0)
+	}
+
+	function unloadColdRawVectors(options = {}) {
+		const coldDays = Number.isFinite(options.coldDays) && options.coldDays >= 1 ? Math.floor(options.coldDays) : DEFAULT_COLD_VECTOR_DAYS
+		const nowMs = Number.isFinite(options.now) ? options.now : now()
+		const cutoff = nowMs - coldDays * DAY_MS
+		let chunksCleared = 0
+		const ids = inTransaction(() => {
+			const rows = prepare(
+				'SELECT id FROM raw WHERE ' +
+					LIVE_FILTER +
+					' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?)' +
+					' AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))' +
+					' AND id NOT IN (' +
+					ACTIVE_FACT_CITED_RAW_SUBQUERY +
+					') AND id NOT IN (' +
+					DIGEST_CITED_RAW_SUBQUERY +
+					')',
+			).all(cutoff, cutoff)
+			const clearRaw = prepare('UPDATE raw SET embedding = NULL WHERE id = ? AND embedding IS NOT NULL')
+			const clearChunks = prepare('UPDATE raw_chunk SET embedding = NULL WHERE raw_id = ? AND embedding IS NOT NULL')
+			const matched = []
+			for (const row of rows) {
+				clearRaw.run(row.id)
+				chunksCleared += Number(clearChunks.run(row.id).changes ?? 0)
+				matched.push(row.id)
+			}
+			return matched
+		})
+		if (ids.length > 0) vecIndex.markDeletedMany(ids)
+		return { unloaded: ids.length, chunksCleared, ids }
 	}
 
 	return {
 		insertRaw,
 		insertRawBatch,
+		touchRawUsage,
+		isFullEmbedRebuildPending,
+		setFullEmbedRebuildPending,
+		unloadColdRawVectors,
 		getRaw,
 		getRawsByIds,
 		softDeleteRaw,
@@ -2396,6 +3358,12 @@ export function createRawMethods({
 		deleteToolDigest,
 		getDigestTurnRaws,
 		getToolDigest,
+		resolvePriorDigestErrors,
+		annotateRegressedErrors,
+		listActiveEpisodeTurnsForSession,
+		listToolEpisodes,
+		recomputeEpisodesForSession,
+		markSupersededDigests,
 		searchToolDigests,
 		listToolDigests,
 		listToolDigestPage,
@@ -2407,5 +3375,8 @@ export function createRawMethods({
 		...graphMethods,
 		latestRawSeq,
 		getRawNeighbors,
+		getRawContextWindow,
+		resolveRawAnchorContext,
+		getRawVectorStatus,
 	}
 }
