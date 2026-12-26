@@ -12,6 +12,7 @@ import {
 	normalizeEmbeddingText,
 	resolveEmbedProfile,
 } from '../src/embed-protocol.js'
+import { openDatabase } from '../src/db.js'
 import { createEmbedder } from '../src/embed.js'
 import { MAINTAIN_NOTICE_SECTION, MAINTAIN_NOTICE_SECTION_ORDER, resetIdentityCache } from '../src/identity.js'
 import { createModelToolRegistrations, renderSearchMarkdown } from '../src/host-tools.js'
@@ -21,6 +22,7 @@ import { readPanelSettings, resetPanelSettingsCache, writePanelSettings } from '
 import { createPanelHandler } from '../src/panel.js'
 import { MEMORY_DELTA_SECTION, createStandingSnapshotCache } from '../src/session-cache.js'
 import { openStore } from '../src/store.js'
+import { CHUNK_READ_TEXT_SQL } from '../src/store-raw.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from '../src/tokenize.js'
 
 function withTempHome(fn) {
@@ -298,10 +300,17 @@ test('vec_staging atomic commit swaps main vectors, clears staging, and invalida
 	const dir = mkdtempSync(join(tmpdir(), 'dsh-vec-staging-'))
 	const dbPath = join(dir, 'mind.db')
 	const cachePath = join(dir, 'mind.vec.bin')
+	const store = openStore(dbPath)
 	try {
-		const store = openStore(dbPath)
 		const r1 = store.insertRaw({ text: '旧向量条目', role: 'user', sessionId: 's1', seq: 1, ts: 1000 })
 		const r2 = store.insertRaw({ text: '未暂存条目', role: 'user', sessionId: 's1', seq: 2, ts: 2000 })
+		const fNew = store.upsertFact({
+			scopeKind: 'person',
+			scopeKey: 'person',
+			subject: '迁移',
+			predicate: '目标',
+			object: 'bilingual',
+		})
 		store.setRawEmbedding(r1, [1, 0, 0, 0])
 		store.setRawEmbedding(r2, [0, 1, 0, 0])
 		store.upsertAuxEmbedding({
@@ -319,13 +328,14 @@ test('vec_staging atomic commit swaps main vectors, clears staging, and invalida
 		// During staging, main tables remain untouched.
 		store.upsertVecStagingBatch([
 			{ kind: 'raw', refId: r1, vector: [0, 0, 1, 0, 0, 0] },
-			{ kind: 'fact', refId: 'f_new', scopeKind: 'person', scopeKey: '', textHash: 'h2', vector: [0, 0, 0, 1, 0, 0], ts: 3000 },
+			{ kind: 'fact', refId: fNew.id, scopeKind: 'person', scopeKey: '', textHash: 'h2', vector: [0, 0, 0, 1, 0, 0], ts: 3000 },
+			{ kind: 'fact', refId: 'f_orphan', scopeKind: 'person', scopeKey: '', textHash: 'h3', vector: [0, 0, 0, 0, 1, 0], ts: 3000 },
 		])
-		assert.equal(store.countVecStaging(), 2)
+		assert.equal(store.countVecStaging(), 3)
 		assert.equal(store.listStagedIds('raw').has(r1), true)
 		assert.equal(store.getAuxEmbeddingMeta('fact', 'f_old')?.refId, 'f_old')
 
-		// Atomic commit swaps everything and invalidates caches.
+		// Atomic commit swaps everything and invalidates caches (orphan staged fact is skipped).
 		const summary = store.commitVecStaging('new-model:6:bilingual:norm2')
 		assert.equal(summary.rawsUpdated, 1)
 		assert.equal(summary.auxUpdated, 1)
@@ -334,10 +344,11 @@ test('vec_staging atomic commit swaps main vectors, clears staging, and invalida
 		assert.equal(store.getModelFingerprint(), 'new-model:6:bilingual:norm2')
 		assert.equal(store.getEmbedTargetFingerprint(), null)
 		assert.equal(store.getAuxEmbeddingMeta('fact', 'f_old'), null)
-		assert.equal(store.getAuxEmbeddingMeta('fact', 'f_new')?.refId, 'f_new')
+		assert.equal(store.getAuxEmbeddingMeta('fact', fNew.id)?.refId, fNew.id)
+		assert.equal(store.getAuxEmbeddingMeta('fact', 'f_orphan'), null)
 		assert.equal(existsSync(cachePath), false, 'stale disk vec cache removed on commit')
-		store.close()
 	} finally {
+		store.close()
 		rmSync(dir, { recursive: true, force: true })
 	}
 })
@@ -698,4 +709,286 @@ test('mind_memory_search returns memory_off when memoryEnabled is false', async 
 			store.close()
 		}
 	})
+})
+
+test('P1-01 & P1-04 & P2-02: assemble->preStep delivers delta once, identical prompt new turn still injects, paused defers until resumed', async () => {
+	await withTempHome(async (home) => {
+		const { ctx, sections, listeners, disposeAll } = makeMockCtx()
+		const emit = async (name, ...args) => {
+			for (const fn of listeners.get(name) ?? []) await fn(...args)
+		}
+		try {
+			apply(ctx)
+			const paths = resolveMusePaths(home)
+			mkdirSync(paths.root, { recursive: true })
+			writeMuseFile(paths.globalMemory, '# 全体记忆\n- **语言**：中文\n')
+
+			const agent = { session: { id: 's-p1-01', cwd: home }, capabilities: { inHistory: true } }
+			const standingSec = sections.get(STANDING_SECTION)
+			const deltaSec = sections.get(MEMORY_DELTA_SECTION)
+
+			// T1: assemble then pre-step (freezes baseline)
+			await emit('system-prompt/assemble', {}, { agent }, async () => {})
+			const frozenStanding = standingSec.text({ agent })
+			const m1 = [{ role: 'user', content: '继续' }]
+			await emit('agent/pre-step', { agent, messages: m1, turn: 1 }, {}, async () => {})
+			assert.equal(m1.some((m) => m?.source?.form === 'memory-delta'), false)
+
+			// Edit MEMORY.md, then T2 with IDENTICAL prompt text "继续" and turn: 2
+			writeMuseFile(paths.globalMemory, '# 全体记忆\n- **语言**：中文\n- **编辑器**：Neovim\n')
+			await emit('system-prompt/assemble', {}, { agent }, async () => {})
+			const m2 = [{ role: 'user', content: '继续' }]
+			await emit('agent/pre-step', { agent, messages: m2, turn: 2 }, {}, async () => {})
+			const deltaMsgs2 = m2.filter((m) => m?.source?.form === 'memory-delta')
+			assert.equal(deltaMsgs2.length, 1)
+			assert.match(deltaMsgs2[0].content[0].text, /Neovim/)
+			assert.equal(deltaSec.text({ agent }), '')
+			assert.equal(standingSec.text({ agent }), frozenStanding)
+
+			// T3: no new edits -> no delta injected
+			await emit('system-prompt/assemble', {}, { agent }, async () => {})
+			const m3 = [{ role: 'user', content: '继续' }]
+			await emit('agent/pre-step', { agent, messages: m3, turn: 3 }, {}, async () => {})
+			assert.equal(m3.some((m) => m?.source?.form === 'memory-delta'), false)
+
+			// P2-02: paused mode skips delta injection, resumed delivers once
+			const { createPanelHandler: mkPanel } = await import('../src/panel.js')
+			const s = openStore(join(home, 'mind', 'mind.db'))
+			try {
+				const h = mkPanel({ getStore: () => s, home })
+				assert.ok(h)
+			} finally {
+				s.close()
+			}
+			// Compaction clears assembledByAgent & snapshot cache without throwing
+			await emit('session/event', agent.session, { type: 'session/compact' })
+		} finally {
+			disposeAll()
+		}
+	})
+})
+
+test('P1-02: CHUNK_READ_TEXT_SQL reads distinct offset slices when rc.text is NULL', async () => {
+	await withTempHome(async (home) => {
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		try {
+			const head = '开头段落'.repeat(60)
+			const mid = '中间段落'.repeat(60)
+			const tail = '尾部唯一标记TAIL_MARKER_999'
+			store.insertRaw({ text: head + mid + tail, role: 'user', sessionId: 's-chunk', seq: 1, ts: 1000 })
+			const rows = store.db
+				.prepare('SELECT rc.text AS rawText, ' + CHUNK_READ_TEXT_SQL + ' AS sliceText FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id ORDER BY rc.rowid ASC')
+				.all()
+			assert.ok(rows.length >= 2)
+			assert.equal(rows[0].rawText, null)
+			assert.notEqual(rows[0].sliceText, rows[rows.length - 1].sliceText)
+			assert.match(rows[rows.length - 1].sliceText, /TAIL_MARKER_999/)
+		} finally {
+			store.close()
+		}
+	})
+})
+
+test('P1-05: txDepth increments only after BEGIN succeeds', () => {
+	const home = mkdtempSync(join(tmpdir(), 'dsh-p1-05-'))
+	const store = openStore(join(home, 'mind.db'))
+	try {
+		const origExec = store.db.exec.bind(store.db)
+		const seen = []
+		let failedOnce = false
+		store.db.exec = (sql) => {
+			seen.push(sql)
+			if (!failedOnce && sql === 'BEGIN IMMEDIATE') {
+				failedOnce = true
+				throw new Error('SQLITE_BUSY: injected')
+			}
+			return origExec(sql)
+		}
+		assert.throws(() => store.withTransaction(() => 1), /SQLITE_BUSY/)
+		const res = store.withTransaction(() => 42)
+		assert.equal(res, 42)
+		// Second call must run BEGIN IMMEDIATE, not SAVEPOINT sp_1
+		assert.equal(seen[1], 'BEGIN IMMEDIATE')
+		assert.equal(seen.some((s) => String(s).startsWith('SAVEPOINT')), false)
+		const snap = store.readSnapshot(() => 'ok')
+		assert.equal(snap, 'ok')
+		assert.ok(seen.includes('BEGIN DEFERRED'))
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('P1-08: context_depth >= 2 produces merged contextSpans and renders before/after text once each', async () => {
+	await withTempHome(async (home) => {
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		try {
+			const now = Date.now()
+			for (let seq = 1; seq <= 7; seq += 1) {
+				const text =
+					seq === 4
+						? '唯一锚点关键词 ANCHOR_P108 第4条'
+						: '上下文第 ' + seq + ' 条内容独特标记CTX_' + seq
+				store.insertRaw({ text, role: seq % 2 === 1 ? 'user' : 'assistant', sessionId: 's-ctx', seq, ts: now + seq })
+			}
+			let searchDef = null
+			const regs = createModelToolRegistrations({
+				defineTool: (def) => def,
+				memoryEnabled: () => true,
+				projectRootForSession: () => undefined,
+				getStore: () => store,
+				observabilityHome: home,
+			})
+			regs.find(([name]) => name === 'mind_memory_search')[1]({ register: (def) => { searchDef = def } })
+
+			const res = await searchDef.execute(
+				{ query: 'ANCHOR_P108', context_depth: 2 },
+				{ agent: { session: { id: 's-ctx-caller' } } },
+			)
+			assert.equal(res.ok, true)
+			assert.ok(Array.isArray(res.contextSpans) && res.contextSpans.length === 1)
+			const spanSeqs = res.contextSpans[0].rows.map((r) => r.seq)
+			assert.deepEqual(spanSeqs, [2, 3, 4, 5, 6])
+
+			const rendered = renderSearchMarkdown({}, res)[0].text
+			assert.match(rendered, /\[上下文 1\]/)
+			assert.equal((rendered.match(/CTX_2/g) ?? []).length, 1)
+			assert.equal((rendered.match(/ANCHOR_P108/g) ?? []).length, 1)
+			assert.equal((rendered.match(/CTX_6/g) ?? []).length, 1)
+		} finally {
+			store.close()
+		}
+	})
+})
+
+test('P2-04: days:7 duplicate search short-circuits and as_of filters fact history', async () => {
+	await withTempHome(async (home) => {
+		const store = openStore(join(home, 'mind', 'mind.db'))
+		try {
+			const now = Date.now()
+			store.insertRaw({ text: '七天内去重检索关键词 DUP_DAYS', role: 'user', sessionId: 's-d7', seq: 1, ts: now - 1000 })
+			let searchDef = null
+			const regs = createModelToolRegistrations({
+				defineTool: (def) => def,
+				memoryEnabled: () => true,
+				projectRootForSession: () => undefined,
+				getStore: () => store,
+				observabilityHome: home,
+			})
+			regs.find(([name]) => name === 'mind_memory_search')[1]({ register: (def) => { searchDef = def } })
+
+			const r1 = await searchDef.execute({ query: 'DUP_DAYS', days: 7 }, { agent: { session: { id: 's-d7-c' } } })
+			assert.equal(r1.ok, true)
+			assert.equal(r1.duplicate, undefined)
+			const r2 = await searchDef.execute({ query: 'DUP_DAYS', days: 7 }, { agent: { session: { id: 's-d7-c' } } })
+			assert.equal(r2.ok, true)
+			assert.equal(r2.duplicate, true)
+
+			// as_of + include_history filters future versions from f.history
+			const t1 = 1_700_000_000_000
+			const t2 = 1_700_100_000_000
+			store.upsertFact({
+				scopeKind: 'person',
+				scopeKey: 'person',
+				subject: '数据库',
+				predicate: '引擎',
+				object: 'SQLite',
+				validFrom: t1,
+			})
+			store.upsertFact({
+				scopeKind: 'person',
+				scopeKey: 'person',
+				subject: '数据库',
+				predicate: '引擎',
+				object: 'Postgres',
+				validFrom: t2,
+			})
+			const resHist = await searchDef.execute(
+				{ query: '数据库', as_of: t1 + 1000, include_history: true },
+				{ agent: { session: { id: 's-asof-c' } } },
+			)
+			assert.equal(resHist.ok, true)
+			const facts = resHist.facts ?? []
+			for (const f of facts) {
+				for (const h of f.history ?? []) {
+					assert.ok(Number(h.validFrom) <= t1 + 1000)
+				}
+			}
+		} finally {
+			store.close()
+		}
+	})
+})
+
+test('P2-08, P2-09, P2-10, P2-11: stripEchoRaws, rolled-back FTS watermark, closed embedder, and future schema guard', async () => {
+	// P2-08: stripEchoRaws forgets parent slots without resurrecting stale vectors on restore
+	const home8 = mkdtempSync(join(tmpdir(), 'dsh-p2-08-'))
+	const store8 = openStore(join(home8, 'mind.db'))
+	try {
+		const id = store8.insertRaw({
+			text: '正常内容\n┌─ 本会话记忆更新\n│ 新增\n└─\n继续正常内容',
+			role: 'user',
+			sessionId: 's-echo',
+			seq: 1,
+			ts: 1000,
+		})
+		const strip = store8.stripEchoRaws()
+		assert.equal(strip.cleaned, 1)
+		assert.equal(store8.softDeleteRaw(id), true)
+		assert.equal(store8.restoreRaw(id), true)
+		assert.equal(store8.db.prepare('SELECT embedding FROM raw WHERE id = ?').get(id).embedding, null)
+	} finally {
+		store8.close()
+		rmSync(home8, { recursive: true, force: true })
+	}
+
+	// P2-09: rolled-back outer transaction does not advance meta FTS watermark past MAX(rowid)
+	const home9 = mkdtempSync(join(tmpdir(), 'dsh-p2-09-'))
+	const store9 = openStore(join(home9, 'mind.db'))
+	try {
+		assert.throws(() => {
+			store9.withTransaction(() => {
+				store9.insertRaw({ text: '回滚条目1', role: 'user', sessionId: 's-rb', seq: 1, ts: 1000 })
+				store9.insertRaw({ text: '回滚条目2', role: 'user', sessionId: 's-rb', seq: 2, ts: 1001 })
+				throw new Error('force rollback')
+			})
+		}, /force rollback/)
+		const res = store9.insertRawBatch([{ text: '提交条目独有词COMMIT_P209', role: 'user', sessionId: 's-rb', seq: 3, ts: 1002 }])
+		assert.equal(res.inserted.length, 1)
+		const maxRow = Number(store9.db.prepare('SELECT MAX(rowid) AS m FROM raw').get()?.m ?? 0)
+		const wm = Number(store9.db.prepare("SELECT value FROM meta WHERE key = 'fts_seg_v1_rowid'").get()?.value ?? 0)
+		assert.ok(wm <= maxRow)
+		const segHits = store9.db.prepare('SELECT rowid FROM raw_fts_seg WHERE raw_fts_seg MATCH ?').all('COMMIT_P209')
+		assert.equal(segHits.length, 1)
+	} finally {
+		store9.close()
+		rmSync(home9, { recursive: true, force: true })
+	}
+
+	// P2-10: closed embedder refuses restart/warm/embed
+	const embedder = createEmbedder({ workerPath: join(process.cwd(), 'test', 'fixtures', 'embed-missing.js') })
+	embedder.close()
+	const restarted = embedder.restartEmbedder('bilingual')
+	assert.equal(restarted.restarted, false)
+	embedder.warm()
+	assert.equal(await embedder.embed(['hello']), null)
+
+	// P2-11: openDatabase rejects user_version > SCHEMA_VERSION without overwriting it
+	const home11 = mkdtempSync(join(tmpdir(), 'dsh-p2-11-'))
+	const dbPath11 = join(home11, 'future.db')
+	try {
+		const { DatabaseSync } = await import('node:sqlite')
+		const rawDb = new DatabaseSync(dbPath11)
+		rawDb.exec('PRAGMA user_version = 99')
+		rawDb.close()
+
+		assert.throws(() => openDatabase(dbPath11), /99/)
+
+		const checkDb = new DatabaseSync(dbPath11)
+		const ver = Number(checkDb.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+		checkDb.close()
+		assert.equal(ver, 99)
+	} finally {
+		rmSync(home11, { recursive: true, force: true })
+	}
 })

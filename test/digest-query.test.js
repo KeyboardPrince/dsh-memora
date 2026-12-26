@@ -211,5 +211,13 @@ test('engineering digest filtering, counts and search stay exact across workspac
 		assert.equal(searched.body.total, 1)
 		assert.equal(searched.body.rows[0].summary, '项目新摘要 可搜索')
 		assert.match(searched.body.rows[0].snippet, /可搜索/)
+
+		// P1-06: missing detailId + 0 matching rows must return 200 with detail: null (not 500)
+		const missingDetail = await get(
+			'view=digests&paged=1&includeDetail=1&detailId=r_missing&q=' + encodeURIComponent('绝无命中词xyz'),
+		)
+		assert.equal(missingDetail.status, 200)
+		assert.equal(missingDetail.body.rows.length, 0)
+		assert.equal(missingDetail.body.detail, null)
 	})
 })

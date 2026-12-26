@@ -180,8 +180,8 @@ export function openStore(dbPath, options = {}) {
 	const inTransaction = (body) => {
 		const outer = txDepth === 0
 		const sp = 'sp_' + txDepth
-		txDepth += 1
 		db.exec(outer ? 'BEGIN IMMEDIATE' : 'SAVEPOINT ' + sp)
+		txDepth += 1
 		try {
 			const value = body()
 			db.exec(outer ? 'COMMIT' : 'RELEASE SAVEPOINT ' + sp)
@@ -200,8 +200,8 @@ export function openStore(dbPath, options = {}) {
 
 	const readSnapshot = (body) => {
 		if (txDepth > 0) return body()
-		txDepth += 1
 		db.exec('BEGIN DEFERRED')
+		txDepth += 1
 		try {
 			const value = body()
 			db.exec('COMMIT')

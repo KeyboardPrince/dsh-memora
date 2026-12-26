@@ -559,7 +559,11 @@ export function openDatabase(dbPath) {
 		// Best-effort: some SQLite builds or filesystems disallow mmap.
 	}
 	const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-	if (version !== SCHEMA_VERSION) {
+	if (version > SCHEMA_VERSION) {
+		db.close()
+		throw new Error('数据库版本 ' + version + ' 高于当前插件支持的 ' + SCHEMA_VERSION + '，已拒绝打开以防降级覆盖。')
+	}
+	if (version < SCHEMA_VERSION) {
 		if (version < 6) backupBeforeV6Migration(db, dbPath)
 		if (version < 7) backupBeforeV7Migration(db, dbPath)
 		withTransaction(db, () => {

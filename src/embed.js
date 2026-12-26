@@ -406,10 +406,12 @@ export function createEmbedder(options = {}) {
 		})
 	}
 	let worker = makeWorker(activeProfile)
+	let closed = false
 
 	return {
 		/** Embed a batch of texts, one vector each, position for position. */
 		async embed(texts, embedOptions = {}) {
+			if (closed) return null
 			const t0 = Date.now()
 			const list = (Array.isArray(texts) ? texts : []).map((text) =>
 				(typeof text === 'string' ? text : '').slice(0, EMBED_TEXT_CHARS),
@@ -445,6 +447,7 @@ export function createEmbedder(options = {}) {
 		},
 		/** Hot-restart the worker with a new model profile key or model id. */
 		restartEmbedder(newProfileKey) {
+			if (closed) return { restarted: false, profile: activeProfile }
 			const nextProfile = resolveEmbedProfile(newProfileKey)
 			if (nextProfile.modelId === activeProfile.modelId && nextProfile.key === activeProfile.key) {
 				return { restarted: false, profile: activeProfile }
@@ -459,6 +462,7 @@ export function createEmbedder(options = {}) {
 		},
 		/** Start loading the model, without waiting for it. */
 		warm() {
+			if (closed) return
 			worker.start()
 		},
 		/** What the vector leg currently is. */
@@ -467,6 +471,7 @@ export function createEmbedder(options = {}) {
 		},
 		/** Stop the child, if there is one. */
 		close() {
+			closed = true
 			queryCache.clear()
 			worker.close()
 		},

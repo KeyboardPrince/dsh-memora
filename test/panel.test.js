@@ -1300,6 +1300,34 @@ test('fact-retract with syncDocs=true removes bullet and fact-restore restores i
 	}
 })
 
+test('fact-restore reinserts the bullet back under its original ## section instead of appending to document tail', async () => {
+	const env = makeEnv()
+	try {
+		const docPath = resolveMusePaths(env.home).globalMemory
+		await env.post({
+			op: 'muse-save',
+			file: 'global',
+			content: '# 全体记忆\n\n## 服务\n- **端口**：3000\n- **保留**：A\n\n## 偏好\n- **颜色**：蓝\n',
+		})
+		const fact = env.store.searchFacts({ query: '端口 3000' })[0]
+		assert.ok(fact)
+
+		const retracted = await env.post({ op: 'fact-retract', id: fact.id, syncDocs: true })
+		assert.equal(retracted.status, 200)
+		assert.equal(readMuseFile(docPath).content.includes('- **端口**：3000'), false)
+
+		const restored = await env.post({ op: 'fact-restore', id: fact.id, restoreDocs: true })
+		assert.equal(restored.status, 200)
+		assert.equal(restored.body.docRestored, true)
+		const text = readMuseFile(docPath).content
+		assert.ok(text.indexOf('## 服务') >= 0)
+		assert.ok(text.indexOf('- **端口**：3000') > text.indexOf('## 服务'))
+		assert.ok(text.indexOf('- **端口**：3000') < text.indexOf('## 偏好'))
+	} finally {
+		env.cleanup()
+	}
+})
+
 test('quick-note returns activityId and targetKey that can be immediately reverted via revert-activity', async () => {
 	const env = makeEnv()
 	try {

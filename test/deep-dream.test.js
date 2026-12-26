@@ -653,3 +653,44 @@ test('callDreamModel accumulates usage chunks across retries and runDeepDream re
 		}
 	})
 })
+
+test('deep-dream P2-12: single giant raw is truncated instead of wedging cursor, and win32 topic case collision is caught', async () => {
+	await withTempHome(async (home) => {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		writeMuseFile(paths.globalMemory, '# 全体记忆\n- **偏好**：简洁\n')
+		const store = openStore(join(paths.root, 'mind.db'))
+		try {
+			const giantId = store.insertRaw({ text: '巨型日志 ' + 'X'.repeat(20_000), role: 'user', ts: 1000, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY })
+			const tailId = store.insertRaw({ text: '后续正常对话：端口改为 9090', role: 'user', ts: 2000, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY })
+			const rowIdOf = (id) => Number(store.db.prepare('SELECT rowid FROM raw WHERE id = ?').get(id).rowid)
+			const llm = makeMockLlm(() => '{"ops":[]}')
+
+			const r1 = await runDeepDream({ home, store, llm, modelValue: 'anthropic/claude-3-5-sonnet' })
+			assert.equal(r1.ok, true)
+			assert.ok(r1.lastRowId >= rowIdOf(giantId.id ?? giantId))
+
+			const r2 = await runDeepDream({ home, store, llm, modelValue: 'anthropic/claude-3-5-sonnet' })
+			assert.equal(r2.ok, true)
+			assert.equal(readDreamMeta(store, SCOPE_PERSON, PERSON_SCOPE_KEY).lastRowId, rowIdOf(tailId.id ?? tailId))
+
+			// Case-collision check on win32
+			if (process.platform === 'win32') {
+				const docs = new Map([['MEMORY.md', { path: paths.globalMemory, existed: true, content: '# 全体记忆\n' }]])
+				const res = validateAndApplyDreamOps({
+					ops: [
+						{ op: 'upsert_topic', topic: 'Foo', content: '# Foo\n- first' },
+						{ op: 'upsert_topic', topic: 'foo', content: '# foo\n- second' },
+					],
+					docs,
+					scopeRoot: paths.root,
+				})
+				assert.equal(res.ok, true)
+				assert.equal(res.changedFiles.length, 1)
+				assert.match(res.changedFiles[0].nextContent, /second/)
+			}
+		} finally {
+			store.close()
+		}
+	})
+})

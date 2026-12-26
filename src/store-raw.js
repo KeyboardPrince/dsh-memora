@@ -174,7 +174,7 @@ const TOPIC_HEAT_WINDOW_MS = 7 * 86_400_000
 const TOPIC_HEAT_MAX_KEYS = 200
 const TOPIC_HEAT_MAX_PER_KEY = 200
 const EXCERPT_MAX_CHARS = 380
-const CHUNK_READ_TEXT_SQL =
+export const CHUNK_READ_TEXT_SQL =
 	'COALESCE(rc.text, substr(r.text, rc.char_start + 1, rc.char_end - rc.char_start))'
 
 function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
@@ -548,14 +548,19 @@ export function createRawMethods({
 		const maxRow = prepare('SELECT MAX(rowid) AS maxId FROM raw').get()
 		const maxId = Number.isFinite(maxRow?.maxId) ? Number(maxRow.maxId) : 0
 		if (maxId <= ftsSegSyncedRowid) return 0
-		const rows = prepare('SELECT rowid, text, retired_at AS retiredAt FROM raw WHERE rowid > ?').all(ftsSegSyncedRowid)
+		const rows = prepare(
+			'SELECT r.rowid, r.text, r.retired_at AS retiredAt, EXISTS (SELECT 1 FROM raw_fts_seg s WHERE s.rowid = r.rowid) AS inSeg FROM raw r WHERE r.rowid > ?',
+		).all(ftsSegSyncedRowid)
 		if (rows.length > 0) {
 			const delStmt = prepare('DELETE FROM raw_fts_seg WHERE rowid = ?')
 			const insStmt = prepare('INSERT INTO raw_fts_seg (rowid, tokens) VALUES (?, ?)')
 			inTransaction(() => {
 				for (const row of rows) {
-					delStmt.run(row.rowid)
-					if (row.retiredAt === null || row.retiredAt === undefined) {
+					const isRetired = row.retiredAt !== null && row.retiredAt !== undefined
+					const inSeg = Boolean(row.inSeg)
+					if (!isRetired && inSeg) continue
+					if (inSeg) delStmt.run(row.rowid)
+					if (!isRetired) {
 						const tokens = tokenizeForIndex(row.text)
 						if (tokens !== '') insStmt.run(row.rowid, tokens)
 					}
@@ -793,9 +798,6 @@ export function createRawMethods({
 		if (text.length > CHUNK_TRIGGER_CHARS) {
 			syncChunksForRaw(id, text)
 		}
-		if (rowid === ftsSegSyncedRowid + 1) {
-			ftsSegSyncedRowid = rowid
-		}
 		return id
 	}
 
@@ -805,6 +807,7 @@ export function createRawMethods({
 		const refused = []
 		const failed = []
 		if (list.length === 0) return { inserted, refused, failed }
+		let committedMax = null
 		inTransaction(() => {
 			for (const item of list) {
 				try {
@@ -814,10 +817,15 @@ export function createRawMethods({
 					else failed.push({ item, error })
 				}
 			}
-			if (ftsSegSyncedRowid >= 0) {
-				setMetaInt(FTS_SEG_WATERMARK_KEY, ftsSegSyncedRowid)
+			const maxRow = prepare('SELECT MAX(rowid) AS m FROM raw').get()
+			committedMax = Number(maxRow?.m ?? 0)
+			if (committedMax >= 0) {
+				setMetaInt(FTS_SEG_WATERMARK_KEY, committedMax)
 			}
 		})
+		if (committedMax !== null && committedMax > ftsSegSyncedRowid) {
+			ftsSegSyncedRowid = committedMax
+		}
 		return { inserted, refused, failed }
 	}
 
@@ -1120,7 +1128,8 @@ export function createRawMethods({
 		const del = prepare('UPDATE raw SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
 		const upd = prepare('UPDATE raw SET text = ?, embedding = NULL WHERE id = ?')
 		const at = now()
-		const invalidatedIds = []
+		const cleanedIds = []
+		const removedIds = []
 		inTransaction(() => {
 			for (const row of rows) {
 				if (!containsInjectedBlock(row.text)) continue
@@ -1129,12 +1138,12 @@ export function createRawMethods({
 				if (stripped.trim() === '') {
 					if (del.run(at, row.id).changes > 0) {
 						removed += 1
-						invalidatedIds.push(row.id)
+						removedIds.push(row.id)
 					}
 				} else if (stripped !== row.text) {
 					if (upd.run(stripped, row.id).changes > 0) {
 						cleaned += 1
-						invalidatedIds.push(row.id)
+						cleanedIds.push(row.id)
 						indexSegmentedRow(row.rowid, stripped)
 						syncChunksForRaw(row.id, stripped)
 					}
@@ -1142,7 +1151,8 @@ export function createRawMethods({
 			}
 			setMetaInt(ECHO_WATERMARK_KEY, maxId)
 		})
-		if (invalidatedIds.length > 0) vecIndex.markDeletedMany(invalidatedIds)
+		for (const id of cleanedIds) vecIndex.forgetParent(id)
+		if (removedIds.length > 0) vecIndex.markDeletedMany(removedIds)
 		return { scanned: rows.length, cleaned, removed }
 	}
 
@@ -3401,6 +3411,7 @@ export function createRawMethods({
 				prepare(
 					"UPDATE raw_chunk SET embedding = (SELECT s.embedding FROM vec_staging s WHERE s.kind = 'chunk' AND s.ref_id = raw_chunk.id)" +
 						" WHERE skip_embed = 0" +
+						" AND EXISTS (SELECT 1 FROM raw r WHERE r.id = raw_chunk.raw_id AND r.deleted_at IS NULL AND r.retired_at IS NULL)" +
 						" AND EXISTS (SELECT 1 FROM vec_staging s WHERE s.kind = 'chunk' AND s.ref_id = raw_chunk.id)",
 				).run().changes ?? 0,
 			)
@@ -3408,9 +3419,11 @@ export function createRawMethods({
 			const auxUpdated = Number(
 				prepare(
 					`INSERT INTO aux_vec (ref_type, ref_id, scope_kind, scope_key, text_hash, embedding, ts)
-					SELECT kind, ref_id, COALESCE(scope_kind, ?), COALESCE(scope_key, ?), text_hash, embedding, COALESCE(ts, ?)
-					FROM vec_staging
-					WHERE kind IN ('fact', 'digest', 'topic')`,
+					SELECT s.kind, s.ref_id, COALESCE(s.scope_kind, ?), COALESCE(s.scope_key, ?), s.text_hash, s.embedding, COALESCE(s.ts, ?)
+					FROM vec_staging s
+					WHERE (s.kind = 'topic')
+					   OR (s.kind = 'fact' AND EXISTS (SELECT 1 FROM mem_fact f WHERE f.id = s.ref_id))
+					   OR (s.kind = 'digest' AND EXISTS (SELECT 1 FROM tool_digest d WHERE d.id = s.ref_id AND d.deleted_at IS NULL AND d.retired_at IS NULL))`,
 				).run(SCOPE_PERSON, PERSON_SCOPE_KEY, now()).changes ?? 0,
 			)
 			setMetaValue(EMBED_MODEL_FINGERPRINT_KEY, trimmedFp)

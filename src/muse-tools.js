@@ -126,7 +126,7 @@ export function recordDocWrite(store, input = {}) {
 export function recordSecretBlocked(store, target, rule) {
 	if (!store || typeof store.recordActivity !== 'function') return null
 	const safeTarget = typeof target === 'string' ? target : ''
-	const safeRule = typeof rule === 'string' ? rule : ''
+	const safeRule = typeof rule === 'string' ? rule : (typeof rule?.rule === 'string' ? rule.rule : '')
 	try {
 		return store.recordActivity({
 			actor: 'guard',

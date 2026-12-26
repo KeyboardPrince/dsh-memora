@@ -2223,6 +2223,7 @@ export function createToolDigestBuffer() {
 			step,
 			toolName,
 			category: cmdEntry?.category ?? toolName.toLowerCase(),
+			cmdKey: cmdEntry ? (cmdEntry.dedupeKey || normalizeCommandKey(cmdEntry.cmd) || null) : null,
 			cause,
 			codes,
 			isTransientArgTypo,
@@ -2351,14 +2352,18 @@ export function createToolDigestBuffer() {
 		const fixedCommands = new Set()
 		const seenUnresolved = new Set()
 
+		const cmdKeyOfTimeline = (it) =>
+			it?.cmdEntry ? (it.cmdEntry.dedupeKey || normalizeCommandKey(it.cmdEntry.cmd) || null) : null
 		const errors = state.timeline.filter((item) => item.kind === 'error')
 		for (const err of errors) {
-			const laterMatches = state.timeline.filter(
-				(item) =>
-					item.step > err.step &&
-					((item.kind === 'command' && item.ok === true) || item.kind === 'tool_ok') &&
-					(item.category === err.category || item.toolName === err.toolName),
-			)
+			const laterMatches = state.timeline.filter((item) => {
+				if (item.step <= err.step) return false
+				if (!((item.kind === 'command' && item.ok === true) || item.kind === 'tool_ok')) return false
+				if (err.cmdKey) {
+					return item.kind === 'command' && cmdKeyOfTimeline(item) === err.cmdKey
+				}
+				return item.category === err.category || item.toolName === err.toolName
+			})
 
 			if (laterMatches.length > 0) {
 				if (err.isTransientArgTypo) continue

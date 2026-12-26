@@ -238,8 +238,16 @@ function planFactDocRemoval(markdown, fact) {
 	if (targetPredicate === '') return null
 	let removed = 0
 	const removedBlocks = []
+	const removedWithSections = []
 	const parsed = parseFactBlocks(markdown)
 	for (const entry of parsed) {
+		const headingLine = typeof entry.section?.headingLine === 'string' ? entry.section.headingLine.trim() : ''
+		const fallbackLine = Array.isArray(entry.section?.lines) && typeof entry.section.lines[0] === 'string'
+			? entry.section.lines[0].trim()
+			: ''
+		const heading = /^#{1,3}\s+/.test(headingLine)
+			? headingLine
+			: (/^#{1,3}\s+/.test(fallbackLine) ? fallbackLine : '')
 		const removeIndexes = new Set()
 		for (const block of entry.blocks) {
 			if (block.type !== 'bullet' || block.pointer) continue
@@ -250,6 +258,7 @@ function planFactDocRemoval(markdown, fact) {
 			removeIndexes.add(block.index)
 			removed += 1
 			removedBlocks.push(block.text)
+			removedWithSections.push({ heading, text: block.text })
 		}
 		if (removeIndexes.size === 0) continue
 		const kept = []
@@ -260,7 +269,7 @@ function planFactDocRemoval(markdown, fact) {
 		entry.section.lines = kept
 	}
 	if (removed === 0) return null
-	return { nextContent: joinSections(parsed.map((entry) => entry.section)), removedBlocks }
+	return { nextContent: joinSections(parsed.map((entry) => entry.section)), removedBlocks, removedWithSections }
 }
 
 function removeFactBlocksFromMarkdown(markdown, fact) {
@@ -286,7 +295,7 @@ function collectFactDocRemovals(resolvedHome, fact) {
 		const plan = planFactDocRemoval(file.content, fact)
 		if (plan === null) continue
 		const label = relative(root, docPath).replace(/\\/g, '/') || basename(docPath)
-		affected.push({ path: docPath, label, removedBlocks: plan.removedBlocks, nextContent: plan.nextContent })
+		affected.push({ path: docPath, label, removedBlocks: plan.removedBlocks, removedWithSections: plan.removedWithSections, nextContent: plan.nextContent })
 	}
 	return affected
 }
@@ -832,7 +841,7 @@ function rawPageOf(store, params) {
 }
 
 /** The semantic/segmented Quotes Search page: segmented FTS5 + graph + optional vector RRF. */
-async function hybridRawPage(store, params, embedQuery) {
+async function hybridRawPage(store, params, embedQuery, getMinSimilarity) {
 	const parsed = rawQueryOf(params)
 	if (parsed.invalidTimeRange) return parsed
 	const { query, role, deleted, retired, id, limit, offset, since, until } = parsed
@@ -868,6 +877,7 @@ async function hybridRawPage(store, params, embedQuery) {
 			scope: tierScope,
 			includePerson: tierScope ? false : true,
 			queryVector: hasValidVector ? queryVector : undefined,
+			minSimilarity: typeof getMinSimilarity === 'function' ? getMinSimilarity() : undefined,
 			role: role || undefined,
 			since,
 			until,
@@ -925,7 +935,7 @@ async function hybridRawPage(store, params, embedQuery) {
 	}
 }
 
-async function pagedRawPage(store, params, embedQuery) {
+async function pagedRawPage(store, params, embedQuery, getMinSimilarity) {
 	const parsed = rawQueryOf(params)
 	if (parsed.invalidTimeRange) return parsed
 	const { query, role, deleted, retired, status, id, limit, offset, since, until, mode } = parsed
@@ -934,7 +944,7 @@ async function pagedRawPage(store, params, embedQuery) {
 	const terms = queryText === '' ? [] : extractSearchTerms(query, { dropStopWords: true })
 	if (queryText !== '' && terms.length === 0) terms.push(queryText)
 	if (semanticOnly) {
-		const related = await hybridRawPage(store, params, embedQuery)
+		const related = await hybridRawPage(store, params, embedQuery, getMinSimilarity)
 		if (related === null || related.invalidTimeRange) return related
 		const rows = (related.rows || []).map((row) => ({
 			...rawRowOf(row, terms, { compact: true }),
@@ -952,7 +962,7 @@ async function pagedRawPage(store, params, embedQuery) {
 		}
 	}
 	if (mode === 'hybrid' && queryText !== '' && !deleted && !retired && id === '') {
-		return hybridRawPage(store, params, embedQuery)
+		return hybridRawPage(store, params, embedQuery, getMinSimilarity)
 	}
 
 	if (queryText !== '' && !deleted && !retired && id === '' && typeof store.searchRawLiteralPage === 'function') {
@@ -1156,14 +1166,16 @@ async function pagedDigestPage(store, params) {
 		if (includeDetail && (rows.length > 0 || detailId !== '')) {
 			const exact = detailId !== '' && typeof store.getToolDigest === 'function' ? store.getToolDigest(detailId) : null
 			const target = exact || (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
-			const full = exact || page.rows.find((row) => row.id === target.id) || target
-			const turnRaws = typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(full) : []
-			const turnRawList = Array.isArray(turnRaws) ? turnRaws : []
-			const userRaw = turnRawList.find((r) => r && r.role === 'user' && typeof r.text === 'string' && r.text.trim() !== '')
-			detail = {
-				id: full.id,
-				row: digestListRowOf(full, terms, userRaw ? userRaw.text : null),
-				turnRaws: turnRawList.map(rawRowOf),
+			if (target) {
+				const full = exact || page.rows.find((row) => row.id === target.id) || target
+				const turnRaws = typeof store.getDigestTurnRaws === 'function' ? store.getDigestTurnRaws(full) : []
+				const turnRawList = Array.isArray(turnRaws) ? turnRaws : []
+				const userRaw = turnRawList.find((r) => r && r.role === 'user' && typeof r.text === 'string' && r.text.trim() !== '')
+				detail = {
+					id: full.id,
+					row: digestListRowOf(full, terms, userRaw ? userRaw.text : null),
+					turnRaws: turnRawList.map(rawRowOf),
+				}
 			}
 		}
 		return { stale: false, revision, page, rows, detail }
@@ -1200,6 +1212,7 @@ export function createPanelHandler(options = {}) {
 		embeddingStatus,
 		embedQuery,
 		embedPassages,
+		getMinSimilarity,
 		onIdentitySaved,
 		onMemoryRetired,
 		toolStatus,
@@ -1705,7 +1718,7 @@ export function createPanelHandler(options = {}) {
 					return row
 				}
 				if (params.get('paged') === '1') {
-					const page = await pagedRawPage(store, params, embedQuery)
+					const page = await pagedRawPage(store, params, embedQuery, getMinSimilarity)
 					if (page === null) return json({ ok: false, error: '原话分页不可用' }, 500)
 					if (page.invalidTimeRange) {
 						return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
@@ -1737,8 +1750,8 @@ export function createPanelHandler(options = {}) {
 				}
 				const page =
 					rq.hasExplicitMode && rq.mode === 'exact' && rq.query.trim() !== '' && !rq.deleted && !rq.retired && rq.id === ''
-						? await pagedRawPage(store, params, embedQuery)
-						: ((await hybridRawPage(store, params, embedQuery)) ?? rawPageOf(store, params))
+						? await pagedRawPage(store, params, embedQuery, getMinSimilarity)
+						: ((await hybridRawPage(store, params, embedQuery, getMinSimilarity)) ?? rawPageOf(store, params))
 				if (page && page.invalidTimeRange) {
 					return json({ ok: false, code: 'invalid_time_range', error: page.message, message: page.message }, 400)
 				}
@@ -2464,7 +2477,7 @@ export function createPanelHandler(options = {}) {
 				return json({ ok: true, result, history, docWrite })
 			} catch (error) {
 				if (error instanceof SecretRefusedError) {
-					recordSecretBlocked(store, 'fact:' + subject, { rule: error.rule })
+					recordSecretBlocked(store, 'fact:' + subject, error.rule)
 					return json({ ok: false, code: 'secret_refused', error: secretRefusal(error.rule) }, 400)
 				}
 				throw error
@@ -2499,7 +2512,7 @@ export function createPanelHandler(options = {}) {
 						const saved = writeMuseFile(plan.path, plan.nextContent)
 						if (saved.ok) {
 							docSynced = true
-							docRemovals.push({ path: plan.path, label: plan.label, removedBlocks: plan.removedBlocks })
+							docRemovals.push({ path: plan.path, label: plan.label, removedBlocks: plan.removedBlocks, removedWithSections: plan.removedWithSections })
 						}
 					}
 				} catch {}
@@ -2543,11 +2556,39 @@ export function createPanelHandler(options = {}) {
 							if (!file.exists) continue
 							let updated = file.content
 							const restoredBlocks = []
-							for (const block of Array.isArray(doc.removedBlocks) ? doc.removedBlocks : []) {
-								const trimmedBlock = typeof block === 'string' ? block.trim() : ''
+							const withSections = Array.isArray(doc.removedWithSections) && doc.removedWithSections.length > 0
+								? doc.removedWithSections
+								: (Array.isArray(doc.removedBlocks) ? doc.removedBlocks : []).map((text) => ({ heading: '', text }))
+							for (const item of withSections) {
+								const trimmedBlock = typeof item?.text === 'string' ? item.text.trim() : ''
 								if (trimmedBlock === '' || updated.includes(trimmedBlock)) continue
-								const separator = updated === '' || updated.endsWith('\n') ? '' : '\n'
-								updated = updated + separator + trimmedBlock + '\n'
+								const targetHeading = typeof item?.heading === 'string' ? item.heading.trim() : ''
+								let inserted = false
+								if (targetHeading !== '') {
+									const lines = updated.replace(/\r\n/g, '\n').split('\n')
+									const hIdx = lines.findIndex((l) => {
+										const t = l.trim()
+										return t === targetHeading || (!/^#{1,3}\s+/.test(targetHeading) && t === '## ' + targetHeading)
+									})
+									if (hIdx >= 0) {
+										let endIdx = lines.length
+										for (let k = hIdx + 1; k < lines.length; k += 1) {
+											if (/^#{1,3}\s+/.test(lines[k].trim())) {
+												endIdx = k
+												break
+											}
+										}
+										while (endIdx > hIdx + 1 && lines[endIdx - 1].trim() === '') endIdx -= 1
+										lines.splice(endIdx, 0, trimmedBlock)
+										updated = lines.join('\n')
+										if (!updated.endsWith('\n')) updated += '\n'
+										inserted = true
+									}
+								}
+								if (!inserted) {
+									const separator = updated === '' || updated.endsWith('\n') ? '' : '\n'
+									updated = updated + separator + trimmedBlock + '\n'
+								}
 								restoredBlocks.push(trimmedBlock)
 							}
 							if (restoredBlocks.length === 0) continue

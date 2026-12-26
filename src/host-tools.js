@@ -160,6 +160,38 @@ export function renderSearchMarkdown(_args, value) {
 		return [{ type: 'text', text: ['原话未命中，但有以下相关记录：', ...supplements].join('\n') }]
 	}
 
+	// Branch 4b: context_depth >= 2 merged context spans
+	if (Array.isArray(value.contextSpans) && value.contextSpans.length > 0) {
+		const anchorIds = new Set(rows.map((r) => r?.id).filter(Boolean))
+		const outLines = ['检索结果：共命中 ' + totalHits + ' 条（上下文 ' + value.contextSpans.length + ' 段）']
+		const emittedTexts = []
+		let anyTruncated = value.contextTruncated === true
+		for (let si = 0; si < value.contextSpans.length; si += 1) {
+			const span = value.contextSpans[si]
+			const spanRows = Array.isArray(span?.rows) ? span.rows : []
+			if (spanRows.length === 0) continue
+			const firstDate = formatDateHead(spanRows[0]?.date)
+			outLines.push('[上下文 ' + (si + 1) + '] ' + firstDate + (span?.sessionId ? '（' + span.sessionId + '）' : ''))
+			for (const r of spanRows) {
+				if (!r) continue
+				const isAnchor = anchorIds.has(r.id)
+				const bodyText = String(r.text ?? '')
+				if (!isAnchor && isDuplicateText(bodyText, emittedTexts)) continue
+				if (r.textTruncated === true) anyTruncated = true
+				recordEmittedText(bodyText, emittedTexts)
+				outLines.push((isAnchor ? '● ' : '  ') + roleLabelOf(r.role) + '：' + bodyText)
+			}
+		}
+		if (supplements.length > 0) {
+			outLines.push('相关记录：')
+			for (const line of supplements) outLines.push(line)
+		}
+		if (anyTruncated) {
+			outLines.push('（部分内容已截断；需完整上下文可传 anchor_raw_id 与 context_depth:3 调本工具）')
+		}
+		return [{ type: 'text', text: outLines.join('\n') }]
+	}
+
 	const headerExtras = []
 	if (value.fallbackScope === 'all') headerExtras.push('已回退跨项目检索')
 	const since = value.filters?.since
@@ -969,7 +1001,7 @@ export function createModelToolRegistrations(deps) {
 										role: role ?? null,
 										scope: wantAll ? 'all' : (projectScope?.key ?? 'person'),
 										days: hasDays ? days : null,
-										since: sinceTs,
+										since: hasDays ? null : sinceTs,
 										until: effectiveUntil,
 										asOf: asOfTs,
 										includeHistory,
@@ -1018,6 +1050,7 @@ export function createModelToolRegistrations(deps) {
 								since: sinceTs ?? undefined,
 								until: effectiveUntil ?? undefined,
 								queryVector,
+								minSimilarity: activeMinSim,
 								limit,
 							})
 							for (const row of globalRes.rows) {
@@ -1038,6 +1071,13 @@ export function createModelToolRegistrations(deps) {
 							for (const row of kept) {
 								const anchor = anchors.get(row.id)
 								if (!anchor) continue
+								const toSpanRow = (rawRow) => {
+									const out = searchRowOf(rawRow)
+									out.sessionId = rawRow.sessionId ?? anchor.sessionId
+									out.seq = rawRow.seq
+									return out
+								}
+								const anchorOut = Object.assign({}, row, { sessionId: anchor.sessionId, seq: anchor.seq })
 								const win = store.getRawContextWindow({
 									sessionId: anchor.sessionId,
 									seq: anchor.seq,
@@ -1049,7 +1089,7 @@ export function createModelToolRegistrations(deps) {
 								})
 								windows.push({
 									sessionId: anchor.sessionId,
-									rows: [...win.before.map(searchRowOf), row, ...win.after.map(searchRowOf)],
+									rows: [...win.before.map(toSpanRow), anchorOut, ...win.after.map(toSpanRow)],
 								})
 							}
 							const merged = mergeContextWindows(windows, { maxTotalRows: 24 })
@@ -1250,6 +1290,7 @@ export function createModelToolRegistrations(deps) {
 									try {
 										chain = store
 											.getFactHistory({ subject: f.subject, predicate: f.predicate, scope: { kind: sk, key: sv } })
+											.filter((h) => asOfTs === null || Number(h.validFrom) <= asOfTs)
 											.map((h) => ({
 												id: h.id,
 												object: h.object,
@@ -1356,7 +1397,13 @@ export function createModelToolRegistrations(deps) {
 							...(digests.length > 0 ? { digests } : {}),
 						}
 						if (searchSignature !== null && totalHits > 0) {
+							lastSearchBySession.delete(sessionId)
 							lastSearchBySession.set(sessionId, { signature: searchSignature, at: Date.now(), hit: true })
+							while (lastSearchBySession.size > 200) {
+								const oldest = lastSearchBySession.keys().next().value
+								if (oldest === undefined) break
+								lastSearchBySession.delete(oldest)
+							}
 						}
 						return payload
 						})()
@@ -1440,7 +1487,7 @@ export function createModelToolRegistrations(deps) {
 							reason: { type: 'string', description: '可选：简短审计说明，会显示在近期动态里。' },
 						},
 						output,
-						async execute(args) {
+						async execute(args, exec) {
 							const a = args !== null && typeof args === 'object' ? args : {}
 							const isVerifiedConflictRetract =
 								a.action === 'retract_fact' &&
@@ -1468,6 +1515,11 @@ export function createModelToolRegistrations(deps) {
 							if (!store) return { ok: false, code: 'store_unavailable', message: '本地记忆库不可用。' }
 
 							const scope = a.scope === 'project' || a.scope === 'global' ? a.scope : 'all'
+							const session = exec?.agent?.session ?? exec?.session
+							const projectRoot = projectRootForSession(session)
+							if (scope === 'project' && !projectRoot) {
+								return { ok: false, code: 'no_project', message: '当前会话不在项目工作区，无法按 project 范围操作。' }
+							}
 							const explicitIds = Array.isArray(a.ids)
 								? [...new Set(a.ids.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim()))]
 								: []
@@ -1492,7 +1544,12 @@ export function createModelToolRegistrations(deps) {
 								return { ok: false, code: 'missing_targets', message: '请提供 ids 或 query 指定要处理的记录。' }
 							}
 
-							const scopeFilter = scope === 'all' ? null : { sql: 'scope_kind = ?', arg: scope === 'global' ? SCOPE_PERSON : SCOPE_PROJECT }
+							const scopeFilter =
+								scope === 'all'
+									? null
+									: scope === 'global'
+										? { sql: 'scope_kind = ?', args: [SCOPE_PERSON] }
+										: { sql: 'scope_kind = ? AND scope_key = ?', args: [SCOPE_PROJECT, scopeForRoot(projectRoot).key] }
 							const likeWord = (word) => '%' + word.replace(/[\\%_]/g, '\\$&') + '%'
 							const resolveByQuery = () => {
 								const db = store.db
@@ -1508,7 +1565,7 @@ export function createModelToolRegistrations(deps) {
 									}
 									if (scopeFilter) {
 										where.push(scopeFilter.sql)
-										params.push(scopeFilter.arg)
+										params.push(...scopeFilter.args)
 									}
 									if (since !== null) {
 										where.push('ts >= ?')
@@ -1531,7 +1588,7 @@ export function createModelToolRegistrations(deps) {
 									}
 									if (scopeFilter) {
 										where.push(scopeFilter.sql)
-										params.push(scopeFilter.arg)
+										params.push(...scopeFilter.args)
 									}
 									if (since !== null) {
 										where.push('ts >= ?')
@@ -1549,7 +1606,7 @@ export function createModelToolRegistrations(deps) {
 								}
 								if (scopeFilter) {
 									where.push(scopeFilter.sql)
-									params.push(scopeFilter.arg)
+									params.push(...scopeFilter.args)
 								}
 								if (since !== null) {
 									where.push('valid_from >= ?')
@@ -1565,6 +1622,26 @@ export function createModelToolRegistrations(deps) {
 							let autoDryRun = false
 							if (action !== 'purge_trash') {
 								if (explicitIds.length > 0) {
+									if (scopeFilter !== null && store.db) {
+										const table = isRawAction ? 'raw' : (action === 'trash_digest' || action === 'retire_digest' ? 'tool_digest' : 'mem_fact')
+										const placeholders = explicitIds.map(() => '?').join(', ')
+										const scopeRows = store.db
+											.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey FROM ' + table + ' WHERE id IN (' + placeholders + ')')
+											.all(...explicitIds)
+										for (const sr of scopeRows) {
+											const ok =
+												scope === 'global'
+													? sr.scopeKind === SCOPE_PERSON
+													: sr.scopeKind === SCOPE_PROJECT && sr.scopeKey === scopeFilter.args[1]
+											if (!ok) {
+												return {
+													ok: false,
+													code: 'out_of_scope',
+													message: '指定 ids 包含当前 project/global 范围之外的记录，已拒绝以防跨项目误删。',
+												}
+											}
+										}
+									}
 									matched = explicitIds.map((id) => ({ id }))
 								} else {
 									matched = resolveByQuery()

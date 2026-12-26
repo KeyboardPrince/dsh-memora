@@ -774,3 +774,72 @@ test('extractFactsFromMarkdown skips shard pointer lines while keeping normal ke
 	assert.equal(facts[0].object, '高数基础篇第 1 章')
 })
 
+test('P1-09: failing command is not swallowed or marked fixed by an unrelated passing shell command', () => {
+	const buf = createToolDigestBuffer()
+	const s1 = 's-p1-09-swallow'
+	buf.record(s1, {
+		type: 'tool/ptc-dispatch',
+		seq: 1,
+		time: 1000,
+		data: {
+			name: 'pwsh',
+			subCallId: 'c1',
+			arguments: { command: 'npm test', description: '运行测试' },
+			error: 'AssertionError: expected 1 to equal 2',
+			isError: true,
+		},
+	})
+	buf.record(s1, {
+		type: 'tool/ptc-dispatch',
+		seq: 2,
+		time: 1001,
+		data: {
+			name: 'pwsh',
+			subCallId: 'c2',
+			arguments: { command: 'node scripts/unrelated.mjs', description: '运行无关脚本' },
+			content: 'done',
+			isError: false,
+		},
+	})
+	const d1 = buf.drain(s1)
+	assert.ok(d1 !== null)
+	assert.notEqual(d1.status, 'ok')
+	assert.ok(d1.meta?.errors?.length >= 1 || /AssertionError|遇到错误/.test(d1.summary))
+
+	const s2 = 's-p1-09-fixed'
+	buf.record(s2, {
+		type: 'tool/ptc-dispatch',
+		seq: 1,
+		time: 2000,
+		data: {
+			name: 'pwsh',
+			subCallId: 'c1',
+			arguments: { command: 'npm test', description: '运行测试' },
+			error: 'AssertionError: expected true to equal false',
+			isError: true,
+		},
+	})
+	buf.record(s2, {
+		type: 'tool/ptc-dispatch',
+		seq: 2,
+		time: 2001,
+		data: { name: 'edit', subCallId: 'c2', arguments: { path: 'src/app.js' }, isError: false },
+	})
+	buf.record(s2, {
+		type: 'tool/ptc-dispatch',
+		seq: 3,
+		time: 2002,
+		data: {
+			name: 'pwsh',
+			subCallId: 'c3',
+			arguments: { command: 'node scripts/unrelated.mjs', description: '运行无关脚本' },
+			content: 'done',
+			isError: false,
+		},
+	})
+	const d2 = buf.drain(s2)
+	assert.ok(d2 !== null)
+	assert.notEqual(d2.status, 'fixed')
+	assert.equal(d2.summary.includes('修复了 AssertionError'), false)
+})
+

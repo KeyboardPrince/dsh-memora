@@ -7,12 +7,12 @@ import test from 'node:test'
 import { createModelToolRegistrations } from '../src/host-tools.js'
 import { openStore } from '../src/store.js'
 
-function mountManageTool(store, retiredEvents = []) {
+function mountManageTool(store, retiredEvents = [], extra = {}) {
 	const registered = new Map()
 	const regs = createModelToolRegistrations({
 		defineTool: (def) => def,
 		memoryEnabled: () => true,
-		projectRootForSession: () => undefined,
+		projectRootForSession: extra.projectRootForSession ?? (() => undefined),
 		getStore: () => store,
 		embedQuery: async () => null,
 		onIdentitySaved: () => {},
@@ -143,6 +143,57 @@ test('mind_memory_manage allows verified conflict retraction for retract_fact wi
 		assert.equal(ok.affected, 1)
 		const listed = store.listFacts({ status: 'active' })
 		assert.equal(listed.rows.some((row) => row.id === f.id), false)
+	} finally {
+		store.close()
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('mind_memory_manage P1-07: scope=project binds strictly to current project and checks explicit ids', async () => {
+	const { scopeForRoot } = await import('../src/scope.js')
+	const home = mkdtempSync(join(tmpdir(), 'memora-manage-scope-'))
+	const projA = join(home, 'project-a')
+	const projB = join(home, 'project-b')
+	const keyA = scopeForRoot(projA).key
+	const keyB = scopeForRoot(projB).key
+	const store = openStore(join(home, 'mind.db'))
+	try {
+		const a1 = store.insertRaw({ text: '共享关键词 备份策略 alpha', role: 'user', scopeKind: 'project', scopeKey: keyA })
+		const b1 = store.insertRaw({ text: '共享关键词 备份策略 beta', role: 'user', scopeKind: 'project', scopeKey: keyB })
+		const tool = mountManageTool(store, [], {
+			projectRootForSession: (session) => {
+				if (session?.id === 's-a') return projA
+				if (session?.id === 's-b') return projB
+				return undefined
+			},
+		})
+
+		// Outside any project workspace -> no_project
+		const noProj = await tool.execute(
+			{ action: 'trash_raw', query: '共享关键词', scope: 'project', user_requested: true },
+			{ agent: { session: { id: 's-none' } } },
+		)
+		assert.equal(noProj.ok, false)
+		assert.equal(noProj.code, 'no_project')
+
+		// Explicit id belonging to project B under project A session -> out_of_scope
+		const crossId = await tool.execute(
+			{ action: 'trash_raw', ids: [b1], scope: 'project', user_requested: true },
+			{ agent: { session: { id: 's-a' } } },
+		)
+		assert.equal(crossId.ok, false)
+		assert.equal(crossId.code, 'out_of_scope')
+		assert.ok(store.getRaw(b1))
+
+		// Query with scope=project under project A deletes only A's row, leaving B intact
+		const delA = await tool.execute(
+			{ action: 'trash_raw', query: '共享关键词', scope: 'project', user_requested: true },
+			{ agent: { session: { id: 's-a' } } },
+		)
+		assert.equal(delA.ok, true)
+		assert.equal(delA.affected, 1)
+		assert.equal(store.getRaw(a1), null)
+		assert.ok(store.getRaw(b1))
 	} finally {
 		store.close()
 		rmSync(home, { recursive: true, force: true })

@@ -47,6 +47,7 @@ window.__ModuleLoader__.load({
         docKey: typeof req.docKey === 'string' && req.docKey !== '' ? req.docKey : null,
         mode: req.mode === 'edit' ? 'edit' : req.mode === 'split' ? 'split' : 'preview',
         openConsolidate: req.openConsolidate === true,
+        scopeKey: typeof req.scopeKey === 'string' ? req.scopeKey : '',
         rawId: typeof req.rawId === 'string' && req.rawId !== '' ? req.rawId : null,
         factQuery: typeof req.factQuery === 'string' ? req.factQuery : null,
       }
@@ -4396,6 +4397,7 @@ window.__ModuleLoader__.load({
       var [dreamModelsBusy, setDreamModelsBusy] = useState(false)
       var [dreamModelMenuOpen, setDreamModelMenuOpen] = useState(false)
       var [dreamEfforts, setDreamEfforts] = useState(null)
+      var dreamEffortsSeq = useRef(0)
       var [dreamEffortMenuOpen, setDreamEffortMenuOpen] = useState(false)
       var [dreamBusy, setDreamBusy] = useState(false)
       var [dreamTestBusy, setDreamTestBusy] = useState(false)
@@ -4440,9 +4442,12 @@ window.__ModuleLoader__.load({
       }
 
       async function loadDreamEfforts(modelVal) {
+        var reqSeq = dreamEffortsSeq.current + 1
+        dreamEffortsSeq.current = reqSeq
         if (!modelVal) { setDreamEfforts(null); return }
         try {
           var payload = await post(opBody('dream-model-efforts', { model: modelVal }))
+          if (dreamEffortsSeq.current !== reqSeq) return
           if (payload && payload.ok === true) {
             setDreamEfforts({
               supported: payload.supported === true,
@@ -4453,6 +4458,7 @@ window.__ModuleLoader__.load({
             setDreamEfforts({ supported: false, efforts: [], defaultEffort: '' })
           }
         } catch {
+          if (dreamEffortsSeq.current !== reqSeq) return
           setDreamEfforts({ supported: false, efforts: [], defaultEffort: '' })
         }
       }
@@ -4946,10 +4952,11 @@ window.__ModuleLoader__.load({
         var vecState = vec && typeof vec.state === 'string' ? vec.state : ''
         var vecLabel = ''
         var vecTone = ''
-        if (vec && vec.rebuilding === true) { vecLabel = t('mind_set_embed_rebuilding', { 0: Number(vec.doneCount) || 0, 1: Number(vec.totalCount) || 0 }); vecTone = 'warn' }
-      else if ((vec && vec.ready === true) || vecState === 'ready' || vecState === 'idle') { vecLabel = t('mind_set_health_search_ready'); vecTone = 'ok' }
+        if (vec === null || vecState === '') { vecLabel = t('mind_set_health_search_unknown'); vecTone = 'warn' }
+        else if (vecState === 'unavailable' || vecState === 'error' || vecState === 'closed' || vecState === 'disabled') { vecLabel = t('mind_set_health_search_off'); vecTone = 'warn' }
+        else if (vec && vec.rebuilding === true) { vecLabel = t('mind_set_embed_rebuilding', { 0: Number(vec.doneCount) || 0, 1: Number(vec.totalCount) || 0 }); vecTone = 'warn' }
+        else if ((vec && vec.ready === true) || vecState === 'ready' || vecState === 'idle') { vecLabel = t('mind_set_health_search_ready'); vecTone = 'ok' }
         else if (vecState === 'loading' || vecState === 'initializing' || vecState === 'warming') { vecLabel = t('mind_set_health_search_loading'); vecTone = 'warn' }
-        else if (vec === null || vecState === '') { vecLabel = t('mind_set_health_search_unknown'); vecTone = 'warn' }
         else { vecLabel = t('mind_set_health_search_off'); vecTone = 'warn' }
         var lastMaint = health && health.lastMaintenanceAt ? formatFullDate(health.lastMaintenanceAt) : t('mind_set_health_never')
         var consolidation = health && health.consolidation && typeof health.consolidation === 'object' ? health.consolidation : {}
@@ -6488,6 +6495,7 @@ window.__ModuleLoader__.load({
       var rawsSeq = useRef(0)
       var rawDetailSeq = useRef(0)
       var rawDetailCache = useRef({})
+      var prevRawsEpochRef = useRef(rawsEpoch)
       var rawDetailOrder = useRef([])
       var [raws, setRaws] = useState({ rows: [], total: 0, hasMore: false, nextCursor: null, nextOffset: null, revision: '', approximateTotal: false, paginationMode: 'cursor', counts: { user: 0, all: 0, retired: 0, deleted: 0 }, loading: false, loadingMore: false, error: '' })
       var [rawRole, setRawRoleState] = useState(function () { return readPref('dsh_memora_raw_role', 'all') === 'user' ? 'user' : 'all' })
@@ -6573,14 +6581,14 @@ window.__ModuleLoader__.load({
         return normalized
       }
 
-      async function loadRawDetail(row) {
+      async function loadRawDetail(row, force) {
         if (!row || !row.id) {
           setRawDetail(null)
           return
         }
         var seqId = rawDetailSeq.current + 1
         rawDetailSeq.current = seqId
-        var cached = rawDetailCache.current[row.id]
+        var cached = force === true ? null : rawDetailCache.current[row.id]
         if (cached) {
           setRawDetail(cached)
           return
@@ -6767,9 +6775,16 @@ window.__ModuleLoader__.load({
         : rawVisibleRows[0] || null
       var selectedRawKey = selectedRaw ? selectedRaw.id : ''
       useEffect(function () {
+        var epochChanged = prevRawsEpochRef.current !== rawsEpoch
+        if (epochChanged) {
+          prevRawsEpochRef.current = rawsEpoch
+          rawDetailCache.current = {}
+          rawDetailOrder.current = []
+          rawDetailSeq.current += 1
+        }
         if (!active || !selectedRaw) return
-        void loadRawDetail(selectedRaw)
-      }, [active, selectedRawKey])
+        void loadRawDetail(selectedRaw, epochChanged)
+      }, [active, selectedRawKey, rawsEpoch])
       function askDeleteRaw(entry) { clearToast(); void deleteRawNow(entry) }
       async function deleteRawNow(entry) {
         if (!entry || rawBusy) return
@@ -7694,19 +7709,23 @@ window.__ModuleLoader__.load({
               return
             }
             var content = typeof payload.content === 'string' ? payload.content : ''
+            var prevBase = museBases.current[museFile]
+            var prevDraft = museDraftsRef.current[museFile]
             loadedTopicKeys.current[museFile] = true
             museBases.current[museFile] = content
-            var next = Object.assign({}, museDraftsRef.current)
-            next[museFile] = content
-            museDraftsRef.current = next
-            setMuseDrafts(next)
+            if (prevDraft === undefined || prevDraft === prevBase) {
+              var next = Object.assign({}, museDraftsRef.current)
+              next[museFile] = content
+              museDraftsRef.current = next
+              setMuseDrafts(next)
+            }
           })
           .catch(function (err) {
             if (topicSeq.current !== reqId) return
             setTopicLoadingKey('')
             setMuseError(t('action_failed', { 0: String(err && err.message || err) }))
           })
-      }, [museFile, cwd])
+      }, [museFile, cwd, docEpoch])
       function openNewTopicModal(scope, scopeKey, workspaceName) {
         setNewTopicState({ open: true, scope: scope, scopeKey: scopeKey || '', workspaceName: workspaceName || '', name: '', content: '', busy: false, error: '' })
       }
@@ -8065,6 +8084,7 @@ window.__ModuleLoader__.load({
 
       // Consolidate modal state
       var [consState, setConsState] = useState({ open: false, allWorkspaces: false, scopeKey: '', loading: false, applying: false, report: null, error: '', snapshots: [], appliedReport: null, appliedSnapshotId: null, undoing: false })
+      var consModalSeq = useRef(0)
       var [dreamSnapshotEpoch, setDreamSnapshotEpoch] = useState(0)
       var consDialogRef = useRef(null)
       var consOpener = useRef(null)
@@ -8372,6 +8392,8 @@ window.__ModuleLoader__.load({
 
       // ---- Consolidation (Dry-Run -> Apply) ----
       async function openConsolidateModal(allWorkspaces, scopeKey) {
+        var reqSeq = consModalSeq.current + 1
+        consModalSeq.current = reqSeq
         var all = allWorkspaces === true
         var sk = typeof scopeKey === 'string' ? scopeKey.trim() : ''
         setConsState({ open: true, allWorkspaces: all, scopeKey: sk, loading: true, applying: false, report: null, error: '', snapshots: [], appliedReport: null, appliedSnapshotId: null, undoing: false })
@@ -8379,6 +8401,7 @@ window.__ModuleLoader__.load({
           var req = { op: 'consolidate', dryRun: true, allWorkspaces: all }
           if (!all && sk) req.scopeKey = sk
           var payload = await post(req)
+          if (consModalSeq.current !== reqSeq) return
           if (!payload || payload.ok !== true) {
             setConsState(function (prev) { return Object.assign({}, prev, { loading: false, error: errorTextOf(payload, t) }) })
             return
@@ -8386,10 +8409,13 @@ window.__ModuleLoader__.load({
           var snapshots = Array.isArray(payload.snapshots) ? payload.snapshots : []
           try {
             var snapPayload = await post(opBody('consolidate-snapshots', {}))
+            if (consModalSeq.current !== reqSeq) return
             if (snapPayload && snapPayload.ok === true && Array.isArray(snapPayload.snapshots)) snapshots = snapPayload.snapshots
           } catch {}
+          if (consModalSeq.current !== reqSeq) return
           setConsState(function (prev) { return Object.assign({}, prev, { loading: false, report: payload.report || null, error: '', snapshots: snapshots, appliedReport: null, appliedSnapshotId: null }) })
         } catch (error) {
+          if (consModalSeq.current !== reqSeq) return
           setConsState(function (prev) { return Object.assign({}, prev, { loading: false, error: t('action_failed', { 0: String(error && error.message || error) }) }) })
         }
       }
@@ -8817,12 +8843,15 @@ window.__ModuleLoader__.load({
       var noticeTimer = useRef(null)
       var quickDoneTimer = useRef(null)
       var lastFetchAtRef = useRef(0)
+      var inspectorSeq = useRef(0)
       var tabVisible = p.tabVisible !== false && !(p.tab && p.tab.visible === false)
 
       async function fetchInspector(force, silent) {
         var now = Date.now()
         if (!force && lastFetchAtRef.current > 0 && now - lastFetchAtRef.current < 2000) return
         lastFetchAtRef.current = now
+        var reqSeq = inspectorSeq.current + 1
+        inspectorSeq.current = reqSeq
         if (!silent) setLoading(true)
         try {
           var params = ['view=inspector']
@@ -8831,6 +8860,7 @@ window.__ModuleLoader__.load({
           if (sessionId) params.push('sessionId=' + encodeURIComponent(sessionId))
           var res = await fetch(API + '?' + params.join('&'), { credentials: 'same-origin' })
           var json = await res.json()
+          if (inspectorSeq.current !== reqSeq) return
           if (json && json.ok) {
             if (json.muse) setMuse(json.muse)
             if (typeof json.enabled === 'boolean') setMemEnabled(json.enabled)
@@ -8841,7 +8871,7 @@ window.__ModuleLoader__.load({
             }
             if (typeof json.sessionMode === 'string' && json.sessionMode !== '') setSessionMode(json.sessionMode)
           }
-        } catch {} finally { if (!silent) setLoading(false) }
+        } catch {} finally { if (!silent && inspectorSeq.current === reqSeq) setLoading(false) }
       }
 
       useEffect(function () { if (tabVisible) void fetchInspector(true) }, [tabVisible, sessionId, propCwd])
@@ -9161,6 +9191,14 @@ window.__ModuleLoader__.load({
           nodes.push(actField(t('mind_act_delete_target'), String(detail.topic || detail.scopeKey || item.target || '—')))
         } else if (item.kind === 'import') {
           nodes.push(actField(t('mind_act_import_summary'), String(item.subtitle || '')))
+        } else if (mode === 'upsert') {
+          if (typeof detail.oldText === 'string' && detail.oldText !== '') {
+            nodes.push(actField(t('mind_act_before'), String(detail.oldText)))
+            nodes.push(actField(t('mind_act_after'), String(detail.newText || '')))
+          } else {
+            if (typeof detail.section === 'string' && detail.section !== '') nodes.push(actField(t('mind_act_section'), detail.section))
+            nodes.push(actField(t('mind_act_appended'), String(detail.appendText || detail.newText || '')))
+          }
         } else if (mode === 'replace') {
           nodes.push(actField(t('mind_act_before'), String(detail.oldText || '')))
           nodes.push(actField(t('mind_act_after'), String(detail.newText || '')))
@@ -9171,7 +9209,7 @@ window.__ModuleLoader__.load({
           nodes.push(actField(t('mind_act_chars'), String(detail.prevCharCount || 0) + ' → ' + String(detail.charCount || 0) + ' ' + t('muse_chars')))
           if (detail.truncatedInPrompt === true) nodes.push(h('div', { className: 'soul-insp-act-note' }, t('mind_act_truncated')))
         }
-        var revertable = item.reverted !== true && (item.kind === 'quick_note' || (item.kind === 'dream' && typeof detail.snapshotId === 'string' && detail.snapshotId !== '') || ((item.kind === 'doc_write' || item.kind === 'topic_write') && (mode === 'replace' || mode === 'append')))
+        var revertable = item.reverted !== true && (item.kind === 'quick_note' || (item.kind === 'dream' && typeof detail.snapshotId === 'string' && detail.snapshotId !== '') || ((item.kind === 'doc_write' || item.kind === 'topic_write') && (mode === 'replace' || mode === 'append' || mode === 'upsert')))
         var editKey = docKeyForTarget(item.target)
         var isFactAct = item.kind === 'fact_write'
         if (revertable || editKey || isFactAct) {

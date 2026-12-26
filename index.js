@@ -90,7 +90,7 @@ import {
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
 import { captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
-import { determineEpisodeAssignment } from './src/store-raw.js'
+import { determineEpisodeAssignment, CHUNK_READ_TEXT_SQL } from './src/store-raw.js'
 
 const defineTool = await resolveDefineTool()
 
@@ -238,6 +238,8 @@ export function apply(ctx, config = {}) {
 	let embedBackfillRunning = false
 	let embedBackfillPending = false
 	let modelFingerprintChecked = false
+	let stagingFailureCount = 0
+	const STAGING_MAX_FAILURES = 5
 	const rebuildState = {
 		rebuilding: false,
 		targetModel: null,
@@ -332,7 +334,11 @@ export function apply(ctx, config = {}) {
 		modelId: process.env[EMBED_MODEL_ENV] || undefined,
 		profileKey: process.env[EMBED_MODEL_ENV] ? undefined : initialEmbedSelector(),
 		onReady: () => {
-			if (!accepting || !memoryEnabled()) return
+			if (!accepting) return
+			if (!memoryEnabled()) {
+				if (rebuildState.rebuilding) resetRebuildState()
+				return
+			}
 			if (!existsSync(resolveSoulDbPath())) return
 			try {
 				getStore()
@@ -341,7 +347,10 @@ export function apply(ctx, config = {}) {
 				// Best-effort startup backfill resume.
 			}
 		},
-		onUnavailable: (message) => logSafely(ctx.logger, 'warn', 'dsh-memora: 向量路未启用：' + message),
+		onUnavailable: (message) => {
+			if (rebuildState.rebuilding) resetRebuildState()
+			logSafely(ctx.logger, 'warn', 'dsh-memora: 向量路未启用：' + message)
+		},
 	})
 
 	// One timeout-guarded query embedder for both the model tools and the
@@ -533,10 +542,10 @@ export function apply(ctx, config = {}) {
 
 		const flushStagingSlice = async (items, kind) => {
 			for (let i = 0; i < items.length; i += EMBED_BACKFILL_SLICE) {
-				if (!accepting || store === null || rebuildState.targetFp !== targetFp) return false
+				if (!accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
 				const slice = items.slice(i, i + EMBED_BACKFILL_SLICE)
 				const vectors = await embedder.embed(slice.map((it) => it.text), { mode: 'passage' }).catch(() => null)
-				if (!Array.isArray(vectors) || !accepting || store === null || rebuildState.targetFp !== targetFp) return false
+				if (!Array.isArray(vectors) || !accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
 				const batch = []
 				for (let j = 0; j < slice.length; j += 1) {
 					if (!vectors[j]) continue
@@ -565,17 +574,17 @@ export function apply(ctx, config = {}) {
 				rawRows.push({ refId: r.id, text: r.text, ts: r.ts, scopeKind: r.scopeKind, scopeKey: r.scopeKey })
 			}
 		} catch {}
-		if (!(await flushStagingSlice(rawRows, 'raw'))) return
+		if (!(await flushStagingSlice(rawRows, 'raw'))) return false
 
 		// 2. Embeddable chunks
 		const chunkRows = []
 		try {
-			for (const c of opened.db.prepare('SELECT rc.id, COALESCE(rc.text, r.text) AS text, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0 ORDER BY rc.rowid ASC').all()) {
+			for (const c of opened.db.prepare('SELECT rc.id, ' + CHUNK_READ_TEXT_SQL + ' AS text, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0 ORDER BY rc.rowid ASC').all()) {
 				if (!c?.id || !c?.text || stagedChunks.has(c.id)) continue
 				chunkRows.push({ refId: c.id, text: c.text, ts: c.ts, scopeKind: c.scopeKind, scopeKey: c.scopeKey })
 			}
 		} catch {}
-		if (!(await flushStagingSlice(chunkRows, 'chunk'))) return
+		if (!(await flushStagingSlice(chunkRows, 'chunk'))) return false
 
 		// 3. Facts
 		const factRows = []
@@ -585,7 +594,7 @@ export function apply(ctx, config = {}) {
 				factRows.push({ refId: f.id, scopeKind: f.scopeKind ?? SCOPE_PERSON, scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY, text: f.summary, textHash: sha1Hash(f.summary), ts: f.ts })
 			}
 		} catch {}
-		if (!(await flushStagingSlice(factRows, 'fact'))) return
+		if (!(await flushStagingSlice(factRows, 'fact'))) return false
 
 		// 4. Digests
 		const digestRows = []
@@ -596,7 +605,7 @@ export function apply(ctx, config = {}) {
 				digestRows.push({ refId: d.id, scopeKind: d.scopeKind ?? SCOPE_PERSON, scopeKey: d.scopeKey ?? PERSON_SCOPE_KEY, text, textHash: sha1Hash(text), ts: d.ts })
 			}
 		} catch {}
-		if (!(await flushStagingSlice(digestRows, 'digest'))) return
+		if (!(await flushStagingSlice(digestRows, 'digest'))) return false
 
 		// 5. Topics
 		const topicRows = []
@@ -615,13 +624,15 @@ export function apply(ctx, config = {}) {
 				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
 			}
 		} catch {}
-		if (!(await flushStagingSlice(topicRows, 'topic'))) return
+		if (!(await flushStagingSlice(topicRows, 'topic'))) return false
 
 		// Commit atomically in one transaction and invalidate all caches.
-		if (!accepting || store === null || rebuildState.targetFp !== targetFp) return
+		if (!accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
 		opened.commitVecStaging(targetFp)
 		resetRebuildState()
+		stagingFailureCount = 0
 		modelFingerprintChecked = true
+		return true
 	}
 
 	const checkModelFingerprint = async (opened) => {
@@ -637,6 +648,8 @@ export function apply(ctx, config = {}) {
 		const storedFp = opened.getModelFingerprint()
 		if (!storedFp) {
 			opened.setModelFingerprint(currentFp)
+			resetRebuildState()
+			stagingFailureCount = 0
 			modelFingerprintChecked = true
 			return
 		}
@@ -649,8 +662,22 @@ export function apply(ctx, config = {}) {
 					'dsh-memora: 向量模型指纹变更（' + storedFp + ' -> ' + currentFp + '），正在后台写入 vec_staging 平滑重建',
 				)
 				try {
-					await runStagingMigration(opened, currentFp, profile)
+					const ok = await runStagingMigration(opened, currentFp, profile)
+					if (!ok) {
+						if (rebuildState.targetFp === currentFp) resetRebuildState()
+						stagingFailureCount += 1
+						if (stagingFailureCount >= STAGING_MAX_FAILURES) {
+							try { opened.setEmbedTargetFingerprint?.('') } catch {}
+							modelFingerprintChecked = true
+						}
+					}
 				} catch (error) {
+					if (rebuildState.targetFp === currentFp) resetRebuildState()
+					stagingFailureCount += 1
+					if (stagingFailureCount >= STAGING_MAX_FAILURES) {
+						try { opened.setEmbedTargetFingerprint?.('') } catch {}
+						modelFingerprintChecked = true
+					}
 					logSafely(ctx.logger, 'warn', 'dsh-memora: vec_staging 平滑迁移失败：' + errorForWarning(error))
 				}
 				return
@@ -667,13 +694,17 @@ export function apply(ctx, config = {}) {
 					opened.setFullEmbedRebuildPending?.(true)
 				})
 				opened.setModelFingerprint(currentFp)
+				resetRebuildState()
+				stagingFailureCount = 0
 				modelFingerprintChecked = true
 			} catch (error) {
+				if (rebuildState.rebuilding) resetRebuildState()
 				logSafely(ctx.logger, 'warn', 'dsh-memora: 重置旧向量失败：' + errorForWarning(error))
 			}
 			return
 		}
 		resetRebuildState()
+		stagingFailureCount = 0
 		modelFingerprintChecked = true
 	}
 
@@ -695,14 +726,14 @@ export function apply(ctx, config = {}) {
 		const flushPending = async (pending) => {
 			let indexed = 0
 			for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
-				if (!accepting || store === null) break
+				if (!accepting || store !== opened) break
 				const slice = pending.slice(i, i + EMBED_BACKFILL_SLICE)
 				const vectors = await embedder.embed(slice.map((item) => item.text), { mode: 'passage' }).catch(() => null)
-				if (!Array.isArray(vectors)) break
+				if (!Array.isArray(vectors) || store !== opened) break
 				for (let j = 0; j < slice.length; j += 1) {
-					if (!vectors[j] || store === null) continue
+					if (!vectors[j] || store !== opened) continue
 					try {
-						store.upsertAuxEmbedding({
+						opened.upsertAuxEmbedding({
 							refType: slice[j].refType,
 							refId: slice[j].refId,
 							scopeKind: slice[j].scopeKind,
@@ -726,7 +757,7 @@ export function apply(ctx, config = {}) {
 			embedPassage: (texts) => embedder.embed(texts, { mode: 'passage' }).catch(() => null),
 			pageSize,
 			sliceSize: EMBED_BACKFILL_SLICE,
-			shouldContinue: () => accepting && store !== null,
+			shouldContinue: () => accepting && store === opened,
 		})
 		let cursor = 0
 		for (;;) {
@@ -782,16 +813,17 @@ export function apply(ctx, config = {}) {
 				try {
 					do {
 						embedBackfillPending = false
-						if (!accepting || store === null) break
-						await checkModelFingerprint(store)
-						if (!accepting || store === null || rebuildState.rebuilding) break
+						const opened = store
+						if (!accepting || opened === null) break
+						await checkModelFingerprint(opened)
+						if (!accepting || store !== opened || rebuildState.rebuilding) break
 						let embeddedThisPass = 0
 						let hitLimit = false
 
 						const backfillRows = async (rows, writeBatch, resetOnAbort) => {
 							if (rows.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
 							for (let i = 0; i < rows.length; i += EMBED_BACKFILL_SLICE) {
-								if (!accepting || store === null) break
+								if (!accepting || store !== opened) break
 								const slice = rows.slice(i, i + EMBED_BACKFILL_SLICE)
 								const vectors = await embedder.embed(slice.map((row) => row.text), { mode: 'passage' })
 								if (!Array.isArray(vectors)) {
@@ -802,39 +834,41 @@ export function apply(ctx, config = {}) {
 								for (let j = 0; j < slice.length; j += 1) {
 									if (vectors[j]) pairs.push({ id: slice[j].id, vector: vectors[j] })
 								}
-								if (pairs.length > 0 && store !== null) {
+								if (pairs.length > 0 && store === opened) {
 									try { embeddedThisPass += writeBatch(pairs) } catch {}
 								}
 							}
 						}
 
-						const fullRebuild = store.isFullEmbedRebuildPending?.() === true
+						const fullRebuild = opened.isFullEmbedRebuildPending?.() === true
 						const backfillOpts = {
 							limit: EMBED_BACKFILL_LIMIT,
 							...(fullRebuild ? { coldDays: 0 } : {}),
 						}
 
 						await backfillRows(
-							store.listRawWithoutEmbedding(backfillOpts),
-							(pairs) => store.setRawEmbeddingsBatch(pairs),
+							opened.listRawWithoutEmbedding(backfillOpts),
+							(pairs) => opened.setRawEmbeddingsBatch(pairs),
 							true,
 						)
-						if (accepting && store !== null && typeof store.listRawChunksWithoutEmbedding === 'function') {
+						if (accepting && store === opened && typeof opened.listRawChunksWithoutEmbedding === 'function') {
 							await backfillRows(
-								store.listRawChunksWithoutEmbedding(backfillOpts),
-								(pairs) => store.setRawChunkEmbeddingsBatch(pairs),
+								opened.listRawChunksWithoutEmbedding(backfillOpts),
+								(pairs) => opened.setRawChunkEmbeddingsBatch(pairs),
 								false,
 							)
 						}
 
-						await syncAuxEmbeddings(store)
+						if (accepting && store === opened) {
+							await syncAuxEmbeddings(opened)
+						}
 
 						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
-						if (hitLimit && embeddedThisPass > 0 && accepting) {
+						if (hitLimit && embeddedThisPass > 0 && accepting && store === opened) {
 							embedBackfillPending = true
-						} else if (fullRebuild && !hitLimit && accepting) {
+						} else if (fullRebuild && !hitLimit && accepting && store === opened) {
 							try {
-								store.setFullEmbedRebuildPending?.(false)
+								opened.setFullEmbedRebuildPending?.(false)
 							} catch {
 								// Best-effort clear of rebuild flag.
 							}
@@ -948,6 +982,7 @@ export function apply(ctx, config = {}) {
 	// The host may hand the section callbacks a fresh `agent` wrapper for the same
 	// session, so the very same record is also reachable by session id.
 	const assembledBySession = new Map()
+	const agentBySession = new Map()
 	const ASSEMBLED_SESSION_MAX = 256
 	let fallbackStandingText = ''
 	const assembledFor = (agent) => {
@@ -989,7 +1024,7 @@ export function apply(ctx, config = {}) {
 
 	const standingSnapshotFor = (agent) => {
 		if (!memoryEnabled()) {
-			return { standing: '', delta: '' }
+			return { standing: '', delta: '', visibleDeltaFacts: [] }
 		}
 		try {
 			ensureMuseReady()
@@ -1006,7 +1041,13 @@ export function apply(ctx, config = {}) {
 			const stamp = getStandingSourceStamp(home, projectRoot)
 			const cached = sessionId !== '' ? standingStampCache.get(sessionId) : undefined
 			if (cached !== undefined && cached.stamp === stamp) {
-				return { standing: cached.standing, delta: cached.delta }
+				rememberStandingStamp(sessionId, cached)
+				return {
+					standing: cached.standing,
+					delta: cached.delta,
+					visibleDeltaFacts: Array.isArray(cached.visibleDeltaFacts) ? cached.visibleDeltaFacts : [],
+					docState: cached.docState,
+				}
 			}
 			const paths = resolveMusePaths(home)
 			const globalFile = readMuseFile(paths.globalMemory)
@@ -1466,7 +1507,7 @@ export function apply(ctx, config = {}) {
 							? second
 							: null
 				try {
-					if (target !== null && sessionId !== '' && memoryEnabled()) {
+					if (target !== null && sessionId !== '' && memoryEnabled() && getSessionMode(sessionId) !== 'paused') {
 						const injectFn =
 							typeof target.injectMessage === 'function'
 								? target.injectMessage.bind(target)
@@ -1482,9 +1523,11 @@ export function apply(ctx, config = {}) {
 
 							// 1. Incremental <memory-delta> injection (once per new user turn, at history tail).
 							const currentPromptKey = buffer.latestPrompt(sessionId) || promptOverride || ''
+							const turnNo = first?.turn ?? second?.turn
+							const turnKey = Number.isFinite(turnNo) ? 'turn:' + turnNo : 'prompt:' + currentPromptKey
 							let deltaTurn = turnDeltaBySession.get(sessionId)
-							if (!deltaTurn || deltaTurn.prompt !== currentPromptKey) {
-								deltaTurn = { prompt: currentPromptKey, preStepInjected: false }
+							if (!deltaTurn || deltaTurn.turnKey !== turnKey) {
+								deltaTurn = { turnKey, preStepInjected: false }
 								setBoundedSessionMap(turnDeltaBySession, sessionId, deltaTurn)
 							}
 							if (!deltaTurn.preStepInjected) {
@@ -1596,10 +1639,13 @@ export function apply(ctx, config = {}) {
 			if (sessionId !== '') {
 				assembledBySession.delete(sessionId)
 				assembledBySession.set(sessionId, record)
+				agentBySession.delete(sessionId)
+				agentBySession.set(sessionId, agentKey)
 				while (assembledBySession.size > ASSEMBLED_SESSION_MAX) {
 					const oldest = assembledBySession.keys().next().value
 					if (oldest === undefined) break
 					assembledBySession.delete(oldest)
+					agentBySession.delete(oldest)
 				}
 			}
 		} else {
@@ -1622,6 +1668,9 @@ export function apply(ctx, config = {}) {
 				return
 			}
 			if (COMPACTION_EVENT_TYPES.has(event?.type)) {
+				const prevAgent = agentBySession.get(session?.id)
+				if (prevAgent) assembledByAgent.delete(prevAgent)
+				agentBySession.delete(session?.id)
 				standingSnapshots.invalidate(session?.id)
 				standingStampCache.delete(session?.id)
 				assembledBySession.delete(session?.id)
@@ -1959,6 +2008,7 @@ export function apply(ctx, config = {}) {
 							resolveSessionCwd,
 							embedQuery,
 							embedPassages,
+							getMinSimilarity: currentMinSimilarity,
 							onResumeIndex: () => {
 								if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 							},

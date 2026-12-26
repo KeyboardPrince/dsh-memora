@@ -1866,16 +1866,39 @@ function runConsolidation(options = {}, targetLookups = null) {
 						ok = false
 						break
 					}
+					if (tw.delete === true && typeof store?.deleteAuxEmbedding === 'function') {
+						const slug = res.topic || tw.deleteTarget?.topic
+						if (slug) {
+							const refId = tw.deleteTarget?.scopeKey ? 'ws:' + tw.deleteTarget.scopeKey + ':' + slug : 'global:' + slug
+							try { store.deleteAuxEmbedding('topic', refId) } catch {}
+						}
+					}
 					writtenTopics.push(tw.path)
 				}
 				if (!ok) {
 					plan.committed = false
+					if (writtenTopics.length > 0) {
+						plan.partialFailure = true
+						plan.actualChangedFiles = []
+						for (const p of writtenTopics) {
+							pushActual(p)
+							plan.actualChangedFiles.push(p)
+						}
+					}
 					continue
 				}
 				if (plan.changed) {
 					const res = writeMuseFile(plan.filePath, plan.finalContent)
 					if (!res.ok) {
 						plan.committed = false
+						if (writtenTopics.length > 0) {
+							plan.partialFailure = true
+							plan.actualChangedFiles = []
+							for (const p of writtenTopics) {
+								pushActual(p)
+								plan.actualChangedFiles.push(p)
+							}
+						}
 						continue
 					}
 				}
@@ -1962,7 +1985,7 @@ function runConsolidation(options = {}, targetLookups = null) {
 	const docChangedFiles = (plan) => {
 		if (dryRun) return plan.plannedChangedFiles.slice()
 		if (aborted) return []
-		if (plan.committed === false) return []
+		if (plan.committed === false && plan.partialFailure !== true) return []
 		return (plan.actualChangedFiles ?? []).slice()
 	}
 	const globalReport = serializeDocReport(globalPlan, docChangedFiles(globalPlan))

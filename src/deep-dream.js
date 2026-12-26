@@ -304,6 +304,7 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 		return { ok: false, code: 'too_many_ops', error: '单次操作数超过上限', opIndex: -1 }
 	}
 	const rootDir = typeof scopeRoot === 'string' && scopeRoot !== '' ? resolve(scopeRoot) : null
+	const mapKey = (rel) => (process.platform === 'win32' ? String(rel).toLowerCase() : rel)
 	const origMap = new Map()
 	const workMap = new Map()
 	for (const [relPath, doc] of docs.entries()) {
@@ -313,8 +314,8 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 			existed: doc.existed === true,
 			content: typeof doc.content === 'string' ? doc.content : '',
 		}
-		origMap.set(relPath, { ...entry })
-		workMap.set(relPath, { ...entry })
+		origMap.set(mapKey(relPath), { ...entry })
+		workMap.set(mapKey(relPath), { ...entry })
 	}
 
 	const touched = new Set()
@@ -342,14 +343,14 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 			if (rootDir && !isWithinDir(rootDir, fullPath)) {
 				return { ok: false, code: 'path_traversal', error: '专题路径越界', opIndex: i }
 			}
-			if (!workMap.has(relPath)) {
+			if (!workMap.has(mapKey(relPath))) {
 				const existed = rootDir ? existsSync(fullPath) : false
 				const content = existed && rootDir ? readFileSync(fullPath, 'utf8') : ''
 				const entry = { relPath, path: fullPath, existed, content }
-				origMap.set(relPath, { ...entry })
-				workMap.set(relPath, { ...entry })
+				origMap.set(mapKey(relPath), { ...entry })
+				workMap.set(mapKey(relPath), { ...entry })
 			}
-			const doc = workMap.get(relPath)
+			const doc = workMap.get(mapKey(relPath))
 			const nextContent = op.content.replace(/\r\n/g, '\n').replace(/\s+$/, '') + '\n'
 			if (doc.existed && doc.content.trim() !== '') {
 				const requiredCounts = new Map()
@@ -378,7 +379,7 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 				}
 			}
 			doc.content = nextContent
-			touched.add(relPath)
+			touched.add(mapKey(relPath))
 			if (typeof op.reason === 'string' && op.reason.trim()) reasons.push(op.reason.trim())
 			continue
 		}
@@ -399,14 +400,14 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 		if (rootDir && !isWithinDir(rootDir, fullPath)) {
 			return { ok: false, code: 'path_traversal', error: '目标文件路径越界', opIndex: i }
 		}
-		if (!workMap.has(relPath)) {
+		if (!workMap.has(mapKey(relPath))) {
 			const existed = rootDir ? existsSync(fullPath) : false
 			const content = existed && rootDir ? readFileSync(fullPath, 'utf8') : ''
 			const entry = { relPath, path: fullPath, existed, content }
-			origMap.set(relPath, { ...entry })
-			workMap.set(relPath, { ...entry })
+			origMap.set(mapKey(relPath), { ...entry })
+			workMap.set(mapKey(relPath), { ...entry })
 		}
-		const doc = workMap.get(relPath)
+		const doc = workMap.get(mapKey(relPath))
 
 		if (kind === 'replace_line') {
 			if (typeof op.oldLine !== 'string' || op.oldLine === '' || op.oldLine.includes('\n') || op.oldLine.includes('\r')) {
@@ -431,7 +432,7 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 			}
 			lines[hits[0]] = op.newLine
 			doc.content = lines.join('\n')
-			touched.add(relPath)
+			touched.add(mapKey(relPath))
 			if (typeof op.reason === 'string' && op.reason.trim()) reasons.push(op.reason.trim())
 			continue
 		}
@@ -453,7 +454,7 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 			}
 			lines.splice(hits[0], 1)
 			doc.content = lines.join('\n').replace(/\n{3,}/g, '\n\n')
-			touched.add(relPath)
+			touched.add(mapKey(relPath))
 			if (typeof op.reason === 'string' && op.reason.trim()) reasons.push(op.reason.trim())
 			continue
 		}
@@ -466,15 +467,16 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 			return { ok: false, code: 'secret_refused', error: 'append_line 包含疑似密钥，整批已拒绝', opIndex: i }
 		}
 		doc.content = appendLineToMarkdown(doc.content, op.line, op.section)
-		touched.add(relPath)
+		touched.add(mapKey(relPath))
 		if (typeof op.reason === 'string' && op.reason.trim()) reasons.push(op.reason.trim())
 	}
 
 	// Enforce 30% max shrink guard on every touched previously non-empty document.
 	const changedFiles = []
-	for (const relPath of touched) {
-		const orig = origMap.get(relPath)
-		const next = workMap.get(relPath)
+	for (const key of touched) {
+		const orig = origMap.get(key)
+		const next = workMap.get(key)
+		const relPath = next.relPath
 		const origLen = orig ? orig.content.trim().length : 0
 		const nextLen = next.content.trim().length
 		if (origLen > 0 && nextLen < origLen * (1 - DREAM_MAX_SHRINK_RATIO)) {
@@ -496,9 +498,14 @@ export function validateAndApplyDreamOps({ ops, docs, scopeRoot }) {
 		}
 	}
 
+	const outDocs = new Map()
+	for (const entry of workMap.values()) {
+		outDocs.set(entry.relPath, entry)
+	}
+
 	return {
 		ok: true,
-		nextDocs: workMap,
+		nextDocs: outDocs,
 		changedFiles,
 		opsApplied: ops.length,
 		reasons,
@@ -553,7 +560,16 @@ function buildDreamUserPrompt({ docs, raws, budgetChars = DREAM_INPUT_BUDGET_CHA
 		const safeText = sanitizeXmlBoundary(redactSecrets(String(r.text ?? '')).text)
 		const entry = '[' + ts + '] [' + role + '] ' + safeText
 		const cost = entry.length + (kept.length > 0 ? 1 : 0)
-		if (used + cost > remaining) break
+		if (used + cost > remaining) {
+			if (kept.length === 0 && remaining > 0) {
+				const clipped = entry.slice(0, Math.max(1, remaining - 20)) + '\n…[单条过长已截断]'
+				kept.push(clipped)
+				used += clipped.length
+				lastIncludedRowId = Number(r.rowid)
+				continue
+			}
+			break
+		}
 		kept.push(entry)
 		used += cost
 		lastIncludedRowId = Number(r.rowid)
