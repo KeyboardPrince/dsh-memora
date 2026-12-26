@@ -181,14 +181,18 @@ test('injects IDENTITY.md, SOUL.md, global MEMORY.md, and workspace MEMORY.md in
 		const head = sections.find((s) => s.name === 'soul:identity').text({ agent: { session } })
 		const tail = sections.find((s) => s.name === 'soul:identity-tail').text({ agent: { session } })
 		const standing = sections.find((s) => s.name === STANDING_SECTION).text({ agent: { session } })
+		const notice = sections.find((s) => s.name === 'soul:maintain-notice')
+		assert.ok(notice, 'static maintain notice section is registered')
+		assert.equal(notice.order, -898, 'maintain notice sits right after precedence (-899)')
+		const noticeText = notice.text({ agent: { session } })
 
 		assert.match(head, /小助手/)
 		assert.match(head, /简短直接/)
 		assert.match(tail, /先给结论/)
 		assert.match(standing, /喜欢极简/)
 		assert.match(standing, /node --test/)
-		assert.match(standing, /mind_memory_search/)
-		assert.match(standing, /仅在用户明确要求时修改/)
+		assert.match(noticeText, /mind_memory_search/)
+		assert.match(noticeText, /仅在用户明确要求时修改/)
 	} finally {
 		disposeAll()
 		rmSync(repo, { recursive: true, force: true })
@@ -641,7 +645,7 @@ test('mind_memory_search attaches the adjacent turn of the same session and neve
 		assert.ok(asked && answered, 'both turns match the query')
 		assert.equal(asked.context, undefined, 'the first turn of a session has no predecessor, and its successor is a hit')
 		assert.equal(answered.context.prev, undefined, 'a neighbour already among the hits is not repeated')
-		assert.equal(answered.context.next.text.length, 200, 'a neighbour is clipped to 200 characters')
+		assert.equal(answered.context.next.text.length, 407, 'user next neighbour keeps up to 1000 characters without truncating 407')
 
 		const foreign = hit.rows.find((row) => row.text === '另一个会话的备份路径')
 		assert.equal(foreign.context.next.text, '另一个会话的后一句', 'a neighbour comes from the hit’s own session')
@@ -653,7 +657,7 @@ test('mind_memory_search attaches the adjacent turn of the same session and neve
 		assert.equal(only.context.prev.text, '备份路径放哪里？', 'the question the answer was answering')
 		assert.equal(only.context.next.role, 'user')
 		assert.match(only.context.next.text, /^好的，这就改。/)
-		assert.equal(only.context.next.text.length, 200, 'a neighbour is clipped to 200 characters')
+		assert.equal(only.context.next.text.length, 407, 'user next neighbour keeps up to 1000 characters without truncating 407')
 	} finally {
 		disposeAll()
 	}
@@ -708,8 +712,8 @@ test('two agents assembling in sequence never read each other\'s memory delta or
 		const projTool = definitions.find((d) => d.name === 'mind_project_note_write')
 		const sessionA = fakeSession('s-alpha', { header: { cwd: repoA } })
 		const sessionB = fakeSession('s-beta', { header: { cwd: repoB } })
-		const agentA = { agent: { session: sessionA } }
-		const agentB = { agent: { session: sessionB } }
+		const agentA = { agent: { session: sessionA, capabilities: { inHistory: true } } }
+		const agentB = { agent: { session: sessionB, capabilities: { inHistory: true } } }
 
 		assert.equal((await projTool.execute({ text: '# 本项目记忆\nALPHA-BASE\n' }, agentA)).ok, true)
 		assert.equal((await projTool.execute({ text: '# 本项目记忆\nBETA-BASE\n' }, agentB)).ok, true)
@@ -874,7 +878,7 @@ test('the host positional (session, event) shape ingests quotes and unfreezes st
 		// Compaction through the same positional shape must drop the frozen standing snapshot.
 		const paths = resolveMusePaths(home)
 		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n')
-		const context = { agent: { session } }
+		const context = { agent: { session, capabilities: { inHistory: true } } }
 		const standing = () => sections.find((s) => s.name === STANDING_SECTION).text(context)
 		const delta = () => sections.find((s) => s.name === MEMORY_DELTA_SECTION).text(context)
 		await assemble(listeners, context)
@@ -912,9 +916,10 @@ test('the 6 mind_* tools mount on the top-level ctx.tools, so every agent sees t
 			],
 			'registration no longer waits for a ctx.inject([tools]) callback',
 		)
-		const standing = sections.find((s) => s.name === STANDING_SECTION)
+		const notice = sections.find((s) => s.name === 'soul:maintain-notice')
 		const agent = { agent: { session: fakeSession('s-global') } }
-		assert.match(standing.text(agent), /mind_memory_search/, 'a complete mount advertises the notice')
+		assert.ok(notice, 'soul:maintain-notice section exists')
+		assert.match(notice.text(agent), /mind_memory_search/, 'the static notice advertises mind_memory_search')
 	} finally {
 		disposeAll()
 	}
@@ -1451,7 +1456,7 @@ test('plugin end-to-end freezes STANDING_SECTION across mid-session writes and e
 		writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n')
 		apply(ctx)
 		const globalTool = definitions.find((d) => d.name === 'mind_global_note_write')
-		const session = { id: 's-kv', header: {} }
+		const session = { id: 's-kv', header: { inHistory: true } }
 
 		// Turn 1: freezes standing snapshot.
 		await p2Assemble(listeners, { agent: { session } })

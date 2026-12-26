@@ -9,17 +9,20 @@ import {
 	EMBED_MODEL_ENV,
 	EMBED_MIRROR_ENV,
 	EMBED_PACKAGE_ENV,
+	EMBED_PROFILE_ENV,
 	EMBED_READY,
 	EMBED_UNAVAILABLE,
 	describeError,
 	normalizeEmbeddingText,
+	resolveEmbedProfile,
 } from './embed-protocol.js'
 
 /** The package that actually runs the model. */
 const PACKAGE = process.env[EMBED_PACKAGE_ENV] || '@huggingface/transformers'
 
-/** The model §12 verified: 512 dimensions, Chinese-first, 23.3 MB quantised. */
-const MODEL = process.env[EMBED_MODEL_ENV] || 'Xenova/bge-small-zh-v1.5'
+/** Active embedding model profile driven by env override or preset key. */
+const PROFILE = resolveEmbedProfile(process.env[EMBED_MODEL_ENV] || process.env[EMBED_PROFILE_ENV] || 'zh-fast')
+const MODEL = PROFILE.modelId
 
 /** Where the weights come from when they are not cached yet. */
 const MIRROR = process.env[EMBED_MIRROR_ENV] || 'https://hf-mirror.com'
@@ -30,12 +33,10 @@ const DTYPE = process.env[EMBED_DTYPE_ENV] || 'q8'
 /** Where the downloaded weights are kept, when the host says where. */
 const CACHE_DIR = process.env[EMBED_CACHE_ENV] || ''
 
-/** Asymmetric retrieval query instruction prefixes for BGE models. */
-const QUERY_PREFIX = /bge-.*-zh/i.test(MODEL)
-	? '为这个句子生成表示以用于检索相关文章：'
-	: /bge-.*-en/i.test(MODEL)
-		? 'Represent this sentence for searching relevant passages: '
-		: ''
+/** Profile-driven pooling and asymmetric retrieval instruction prefixes. */
+const POOLING = PROFILE.pooling || 'cls'
+const QUERY_PREFIX = PROFILE.queryPrefix || ''
+const PASSAGE_PREFIX = PROFILE.passagePrefix || ''
 
 /** Write one protocol message. */
 function send(message) {
@@ -79,12 +80,12 @@ async function handle(line) {
 	inFlightIds.add(id)
 	const texts = Array.isArray(request.texts) ? request.texts : []
 	const normalizedTexts = texts.map((text) => normalizeEmbeddingText(text, MODEL))
-	const isQuery = request.mode === 'query' && QUERY_PREFIX !== ''
-	const inputs = isQuery
-		? normalizedTexts.map((text) => (typeof text === 'string' && text.trim() !== '' ? QUERY_PREFIX + text : text))
+	const prefix = request.mode === 'query' ? QUERY_PREFIX : PASSAGE_PREFIX
+	const inputs = prefix !== ''
+		? normalizedTexts.map((text) => (typeof text === 'string' && text.trim() !== '' ? prefix + text : text))
 		: normalizedTexts
 	try {
-		const output = await extractor(inputs, { pooling: 'cls', normalize: true })
+		const output = await extractor(inputs, { pooling: POOLING, normalize: true })
 		if (cancelledIds.has(id)) return
 		const width = output.dims[output.dims.length - 1]
 		const expected = texts.length * width

@@ -354,7 +354,7 @@ test('a database written before M5 gains its vector column and keeps its rows', 
 })
 
 test('schema v5->v6 migration creates mandatory VACUUM INTO backup, adds new columns & aux_vec, and aborts if backup fails', () => {
-	assert.equal(SCHEMA_VERSION, 8)
+	assert.equal(SCHEMA_VERSION, 9)
 	const path = temporaryDbPath('dsh-soul-v6-upgrade-')
 	mkdirSync(dirname(path), { recursive: true })
 	const old = new DatabaseSync(path)
@@ -378,7 +378,7 @@ test('schema v5->v6 migration creates mandatory VACUUM INTO backup, adds new col
 	opened.push(upgraded)
 	assert.equal(existsSync(path + '.pre-v6.bak'), true, 'pre-v6 VACUUM INTO backup was created')
 	assert.equal(existsSync(path + '.pre-v7.bak'), true, 'pre-v7 VACUUM INTO backup was created')
-	assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 8)
+	assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 9)
 	assert.equal(upgraded.prepare("SELECT origin FROM mem_fact WHERE id = 'f_v5'").get().origin, 'doc')
 	assert.equal(upgraded.prepare("SELECT retired_at FROM raw WHERE id = 'r_v5'").get().retired_at, null)
 	assert.doesNotThrow(() => upgraded.prepare('SELECT ref_type, ref_id FROM aux_vec').all())

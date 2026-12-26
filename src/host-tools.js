@@ -22,6 +22,250 @@ import { computeCodeDrift } from './store-raw.js'
 import { captureGitFileBlobs } from './tool-digest.js'
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DUPLICATE_SEARCH_WINDOW_MS = 30_000
+const DUPLICATE_SEARCH_MESSAGE = '刚已按完全相同条件检索过，结果见上一条检索记录，请直接回答，勿重复搜索。'
+
+/** Module-level origin metadata keyed by row object so `renderSearchMarkdown` can group adjacent hits without mutating `execute` outputs. */
+const rowOrigins = new WeakMap()
+
+/** Module-level last-search cache per session for identical-query short-circuiting. */
+const lastSearchBySession = new Map()
+
+function roleLabelOf(role) {
+	if (role === 'user') return '用户'
+	if (role === 'assistant') return '助手'
+	return '消息'
+}
+
+function clipChars(text, maxChars) {
+	const clean = String(text ?? '')
+	const chars = Array.from(clean)
+	if (chars.length <= maxChars) return clean
+	return chars.slice(0, maxChars).join('').replace(/\s+$/, '') + '…'
+}
+
+function singleLineClip(text, maxChars) {
+	const clean = String(text ?? '').replace(/\s+/g, ' ').trim()
+	return clipChars(clean, maxChars)
+}
+
+function isDuplicateText(candidate, emittedTexts) {
+	const norm = String(candidate ?? '').trim()
+	if (norm === '') return true
+	for (const seen of emittedTexts) {
+		if (norm === seen) return true
+		const shorter = norm.length <= seen.length ? norm : seen
+		const longer = norm.length <= seen.length ? seen : norm
+		if (Array.from(shorter).length >= 20 && longer.includes(shorter)) return true
+	}
+	return false
+}
+
+function recordEmittedText(text, emittedTexts) {
+	const norm = String(text ?? '').trim()
+	if (norm !== '') emittedTexts.push(norm)
+}
+
+function formatSupplementLines(value) {
+	const lines = []
+	const facts = Array.isArray(value?.facts) ? value.facts : []
+	const digests = Array.isArray(value?.digests) ? value.digests : []
+	const notes = Array.isArray(value?.notes) ? value.notes : []
+
+	for (const f of facts) {
+		if (lines.length >= 2) break
+		const summary = f?.summary || [f?.subject, f?.predicate, f?.object].filter(Boolean).join(' ')
+		if (!summary) continue
+		const date = typeof f?.date === 'string' && f.date ? f.date.slice(0, 10) + ' ' : ''
+		lines.push('- [结论] ' + date + singleLineClip(summary, 100))
+	}
+	for (const d of digests) {
+		if (lines.length >= 2) break
+		const summary = d?.summary || d?.taskHint || ''
+		if (!summary) continue
+		const date = typeof d?.date === 'string' && d.date ? d.date.slice(0, 10) + ' ' : ''
+		lines.push('- [工程] ' + date + singleLineClip(summary, 90))
+	}
+	for (const n of notes) {
+		if (lines.length >= 2) break
+		const label = n?.topic ? '专题 ' + n.topic : (n?.file || '笔记')
+		const body = singleLineClip(n?.text || '', 80)
+		lines.push('- [' + label + '] ' + body)
+	}
+	return lines
+}
+
+function formatDateHead(dateStr) {
+	if (typeof dateStr !== 'string' || dateStr === '') return '未知日期'
+	return dateStr.slice(0, 10)
+}
+
+/** Compact Markdown renderer dedicated to `mind_memory_search` tool output. */
+export function renderSearchMarkdown(_args, value) {
+	if (!value || value.ok !== true) {
+		return [{ type: 'text', text: JSON.stringify(value) }]
+	}
+	if (value.duplicate === true) {
+		return [{ type: 'text', text: String(value.message || DUPLICATE_SEARCH_MESSAGE) }]
+	}
+
+	// Branch 3: anchor_context mode
+	if (value.mode === 'anchor_context') {
+		const before = Array.isArray(value.before) ? value.before : []
+		const after = Array.isArray(value.after) ? value.after : []
+		const anchor = value.anchor ?? null
+		const combined = []
+		for (const r of before) if (r) combined.push({ row: r, isAnchor: false })
+		if (anchor) combined.push({ row: anchor, isAnchor: true })
+		for (const r of after) if (r) combined.push({ row: r, isAnchor: false })
+		combined.sort((a, b) => {
+			const oa = rowOrigins.get(a.row)
+			const ob = rowOrigins.get(b.row)
+			if (oa && ob && Number.isFinite(oa.seq) && Number.isFinite(ob.seq)) {
+				return oa.seq - ob.seq
+			}
+			return 0
+		})
+		const anchorId = anchor?.id ? '（' + anchor.id + '）' : ''
+		const lines = ['锚点上下文：共 ' + combined.length + ' 条' + anchorId]
+		const emittedTexts = []
+		let anyTruncated = false
+		for (const item of combined) {
+			const r = item.row
+			const text = String(r?.text ?? '')
+			if (!item.isAnchor && isDuplicateText(text, emittedTexts)) continue
+			recordEmittedText(text, emittedTexts)
+			if (r?.textTruncated === true) anyTruncated = true
+			const prefix = item.isAnchor ? '● ' : '  '
+			const datePart = typeof r?.date === 'string' && r.date ? r.date.slice(0, 10) + ' ' : ''
+			lines.push(prefix + datePart + roleLabelOf(r?.role) + '：' + text)
+		}
+		if (anyTruncated) {
+			lines.push('（部分内容已截断；需完整上下文可传 anchor_raw_id 与 context_depth:3 调本工具）')
+		}
+		return [{ type: 'text', text: lines.join('\n') }]
+	}
+
+	// Branch 4: regular query mode
+	const rows = Array.isArray(value.rows) ? value.rows : []
+	const supplements = formatSupplementLines(value)
+	const totalHits = Number.isFinite(value.hits) ? value.hits : rows.length
+
+	if (rows.length === 0) {
+		if (supplements.length === 0) {
+			const msg = typeof value.message === 'string' && value.message !== '' ? value.message : '原话库里没找到相关记录。'
+			const hint = typeof value.hint === 'string' && value.hint !== '' ? value.hint : '可尝试换用更短的核心名词或实体词重试。'
+			return [{ type: 'text', text: msg + ' ' + hint }]
+		}
+		return [{ type: 'text', text: ['原话未命中，但有以下相关记录：', ...supplements].join('\n') }]
+	}
+
+	const headerExtras = []
+	if (value.fallbackScope === 'all') headerExtras.push('已回退跨项目检索')
+	const since = value.filters?.since
+	const until = value.filters?.until
+	if (Number.isFinite(since) || Number.isFinite(until)) {
+		headerExtras.push('含时间范围筛选')
+	}
+	const extraSuffix = headerExtras.length > 0 ? '，' + headerExtras.join('，') : ''
+	const outLines = [
+		'检索结果：共命中 ' + totalHits + ' 条（以下原话命中 ' + rows.length + ' 条' + extraSuffix + '）',
+	]
+
+	// Group same-session adjacent hits (seq gap <= 2) in original row order.
+	const groups = []
+	for (const row of rows) {
+		const origin = rowOrigins.get(row)
+		const sessionId = origin?.sessionId ?? null
+		const seq = origin?.seq
+		let target = null
+		if (sessionId !== null && Number.isFinite(seq)) {
+			for (const g of groups) {
+				if (g.sessionId !== sessionId) continue
+				if (g.items.some((it) => Number.isFinite(it.seq) && Math.abs(it.seq - seq) <= 2)) {
+					target = g
+					break
+				}
+			}
+		}
+		if (target) {
+			target.items.push({ row, seq })
+		} else {
+			groups.push({ sessionId, items: [{ row, seq }] })
+		}
+	}
+
+	const emittedTexts = []
+	let anyTruncated = false
+
+	for (let gi = 0; gi < groups.length; gi += 1) {
+		const g = groups[gi]
+		g.items.sort((a, b) => {
+			if (Number.isFinite(a.seq) && Number.isFinite(b.seq)) return a.seq - b.seq
+			return 0
+		})
+		const firstRow = g.items[0].row
+		outLines.push('[片段 ' + (gi + 1) + '] ' + formatDateHead(firstRow?.date) + '（' + (firstRow?.id ?? '') + '）')
+
+		for (const { row: r } of g.items) {
+			const bodyText = String(r?.text ?? '')
+			const bodyCharLen = Array.from(bodyText).length
+			if (r?.textTruncated === true) anyTruncated = true
+
+			// Predecessor: hidden for long user hits; only shown if user hit < 30 chars and not duplicate.
+			const prev = r?.context?.prev
+			if (prev && r?.role === 'user' && bodyCharLen < 30) {
+				const prevClip = clipChars(prev.text, 120)
+				if (!isDuplicateText(prevClip, emittedTexts)) {
+					outLines.push('  前·' + roleLabelOf(prev.role) + '：' + prevClip)
+					recordEmittedText(prevClip, emittedTexts)
+				}
+			}
+
+			// Main hit line
+			outLines.push('● ' + roleLabelOf(r?.role) + '：' + bodyText)
+			recordEmittedText(bodyText, emittedTexts)
+
+			// Matched excerpt: ONLY when text is truncated and excerpt is not already contained in bodyText.
+			if (r?.textTruncated === true && typeof r?.matchedExcerpt === 'string' && r.matchedExcerpt !== '') {
+				if (!bodyText.includes(r.matchedExcerpt)) {
+					const exc = singleLineClip(r.matchedExcerpt, 300)
+					if (!isDuplicateText(exc, emittedTexts)) {
+						outLines.push('  ↳ 命中段：' + exc)
+						recordEmittedText(exc, emittedTexts)
+					}
+				}
+			}
+
+			// Successor (context.next)
+			const next = r?.context?.next
+			if (next && typeof next.text === 'string' && next.text !== '') {
+				const isAssistantHit = r?.role === 'assistant'
+				const shouldShowNext = isAssistantHit || (r?.role === 'user' && next.role === 'assistant')
+				if (shouldShowNext) {
+					const maxNext = isAssistantHit ? 1000 : 500
+					const rawNext = next.text
+					const clippedNext = Array.from(rawNext).length > maxNext ? clipChars(rawNext, maxNext) : rawNext
+					const wasTruncated = r?.context?.nextTruncated === true || Array.from(rawNext).length > maxNext
+					if (wasTruncated) anyTruncated = true
+					if (!isDuplicateText(clippedNext, emittedTexts)) {
+						outLines.push('  ↳ ' + roleLabelOf(next.role) + '：' + clippedNext + (wasTruncated ? '（截断）' : ''))
+						recordEmittedText(clippedNext, emittedTexts)
+					}
+				}
+			}
+		}
+	}
+
+	if (supplements.length > 0) {
+		outLines.push('相关记录：')
+		for (const line of supplements) outLines.push(line)
+	}
+	if (anyTruncated) {
+		outLines.push('（部分内容已截断；需完整上下文可传 anchor_raw_id 与 context_depth:3 调本工具）')
+	}
+	return [{ type: 'text', text: outLines.join('\n') }]
+}
 
 /** Parse a time bound (epoch ms, numeric string, YYYY-MM-DD local closed bound, or ISO 8601). */
 export function parseTimeBound(value, edge = 'start') {
@@ -139,12 +383,14 @@ export function createModelToolRegistrations(deps) {
 		projectRootForSession,
 		getStore,
 		embedQuery,
+		getMinSimilarity = () => MIN_VECTOR_SIMILARITY,
 		onIdentitySaved,
 		recentTurnRawIdsForSession,
 		onMemoryRetired,
 		onSemanticWrite,
 		budgetConfig,
 		observabilityHome,
+		dedupeIdenticalSearch = true,
 	} = deps
 
 	const defineMemoryTool = (definition, isWrite) =>
@@ -232,6 +478,9 @@ export function createModelToolRegistrations(deps) {
 		if (Number.isInteger(row.matchedChunkIdx)) {
 			out.matchedChunkIdx = row.matchedChunkIdx
 		}
+		if (row.sessionId !== undefined || row.seq !== undefined) {
+			rowOrigins.set(out, { sessionId: row.sessionId ?? null, seq: row.seq })
+		}
 		return out
 	}
 
@@ -279,11 +528,15 @@ export function createModelToolRegistrations(deps) {
 	}
 
 	/** How much of one neighbouring turn is kept beside a hit. */
-	const NEIGHBOR_MAX_CHARS = 200
+	const NEIGHBOR_MAX_CHARS = 600
+	const NEIGHBOR_USER_NEXT_MAX_CHARS = 1000
 
-	const clipNeighbor = (text) => {
+	const clipNeighbor = (text, maxChars = NEIGHBOR_MAX_CHARS) => {
 		const chars = Array.from(String(text ?? ''))
-		return chars.length > NEIGHBOR_MAX_CHARS ? chars.slice(0, NEIGHBOR_MAX_CHARS).join('') : chars.join('')
+		if (chars.length > maxChars) {
+			return { text: chars.slice(0, maxChars).join(''), truncated: true }
+		}
+		return { text: chars.join(''), truncated: false }
 	}
 
 	/** Attach the turn before and after each hit, from the hit's own session. */
@@ -293,17 +546,38 @@ export function createModelToolRegistrations(deps) {
 		return rows.map((row) => {
 			const anchor = anchors.get(row.id)
 			if (anchor === undefined) return row
-			const { prev, next } = store.getRawNeighbors(anchor.sessionId, anchor.seq, maxTs !== undefined ? { maxTs } : undefined)
+			const neighborOpts = {
+				...(maxTs !== undefined ? { maxTs } : {}),
+				anchorRole: row.role,
+			}
+			const { prev, next } = store.getRawNeighbors(anchor.sessionId, anchor.seq, neighborOpts)
 			const context = {}
-			if (prev !== null && !keptIds.has(prev.id)) context.prev = { role: prev.role, text: clipNeighbor(prev.text) }
-			if (next !== null && !keptIds.has(next.id)) context.next = { role: next.role, text: clipNeighbor(next.text) }
-			return Object.keys(context).length === 0 ? row : { ...row, context }
+			if (prev !== null && !keptIds.has(prev.id)) {
+				const clipped = clipNeighbor(prev.text, NEIGHBOR_MAX_CHARS)
+				context.prev = { role: prev.role, text: clipped.text }
+			}
+			if (next !== null && !keptIds.has(next.id)) {
+				const nextLimit = next.role === 'user' ? NEIGHBOR_USER_NEXT_MAX_CHARS : NEIGHBOR_MAX_CHARS
+				const clipped = clipNeighbor(next.text, nextLimit)
+				context.next = { role: next.role, text: clipped.text }
+				if (clipped.truncated) context.nextTruncated = true
+			}
+			if (Object.keys(context).length === 0) return row
+			const nextObj = { ...row, context }
+			const origin = rowOrigins.get(row)
+			if (origin) rowOrigins.set(nextObj, origin)
+			return nextObj
 		})
 	}
 
 	const output = {
 		schema: { type: 'json' },
 		render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+	}
+
+	const searchOutput = {
+		schema: output.schema,
+		render: renderSearchMarkdown,
 	}
 
 	const REASON_DESCRIPTION =
@@ -524,15 +798,14 @@ export function createModelToolRegistrations(deps) {
 					name: 'mind_memory_search',
 					description:
 						'自动预召回不含历史对话原话与工程流水；当上下文缺少历史讨论细节、既往修复记录，或用户提到“上次/之前”时，请主动调用本工具。' +
-						'在本地原话库中按关键词与语义搜索历史对话原话，用于追溯用户或助手以前具体说过什么。' +
-						'query 尽量写简短的核心名词、实体或主题词（例如「下拉菜单」「数据库备份」），比整句更容易命中；多个词用空格隔开时要求同一条原话里都出现。' +
-						'每条结果都带 ts（毫秒时间戳）与 date（YYYY-MM-DD HH:mm），用来判断新旧结论的先后；传 days 可只看最近几天的原话。' +
-						'命中会附带 context：同一会话里紧邻的前一句（prev）与后一句（next），用来读懂这句话的来龙去脉，不要断章取义；已被本次命中覆盖的邻句不会重复出现。' +
-						'长原话的 text 只保留首尾，截断时会带 textTruncated=true 与 textChars；精确命中片段看 matchedExcerpt。',
+						'query 只写 2~4 个核心名词或实体（如「象棋 局面」「数据库备份」），勿照抄整句问句或带虚词；仅当用户明确给出完整年月日（含年份）时才传 since 和 until（闭区间含当天全天），若只说了月日未提年份切勿猜年份，留空 since/until 直接用关键词检索。' +
+						'每轮只调一次本工具，勿并发多个相似查询；无结果时换更短关键词最多再试 1 次。' +
+						'结果附前后上下文（助手提问会自动带出后续实质用户回答，最长 1000 字；相邻命中已合并上下文）。',
 					parameters: {
 						query: { type: 'string', description: '要搜的核心关键词或短语（与 anchor_raw_id 互斥，二选一）。支持引号短语与 -排除词。' },
 						anchor_raw_id: { type: 'string', description: '按原话 ID 展开同会话前后上下文（与 query 互斥，仅允许搭配 context_depth 与 scope）。' },
 						context_depth: { type: 'integer', description: '可选：前后各展开多少条同会话原话（1～8；查询模式默认 1，锚点模式默认 3）。' },
+						limit: { type: 'integer', description: '可选：返回原话条数（1~8，默认 6）。' },
 						mode: { type: 'string', description: '可选：exact（严格字面匹配）或 hybrid（混合 RRF）；省略时对引号/代码标识符/报错串自动走 exact。' },
 						role: { type: 'string', description: '可选：按发言角色过滤（user 或 assistant）。' },
 						scope: {
@@ -548,10 +821,17 @@ export function createModelToolRegistrations(deps) {
 						as_of: { type: 'string', description: '可选：将事实快照回溯到指定时点（YYYY-MM-DD、ISO 时间或毫秒时间戳），同时作为原话/摘要默认上界。' },
 						include_history: { type: 'boolean', description: '可选：是否包含已替代的历史事实并附带演进链。' },
 					},
-					output,
+					output: searchOutput,
 					async execute(args, exec) {
 						const startedAt = Date.now()
 						const result = await (async () => {
+						if (typeof memoryEnabled === 'function' && memoryEnabled() === false) {
+							return {
+								ok: false,
+								code: 'memory_off',
+								message: '记忆开关已关闭，未读取历史记忆。',
+							}
+						}
 						const a = args ?? {}
 						const session = exec?.agent?.session
 						const query = typeof a.query === 'string' ? a.query.trim() : ''
@@ -668,7 +948,41 @@ export function createModelToolRegistrations(deps) {
 						const effectiveUntil = untilTs ?? asOfTs ?? null
 						const includeHistory = a.include_history === true
 						const queryVector = typeof embedQuery === 'function' ? await embedQuery(query).catch(() => null) : null
-						const limit = 8
+						const activeMinSim = (() => {
+							try {
+								const v = typeof getMinSimilarity === 'function' ? getMinSimilarity() : MIN_VECTOR_SIMILARITY
+								return Number.isFinite(v) ? v : MIN_VECTOR_SIMILARITY
+							} catch {
+								return MIN_VECTOR_SIMILARITY
+							}
+						})()
+						const limit =
+							a.limit !== undefined && a.limit !== null && Number.isFinite(Number(a.limit))
+								? Math.max(1, Math.min(8, Math.floor(Number(a.limit))))
+								: 6
+						const sessionId = typeof session?.id === 'string' ? session.id : ''
+						const searchSignature =
+							dedupeIdenticalSearch && sessionId !== ''
+								? JSON.stringify({
+										q: query,
+										mode: modeArg ?? 'auto',
+										role: role ?? null,
+										scope: wantAll ? 'all' : (projectScope?.key ?? 'person'),
+										days: hasDays ? days : null,
+										since: sinceTs,
+										until: effectiveUntil,
+										asOf: asOfTs,
+										includeHistory,
+										contextDepth,
+										limit,
+									})
+								: null
+						if (searchSignature !== null) {
+							const prev = lastSearchBySession.get(sessionId)
+							if (prev && prev.hit === true && prev.signature === searchSignature && Date.now() - prev.at <= DUPLICATE_SEARCH_WINDOW_MS) {
+								return { ok: true, duplicate: true, message: DUPLICATE_SEARCH_MESSAGE }
+							}
+						}
 
 						const result = searchRaws(store, {
 							query,
@@ -679,6 +993,7 @@ export function createModelToolRegistrations(deps) {
 							since: sinceTs ?? undefined,
 							until: effectiveUntil ?? undefined,
 							queryVector,
+							minSimilarity: activeMinSim,
 							limit,
 						})
 						if (result.invalidQuery) {
@@ -750,6 +1065,7 @@ export function createModelToolRegistrations(deps) {
 										query,
 										scopeKey: projectScope?.key,
 										allWorkspaces: wantAll || fallbackScope === 'all',
+										minScore: 1.2,
 										limit: 4,
 									})
 								: []
@@ -830,7 +1146,7 @@ export function createModelToolRegistrations(deps) {
 									scope: effectiveScope,
 									refTypes: sinceTs !== null || effectiveUntil !== null || asOfTs !== null ? ['fact', 'digest'] : ['fact', 'digest', 'topic'],
 									limit: 8,
-									minScore: MIN_VECTOR_SIMILARITY,
+									minScore: activeMinSim,
 									includePerson: true,
 									atTs: asOfTs ?? undefined,
 									includeHistory: factIncludeHistory,
@@ -1038,6 +1354,9 @@ export function createModelToolRegistrations(deps) {
 							...(notes.length > 0 ? { notes } : {}),
 							...(facts.length > 0 ? { facts } : {}),
 							...(digests.length > 0 ? { digests } : {}),
+						}
+						if (searchSignature !== null && totalHits > 0) {
+							lastSearchBySession.set(sessionId, { signature: searchSignature, at: Date.now(), hit: true })
 						}
 						return payload
 						})()

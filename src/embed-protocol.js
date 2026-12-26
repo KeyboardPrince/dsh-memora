@@ -23,6 +23,9 @@ export const EMBED_PACKAGE_ENV = 'SOUL_EMBED_PACKAGE'
 /** The environment variable that names the model. */
 export const EMBED_MODEL_ENV = 'SOUL_EMBED_MODEL'
 
+/** The environment variable that names the active model profile key. */
+export const EMBED_PROFILE_ENV = 'SOUL_EMBED_PROFILE'
+
 /** The environment variable that overrides the model mirror. */
 export const EMBED_MIRROR_ENV = 'SOUL_EMBED_MIRROR'
 
@@ -37,6 +40,102 @@ export const EMBED_CACHE_ENV = 'SOUL_EMBED_CACHE'
  * Bump this whenever normalization changes so stored vectors rebuild once.
  */
 export const EMBED_TEXT_NORMALIZATION_VERSION = 2
+
+/** Built-in embedding model preset key used when none is configured. */
+export const DEFAULT_EMBED_PROFILE_KEY = 'zh-fast'
+
+/** Verified local embedding model profiles. */
+export const EMBED_MODEL_PROFILES = Object.freeze({
+	'zh-fast': Object.freeze({
+		key: 'zh-fast',
+		modelId: 'Xenova/bge-small-zh-v1.5',
+		pooling: 'cls',
+		queryPrefix: '为这个句子生成表示以用于检索相关文章：',
+		passagePrefix: '',
+		lowerCaseAscii: true,
+		minSimilarity: 0.46,
+		expectedDim: 512,
+	}),
+	bilingual: Object.freeze({
+		key: 'bilingual',
+		modelId: 'Xenova/jina-embeddings-v2-base-zh',
+		pooling: 'mean',
+		queryPrefix: '',
+		passagePrefix: '',
+		lowerCaseAscii: false,
+		minSimilarity: 0.40,
+		expectedDim: 768,
+	}),
+})
+
+/** Normalize a user-configured embedding model preset key (`'zh-fast' | 'bilingual'`). */
+export function normalizeEmbedModelPreset(value) {
+	return value === 'bilingual' ? 'bilingual' : DEFAULT_EMBED_PROFILE_KEY
+}
+
+/** Resolve an embedding profile from a profile key (`zh-fast` / `bilingual`) or model id. */
+export function resolveEmbedProfile(keyOrModelId) {
+	const raw = typeof keyOrModelId === 'string' ? keyOrModelId.trim() : ''
+	if (raw === '') return EMBED_MODEL_PROFILES[DEFAULT_EMBED_PROFILE_KEY]
+	if (Object.prototype.hasOwnProperty.call(EMBED_MODEL_PROFILES, raw)) {
+		return EMBED_MODEL_PROFILES[raw]
+	}
+	const lower = raw.toLowerCase()
+	for (const profile of Object.values(EMBED_MODEL_PROFILES)) {
+		if (profile.modelId.toLowerCase() === lower) return profile
+	}
+	if (/jina/i.test(raw)) {
+		return Object.freeze({
+			key: 'custom',
+			modelId: raw,
+			pooling: 'mean',
+			queryPrefix: '',
+			passagePrefix: '',
+			lowerCaseAscii: false,
+			minSimilarity: 0.40,
+			expectedDim: 768,
+		})
+	}
+	if (/bge-.*-en/i.test(raw)) {
+		return Object.freeze({
+			key: 'custom',
+			modelId: raw,
+			pooling: 'cls',
+			queryPrefix: 'Represent this sentence for searching relevant passages: ',
+			passagePrefix: '',
+			lowerCaseAscii: false,
+			minSimilarity: 0.46,
+			expectedDim: 384,
+		})
+	}
+	return Object.freeze({
+		key: 'custom',
+		modelId: raw,
+		pooling: 'cls',
+		queryPrefix: /bge-.*-zh/i.test(raw) ? '为这个句子生成表示以用于检索相关文章：' : '',
+		passagePrefix: '',
+		lowerCaseAscii: /bge-.*-zh/i.test(raw),
+		minSimilarity: 0.46,
+		expectedDim: 512,
+	})
+}
+
+/** Build the canonical model fingerprint stored in SQLite `meta` and `mind.vec.bin`. */
+export function buildModelFingerprint(profileOrModelId, dim) {
+	const profile =
+		profileOrModelId && typeof profileOrModelId === 'object' && typeof profileOrModelId.modelId === 'string'
+			? profileOrModelId
+			: resolveEmbedProfile(profileOrModelId)
+	return (
+		profile.modelId +
+		':' +
+		Number(dim) +
+		':' +
+		profile.key +
+		':norm' +
+		EMBED_TEXT_NORMALIZATION_VERSION
+	)
+}
 
 /**
  * What the embedder currently is.
@@ -93,6 +192,6 @@ export function describeError(error) {
  */
 export function normalizeEmbeddingText(text, model = '') {
 	if (typeof text !== 'string' || text === '') return text
-	if (!/bge-.*-zh/i.test(String(model))) return text
+	if (!resolveEmbedProfile(model).lowerCaseAscii) return text
 	return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 }

@@ -52,10 +52,10 @@ test('test_schema_v7_to_v8_atomic_migration', () => {
 		rawDb.exec('PRAGMA user_version = 7')
 		rawDb.close()
 
-		assert.equal(SCHEMA_VERSION, 8)
+		assert.equal(SCHEMA_VERSION, 9)
 		const db = openDatabase(dbPath)
 		try {
-			assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 8)
+			assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 9)
 			const cols = new Set(db.prepare('PRAGMA table_info(tool_digest)').all().map((c) => c.name))
 			for (const col of ['episode_id', 'superseded_by', 'supersession_reason', 'git_branch', 'git_head']) {
 				assert.ok(cols.has(col), `missing column ${col}`)

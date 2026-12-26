@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs'
 import { SCOPE_ALL, SCOPE_PERSON, SCOPE_PROJECT, PERSON_SCOPE_KEY } from './scope.js'
 import { isEmbeddableRawText, isJunkRaw, normalizeAck, normalizeForDedup } from './noise.js'
 import { containsInjectedBlock, stripInjectedBlocks } from './echo.js'
@@ -7,7 +8,7 @@ import { createFlatVectorIndex } from './vec-index.js'
 import { CHUNK_TRIGGER_CHARS, chunkTextWithOffsets } from './chunk.js'
 import { encodeVectorCompact } from './vec-index.js'
 import { createGraphMethods } from './graph.js'
-import { EMBED_MODEL_FINGERPRINT_KEY } from './db.js'
+import { EMBED_MODEL_FINGERPRINT_KEY, EMBED_TARGET_FP_KEY } from './db.js'
 import { charBigramSimilarity, isContinuationTaskHint, isLegacyShellOnlyDigest, normalizeCommandKey } from './tool-digest.js'
 import { parseRawSearchQuery } from './retrieve.js'
 
@@ -374,7 +375,10 @@ export function createRawMethods({
 	likePattern,
 	cachePath = null,
 }) {
-	const vecIndex = createFlatVectorIndex(db, { cachePath })
+	const vecIndex = createFlatVectorIndex(db, {
+		cachePath,
+		getFingerprint: () => getMetaValue(EMBED_MODEL_FINGERPRINT_KEY) ?? '',
+	})
 	const graphMethods = createGraphMethods({
 		db,
 		prepare,
@@ -3127,22 +3131,51 @@ export function createRawMethods({
 		return row?.seq ?? null
 	}
 
+	function isSubstantiveUserReply(row) {
+		if (!row || row.role !== 'user') return false
+		const compact = String(row.text ?? '').replace(/\s+/g, '')
+		if (Array.from(compact).length < 8) return false
+		return !isJunkRaw(row.text)
+	}
+
 	function getRawNeighbors(sessionId, seq, options = {}) {
 		if (typeof sessionId !== 'string' || sessionId === '' || !Number.isFinite(seq)) {
 			return { prev: null, next: null }
 		}
 		const hasMaxTs = Number.isFinite(options?.maxTs)
 		const tsClause = hasMaxTs ? ' AND ts <= ?' : ''
-		const side = (clause, order) => {
-			const args = hasMaxTs ? [sessionId, seq, options.maxTs] : [sessionId, seq]
-			return (
+		const baseArgs = hasMaxTs ? [sessionId, seq, options.maxTs] : [sessionId, seq]
+		const prev =
+			prepare(
+				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
+					' AND seq < ?' + tsClause + ' ORDER BY seq DESC LIMIT 1',
+			).get(...baseArgs) ?? null
+
+		let anchorRole = typeof options?.anchorRole === 'string' ? options.anchorRole : ''
+		if (anchorRole === '') {
+			const anchorRow = prepare(
+				'SELECT role FROM raw WHERE session_id = ? AND seq = ? LIMIT 1',
+			).get(sessionId, seq)
+			anchorRole = typeof anchorRow?.role === 'string' ? anchorRow.role : ''
+		}
+
+		let next = null
+		if (anchorRole === 'assistant') {
+			const candidates = prepare(
+				'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
+					' AND seq > ?' + tsClause + ' ORDER BY seq ASC LIMIT 3',
+			).all(...baseArgs)
+			if (candidates.length > 0) {
+				next = candidates.find(isSubstantiveUserReply) ?? candidates[0]
+			}
+		} else {
+			next =
 				prepare(
 					'SELECT ' + RAW_COLUMNS + ' FROM raw WHERE session_id = ? AND ' + LIVE_FILTER +
-						' AND seq ' + clause + ' ?' + tsClause + ' ORDER BY seq ' + order + ' LIMIT 1',
-				).get(...args) ?? null
-			)
+						' AND seq > ?' + tsClause + ' ORDER BY seq ASC LIMIT 1',
+				).get(...baseArgs) ?? null
 		}
-		return { prev: side('<', 'DESC'), next: side('>', 'ASC') }
+		return { prev, next }
 	}
 
 	function getRawContextWindow(options = {}) {
@@ -3259,6 +3292,143 @@ export function createRawMethods({
 		return touched
 	}
 
+	function invalidateVectorCaches() {
+		auxLoaded = false
+		auxMap.clear()
+		vecIndex.invalidate()
+		if (typeof cachePath === 'string' && cachePath !== '') {
+			try {
+				rmSync(cachePath, { force: true })
+			} catch {
+				// Best-effort cache file removal.
+			}
+		}
+	}
+
+	function getEmbedTargetFingerprint() {
+		return getMetaValue(EMBED_TARGET_FP_KEY)
+	}
+
+	function setEmbedTargetFingerprint(fp) {
+		if (fp === null || fp === undefined || String(fp).trim() === '') {
+			prepare('DELETE FROM meta WHERE key = ?').run(EMBED_TARGET_FP_KEY)
+			return null
+		}
+		const trimmed = String(fp).trim()
+		setMetaValue(EMBED_TARGET_FP_KEY, trimmed)
+		return trimmed
+	}
+
+	function upsertVecStagingBatch(entries) {
+		const list = Array.isArray(entries) ? entries : []
+		if (list.length === 0) return 0
+		const stmt = prepare(
+			`INSERT INTO vec_staging (kind, ref_id, scope_kind, scope_key, text_hash, embedding, ts)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(kind, ref_id) DO UPDATE SET
+				scope_kind = excluded.scope_kind,
+				scope_key = excluded.scope_key,
+				text_hash = excluded.text_hash,
+				embedding = excluded.embedding,
+				ts = excluded.ts`,
+		)
+		let written = 0
+		inTransaction(() => {
+			for (const entry of list) {
+				const kind = typeof entry?.kind === 'string' ? entry.kind.trim() : ''
+				const refId = typeof entry?.refId === 'string' ? entry.refId.trim() : ''
+				if (!kind || !refId) continue
+				const bytes = encodeVectorCompact(entry.vector)
+				if (bytes === null) continue
+				stmt.run(
+					kind,
+					refId,
+					entry.scopeKind ?? null,
+					entry.scopeKey ?? null,
+					entry.textHash ?? null,
+					bytes,
+					Number.isFinite(entry.ts) ? entry.ts : null,
+				)
+				written += 1
+			}
+		})
+		return written
+	}
+
+	function listStagedIds(kind) {
+		if (typeof kind !== 'string' || kind === '') return new Set()
+		const rows = prepare('SELECT ref_id AS refId FROM vec_staging WHERE kind = ?').all(kind)
+		return new Set(rows.map((r) => r.refId))
+	}
+
+	function countVecStaging() {
+		const row = prepare('SELECT COUNT(*) AS n FROM vec_staging').get()
+		return Number(row?.n ?? 0)
+	}
+
+	function clearVecStaging() {
+		return Number(prepare('DELETE FROM vec_staging').run().changes ?? 0)
+	}
+
+	/**
+	 * Atomically swap all staged vectors into the main tables, update `model_fingerprint`,
+	 * clear `vec_staging` and `embed_target_fp`, and invalidate all in-memory/disk vector caches.
+	 */
+	function commitVecStaging(newModelFingerprint) {
+		if (typeof newModelFingerprint !== 'string' || newModelFingerprint.trim() === '') {
+			throw new TypeError('commitVecStaging requires a non-empty model fingerprint')
+		}
+		const trimmedFp = newModelFingerprint.trim()
+		const result = inTransaction(() => {
+			const clearUnstagedRaws = Number(
+				prepare(
+					"UPDATE raw SET embedding = NULL WHERE embedding IS NOT NULL AND id NOT IN (SELECT ref_id FROM vec_staging WHERE kind = 'raw')",
+				).run().changes ?? 0,
+			)
+			const rawsUpdated = Number(
+				prepare(
+					"UPDATE raw SET embedding = (SELECT s.embedding FROM vec_staging s WHERE s.kind = 'raw' AND s.ref_id = raw.id)" +
+						" WHERE deleted_at IS NULL AND retired_at IS NULL" +
+						" AND EXISTS (SELECT 1 FROM vec_staging s WHERE s.kind = 'raw' AND s.ref_id = raw.id)",
+				).run().changes ?? 0,
+			)
+			const clearUnstagedChunks = Number(
+				prepare(
+					"UPDATE raw_chunk SET embedding = NULL WHERE embedding IS NOT NULL AND id NOT IN (SELECT ref_id FROM vec_staging WHERE kind = 'chunk')",
+				).run().changes ?? 0,
+			)
+			const chunksUpdated = Number(
+				prepare(
+					"UPDATE raw_chunk SET embedding = (SELECT s.embedding FROM vec_staging s WHERE s.kind = 'chunk' AND s.ref_id = raw_chunk.id)" +
+						" WHERE skip_embed = 0" +
+						" AND EXISTS (SELECT 1 FROM vec_staging s WHERE s.kind = 'chunk' AND s.ref_id = raw_chunk.id)",
+				).run().changes ?? 0,
+			)
+			prepare('DELETE FROM aux_vec').run()
+			const auxUpdated = Number(
+				prepare(
+					`INSERT INTO aux_vec (ref_type, ref_id, scope_kind, scope_key, text_hash, embedding, ts)
+					SELECT kind, ref_id, COALESCE(scope_kind, ?), COALESCE(scope_key, ?), text_hash, embedding, COALESCE(ts, ?)
+					FROM vec_staging
+					WHERE kind IN ('fact', 'digest', 'topic')`,
+				).run(SCOPE_PERSON, PERSON_SCOPE_KEY, now()).changes ?? 0,
+			)
+			setMetaValue(EMBED_MODEL_FINGERPRINT_KEY, trimmedFp)
+			prepare('DELETE FROM meta WHERE key = ?').run(EMBED_TARGET_FP_KEY)
+			setMetaInt(EMBED_FULL_REBUILD_META_KEY, 0)
+			prepare('DELETE FROM vec_staging').run()
+			return {
+				rawsUpdated,
+				chunksUpdated,
+				auxUpdated,
+				clearUnstagedRaws,
+				clearUnstagedChunks,
+			}
+		})
+		invalidateVectorCaches()
+		return result
+	}
+
 	function isFullEmbedRebuildPending() {
 		return getMetaInt(EMBED_FULL_REBUILD_META_KEY) === 1
 	}
@@ -3371,6 +3541,14 @@ export function createRawMethods({
 		ensureDigestSearchIndex,
 		getEngineStats,
 		flushVecCache: () => vecIndex.flushCache(),
+		invalidateVectorCaches,
+		getEmbedTargetFingerprint,
+		setEmbedTargetFingerprint,
+		upsertVecStagingBatch,
+		listStagedIds,
+		countVecStaging,
+		clearVecStaging,
+		commitVecStaging,
 		vecIndexStats: () => vecIndex.stats(),
 		...graphMethods,
 		latestRawSeq,

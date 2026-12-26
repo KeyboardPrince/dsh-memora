@@ -468,6 +468,7 @@ export function searchRaws(store, options = {}) {
 	// 4. Vector leg (optional): full-corpus contiguous flat index with inclusive scope
 	const queryVector = options.queryVector
 	const hasQueryVec = ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)
+	const minSimilarity = Number.isFinite(options.minSimilarity) ? options.minSimilarity : MIN_VECTOR_SIMILARITY
 	if (hasQueryVec) {
 		let vecHits = []
 		try {
@@ -480,12 +481,12 @@ export function searchRaws(store, options = {}) {
 				sessionId,
 				role,
 				topK: candidateLimit,
-				minSimilarity: MIN_VECTOR_SIMILARITY,
+				minSimilarity,
 			})
 		} catch {
 			vecHits = []
 		}
-		const filtered = vecHits.filter((row) => Number.isFinite(row.similarity) && row.similarity >= MIN_VECTOR_SIMILARITY)
+		const filtered = vecHits.filter((row) => Number.isFinite(row.similarity) && row.similarity >= minSimilarity)
 		filtered.forEach((row, index) => {
 			if (row && row.id && !isExcludedRow(row)) vecHitSet.add(row.id)
 			addRank(row, index, 1.0, 'semantic')

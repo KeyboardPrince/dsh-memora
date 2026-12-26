@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { createStandingSnapshotCache } from '../src/session-cache.js'
 
-test('standing snapshot does not freeze an empty initial standing block as permanent baseline', () => {
+test('standing snapshot freezes even an empty initial standing block to keep KV-Cache prefix stable', () => {
 	const cache = createStandingSnapshotCache()
 	const first = cache.resolve('sess-empty', {
 		standingText: '',
@@ -18,6 +18,7 @@ test('standing snapshot does not freeze an empty initial standing block as perma
 	})
 	assert.equal(first.standing, '')
 	assert.equal(first.delta, '')
+	assert.equal(first.frozen, true)
 
 	const second = cache.resolve('sess-empty', {
 		standingText: '# 全体记忆\n- 称呼：主人',
@@ -27,8 +28,9 @@ test('standing snapshot does not freeze an empty initial standing block as perma
 		globalTopics: [],
 		workspaceTopics: [],
 	})
-	assert.match(second.standing, /称呼：主人/)
-	assert.equal(second.delta, '')
+	assert.equal(second.standing, '', 'prefix stays frozen empty until compaction')
+	assert.match(second.delta, /称呼：主人/)
+	assert.equal(second.changed, true)
 })
 
 test('apply() invalidates standing cache on DSH compaction/end and keeps soul:standing idempotent across repeated reads', async () => {

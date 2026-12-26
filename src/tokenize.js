@@ -1,6 +1,6 @@
 /** Zero-dependency CJK + code-aware tokenizer for segmented FTS5 (`raw_fts_seg`). */
 
-const MAX_INDEX_CHARS = 4000
+const MAX_INDEX_CHARS = 32000
 const MAX_QUERY_BIGRAMS = 8
 const MAX_QUORUM_CLAUSES = 6
 
@@ -44,8 +44,16 @@ export const QUERY_STOP_WORDS = new Set([
 	'已经', '现在', '目前', '刚刚', '最近', '今天', '昨天', '可以', '能否', '是否',
 	'应该', '关于', '有关', '需要', '想要', '上次', '之前', '以前', '当初', '记得',
 	'确认', '再确认',
+	'我在', '我去', '我有', '我是', '聊到', '聊到了', '的是', '了一', '到了', '一些',
+	'特别', '通常', '喜欢', '想要', '打算', '昨晚', '时候', '过程', '中的', '一个',
+	'一家', '一本',
 	'the', 'this', 'that', 'with', 'from', 'have', 'what', 'when', 'where', 'how',
 	'why', 'please', 'help', 'a', 'an', 'is', 'are', 'to', 'in', 'of', 'for', 'on',
+	'and', 'or', 'but', 'not', 'was', 'were', 'been', 'being', 'will', 'would',
+	'could', 'should', 'can', 'may', 'might', 'must', 'does', 'did', 'done', 'had',
+	'has', 'its', 'our', 'your', 'their', 'they', 'them', 'then', 'than', 'also',
+	'just', 'only', 'very', 'more', 'some', 'such', 'into', 'over', 'after', 'before',
+	'about', 'which', 'there', 'here', 'been', 'it', 'we', 'you', 'me', 'my', 'at', 'by',
 ])
 
 let zhSegmenter = null
@@ -235,6 +243,17 @@ export function extractSearchTerms(text, options = {}) {
 	return out
 }
 
+function conservativeEnglishStemPrefix(word) {
+	if (!/^[a-z]{5,}$/.test(word)) return null
+	const suffixes = ['ation', 'ition', 'ment', 'ness', 'ance', 'ence', 'able', 'ible', 'ing', 'ied', 'ies', 'ion', 'ers', 'est', 'ed', 'er', 'es', 'ly', 's']
+	for (const suffix of suffixes) {
+		if (word.endsWith(suffix) && word.length - suffix.length >= 4) {
+			return word.slice(0, word.length - suffix.length)
+		}
+	}
+	return word.slice(0, Math.max(4, word.length - 1))
+}
+
 /** Turn one word/compound query clause into an FTS5 token conjunction. */
 function clauseToFtsExpr(clause) {
 	const parts = []
@@ -265,9 +284,19 @@ function clauseToFtsExpr(clause) {
 		}
 	}
 
+	const hasCjk = HAS_CJK_RE.test(clause)
 	ASCII_RUN_RE.lastIndex = 0
 	while ((match = ASCII_RUN_RE.exec(clause)) !== null) {
-		push(match[0].toLowerCase())
+		const lower = match[0].toLowerCase()
+		if (!hasCjk && /^[a-z]{5,}$/.test(lower) && match[0] === clause) {
+			const stem = conservativeEnglishStemPrefix(lower)
+			if (stem && stem !== lower && !seen.has(lower)) {
+				seen.add(lower)
+				parts.push('(' + quoteFtsToken(lower) + ' OR ' + stem + '*)')
+				continue
+			}
+		}
+		push(lower)
 	}
 
 	if (parts.length === 0) return null

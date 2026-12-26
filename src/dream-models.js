@@ -301,6 +301,21 @@ function makeAbortError(signal) {
 	return err
 }
 
+const USAGE_KEYS = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens']
+
+function mergeDreamUsage(acc, raw) {
+	if (!raw || typeof raw !== 'object') return acc
+	let next = acc ? { ...acc } : null
+	for (const key of USAGE_KEYS) {
+		const val = raw[key]
+		if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+			if (!next) next = {}
+			next[key] = (next[key] ?? 0) + val
+		}
+	}
+	return next
+}
+
 async function streamOnce({ llm, provider, model, system, userText, reasoningEffort, controller, externalSignal, deadlineMs }) {
 	const payload = {
 		provider,
@@ -316,6 +331,7 @@ async function streamOnce({ llm, provider, model, system, userText, reasoningEff
 
 	let text = ''
 	let reasoningChars = 0
+	let usage = null
 	const abortErrorOf = () => (externalSignal?.aborted ? makeAbortError(externalSignal) : makeTimeoutError(deadlineMs))
 	if (controller.signal.aborted) throw abortErrorOf()
 
@@ -348,6 +364,8 @@ async function streamOnce({ llm, provider, model, system, userText, reasoningEff
 					text += chunk.text
 				} else if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
 					reasoningChars += chunk.text.length
+				} else if (chunk.type === 'usage' && chunk.usage && typeof chunk.usage === 'object') {
+					usage = mergeDreamUsage(usage, chunk.usage)
 				}
 			}
 		}
@@ -363,7 +381,7 @@ async function streamOnce({ llm, provider, model, system, userText, reasoningEff
 		}
 	}
 	if (controller.signal.aborted) throw abortErrorOf()
-	return { text, reasoningChars }
+	return { text, reasoningChars, usage }
 }
 
 /**
@@ -422,7 +440,13 @@ export async function callDreamModel({
 			deadlineMs: budgetMs,
 		})
 		if (first.text.trim() !== '') {
-			return { text: first.text, reasoningChars: first.reasoningChars, retried: false, effort: normalizedEffort ?? null }
+			return {
+				text: first.text,
+				reasoningChars: first.reasoningChars,
+				retried: false,
+				effort: normalizedEffort ?? null,
+				usage: first.usage ?? null,
+			}
 		}
 		if (signal?.aborted) throw makeAbortError(signal)
 		if (timedOut || controller.signal.aborted) throw makeTimeoutError(budgetMs)
@@ -438,12 +462,20 @@ export async function callDreamModel({
 			externalSignal: signal,
 			deadlineMs: budgetMs,
 		})
+		const combinedUsage = mergeDreamUsage(first.usage, second.usage)
 		if (second.text.trim() !== '') {
-			return { text: second.text, reasoningChars: first.reasoningChars + second.reasoningChars, retried: true, effort: null }
+			return {
+				text: second.text,
+				reasoningChars: first.reasoningChars + second.reasoningChars,
+				retried: true,
+				effort: null,
+				usage: combinedUsage ?? null,
+			}
 		}
 		const err = new Error('Model returned empty response')
 		err.code = 'empty_response'
 		err.reasoningChars = first.reasoningChars + second.reasoningChars
+		err.usage = combinedUsage ?? null
 		throw err
 	} catch (error) {
 		if (signal?.aborted) throw makeAbortError(signal)

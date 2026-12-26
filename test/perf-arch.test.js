@@ -346,7 +346,7 @@ test('standingSnapshotFor invalidates stamp cache on session/compacted so KV-Cac
 		writeFileSync(paths.globalMemory, '# 全体记忆\n\n## 关于你\n- 偏好中文回复\n', 'utf8')
 
 		const session = { id: 's-compact', header: {} }
-		const context = { agent: { session } }
+		const context = { agent: { session, capabilities: { inHistory: true } } }
 		const standing = () => sections.find((s) => s.name === STANDING_SECTION).text(context)
 		const delta = () => sections.find((s) => s.name === MEMORY_DELTA_SECTION).text(context)
 
@@ -501,7 +501,7 @@ test('openDatabase sets PRAGMA user_version, opens fresh DB cleanly without POST
 		for (const dead of DEAD_LEGACY_TABLES) {
 			assert.equal(names.has(dead), false, dead + ' is not created in a fresh database')
 		}
-		assert.equal(ACTIVE_TABLES.length, 11, 'eleven tables are still live after removing mem_node and mem_mention')
+		assert.equal(ACTIVE_TABLES.length, 12, 'twelve tables are live including vec_staging')
 		for (const active of ACTIVE_TABLES) {
 			assert.equal(names.has(active), true, active + ' exists')
 		}
@@ -854,10 +854,10 @@ test('SCHEMA_VERSION 5 migration adds idx_raw_embedded onto an existing v4 DB', 
 	seeded.exec('PRAGMA user_version = 4')
 	seeded.close()
 
-	assert.equal(SCHEMA_VERSION, 8, 'schema v8 bumps the schema version')
+	assert.equal(SCHEMA_VERSION, 9, 'schema v9 adds vec_staging')
 	const store = openStore(path)
 	try {
-		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 8)
+		assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 9)
 		assert.ok(
 			store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_raw_embedded'").get(),
 			'the partial index exists after the upgrade',

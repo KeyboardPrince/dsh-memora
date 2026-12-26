@@ -312,6 +312,7 @@ function decodeNormalized(blob) {
 /** Create a lazily-loaded contiguous vector index backed by one store's `raw` table. */
 export function createFlatVectorIndex(db, options = {}) {
 	const cachePath = typeof options.cachePath === 'string' && options.cachePath !== '' ? options.cachePath : null
+	const getFingerprint = typeof options.getFingerprint === 'function' ? options.getFingerprint : null
 	let loaded = false
 	let cacheLoaded = false
 	let dim = 0
@@ -501,7 +502,10 @@ export function createFlatVectorIndex(db, options = {}) {
 		}
 	}
 
-	const fingerprintOf = (counts) => [counts.raws, counts.rawMax, counts.chunks, counts.chunkMax].join(':')
+	const fingerprintOf = (counts) => {
+		const modelFp = getFingerprint ? String(getFingerprint() ?? '') : ''
+		return [counts.raws, counts.rawMax, counts.chunks, counts.chunkMax, modelFp].join(':')
+	}
 
 	/** Rebuild every in-memory structure from a snapshot read off disk. */
 	const restoreFromCache = (cached) => {

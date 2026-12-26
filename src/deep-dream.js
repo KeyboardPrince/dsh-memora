@@ -720,6 +720,7 @@ export async function runDeepDream({
 			ok: false,
 			code: error?.code || 'llm_error',
 			error: error?.message || 'LLM 调用失败',
+			...(error?.usage ? { usage: error.usage } : {}),
 		}
 	}
 
@@ -736,6 +737,23 @@ export async function runDeepDream({
 		if (!advanceDreamCursor(store, keys, maxConsumedRowId, now)) {
 			return { ok: false, code: 'cursor_update_failed', error: '水位更新失败，已保留原游标' }
 		}
+		try {
+			store.recordActivity?.({
+				actor: 'dream',
+				kind: 'dream',
+				title: 'Deep Dream 记忆校对（无改动）',
+				subtitle: '校对 ' + packed.includedCount + ' 条原话，无需修改',
+				target: resolvedKind === SCOPE_PROJECT ? 'ws:' + resolvedKey : 'global-memory',
+				detail: {
+					opsCount: 0,
+					files: [],
+					rawsReviewed: packed.includedCount,
+					scopeKind: resolvedKind,
+					scopeKey: resolvedKey,
+					usage: modelRes.usage ?? null,
+				},
+			})
+		} catch {}
 		return {
 			ok: true,
 			skipped: false,
@@ -745,6 +763,7 @@ export async function runDeepDream({
 			snapshotId: null,
 			lastRowId: maxConsumedRowId,
 			rawsReviewed: packed.includedCount,
+			usage: modelRes.usage ?? null,
 		}
 	}
 
@@ -761,6 +780,23 @@ export async function runDeepDream({
 		if (!advanceDreamCursor(store, keys, maxConsumedRowId, now)) {
 			return { ok: false, code: 'cursor_update_failed', error: '水位更新失败，已保留原游标' }
 		}
+		try {
+			store.recordActivity?.({
+				actor: 'dream',
+				kind: 'dream',
+				title: 'Deep Dream 记忆校对（无改动）',
+				subtitle: '校对 ' + packed.includedCount + ' 条原话，文件内容无变化',
+				target: resolvedKind === SCOPE_PROJECT ? 'ws:' + resolvedKey : 'global-memory',
+				detail: {
+					opsCount: 0,
+					files: [],
+					rawsReviewed: packed.includedCount,
+					scopeKind: resolvedKind,
+					scopeKey: resolvedKey,
+					usage: modelRes.usage ?? null,
+				},
+			})
+		} catch {}
 		return {
 			ok: true,
 			skipped: false,
@@ -770,6 +806,7 @@ export async function runDeepDream({
 			snapshotId: null,
 			lastRowId: maxConsumedRowId,
 			rawsReviewed: packed.includedCount,
+			usage: modelRes.usage ?? null,
 		}
 	}
 
@@ -923,6 +960,7 @@ export async function runDeepDream({
 				summary,
 				scopeKind: resolvedKind,
 				scopeKey: resolvedKey,
+				usage: modelRes.usage ?? null,
 			},
 		})
 	} catch {}
@@ -936,6 +974,7 @@ export async function runDeepDream({
 		summary,
 		lastRowId: maxConsumedRowId,
 		rawsReviewed: packed.includedCount,
+		usage: modelRes.usage ?? null,
 	}
 }
 

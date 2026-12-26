@@ -40,6 +40,10 @@ export const PRECEDENCE_SECTION = 'soul:precedence'
 /** Rendered between the identity head (-900) and the persona prefix (0). */
 export const PRECEDENCE_SECTION_ORDER = -899
 
+/** Static maintenance notice section right after precedence for maximum prefix stability. */
+export const MAINTAIN_NOTICE_SECTION = 'soul:maintain-notice'
+export const MAINTAIN_NOTICE_SECTION_ORDER = -898
+
 /** Muse-layout precedence and grounded-answering notice: SOUL.md + IDENTITY.md (+ optional legacy project SOUL.md) outrank everything below them, with global/workspace MEMORY.md and recalled quotes as background only. */
 export const MUSE_PRECEDENCE_TEXT =
 	'【dsh-memora 规则】优先级：系统红线 > 当前轮指令 > SOUL.md / IDENTITY.md；MEMORY.md 与召回原话仅作背景参考。提及用户过往或具体事实时须有据可查，存疑明说、不编造，不把计划或猜测当既成事实，无关旧记忆勿主动翻出。'

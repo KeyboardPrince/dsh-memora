@@ -81,13 +81,13 @@ function formatSectionDiff(label, baseText, nextText, baseTopics, nextTopics) {
 	return '【' + label + '】\n' + lines.join('\n')
 }
 
-function renderMemoryDelta(snapshot, current) {
+function renderMemoryDeltaFromBase(base, current) {
 	const parts = []
 	const globalPart = formatSectionDiff(
 		'全体记忆更新',
-		snapshot.baseGlobal,
+		base.globalMemory,
 		current.globalMemory,
-		snapshot.baseGlobalTopics,
+		base.globalTopics,
 		current.globalTopics,
 	)
 	if (globalPart) parts.push(globalPart)
@@ -98,9 +98,9 @@ function renderMemoryDelta(snapshot, current) {
 			: '本项目记忆更新'
 	const wsPart = formatSectionDiff(
 		wsLabel,
-		snapshot.baseWorkspace,
+		base.workspaceMemory,
 		current.workspaceMemory,
-		snapshot.baseWorkspaceTopics,
+		base.workspaceTopics,
 		current.workspaceTopics,
 	)
 	if (wsPart) parts.push(wsPart)
@@ -117,6 +117,18 @@ function renderMemoryDelta(snapshot, current) {
 		body,
 		'└─ 记忆更新结束。以上是本会话内的最新记忆变更，仅作背景参考。',
 	].join('\n')
+}
+
+function renderMemoryDelta(snapshot, current) {
+	return renderMemoryDeltaFromBase(
+		{
+			globalMemory: snapshot.baseGlobal,
+			workspaceMemory: snapshot.baseWorkspace,
+			globalTopics: snapshot.baseGlobalTopics,
+			workspaceTopics: snapshot.baseWorkspaceTopics,
+		},
+		current,
+	)
 }
 
 function normalizeDeltaFactPart(value) {
@@ -189,13 +201,20 @@ export function createStandingSnapshotCache(options = {}) {
 
 		const existing = snapshots.get(sessionId)
 		if (existing === undefined) {
-			if (standingText.trim() === '') return { standing: '', delta: '', visibleDeltaFacts: [], frozen: false, changed: false }
+			const baseGlobal = current?.globalMemory ?? ''
+			const baseWorkspace = current?.workspaceMemory ?? ''
+			const baseGlobalTopics = Array.isArray(current?.globalTopics) ? [...current.globalTopics] : []
+			const baseWorkspaceTopics = Array.isArray(current?.workspaceTopics) ? [...current.workspaceTopics] : []
 			const fresh = {
 				staticStanding: standingText,
-				baseGlobal: current?.globalMemory ?? '',
-				baseWorkspace: current?.workspaceMemory ?? '',
-				baseGlobalTopics: Array.isArray(current?.globalTopics) ? [...current.globalTopics] : [],
-				baseWorkspaceTopics: Array.isArray(current?.workspaceTopics) ? [...current.workspaceTopics] : [],
+				baseGlobal,
+				baseWorkspace,
+				baseGlobalTopics,
+				baseWorkspaceTopics,
+				ackedGlobal: baseGlobal,
+				ackedWorkspace: baseWorkspace,
+				ackedGlobalTopics: [...baseGlobalTopics],
+				ackedWorkspaceTopics: [...baseWorkspaceTopics],
 			}
 			touch(sessionId, fresh)
 			return { standing: fresh.staticStanding, delta: '', visibleDeltaFacts: [], frozen: true, changed: false }
@@ -205,7 +224,9 @@ export function createStandingSnapshotCache(options = {}) {
 		if (
 			standingText === existing.staticStanding &&
 			(current?.globalMemory ?? '') === existing.baseGlobal &&
-			(current?.workspaceMemory ?? '') === existing.baseWorkspace
+			(current?.workspaceMemory ?? '') === existing.baseWorkspace &&
+			JSON.stringify(Array.isArray(current?.globalTopics) ? current.globalTopics : []) === JSON.stringify(existing.baseGlobalTopics) &&
+			JSON.stringify(Array.isArray(current?.workspaceTopics) ? current.workspaceTopics : []) === JSON.stringify(existing.baseWorkspaceTopics)
 		) {
 			return { standing: existing.staticStanding, delta: '', visibleDeltaFacts: [], frozen: true, changed: false }
 		}
@@ -217,6 +238,64 @@ export function createStandingSnapshotCache(options = {}) {
 			delta,
 			visibleDeltaFacts,
 			frozen: true,
+			changed: delta !== '',
+		}
+	}
+
+	/**
+	 * Compute and consume only the incremental delta since the last acknowledged watermark.
+	 * Advances the watermark cursor whenever a non-empty delta is returned so future turns
+	 * never repeat already-delivered changes.
+	 */
+	function consumePendingDelta(sessionId, current) {
+		if (typeof sessionId !== 'string' || sessionId === '') {
+			return { delta: '', visibleDeltaFacts: [], changed: false }
+		}
+		const existing = snapshots.get(sessionId)
+		if (existing === undefined) {
+			resolve(sessionId, current)
+			return { delta: '', visibleDeltaFacts: [], changed: false }
+		}
+		touch(sessionId, existing)
+		const nextGlobal = current?.globalMemory ?? ''
+		const nextWorkspace = current?.workspaceMemory ?? ''
+		const nextGlobalTopics = Array.isArray(current?.globalTopics) ? [...current.globalTopics] : []
+		const nextWorkspaceTopics = Array.isArray(current?.workspaceTopics) ? [...current.workspaceTopics] : []
+
+		if (
+			nextGlobal === existing.ackedGlobal &&
+			nextWorkspace === existing.ackedWorkspace &&
+			JSON.stringify(nextGlobalTopics) === JSON.stringify(existing.ackedGlobalTopics) &&
+			JSON.stringify(nextWorkspaceTopics) === JSON.stringify(existing.ackedWorkspaceTopics)
+		) {
+			return { delta: '', visibleDeltaFacts: [], changed: false }
+		}
+
+		const ackedBase = {
+			globalMemory: existing.ackedGlobal,
+			workspaceMemory: existing.ackedWorkspace,
+			globalTopics: existing.ackedGlobalTopics,
+			workspaceTopics: existing.ackedWorkspaceTopics,
+		}
+		const delta = renderMemoryDeltaFromBase(ackedBase, {
+			globalMemory: nextGlobal,
+			workspaceMemory: nextWorkspace,
+			workspaceName: current?.workspaceName,
+			globalTopics: nextGlobalTopics,
+			workspaceTopics: nextWorkspaceTopics,
+		})
+		const visibleDeltaFacts = computeVisibleDeltaFacts(
+			{ baseGlobal: existing.ackedGlobal, baseWorkspace: existing.ackedWorkspace },
+			current ?? {},
+			delta,
+		)
+		existing.ackedGlobal = nextGlobal
+		existing.ackedWorkspace = nextWorkspace
+		existing.ackedGlobalTopics = nextGlobalTopics
+		existing.ackedWorkspaceTopics = nextWorkspaceTopics
+		return {
+			delta,
+			visibleDeltaFacts,
 			changed: delta !== '',
 		}
 	}
@@ -233,6 +312,7 @@ export function createStandingSnapshotCache(options = {}) {
 
 	return {
 		resolve,
+		consumePendingDelta,
 		invalidate,
 		clear,
 		size: () => snapshots.size,

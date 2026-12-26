@@ -556,3 +556,100 @@ test('runDeepDream stores summary and postHashes, and consolidate-undo routes Dr
 		}
 	})
 })
+
+test('callDreamModel accumulates usage chunks across retries and runDeepDream records usage for no-op and edit paths', async () => {
+	let attempt = 0
+	const retryLlm = {
+		stream() {
+			attempt += 1
+			const cur = attempt
+			return {
+				async *[Symbol.asyncIterator]() {
+					if (cur === 1) {
+						yield { type: 'reasoning-delta', text: 'thinking' }
+						yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheReadTokens: 40 } }
+					} else {
+						yield { type: 'text-delta', text: '{"ops":[]}' }
+						yield { type: 'usage', usage: { inputTokens: 105, outputTokens: 15, totalTokens: 120, cacheReadTokens: 80 } }
+					}
+				},
+			}
+		},
+	}
+	const modelRes = await callDreamModel({
+		llm: retryLlm,
+		modelValue: 'deepseek/deepseek-chat',
+		effort: 'low',
+		system: 'sys',
+		userText: 'hi',
+	})
+	assert.equal(modelRes.retried, true)
+	assert.deepEqual(modelRes.usage, {
+		inputTokens: 205,
+		outputTokens: 35,
+		totalTokens: 240,
+		cacheReadTokens: 120,
+	})
+
+	await withTempHome(async (home) => {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		const store = openStore(join(paths.root, 'mind.db'))
+		try {
+			writeMuseFile(paths.globalMemory, '# 全体记忆\n\n## 项目\n- **端口**：3000\n')
+			store.insertRaw({ text: '确认端口保持 3000', role: 'user', ts: 1000, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY })
+			const makeUsageLlm = (jsonText, usage) => ({
+				async resolveModelInfo() { return {} },
+				stream() {
+					return {
+						async *[Symbol.asyncIterator]() {
+							yield { type: 'text-delta', text: jsonText }
+							yield { type: 'usage', usage }
+						},
+					}
+				},
+			})
+
+			// 1. No-op path (ops: []) still records usage in result & activity detail
+			const noopUsage = { inputTokens: 300, outputTokens: 25, totalTokens: 325, cacheReadTokens: 200 }
+			const noopRun = await runDeepDream({
+				home,
+				store,
+				llm: makeUsageLlm(JSON.stringify({ ops: [] }), noopUsage),
+				modelValue: 'deepseek/deepseek-chat',
+				now: 1_700_000_000_000,
+			})
+			assert.equal(noopRun.ok, true)
+			assert.equal(noopRun.opsCount, 0)
+			assert.deepEqual(noopRun.usage, noopUsage)
+
+			const noopAct = store.listActivity({ limit: 5 }).find((a) => a.actor === 'dream' && a.title.includes('无改动'))
+			assert.ok(noopAct)
+			assert.deepEqual(noopAct.detail.usage, noopUsage)
+
+			// 2. File-edit path records usage in result & activity detail
+			store.insertRaw({ text: '端口改成 4000', role: 'user', ts: 2000, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY })
+			const editUsage = { inputTokens: 420, outputTokens: 60, totalTokens: 480, cacheReadTokens: 256 }
+			const editRun = await runDeepDream({
+				home,
+				store,
+				llm: makeUsageLlm(
+					JSON.stringify({
+						ops: [{ op: 'replace_line', file: 'MEMORY.md', oldLine: '- **端口**：3000', newLine: '- **端口**：4000', reason: 'update port' }],
+					}),
+					editUsage,
+				),
+				modelValue: 'deepseek/deepseek-chat',
+				now: 1_700_000_001_000,
+			})
+			assert.equal(editRun.ok, true)
+			assert.deepEqual(editRun.usage, editUsage)
+
+			const editAct = store.listActivity({ limit: 5 }).find((a) => a.actor === 'dream' && a.title === 'Deep Dream 记忆校对')
+			assert.ok(editAct)
+			assert.deepEqual(editAct.detail.usage, editUsage)
+		} finally {
+			store.close()
+		}
+	})
+})

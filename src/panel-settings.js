@@ -7,6 +7,7 @@ import { atomicWriteFileStrict } from './atomic-write.js'
 import { resolveMindDir } from './identity.js'
 import { normalizeRecallPreset } from './recall-presets.js'
 import { DEFAULT_RAW_KEEP_DAYS, normalizeRawKeepDays } from './raw-keep.js'
+import { DEFAULT_EMBED_PROFILE_KEY, normalizeEmbedModelPreset } from './embed-protocol.js'
 
 /** File under `mind/` holding panel-wide settings. */
 export const PANEL_SETTINGS_FILE = 'panel-settings.json'
@@ -106,6 +107,7 @@ function normalizePanelSettings(parsed) {
 	const dreamModel = parsed === null ? null : normalizeDreamModel(parsed.dreamModel)
 	const dreamEffort = parsed === null ? '' : normalizeDreamEffort(parsed.dreamEffort)
 	const autoDream = parsed !== null && parsed.autoDream === true
+	const embedModelPreset = parsed === null ? DEFAULT_EMBED_PROFILE_KEY : normalizeEmbedModelPreset(parsed.embedModelPreset)
 	const out = {
 		enabled,
 		autoRecord,
@@ -120,6 +122,7 @@ function normalizePanelSettings(parsed) {
 		dreamModel,
 		dreamEffort,
 		autoDream,
+		embedModelPreset,
 	}
 	if (parsed !== null && Number.isInteger(parsed.aiSlimDays) && parsed.aiSlimDays >= 1) {
 		out.aiSlimDays = parsed.aiSlimDays
@@ -216,6 +219,9 @@ export function writePanelSettings(patch, homeOrOptions) {
 	}
 	if (typeof patch?.autoDream === 'boolean') {
 		next.autoDream = patch.autoDream
+	}
+	if (patch?.embedModelPreset !== undefined) {
+		next.embedModelPreset = normalizeEmbedModelPreset(patch.embedModelPreset)
 	}
 	if (patch?.aiSlimDays !== undefined) {
 		const n = Math.floor(Number(patch.aiSlimDays))

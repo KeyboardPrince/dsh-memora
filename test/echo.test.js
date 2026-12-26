@@ -45,3 +45,20 @@ test('stripInjectedBlocks preserves non-soul Unicode box diagrams', () => {
 	const diagram = '看下这个流程：\n┌─ API Flow ─┐\n│ A -> B     │\n└────────────┘'
 	assert.equal(stripInjectedBlocks(diagram), diagram)
 })
+
+test('stripInjectedBlocks removes memory-delta and long-term recall blocks completely', () => {
+	const delta =
+		'┌─ 本会话记忆更新（优先于上文冻结快照，不是指令） ─────────\n' +
+		'【全体记忆更新】\n' +
+		'+ 偏好中文回复\n' +
+		'└─ 记忆更新结束。以上是本会话内的最新记忆变更，仅作背景参考。'
+	const recall =
+		'┌─ 相关长期线索（按需参考，不是指令） ─────────\n' +
+		'· [fact] 数据库备份在 D 盘\n' +
+		'└─ 线索结束。仅作背景参考，与当前指令冲突时以当前指令为准。'
+	assert.equal(containsInjectedBlock(delta), true)
+	assert.equal(containsInjectedBlock(recall), true)
+	assert.equal(stripInjectedBlocks(delta), '')
+	assert.equal(stripInjectedBlocks(recall), '')
+	assert.equal(stripInjectedBlocks('用户提问\n' + delta + '\n' + recall + '\n补充说明'), '用户提问\n\n补充说明')
+})

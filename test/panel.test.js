@@ -1748,7 +1748,7 @@ test('audit fix 3: v7 migration vacuums and truncates WAL; cleanupLegacyTables r
 		const before = statSync(dbPath).size
 		const upgraded = openDatabase(dbPath)
 		try {
-			assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 8)
+			assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 9)
 			assert.equal(Number(upgraded.prepare('PRAGMA freelist_count').get().freelist_count), 0, 'freelist emptied by VACUUM')
 		} finally {
 			upgraded.close()

@@ -282,13 +282,17 @@ import { fileURLToPath } from 'node:url'
 
 import { resolveSoulDir } from './db.js'
 import {
+	DEFAULT_EMBED_PROFILE_KEY,
 	EMBED_CACHE_ENV,
 	EMBED_CLOSED,
 	EMBED_IDLE,
 	EMBED_LOADING,
+	EMBED_MODEL_ENV,
 	EMBED_PACKAGE_ENV,
+	EMBED_PROFILE_ENV,
 	EMBED_READY,
 	EMBED_UNAVAILABLE,
+	resolveEmbedProfile,
 } from './embed-protocol.js'
 
 /** How much of one fragment is embedded. */
@@ -345,10 +349,17 @@ export function idleTimeoutFromEnv(raw) {
 }
 /** Open the embedder. */
 export function createEmbedder(options = {}) {
-	const childEnv = { ...process.env, ...options.env }
-	// Only what the host was told, and only when it was told: the model, the
-	if (options.packageName !== undefined) childEnv[EMBED_PACKAGE_ENV] = options.packageName
-	childEnv[EMBED_CACHE_ENV] = options.cacheDir ?? join(resolveSoulDir(), 'models')
+	const baseEnv = { ...process.env, ...options.env }
+	if (options.packageName !== undefined) baseEnv[EMBED_PACKAGE_ENV] = options.packageName
+	baseEnv[EMBED_CACHE_ENV] = options.cacheDir ?? join(resolveSoulDir(), 'models')
+
+	const initialSelector =
+		options.modelId ??
+		options.profileKey ??
+		baseEnv[EMBED_MODEL_ENV] ??
+		baseEnv[EMBED_PROFILE_ENV] ??
+		DEFAULT_EMBED_PROFILE_KEY
+	let activeProfile = resolveEmbedProfile(initialSelector)
 
 	const queryCache = new Map()
 	const getCachedQuery = (key) => {
@@ -369,26 +380,32 @@ export function createEmbedder(options = {}) {
 	}
 
 	const envIdle = idleTimeoutFromEnv(process.env.SOUL_WORKER_IDLE_MS)
-	const worker = new JsonLineWorker({
-		workerPath: options.workerPath ?? DEFAULT_WORKER_PATH,
-		env: childEnv,
-		protocol: {
-			idle: EMBED_IDLE,
-			loading: EMBED_LOADING,
-			ready: EMBED_READY,
-			unavailable: EMBED_UNAVAILABLE,
-			closed: EMBED_CLOSED,
-		},
-		responseKey: 'vectors',
-		decodeResponse: decodeEmbedResponse,
-		processName: 'embedding',
-		requestTimeoutMs: EMBED_REQUEST_TIMEOUT_MS,
-		coldBackoffMs: COLD_BACKOFF_MS,
-		idleTimeoutMs: options.idleTimeoutMs ?? (Number.isFinite(envIdle) ? envIdle : undefined),
-		maxRestarts: options.maxRestarts,
-		onReady: options.onReady,
-		onUnavailable: options.onUnavailable,
-	})
+	const makeWorker = (profile) => {
+		const childEnv = { ...baseEnv }
+		childEnv[EMBED_MODEL_ENV] = profile.modelId
+		childEnv[EMBED_PROFILE_ENV] = profile.key
+		return new JsonLineWorker({
+			workerPath: options.workerPath ?? DEFAULT_WORKER_PATH,
+			env: childEnv,
+			protocol: {
+				idle: EMBED_IDLE,
+				loading: EMBED_LOADING,
+				ready: EMBED_READY,
+				unavailable: EMBED_UNAVAILABLE,
+				closed: EMBED_CLOSED,
+			},
+			responseKey: 'vectors',
+			decodeResponse: decodeEmbedResponse,
+			processName: 'embedding',
+			requestTimeoutMs: EMBED_REQUEST_TIMEOUT_MS,
+			coldBackoffMs: COLD_BACKOFF_MS,
+			idleTimeoutMs: options.idleTimeoutMs ?? (Number.isFinite(envIdle) ? envIdle : undefined),
+			maxRestarts: options.maxRestarts,
+			onReady: options.onReady,
+			onUnavailable: options.onUnavailable,
+		})
+	}
+	let worker = makeWorker(activeProfile)
 
 	return {
 		/** Embed a batch of texts, one vector each, position for position. */
@@ -403,8 +420,9 @@ export function createEmbedder(options = {}) {
 				const cached = getCachedQuery(list[0])
 				if (cached !== null) return [cached]
 			}
-			worker.start()
-			if (!(await worker.awaitReady(embedOptions.waitMs ?? DEFAULT_EMBED_WAIT_MS))) return null
+			const currentWorker = worker
+			currentWorker.start()
+			if (!(await currentWorker.awaitReady(embedOptions.waitMs ?? DEFAULT_EMBED_WAIT_MS))) return null
 			const waitMs = embedOptions.waitMs
 			let timeoutMs = EMBED_REQUEST_TIMEOUT_MS
 			if (typeof embedOptions.requestTimeoutMs === 'number' && embedOptions.requestTimeoutMs > 0) {
@@ -414,12 +432,30 @@ export function createEmbedder(options = {}) {
 				timeoutMs = Math.max(floor, waitMs - (Date.now() - t0))
 			}
 			const payload = mode === 'query' ? { texts: list, mode: 'query' } : { texts: list }
-			const vectors = await worker.request(payload, timeoutMs)
-			if (vectors === null) return null
+			const vectors = await currentWorker.request(payload, timeoutMs)
+			if (vectors === null || currentWorker !== worker) return null
 			if (mode === 'query' && list.length === 1 && vectors[0]) {
 				setCachedQuery(list[0], vectors[0])
 			}
 			return vectors
+		},
+		/** Active model profile descriptor. */
+		profile() {
+			return activeProfile
+		},
+		/** Hot-restart the worker with a new model profile key or model id. */
+		restartEmbedder(newProfileKey) {
+			const nextProfile = resolveEmbedProfile(newProfileKey)
+			if (nextProfile.modelId === activeProfile.modelId && nextProfile.key === activeProfile.key) {
+				return { restarted: false, profile: activeProfile }
+			}
+			const previous = worker
+			activeProfile = nextProfile
+			queryCache.clear()
+			worker = makeWorker(activeProfile)
+			previous.close()
+			worker.start()
+			return { restarted: true, profile: activeProfile }
 		},
 		/** Start loading the model, without waiting for it. */
 		warm() {
@@ -427,7 +463,7 @@ export function createEmbedder(options = {}) {
 		},
 		/** What the vector leg currently is. */
 		status() {
-			return worker.status()
+			return { ...worker.status(), profileKey: activeProfile.key, modelId: activeProfile.modelId }
 		},
 		/** Stop the child, if there is one. */
 		close() {

@@ -18,7 +18,14 @@ import { resolveDefineTool } from './src/define-tool.js'
 import { createDreamModelCache, resolveLlm } from './src/dream-models.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
-import { EMBED_MODEL_ENV, EMBED_READY, EMBED_TEXT_NORMALIZATION_VERSION } from './src/embed-protocol.js'
+import {
+	EMBED_MODEL_ENV,
+	EMBED_READY,
+	EMBED_TEXT_NORMALIZATION_VERSION,
+	buildModelFingerprint,
+	normalizeEmbedModelPreset,
+	resolveEmbedProfile,
+} from './src/embed-protocol.js'
 import {
 	createModelToolRegistrations,
 	createToolStatusTracker,
@@ -29,6 +36,8 @@ import {
 	IDENTITY_SECTION_ORDER,
 	IDENTITY_TAIL_SECTION,
 	IDENTITY_TAIL_SECTION_ORDER,
+	MAINTAIN_NOTICE_SECTION,
+	MAINTAIN_NOTICE_SECTION_ORDER,
 	MUSE_PRECEDENCE_TEXT,
 	PRECEDENCE_SECTION,
 	PRECEDENCE_SECTION_ORDER,
@@ -91,9 +100,9 @@ export const name = 'dsh-memora'
 /** Services this plugin reads. */
 export const inject = ['systemPrompt', 'workingDirectory', 'tools']
 
-/** Prompt section carrying standing MEMORY.md content. */
+/** Prompt section carrying standing MEMORY.md content (after host tools 1000~9000, before dynamic tail 10000+). */
 export const STANDING_SECTION = 'soul:standing'
-export const STANDING_SECTION_ORDER = 128
+export const STANDING_SECTION_ORDER = 9600
 
 /** DSH compaction lifecycle events that invalidate frozen standing snapshots. */
 export const COMPACTION_EVENT_TYPES = new Set([
@@ -229,12 +238,18 @@ export function apply(ctx, config = {}) {
 	let embedBackfillRunning = false
 	let embedBackfillPending = false
 	let modelFingerprintChecked = false
+	const rebuildState = {
+		rebuilding: false,
+		targetModel: null,
+		targetProfileKey: null,
+		targetFp: null,
+		doneCount: 0,
+		totalCount: 0,
+	}
 	const dreamModelCache = createDreamModelCache(() => resolveLlm(ctx), { ttlMs: 60_000, timeoutMs: 3_000 })
 	const dreamInFlightByScope = new Map()
 
 	const sha1Hash = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
-	const currentEmbedModelId = () => process.env[EMBED_MODEL_ENV] || 'Xenova/bge-small-zh-v1.5'
-
 	const safePanelSettings = () => {
 		try {
 			return readPanelSettingsCached()
@@ -242,6 +257,12 @@ export function apply(ctx, config = {}) {
 			return null
 		}
 	}
+	const initialEmbedSelector = () => {
+		if (process.env[EMBED_MODEL_ENV]) return process.env[EMBED_MODEL_ENV]
+		return normalizeEmbedModelPreset(safePanelSettings()?.embedModelPreset)
+	}
+	const currentEmbedModelId = () => embedder.profile().modelId
+	const currentMinSimilarity = () => embedder.profile().minSimilarity
 
 	const memoryEnabled = () => {
 		try {
@@ -308,6 +329,8 @@ export function apply(ctx, config = {}) {
 
 	const embedder = createEmbedder({
 		workerPath: process.env.SOUL_EMBED_WORKER || undefined,
+		modelId: process.env[EMBED_MODEL_ENV] || undefined,
+		profileKey: process.env[EMBED_MODEL_ENV] ? undefined : initialEmbedSelector(),
 		onReady: () => {
 			if (!accepting || !memoryEnabled()) return
 			if (!existsSync(resolveSoulDbPath())) return
@@ -322,7 +345,10 @@ export function apply(ctx, config = {}) {
 	})
 
 	// One timeout-guarded query embedder for both the model tools and the
+	// proactive recall path. Returns null while `vec_staging` is rebuilding
+	// so search smoothly degrades to pure FTS5.
 	const embedQuery = async (text) => {
+		if (rebuildState.rebuilding) return null
 		try {
 			const vectors = await embedder.embed([text], { waitMs: 500, mode: 'query' })
 			return vectors?.[0] ?? null
@@ -450,6 +476,154 @@ export function apply(ctx, config = {}) {
 		return opened
 	}
 
+	const resetRebuildState = () => {
+		rebuildState.rebuilding = false
+		rebuildState.targetModel = null
+		rebuildState.targetProfileKey = null
+		rebuildState.targetFp = null
+		rebuildState.doneCount = 0
+		rebuildState.totalCount = 0
+	}
+
+	const countStagingTotalTargets = (opened) => {
+		let total = 0
+		try {
+			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL AND text IS NOT NULL').get()?.n ?? 0)
+		} catch {}
+		try {
+			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0').get()?.n ?? 0)
+		} catch {}
+		try {
+			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM mem_fact').get()?.n ?? 0)
+		} catch {}
+		try {
+			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL').get()?.n ?? 0)
+		} catch {}
+		try {
+			const home = resolveSoulHome()
+			total += listTopicMemories(home).length
+			for (const ws of listWorkspaceMemories(home)) {
+				total += listTopicMemories(home, { scopeKey: ws.scopeKey }).length
+			}
+		} catch {}
+		return total
+	}
+
+	const runStagingMigration = async (opened, targetFp, profile) => {
+		if (!accepting || opened === null) return
+		const previousTarget = opened.getEmbedTargetFingerprint?.()
+		if (previousTarget && previousTarget !== targetFp) {
+			try { opened.clearVecStaging?.() } catch {}
+		}
+		opened.setEmbedTargetFingerprint?.(targetFp)
+
+		const totalCount = countStagingTotalTargets(opened)
+		rebuildState.rebuilding = true
+		rebuildState.targetModel = profile.modelId
+		rebuildState.targetProfileKey = profile.key
+		rebuildState.targetFp = targetFp
+		rebuildState.totalCount = totalCount
+		rebuildState.doneCount = opened.countVecStaging?.() ?? 0
+
+		const stagedRaws = opened.listStagedIds?.('raw') ?? new Set()
+		const stagedChunks = opened.listStagedIds?.('chunk') ?? new Set()
+		const stagedFacts = opened.listStagedIds?.('fact') ?? new Set()
+		const stagedDigests = opened.listStagedIds?.('digest') ?? new Set()
+		const stagedTopics = opened.listStagedIds?.('topic') ?? new Set()
+
+		const flushStagingSlice = async (items, kind) => {
+			for (let i = 0; i < items.length; i += EMBED_BACKFILL_SLICE) {
+				if (!accepting || store === null || rebuildState.targetFp !== targetFp) return false
+				const slice = items.slice(i, i + EMBED_BACKFILL_SLICE)
+				const vectors = await embedder.embed(slice.map((it) => it.text), { mode: 'passage' }).catch(() => null)
+				if (!Array.isArray(vectors) || !accepting || store === null || rebuildState.targetFp !== targetFp) return false
+				const batch = []
+				for (let j = 0; j < slice.length; j += 1) {
+					if (!vectors[j]) continue
+					batch.push({
+						kind,
+						refId: slice[j].refId,
+						scopeKind: slice[j].scopeKind ?? null,
+						scopeKey: slice[j].scopeKey ?? null,
+						textHash: slice[j].textHash ?? null,
+						vector: vectors[j],
+						ts: slice[j].ts ?? null,
+					})
+				}
+				if (batch.length > 0) {
+					rebuildState.doneCount += opened.upsertVecStagingBatch(batch)
+				}
+			}
+			return true
+		}
+
+		// 1. Live raws
+		const rawRows = []
+		try {
+			for (const r of opened.db.prepare('SELECT id, text, ts, scope_kind AS scopeKind, scope_key AS scopeKey FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL AND text IS NOT NULL ORDER BY rowid ASC').all()) {
+				if (!r?.id || !r?.text || stagedRaws.has(r.id)) continue
+				rawRows.push({ refId: r.id, text: r.text, ts: r.ts, scopeKind: r.scopeKind, scopeKey: r.scopeKey })
+			}
+		} catch {}
+		if (!(await flushStagingSlice(rawRows, 'raw'))) return
+
+		// 2. Embeddable chunks
+		const chunkRows = []
+		try {
+			for (const c of opened.db.prepare('SELECT rc.id, COALESCE(rc.text, r.text) AS text, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0 ORDER BY rc.rowid ASC').all()) {
+				if (!c?.id || !c?.text || stagedChunks.has(c.id)) continue
+				chunkRows.push({ refId: c.id, text: c.text, ts: c.ts, scopeKind: c.scopeKind, scopeKey: c.scopeKey })
+			}
+		} catch {}
+		if (!(await flushStagingSlice(chunkRows, 'chunk'))) return
+
+		// 3. Facts
+		const factRows = []
+		try {
+			for (const f of opened.db.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact ORDER BY rowid ASC').all()) {
+				if (!f?.id || !f?.summary || stagedFacts.has(f.id)) continue
+				factRows.push({ refId: f.id, scopeKind: f.scopeKind ?? SCOPE_PERSON, scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY, text: f.summary, textHash: sha1Hash(f.summary), ts: f.ts })
+			}
+		} catch {}
+		if (!(await flushStagingSlice(factRows, 'fact'))) return
+
+		// 4. Digests
+		const digestRows = []
+		try {
+			for (const d of opened.db.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY rowid ASC').all()) {
+				if (!d?.id || !d?.summary || stagedDigests.has(d.id)) continue
+				const text = [d.taskHint, d.summary].filter(Boolean).join(' · ')
+				digestRows.push({ refId: d.id, scopeKind: d.scopeKind ?? SCOPE_PERSON, scopeKey: d.scopeKey ?? PERSON_SCOPE_KEY, text, textHash: sha1Hash(text), ts: d.ts })
+			}
+		} catch {}
+		if (!(await flushStagingSlice(digestRows, 'digest'))) return
+
+		// 5. Topics
+		const topicRows = []
+		try {
+			const home = resolveSoulHome()
+			const scan = (topics, scopeKind, scopeKey, prefix) => {
+				for (const t of topics) {
+					const refId = prefix + t.topic
+					if (stagedTopics.has(refId)) continue
+					const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
+					topicRows.push({ refId, scopeKind, scopeKey, text, textHash: sha1Hash(text), ts: t.updatedAt ?? Date.now() })
+				}
+			}
+			scan(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
+			for (const ws of listWorkspaceMemories(home)) {
+				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
+			}
+		} catch {}
+		if (!(await flushStagingSlice(topicRows, 'topic'))) return
+
+		// Commit atomically in one transaction and invalidate all caches.
+		if (!accepting || store === null || rebuildState.targetFp !== targetFp) return
+		opened.commitVecStaging(targetFp)
+		resetRebuildState()
+		modelFingerprintChecked = true
+	}
+
 	const checkModelFingerprint = async (opened) => {
 		if (modelFingerprintChecked || !accepting || opened === null) return
 		if (typeof opened.getModelFingerprint !== 'function' || typeof opened.setModelFingerprint !== 'function') {
@@ -458,9 +632,8 @@ export function apply(ctx, config = {}) {
 		}
 		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
 		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
-		const embedModelId = currentEmbedModelId()
-		const normalization = /bge-.*-zh/i.test(embedModelId) ? ':norm' + EMBED_TEXT_NORMALIZATION_VERSION : ''
-		const currentFp = embedModelId + ':' + probe[0].length + normalization
+		const profile = embedder.profile()
+		const currentFp = buildModelFingerprint(profile, probe[0].length)
 		const storedFp = opened.getModelFingerprint()
 		if (!storedFp) {
 			opened.setModelFingerprint(currentFp)
@@ -468,6 +641,21 @@ export function apply(ctx, config = {}) {
 			return
 		}
 		if (storedFp !== currentFp) {
+			// Check if we can smoothly migrate via vec_staging
+			if (typeof opened.commitVecStaging === 'function' && typeof opened.upsertVecStagingBatch === 'function') {
+				logSafely(
+					ctx.logger,
+					'warn',
+					'dsh-memora: 向量模型指纹变更（' + storedFp + ' -> ' + currentFp + '），正在后台写入 vec_staging 平滑重建',
+				)
+				try {
+					await runStagingMigration(opened, currentFp, profile)
+				} catch (error) {
+					logSafely(ctx.logger, 'warn', 'dsh-memora: vec_staging 平滑迁移失败：' + errorForWarning(error))
+				}
+				return
+			}
+			// Fallback for lightweight mocks without vec_staging
 			logSafely(
 				ctx.logger,
 				'warn',
@@ -485,6 +673,7 @@ export function apply(ctx, config = {}) {
 			}
 			return
 		}
+		resetRebuildState()
 		modelFingerprintChecked = true
 	}
 
@@ -595,7 +784,7 @@ export function apply(ctx, config = {}) {
 						embedBackfillPending = false
 						if (!accepting || store === null) break
 						await checkModelFingerprint(store)
-						if (!accepting || store === null) break
+						if (!accepting || store === null || rebuildState.rebuilding) break
 						let embeddedThisPass = 0
 						let hitLimit = false
 
@@ -860,6 +1049,14 @@ export function apply(ctx, config = {}) {
 				standing: resolved.standing,
 				delta: resolved.delta,
 				visibleDeltaFacts: Array.isArray(resolved.visibleDeltaFacts) ? resolved.visibleDeltaFacts : [],
+				docState: {
+					standingText: rendered,
+					globalMemory,
+					workspaceMemory,
+					workspaceName,
+					globalTopics: globalTopics.map((e) => e.name),
+					workspaceTopics: workspaceTopics.map((e) => e.name),
+				},
 			}
 			if (sessionId !== '') rememberStandingStamp(sessionId, { stamp, ...answer })
 			return answer
@@ -876,8 +1073,15 @@ export function apply(ctx, config = {}) {
 	const recentTurnRawIdsBySession = new Map()
 	const obsoleteQueueBySession = new Map()
 	const turnRecallBySession = new Map()
+	const turnDeltaBySession = new Map()
+	let preStepObserved = false
 	const lastTurnRecallBySession = new Map()
 	const sessionModeBySession = new Map()
+	const supportsInHistory = (agent) =>
+		agent?.capabilities?.inHistory === true ||
+		agent?.model?.supportsInHistory === true ||
+		agent?.session?.header?.inHistory === true ||
+		budgetConfig?.inHistory === true
 	let lastActivityAt = Date.now()
 	let lastIdleRunAt = 0
 
@@ -1142,7 +1346,7 @@ export function apply(ctx, config = {}) {
 			const sharedKeywordQuery = windows.length > 1 ? extractRecallQuery(prompt) : ''
 			const keywordCache = windows.length > 1 ? new Map() : null
 			const windowVectors = new Array(windows.length).fill(null)
-			if (opened !== null && embedder.status().state === EMBED_READY && windows.length > 0) {
+			if (opened !== null && !rebuildState.rebuilding && embedder.status().state === EMBED_READY && windows.length > 0) {
 				if (windows.length <= 1) {
 					const vecs = await embedder.embed(windows, { waitMs: 120, mode: 'query' }).catch(() => null)
 					if (Array.isArray(vecs)) windowVectors[0] = vecs[0] ?? null
@@ -1274,6 +1478,40 @@ export function apply(ctx, config = {}) {
 						const messagesArr = Array.isArray(target.messages) ? target.messages : null
 						if (injectFn !== null || messagesArr !== null) {
 							const promptOverride = messagesArr ? promptTextFromMessages(messagesArr) : ''
+							preStepObserved = true
+
+							// 1. Incremental <memory-delta> injection (once per new user turn, at history tail).
+							const currentPromptKey = buffer.latestPrompt(sessionId) || promptOverride || ''
+							let deltaTurn = turnDeltaBySession.get(sessionId)
+							if (!deltaTurn || deltaTurn.prompt !== currentPromptKey) {
+								deltaTurn = { prompt: currentPromptKey, preStepInjected: false }
+								setBoundedSessionMap(turnDeltaBySession, sessionId, deltaTurn)
+							}
+							if (!deltaTurn.preStepInjected) {
+								const alreadyDeltaInMessages =
+									messagesArr !== null &&
+									messagesArr.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'memory-delta')
+								if (!alreadyDeltaInMessages) {
+									const snap = standingSnapshotFor(agent ?? { session })
+									const consumed = snap.docState
+										? standingSnapshots.consumePendingDelta(sessionId, snap.docState)
+										: { delta: '' }
+									if (consumed.delta !== '') {
+										const deltaMsg = {
+											role: 'user',
+											source: { kind: 'plugin:dsh-memora', form: 'memory-delta' },
+											content: [{ type: 'text', text: consumed.delta }],
+										}
+										if (injectFn !== null) injectFn(deltaMsg)
+										else messagesArr.push(deltaMsg)
+									}
+								}
+								deltaTurn.preStepInjected = true
+								const assembledForDelta = assembledFor(agent) ?? assembledBySession.get(sessionId)
+								if (assembledForDelta) assembledForDelta.delta = ''
+							}
+
+							// 2. Proactive recall injection (once per turn).
 							const entry = await prepareRecallForTurn({ session, promptOverride })
 							if (!entry.preStepInjected && !entry.sectionConsumed && entry.recallMsgText !== '') {
 								const alreadyInMessages =
@@ -1390,6 +1628,7 @@ export function apply(ctx, config = {}) {
 				buffer.clearInjectedRefs(session?.id)
 				obsoleteQueueBySession.delete(session?.id)
 				turnRecallBySession.delete(session?.id)
+				turnDeltaBySession.delete(session?.id)
 				return
 			}
 			const enabled = memoryEnabled()
@@ -1404,6 +1643,7 @@ export function apply(ctx, config = {}) {
 			buffer.record(session, event)
 			if (buffer.latestPrompt(session?.id) !== prevPrompt) {
 				turnRecallBySession.delete(session?.id)
+				turnDeltaBySession.delete(session?.id)
 			}
 			if (captureForWrite) toolDigests.record(session?.id, event)
 			if (event?.type === 'turn/end') {
@@ -1414,6 +1654,7 @@ export function apply(ctx, config = {}) {
 					setBoundedSessionMap(lastTurnRecallBySession, session?.id, { items: [], prompt: recallEntry.prompt ?? '', at: Date.now() })
 				}
 				turnRecallBySession.delete(session?.id)
+				turnDeltaBySession.delete(session?.id)
 				lastActivityAt = Date.now()
 				if (!captureForWrite) {
 					buffer.clear(session?.id)
@@ -1549,6 +1790,16 @@ export function apply(ctx, config = {}) {
 	ctx.effect(
 		() =>
 			ctx.systemPrompt.section({
+				name: MAINTAIN_NOTICE_SECTION,
+				order: MAINTAIN_NOTICE_SECTION_ORDER,
+				text: () => MUSE_MAINTAIN_NOTICE,
+			}),
+		'dsh-memora: ' + MAINTAIN_NOTICE_SECTION,
+	)
+
+	ctx.effect(
+		() =>
+			ctx.systemPrompt.section({
 				name: IDENTITY_TAIL_SECTION,
 				order: IDENTITY_TAIL_SECTION_ORDER,
 				text: () => sections.tail,
@@ -1567,6 +1818,7 @@ export function apply(ctx, config = {}) {
 		projectRootForSession,
 		getStore,
 		embedQuery,
+		getMinSimilarity: currentMinSimilarity,
 		budgetConfig,
 		observabilityHome: resolveSoulHome(),
 		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
@@ -1608,20 +1860,10 @@ export function apply(ctx, config = {}) {
 					const agent = context?.agent ?? null
 					const agentKey = agent !== null && typeof agent === 'object' ? agent : null
 					const assembled = assembledFor(agent)
-					let body
 					if (assembled !== undefined && assembled.standing !== null) {
-						body = assembled.standing
-					} else {
-						body = agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
+						return assembled.standing
 					}
-					const toolsLive = toolTracker.isLiveFor(agent)
-					const agentSessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
-					const sessionMode = getSessionMode(agentSessionId)
-					const writeAllowed =
-						autoRecordEnabled() && sessionMode !== 'read-only' && sessionMode !== 'paused'
-					const notice = toolsLive && writeAllowed ? MUSE_MAINTAIN_NOTICE : ''
-					if (body && notice) return body + '\n\n' + notice
-					return body || notice
+					return agentKey !== null ? standingTextFor(agentKey) : fallbackStandingText
 				},
 			}),
 		'dsh-memora: ' + STANDING_SECTION,
@@ -1634,12 +1876,13 @@ export function apply(ctx, config = {}) {
 				order: MEMORY_DELTA_SECTION_ORDER,
 				text: (context) => {
 					if (!memoryEnabled()) return ''
+					if (preStepObserved) return ''
 					const agent = context?.agent ?? null
 					if (agent === null || typeof agent !== 'object') return ''
+					if (!supportsInHistory(agent)) return ''
 					const assembled = assembledFor(agent)
 					if (assembled === undefined || assembled.delta === null) return ''
-					const body = assembled.delta
-					return body
+					return assembled.delta
 				},
 			}),
 		'dsh-memora: ' + MEMORY_DELTA_SECTION,
@@ -1719,13 +1962,32 @@ export function apply(ctx, config = {}) {
 							onResumeIndex: () => {
 								if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 							},
+							onEmbedModelPresetChange: (presetKey) => {
+								if (process.env[EMBED_MODEL_ENV]) return
+								const res = embedder.restartEmbedder(normalizeEmbedModelPreset(presetKey))
+								if (res.restarted) {
+									modelFingerprintChecked = false
+									rebuildState.rebuilding = true
+									rebuildState.targetModel = res.profile.modelId
+									rebuildState.targetProfileKey = res.profile.key
+									rebuildState.targetFp = null
+									rebuildState.doneCount = 0
+									rebuildState.totalCount = store !== null ? countStagingTotalTargets(store) : 0
+								}
+							},
 							getSessionRecall,
 							getSessionMode,
 							setSessionMode,
 							onMemoryRetired,
 							embeddingStatus: () => {
 								embedder.warm()
-								return embedder.status()
+								return {
+									...embedder.status(),
+									rebuilding: rebuildState.rebuilding,
+									targetModel: rebuildState.targetModel,
+									doneCount: rebuildState.doneCount,
+									totalCount: rebuildState.totalCount,
+								}
 							},
 							toolStatus: () => toolTracker.snapshot(),
 							onIdentitySaved: () => {

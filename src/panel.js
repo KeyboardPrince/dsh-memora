@@ -130,7 +130,16 @@ function vectorStateOf(embeddingStatus) {
 	try {
 		const status = embeddingStatus()
 		const state = status?.state ?? EMBED_UNAVAILABLE
-		return { state, ready: state === EMBED_READY, reason: status?.reason ?? null }
+		const out = { state, ready: state === EMBED_READY, reason: status?.reason ?? null }
+		if (status?.rebuilding === true) {
+			out.rebuilding = true
+			out.targetModel = status.targetModel ?? null
+			out.doneCount = Number(status.doneCount) || 0
+			out.totalCount = Number(status.totalCount) || 0
+		}
+		if (typeof status?.profileKey === 'string') out.profileKey = status.profileKey
+		if (typeof status?.modelId === 'string') out.modelId = status.modelId
+		return out
 	} catch {
 		return { state: EMBED_CLOSED, ready: false }
 	}
@@ -1195,6 +1204,7 @@ export function createPanelHandler(options = {}) {
 		onMemoryRetired,
 		toolStatus,
 		onResumeIndex,
+		onEmbedModelPresetChange,
 		getSessionRecall,
 		getSessionMode,
 		setSessionMode,
@@ -2330,6 +2340,20 @@ export function createPanelHandler(options = {}) {
 			}
 			const settings = writePanelSettings({ recallPreset: body.recallPreset }, home)
 			return json({ ok: true, settings })
+		},
+		'set-embed-model-preset': ({ body }) => {
+			if (body.embedModelPreset !== 'zh-fast' && body.embedModelPreset !== 'bilingual') {
+				return json({ ok: false, error: '无效的本地向量模型预设' }, 400)
+			}
+			const settings = writePanelSettings({ embedModelPreset: body.embedModelPreset }, home)
+			if (typeof onEmbedModelPresetChange === 'function') {
+				try {
+					onEmbedModelPresetChange(settings.embedModelPreset)
+				} catch {
+					// Best-effort worker hot-restart.
+				}
+			}
+			return json({ ok: true, settings, vector: vectorStateOf(embeddingStatus) })
 		},
 		'mute-recall-ref': ({ body }) => {
 			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''

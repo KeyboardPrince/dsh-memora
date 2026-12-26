@@ -15,10 +15,13 @@ import { decodeVector, encodeVectorCompact, isCompactVector } from './vec-index.
 export const DB_FILE_NAME = 'mind.db'
 
 // INVARIANT: bump SCHEMA_VERSION whenever any DDL/index/trigger changes
-export const SCHEMA_VERSION = 8
+export const SCHEMA_VERSION = 9
 
-/** Meta key storing the active embedding model fingerprint (`modelId:dim`). */
+/** Meta key storing the active embedding model fingerprint (`modelId:dim:profileKey:normV`). */
 export const EMBED_MODEL_FINGERPRINT_KEY = 'embed_model_fingerprint'
+
+/** Meta key storing the target embedding fingerprint while `vec_staging` rebuilds. */
+export const EMBED_TARGET_FP_KEY = 'embed_target_fp'
 
 /** Meta key saying the trigram index is still waiting to be retired. */
 const RAW_FTS_RETIRE_KEY = 'raw_fts_pending_retire'
@@ -188,6 +191,17 @@ export const SCHEMA_STATEMENTS = [
 		PRIMARY KEY (ref_type, ref_id)
 	)`,
 	'CREATE INDEX IF NOT EXISTS idx_aux_vec_scope ON aux_vec (scope_kind, scope_key, ref_type)',
+	// Staging side table for zero-downtime embedding model migrations.
+	`CREATE TABLE IF NOT EXISTS vec_staging (
+		kind TEXT NOT NULL,
+		ref_id TEXT NOT NULL,
+		scope_kind TEXT,
+		scope_key TEXT,
+		text_hash TEXT,
+		embedding BLOB NOT NULL,
+		ts INTEGER,
+		PRIMARY KEY (kind, ref_id)
+	)`,
 ]
 
 /** Every table {@link SCHEMA_STATEMENTS} creates, derived from the statements themselves so the list cannot drift from the schema it describes. */
