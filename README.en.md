@@ -8,8 +8,6 @@ A cross-session **memory and persona** plugin for DeepSeek Harness (DSH): manage
 - **Fast & Cache-Friendly**: Session-level KV-Cache prefix locking preserves prompt cache hits; dual-path CJK FTS5 + flat typed-array vector search delivers millisecond local recall; gated proactive recall injects high-confidence clues only when relevant.
 - **Non-Intrusive & Safe**: Never hijacks DSH tool permissions or clutters your slash commands; keeps an always-on **secret guardrail** before any write.
 
-> **Seamless upgrade from `dsh-mind` or v2.x**: Local data under `~/.dsh/mind/`, `mind.db`, `mind_*` model tools, and `/api/dsh-mind/memory` routes remain backward compatible. SQLite schema upgrades run automatically on first launch without touching existing data.
-
 ---
 
 ## Interface Preview
@@ -90,7 +88,7 @@ dsh plugin --profile <your-profile> add ./dsh-memora
 
 > After installing, refresh in the Plugins page, restart DSH, or hard-reload (`Cmd/Ctrl+Shift+R`) if HMR is off.
 >
-> **Optional Local Semantic Search**: Installing `@huggingface/transformers` automatically enables local `bge-small-zh-v1.5` vector recall; without it, `dsh-memora` gracefully falls back to SQLite FTS5 keyword search.
+> **Optional Local Semantic Search**: Installing `@huggingface/transformers` automatically enables local `asuka812378/bilingual-e5-small-zh-en` (38 MB lightweight 384-dim Chinese/English bilingual embedding model with cross-lingual recall); without it, `dsh-memora` gracefully falls back to SQLite FTS5 keyword search.
 
 ---
 

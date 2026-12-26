@@ -61,7 +61,6 @@ function withTimeout(promise, timeoutMs, message) {
 			err.code = 'dream_timeout'
 			reject(err)
 		}, ms)
-		try { timer.unref?.() } catch {}
 	})
 	return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
 		if (timer !== null) clearTimeout(timer)
@@ -424,7 +423,6 @@ export async function callDreamModel({
 		timedOut = true
 		if (!controller.signal.aborted) controller.abort(makeTimeoutError(budgetMs))
 	}, budgetMs)
-	try { timer.unref?.() } catch {}
 
 	const normalizedEffort = typeof effort === 'string' && effort.trim() !== '' ? effort.trim() : undefined
 	try {

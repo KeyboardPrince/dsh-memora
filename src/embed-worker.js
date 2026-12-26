@@ -3,6 +3,7 @@
 import { createInterface } from 'node:readline'
 
 import {
+	DEFAULT_EMBED_PROFILE_KEY,
 	EMBED_CACHE_ENV,
 	EMBED_DTYPE_ENV,
 	EMBED_LOADING,
@@ -20,8 +21,8 @@ import {
 /** The package that actually runs the model. */
 const PACKAGE = process.env[EMBED_PACKAGE_ENV] || '@huggingface/transformers'
 
-/** Active embedding model profile driven by env override or preset key. */
-const PROFILE = resolveEmbedProfile(process.env[EMBED_MODEL_ENV] || process.env[EMBED_PROFILE_ENV] || 'zh-fast')
+/** Active embedding model profile driven by env override or built-in bilingual default. */
+const PROFILE = resolveEmbedProfile(process.env[EMBED_MODEL_ENV] || process.env[EMBED_PROFILE_ENV] || DEFAULT_EMBED_PROFILE_KEY)
 const MODEL = PROFILE.modelId
 
 /** Where the weights come from when they are not cached yet. */

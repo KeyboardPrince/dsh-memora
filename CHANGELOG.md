@@ -1,5 +1,23 @@
 # 变更日志
 
+## 1.0.8 (2026-12-26)
+
+### 专属轻量中英双语向量模型与零停机索引迁移
+
+- 内置默认本地向量模型升级为 `asuka812378/bilingual-e5-small-zh-en`（38 MB，q8 量化 33.89 MiB，384 维，mean pooling，免前缀，推荐相似度阈值 `0.48`），全面替代旧版纯中文 `bge-small-zh-v1.5`：纯中文长对话追平并反超旧模型，英文编程与中英跨语长对话召回大幅跃升
+- 新增 `vec_staging` 侧表后台静默重建与原子切库机制：老用户升级后检测到模型指纹变化会自动在后台重建向量并在设置页展示进度，重建期间检索自动无缝降级为 SQLite FTS5，全程零停机、不丢数据
+
+### KV-Cache 缓存命中率深度优化与紧凑搜索渲染
+
+- 将常驻记忆 `STANDING_SECTION` 调整至 `order = 9600` 并按会话冻结初始快照，静态维护说明 `MUSE_MAINTAIN_NOTICE` 保持顶部不变；会话中途产生的记忆变更统一通过 `agent/pre-step` 尾部增量 `user` 消息下发，实现多轮长会话前缀零断链
+- 为 `mind_memory_search` 新增专用紧凑纯文本渲染器 `renderSearchMarkdown`：去除冗余 JSON/调试字段与未截断重复摘要、合并同会话相邻命中并跨卡片去重、按角色保留助手提问后的完整用户答复（最高 1000 字），默认 `limit` 调整为 `6`（允许 `1~8`），`searchMuseNotes` 增加工具侧 `minScore: 1.2` 过滤，并加入 30 秒同会话重复查询短路与中英文口语停用词扩展
+
+### 开关安全边界、Deep Dream Token 记账与全仓稳定性修复
+
+- 为 `mind_memory_search` 补齐 `memoryEnabled` 门禁（关闭「启用记忆」后返回 `memory_off`，同时不改动工具 Schema 保护前缀缓存），并对齐中英文设置页文案，明确人设/原则（`IDENTITY`/`SOUL`）继续生效
+- 为 `src/dream-models.js` 与 `src/deep-dream.js` 补齐流式 `usage` 采集（支持重试累加与跨协议原始字段留存），覆盖有改动及两条无改动返回路径的动态记录
+- 修复全仓深度审计发现的多项稳定性与边界问题：修复 `standingSnapshotFor` 缓存命中丢弃 `docState` 导致真实宿主下吞掉 `<memory-delta>`；修复 `runStagingMigration` 长原话分块文本读取与 `rebuilding` 异常路径复位；修复 `mind_memory_manage` `scope: 'project'` 与显式 `ids` 跨项目边界；修复 `context_depth >= 2` 上下文窗口数据源与渲染器双断链；修复 `txDepth` 事务异常计数、`pagedDigestPage` 空列表 500、工程摘要跨命令误吞错、Deep Dream 单条超长原话卡游标与 Windows 大小写碰撞、以及 `client.js` 活动流 `upsert` 撤回与异步竞态等
+
 ## 1.0.7 (2026-12-24)
 
 ### 工作台与侧栏界面重塑、统一小日历与快照 Diff 预览

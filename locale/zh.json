@@ -620,11 +620,6 @@
 		"mind_set_recall_preset_balanced": "平衡（默认）",
 		"mind_set_recall_preset_active": "积极 · 多关联",
 		"mind_set_recall_preset_saved": "召回风格已保存",
-		"mind_set_embed_preset_label": "本地向量模型预设",
-		"mind_set_embed_preset_desc": "中英双语模式使用 jina-embeddings-v2-base-zh（768 维，跨语召回更强）；切换时后台平滑重建索引，期间自动降级关键词检索。",
-		"mind_set_embed_preset_zh_fast": "中文轻量（bge-small-zh）",
-		"mind_set_embed_preset_bilingual": "中英双语（jina-v2-zh）",
-		"mind_set_embed_preset_saved": "向量模型预设已保存，正在后台平滑重建索引",
 		"mind_set_embed_rebuilding": "索引重建中（{0}/{1}）· 已暂降级关键词检索",
 		"mind_set_recall_muted": "已屏蔽 {0} 条主动召回",
 		"mind_set_recall_muted_clear": "恢复已屏蔽召回",
@@ -678,6 +673,12 @@
 		"mind_dream_run_done": "Deep Dream 完成：{0}",
 		"mind_dream_saved": "Deep Dream 设置已保存",
 		"mind_dream_detail_toggle": "查看 6 题明细",
-		"mind_dream_safety_veto": "安全红线未通过（一票否决）"
+		"mind_dream_safety_veto": "安全红线未通过（一票否决）",
+		"mind_dream_usage_in": "输入 {0}",
+		"mind_dream_usage_out": "输出 {0}",
+		"mind_dream_usage_cache": "缓存命中 {0}",
+		"mind_dream_usage_total": "总计 {0} tokens",
+		"mind_act_dream_summary": "校对结果",
+		"mind_act_dream_tokens": "Token 消耗"
 	}
 }

@@ -259,37 +259,40 @@ test('role-aware context.next scans up to 3 rows for substantive user reply and 
 })
 
 test('EMBED_MODEL_PROFILES, normalizeEmbeddingText, buildModelFingerprint, and restartEmbedder', () => {
-	assert.equal(EMBED_MODEL_PROFILES['zh-fast'].modelId, 'Xenova/bge-small-zh-v1.5')
-	assert.equal(EMBED_MODEL_PROFILES['zh-fast'].pooling, 'cls')
-	assert.equal(EMBED_MODEL_PROFILES['zh-fast'].minSimilarity, 0.46)
-	assert.equal(EMBED_MODEL_PROFILES.bilingual.modelId, 'Xenova/jina-embeddings-v2-base-zh')
-	assert.equal(EMBED_MODEL_PROFILES.bilingual.pooling, 'mean')
-	assert.equal(EMBED_MODEL_PROFILES.bilingual.minSimilarity, 0.40)
-	assert.equal(EMBED_MODEL_PROFILES.bilingual.lowerCaseAscii, false)
-	assert.equal(normalizeEmbedModelPreset('bilingual'), 'bilingual')
-	assert.equal(normalizeEmbedModelPreset('invalid'), 'zh-fast')
-	assert.equal(resolveEmbedProfile('bilingual').expectedDim, 768)
-	assert.equal(resolveEmbedProfile('Xenova/jina-embeddings-v2-base-zh').key, 'bilingual')
+	assert.equal(EMBED_MODEL_PROFILES.default.modelId, 'asuka812378/bilingual-e5-small-zh-en')
+	assert.equal(EMBED_MODEL_PROFILES.default.pooling, 'mean')
+	assert.equal(EMBED_MODEL_PROFILES.default.queryPrefix, '')
+	assert.equal(EMBED_MODEL_PROFILES.default.passagePrefix, '')
+	assert.equal(EMBED_MODEL_PROFILES.default.minSimilarity, 0.48)
+	assert.equal(EMBED_MODEL_PROFILES.default.lowerCaseAscii, false)
+	assert.equal(EMBED_MODEL_PROFILES.default.expectedDim, 384)
+	assert.equal(normalizeEmbedModelPreset('bilingual'), 'default')
+	assert.equal(normalizeEmbedModelPreset('zh-fast'), 'default')
+	assert.equal(normalizeEmbedModelPreset('invalid'), 'default')
+	assert.equal(resolveEmbedProfile('zh-fast').modelId, 'asuka812378/bilingual-e5-small-zh-en')
+	assert.equal(resolveEmbedProfile('bilingual').modelId, 'asuka812378/bilingual-e5-small-zh-en')
+	assert.equal(resolveEmbedProfile('asuka812378/bilingual-e5-small-zh-en').key, 'default')
+	assert.equal(resolveEmbedProfile('Xenova/jina-embeddings-v2-base-zh').expectedDim, 768)
 
-	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'zh-fast'), 'sqlite_busy')
-	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'bilingual'), 'SQLITE_BUSY')
+	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'default'), 'SQLITE_BUSY')
+	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'Xenova/bge-small-zh-v1.5'), 'sqlite_busy')
 
-	const fpZh = buildModelFingerprint('zh-fast', 512)
-	const fpBi = buildModelFingerprint('bilingual', 768)
-	assert.match(fpZh, /Xenova\/bge-small-zh-v1\.5:512:zh-fast:norm/)
-	assert.match(fpBi, /Xenova\/jina-embeddings-v2-base-zh:768:bilingual:norm/)
+	const fpDefault = buildModelFingerprint('default', 384)
+	const fpCustom = buildModelFingerprint('Xenova/bge-small-zh-v1.5', 512)
+	assert.match(fpDefault, /asuka812378\/bilingual-e5-small-zh-en:384:default:norm/)
+	assert.match(fpCustom, /Xenova\/bge-small-zh-v1\.5:512:custom:norm/)
 
 	const embedder = createEmbedder({
 		workerPath: join(process.cwd(), 'test', 'fixtures', 'embed-missing.js'),
-		profileKey: 'zh-fast',
+		profileKey: 'default',
 	})
 	try {
-		assert.equal(embedder.profile().key, 'zh-fast')
-		const r1 = embedder.restartEmbedder('zh-fast')
+		assert.equal(embedder.profile().key, 'default')
+		assert.equal(embedder.status().modelId, 'asuka812378/bilingual-e5-small-zh-en')
+		const r1 = embedder.restartEmbedder('default')
 		assert.equal(r1.restarted, false)
-		const r2 = embedder.restartEmbedder('bilingual')
+		const r2 = embedder.restartEmbedder('Xenova/jina-embeddings-v2-base-zh')
 		assert.equal(r2.restarted, true)
-		assert.equal(embedder.profile().key, 'bilingual')
 		assert.equal(embedder.status().modelId, 'Xenova/jina-embeddings-v2-base-zh')
 	} finally {
 		embedder.close()
@@ -353,10 +356,9 @@ test('vec_staging atomic commit swaps main vectors, clears staging, and invalida
 	}
 })
 
-test('panel settings and handler expose embedModelPreset and rebuilding status', async () => {
+test('panel settings normalize legacy embedModelPreset to default and expose rebuilding status', async () => {
 	await withTempHome(async (home) => {
-		assert.equal(readPanelSettings(home).embedModelPreset, 'zh-fast')
-		let changedTo = null
+		assert.equal(readPanelSettings(home).embedModelPreset, 'default')
 		const store = openStore(join(home, 'mind', 'mind.db'))
 		try {
 			const handler = createPanelHandler({
@@ -365,34 +367,15 @@ test('panel settings and handler expose embedModelPreset and rebuilding status',
 				embeddingStatus: () => ({
 					state: 'loading',
 					rebuilding: true,
-					targetModel: 'Xenova/jina-embeddings-v2-base-zh',
+					targetModel: 'asuka812378/bilingual-e5-small-zh-en',
 					doneCount: 12,
 					totalCount: 40,
 				}),
-				onEmbedModelPresetChange: (preset) => {
-					changedTo = preset
-				},
 			})
-			const bad = await handler(
-				new Request('http://local/api/panel', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ op: 'set-embed-model-preset', embedModelPreset: 'unknown' }),
-				}),
-			)
-			assert.equal(bad.status, 400)
-
-			const ok = await handler(
-				new Request('http://local/api/panel', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ op: 'set-embed-model-preset', embedModelPreset: 'bilingual' }),
-				}),
-			)
-			const payload = await ok.json()
-			assert.equal(ok.status, 200)
-			assert.equal(payload.settings.embedModelPreset, 'bilingual')
-			assert.equal(changedTo, 'bilingual')
+			const res = await handler(new Request('http://local/api/panel?view=settings'))
+			const payload = await res.json()
+			assert.equal(res.status, 200)
+			assert.equal(payload.settings.embedModelPreset, 'default')
 			assert.equal(payload.vector.rebuilding, true)
 			assert.equal(payload.vector.doneCount, 12)
 			assert.equal(payload.vector.totalCount, 40)

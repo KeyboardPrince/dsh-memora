@@ -2012,19 +2012,6 @@ export function apply(ctx, config = {}) {
 							onResumeIndex: () => {
 								if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 							},
-							onEmbedModelPresetChange: (presetKey) => {
-								if (process.env[EMBED_MODEL_ENV]) return
-								const res = embedder.restartEmbedder(normalizeEmbedModelPreset(presetKey))
-								if (res.restarted) {
-									modelFingerprintChecked = false
-									rebuildState.rebuilding = true
-									rebuildState.targetModel = res.profile.modelId
-									rebuildState.targetProfileKey = res.profile.key
-									rebuildState.targetFp = null
-									rebuildState.doneCount = 0
-									rebuildState.totalCount = store !== null ? countStagingTotalTargets(store) : 0
-								}
-							},
 							getSessionRecall,
 							getSessionMode,
 							setSessionMode,

@@ -42,47 +42,54 @@ export const EMBED_CACHE_ENV = 'SOUL_EMBED_CACHE'
 export const EMBED_TEXT_NORMALIZATION_VERSION = 2
 
 /** Built-in embedding model preset key used when none is configured. */
-export const DEFAULT_EMBED_PROFILE_KEY = 'zh-fast'
+export const DEFAULT_EMBED_PROFILE_KEY = 'default'
+
+/** Legacy preset keys retired in 1.0.8; mapped seamlessly to the built-in bilingual default. */
+const LEGACY_PRESET_ALIASES = new Set(['zh-fast', 'bilingual'])
 
 /** Verified local embedding model profiles. */
 export const EMBED_MODEL_PROFILES = Object.freeze({
-	'zh-fast': Object.freeze({
-		key: 'zh-fast',
-		modelId: 'Xenova/bge-small-zh-v1.5',
-		pooling: 'cls',
-		queryPrefix: '为这个句子生成表示以用于检索相关文章：',
-		passagePrefix: '',
-		lowerCaseAscii: true,
-		minSimilarity: 0.46,
-		expectedDim: 512,
-	}),
-	bilingual: Object.freeze({
-		key: 'bilingual',
-		modelId: 'Xenova/jina-embeddings-v2-base-zh',
+	default: Object.freeze({
+		key: 'default',
+		modelId: 'asuka812378/bilingual-e5-small-zh-en',
 		pooling: 'mean',
 		queryPrefix: '',
 		passagePrefix: '',
 		lowerCaseAscii: false,
-		minSimilarity: 0.40,
-		expectedDim: 768,
+		minSimilarity: 0.48,
+		expectedDim: 384,
 	}),
 })
 
-/** Normalize a user-configured embedding model preset key (`'zh-fast' | 'bilingual'`). */
-export function normalizeEmbedModelPreset(value) {
-	return value === 'bilingual' ? 'bilingual' : DEFAULT_EMBED_PROFILE_KEY
+/** Normalize any persisted embedding preset key to the single built-in bilingual default. */
+export function normalizeEmbedModelPreset() {
+	return DEFAULT_EMBED_PROFILE_KEY
 }
 
-/** Resolve an embedding profile from a profile key (`zh-fast` / `bilingual`) or model id. */
+/** Resolve an embedding profile from a profile key or explicit custom model id. */
 export function resolveEmbedProfile(keyOrModelId) {
 	const raw = typeof keyOrModelId === 'string' ? keyOrModelId.trim() : ''
-	if (raw === '') return EMBED_MODEL_PROFILES[DEFAULT_EMBED_PROFILE_KEY]
+	if (raw === '' || LEGACY_PRESET_ALIASES.has(raw)) {
+		return EMBED_MODEL_PROFILES[DEFAULT_EMBED_PROFILE_KEY]
+	}
 	if (Object.prototype.hasOwnProperty.call(EMBED_MODEL_PROFILES, raw)) {
 		return EMBED_MODEL_PROFILES[raw]
 	}
 	const lower = raw.toLowerCase()
 	for (const profile of Object.values(EMBED_MODEL_PROFILES)) {
 		if (profile.modelId.toLowerCase() === lower) return profile
+	}
+	if (/bilingual-e5/i.test(raw)) {
+		return Object.freeze({
+			key: 'custom',
+			modelId: raw,
+			pooling: 'mean',
+			queryPrefix: '',
+			passagePrefix: '',
+			lowerCaseAscii: false,
+			minSimilarity: 0.48,
+			expectedDim: 384,
+		})
 	}
 	if (/jina/i.test(raw)) {
 		return Object.freeze({

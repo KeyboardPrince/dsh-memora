@@ -8,8 +8,6 @@ DeepSeek Harness 跨会话 **记忆与人格** 插件：以四份透明可编辑
 - **快而省心**：会话级 KV-Cache 锁前缀不破缓存；双路中文 FTS5 + 连续内存扁平向量索引全本地毫秒级召回；对话涉及历史问题时按门控自动补充线索。
 - **纯净无打扰**：不劫持 DSH 的工具执行权限，不塞多余斜杠命令，只保留写入前的**密钥防泄漏护栏**。
 
-> **从 `dsh-mind` 或 v2.x 升级无需迁移**：本地数据目录 `~/.dsh/mind/`、`mind.db`、`mind_*` 模型工具与 `/api/dsh-mind/memory` 路由全部保持兼容，首次启动自动平滑升级 SQLite 索引表结构，老数据原样沿用。
-
 ---
 
 ## 界面预览
@@ -90,7 +88,7 @@ dsh plugin --profile <你的 profile 名> add ./dsh-memora
 
 > 装完后 DSH 会自动把包名加入该 profile 的 `dsh.profile.bundles`。若未开启 HMR，在「插件」页点击刷新、重启 DSH 或硬刷新页面（`Cmd/Ctrl+Shift+R`）即可生效。
 >
-> **关于本地语义搜索（可选依赖）**：安装 `@huggingface/transformers` 后会自动启用本地 `bge-small-zh-v1.5` 语义向量检索；未安装时自动降级为 SQLite FTS5 关键词检索，并在工作台顶部提示「语义搜索未启用」。
+> **关于本地语义搜索（可选依赖）**：安装 `@huggingface/transformers` 后会自动启用本地 `asuka812378/bilingual-e5-small-zh-en`（38 MB 轻量中英双语 384 维向量模型，支持中文、英文及中英跨语语义召回）；未安装时自动降级为 SQLite FTS5 关键词检索，并在工作台顶部提示「语义搜索未启用」。
 
 ---
 

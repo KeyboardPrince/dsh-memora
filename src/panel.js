@@ -1217,7 +1217,6 @@ export function createPanelHandler(options = {}) {
 		onMemoryRetired,
 		toolStatus,
 		onResumeIndex,
-		onEmbedModelPresetChange,
 		getSessionRecall,
 		getSessionMode,
 		setSessionMode,
@@ -2353,20 +2352,6 @@ export function createPanelHandler(options = {}) {
 			}
 			const settings = writePanelSettings({ recallPreset: body.recallPreset }, home)
 			return json({ ok: true, settings })
-		},
-		'set-embed-model-preset': ({ body }) => {
-			if (body.embedModelPreset !== 'zh-fast' && body.embedModelPreset !== 'bilingual') {
-				return json({ ok: false, error: '无效的本地向量模型预设' }, 400)
-			}
-			const settings = writePanelSettings({ embedModelPreset: body.embedModelPreset }, home)
-			if (typeof onEmbedModelPresetChange === 'function') {
-				try {
-					onEmbedModelPresetChange(settings.embedModelPreset)
-				} catch {
-					// Best-effort worker hot-restart.
-				}
-			}
-			return json({ ok: true, settings, vector: vectorStateOf(embeddingStatus) })
 		},
 		'mute-recall-ref': ({ body }) => {
 			const ref = typeof body.ref === 'string' ? body.ref.trim() : ''

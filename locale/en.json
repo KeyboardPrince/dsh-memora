@@ -620,11 +620,6 @@
 		"mind_set_recall_preset_balanced": "Balanced (default)",
 		"mind_set_recall_preset_active": "Active · more related memories",
 		"mind_set_recall_preset_saved": "Recall style saved",
-		"mind_set_embed_preset_label": "Local embedding preset",
-		"mind_set_embed_preset_desc": "Bilingual mode uses jina-embeddings-v2-base-zh (768-dim, stronger cross-lingual recall). Switching rebuilds vectors in the background while search degrades to keywords.",
-		"mind_set_embed_preset_zh_fast": "Chinese fast (bge-small-zh)",
-		"mind_set_embed_preset_bilingual": "Bilingual (jina-v2-zh)",
-		"mind_set_embed_preset_saved": "Embedding preset saved; rebuilding index in background",
 		"mind_set_embed_rebuilding": "Rebuilding index ({0}/{1}) · keyword fallback active",
 		"mind_set_recall_muted": "{0} proactive recalls muted",
 		"mind_set_recall_muted_clear": "Restore muted recalls",
@@ -678,6 +673,12 @@
 		"mind_dream_run_done": "Deep Dream finished: {0}",
 		"mind_dream_saved": "Deep Dream settings saved",
 		"mind_dream_detail_toggle": "View 6 check details",
-		"mind_dream_safety_veto": "Safety redline failed (veto)"
+		"mind_dream_safety_veto": "Safety redline failed (veto)",
+		"mind_dream_usage_in": "In {0}",
+		"mind_dream_usage_out": "Out {0}",
+		"mind_dream_usage_cache": "Cache hit {0}",
+		"mind_dream_usage_total": "Total {0} tokens",
+		"mind_act_dream_summary": "Result",
+		"mind_act_dream_tokens": "Token usage"
 	}
 }
