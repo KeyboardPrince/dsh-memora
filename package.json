@@ -67,13 +67,14 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.2.2-rc.1": "compatible"
+        "0.2.2-rc.1": "compatible",
+        "0.4.0-rc.1": "compatible"
       }
     }
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.1 <0.4.0"
+    "dsh": ">=0.2.2-rc.1 <0.5.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "^4.3.2"

@@ -1608,14 +1608,12 @@ window.__ModuleLoader__.load({
         if (!item || typeof item.path !== 'string' || item.path === '') return
         if (seen[item.path]) return
         seen[item.path] = true
-        out.push({ path: item.path, name: typeof item.name === 'string' ? item.name : '' })
+        var label = typeof item.title === 'string' && item.title !== ''
+          ? item.title
+          : (typeof item.name === 'string' ? item.name : '')
+        out.push({ path: item.path, name: label })
       })
       return out
-    }
-
-    function firstPathOf(items) {
-      var first = (items || []).find(function (item) { return item && typeof item.path === 'string' && item.path !== '' })
-      return first ? first.path : undefined
     }
 
     function workspaceOf(props) {
@@ -1624,8 +1622,7 @@ window.__ModuleLoader__.load({
       var shown = rows.find(function (row) {
         return row && (row.retainedBy && row.retainedBy.mainView > 0) && typeof row.cwd === 'string' && row.cwd !== ''
       })
-      if (shown) return shown.cwd
-      return firstPathOf(hostWorkspacesOf(props))
+      return shown ? shown.cwd : undefined
     }
 
     function sessionIdOf(props) {

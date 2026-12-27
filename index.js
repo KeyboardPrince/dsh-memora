@@ -1,7 +1,7 @@
 /** dsh-memora — host entry. */
 
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -314,7 +314,25 @@ export function apply(ctx, config = {}) {
 			// Fall back to session header.
 		}
 		const headerCwd = session?.header?.cwd
-		return typeof headerCwd === 'string' && headerCwd !== '' ? headerCwd : undefined
+		if (typeof headerCwd === 'string' && headerCwd !== '') return headerCwd
+		try {
+			const sid = typeof session?.id === 'string' ? session.id : ''
+			if (sid !== '') {
+				const reg = ctx.get?.('workspaceRegistry')
+				const ws = typeof reg?.resolveBySession === 'function' ? reg.resolveBySession(sid) : null
+				const envId = ws?.defaultEnvironmentId
+				if (typeof envId === 'string' && envId !== '') {
+					const mainDir =
+						typeof reg?.environments?.mainDirectory === 'function'
+							? reg.environments.mainDirectory(envId)
+							: undefined
+					if (typeof mainDir === 'string' && mainDir !== '') return mainDir
+				}
+			}
+		} catch {
+			// Unavailable or unsupported host workspaceRegistry.
+		}
+		return undefined
 	}
 
 	const resolveSessionCwd = (session) => sessionDirectory(session) ?? ''
@@ -1511,6 +1529,13 @@ export function apply(ctx, config = {}) {
 		return ''
 	}
 
+	const makePluginUserMessage = (text, form) => ({
+		id: 'memora-' + randomUUID(),
+		role: 'user',
+		source: { kind: 'plugin:dsh-memora', form },
+		content: [{ type: 'text', text }],
+	})
+
 	try {
 		if (typeof ctx.on === 'function') {
 			ctx.on('agent/pre-step', async (first, second, third) => {
@@ -1524,9 +1549,14 @@ export function apply(ctx, config = {}) {
 						: second && (typeof second.injectMessage === 'function' || typeof second.appendMessage === 'function' || typeof second.addMessage === 'function' || Array.isArray(second.messages))
 							? second
 							: null
+				const pendingDeltaMsgs = []
+				const pendingRecallMsgs = []
+				let pendingRecallItems = null
+				let injectFn = null
+				let messagesArr = null
 				try {
 					if (target !== null && sessionId !== '' && memoryEnabled() && getSessionMode(sessionId) !== 'paused') {
-						const injectFn =
+						injectFn =
 							typeof target.injectMessage === 'function'
 								? target.injectMessage.bind(target)
 								: typeof target.appendMessage === 'function'
@@ -1534,7 +1564,7 @@ export function apply(ctx, config = {}) {
 									: typeof target.addMessage === 'function'
 										? target.addMessage.bind(target)
 										: null
-						const messagesArr = Array.isArray(target.messages) ? target.messages : null
+						messagesArr = Array.isArray(target.messages) ? target.messages : null
 						if (injectFn !== null || messagesArr !== null) {
 							const promptOverride = messagesArr ? promptTextFromMessages(messagesArr) : ''
 							preStepObserved = true
@@ -1558,13 +1588,9 @@ export function apply(ctx, config = {}) {
 										? standingSnapshots.consumePendingDelta(sessionId, snap.docState)
 										: { delta: '' }
 									if (consumed.delta !== '') {
-										const deltaMsg = {
-											role: 'user',
-											source: { kind: 'plugin:dsh-memora', form: 'memory-delta' },
-											content: [{ type: 'text', text: consumed.delta }],
-										}
+										const deltaMsg = makePluginUserMessage(consumed.delta, 'memory-delta')
 										if (injectFn !== null) injectFn(deltaMsg)
-										else messagesArr.push(deltaMsg)
+										else pendingDeltaMsgs.push(deltaMsg)
 									}
 								}
 								deltaTurn.preStepInjected = true
@@ -1578,29 +1604,29 @@ export function apply(ctx, config = {}) {
 								const alreadyInMessages =
 									messagesArr !== null &&
 									messagesArr.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'recall')
-								let injectedNow = false
 								if (!alreadyInMessages) {
-									const recallMsg = {
-										role: 'user',
-										source: { kind: 'plugin:dsh-memora', form: 'recall' },
-										content: [{ type: 'text', text: entry.recallMsgText }],
+									const recallMsg = makePluginUserMessage(entry.recallMsgText, 'recall')
+									if (injectFn !== null) {
+										injectFn(recallMsg)
+										if (Array.isArray(entry.items) && entry.items.length > 0) {
+											recordProactiveDelivery(
+												{
+													channel: 'pre_step',
+													sessionId,
+													preset: effectiveRecallPreset(),
+													items: entry.items,
+												},
+												{ home: resolveSoulHome() },
+											)
+										}
+									} else {
+										pendingRecallMsgs.push(recallMsg)
+										if (Array.isArray(entry.items) && entry.items.length > 0) {
+											pendingRecallItems = entry.items
+										}
 									}
-									if (injectFn !== null) injectFn(recallMsg)
-									else messagesArr.push(recallMsg)
-									injectedNow = true
 								}
 								entry.preStepInjected = true
-								if (injectedNow && Array.isArray(entry.items) && entry.items.length > 0) {
-									recordProactiveDelivery(
-										{
-											channel: 'pre_step',
-											sessionId,
-											preset: effectiveRecallPreset(),
-											items: entry.items,
-										},
-										{ home: resolveSoulHome() },
-									)
-								}
 								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
 								if (assembled) assembled.recall = ''
 							}
@@ -1609,7 +1635,53 @@ export function apply(ctx, config = {}) {
 				} catch (error) {
 					logSafely(ctx.logger, 'warn', 'dsh-memora: pre-step recall failed: ' + errorForWarning(error))
 				}
-				if (typeof next === 'function') return next()
+				const downstream = typeof next === 'function' ? await next() : undefined
+				if (pendingDeltaMsgs.length > 0 || pendingRecallMsgs.length > 0) {
+					const isEnterDecision =
+						downstream !== null &&
+						typeof downstream === 'object' &&
+						downstream.kind === 'enter'
+					const baseMsgs = isEnterDecision && Array.isArray(downstream.messages)
+						? downstream.messages
+						: (messagesArr ?? [])
+					const toAppend = []
+					if (
+						pendingDeltaMsgs.length > 0 &&
+						!baseMsgs.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'memory-delta')
+					) {
+						toAppend.push(...pendingDeltaMsgs)
+					}
+					let appendedRecall = false
+					if (
+						pendingRecallMsgs.length > 0 &&
+						!baseMsgs.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'recall')
+					) {
+						toAppend.push(...pendingRecallMsgs)
+						appendedRecall = true
+					}
+					if (appendedRecall && pendingRecallItems) {
+						try {
+							recordProactiveDelivery(
+								{
+									channel: 'pre_step',
+									sessionId,
+									preset: effectiveRecallPreset(),
+									items: pendingRecallItems,
+								},
+								{ home: resolveSoulHome() },
+							)
+						} catch {}
+					}
+					if (isEnterDecision) {
+						return toAppend.length > 0
+							? { ...downstream, messages: [...baseMsgs, ...toAppend] }
+							: downstream
+					}
+					if (messagesArr !== null && toAppend.length > 0) {
+						messagesArr.push(...toAppend)
+					}
+				}
+				return downstream
 			})
 		}
 	} catch {

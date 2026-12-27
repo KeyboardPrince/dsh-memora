@@ -90,10 +90,16 @@ function normalizeEffortEntries(rawEfforts) {
 	return out
 }
 
+function effortRank(id) {
+	if (id === 'off') return 0
+	return EFFORT_ORDER.indexOf(id)
+}
+
 /**
  * Pick the effective `reasoningEffort` for a model call.
  * - Explicit empty request: prefer `'low'` when supported, otherwise `undefined`.
- * - Non-empty request: keep if supported; if unsupported, pick nearest in `EFFORT_ORDER`;
+ * - Non-empty request: keep if supported; `'none'`/`'off'` alias each other;
+ *   if unsupported, pick nearest in `EFFORT_ORDER`;
  *   if supported list is explicitly empty, return `undefined` to avoid HTTP 400.
  */
 export function pickDreamEffort(requested, effortsInfo) {
@@ -119,12 +125,14 @@ export function pickDreamEffort(requested, effortsInfo) {
 	if (ids.includes(req)) {
 		return req
 	}
-	const reqIdx = EFFORT_ORDER.indexOf(req)
+	if (req === 'none' && ids.includes('off')) return 'off'
+	if (req === 'off' && ids.includes('none')) return 'none'
+	const reqIdx = effortRank(req)
 	if (reqIdx < 0) return ids[0]
 	let bestId = ids[0]
 	let bestDist = Infinity
 	for (const id of ids) {
-		const idx = EFFORT_ORDER.indexOf(id)
+		const idx = effortRank(id)
 		if (idx < 0) continue
 		const dist = Math.abs(idx - reqIdx)
 		if (dist < bestDist) {
@@ -365,6 +373,22 @@ async function streamOnce({ llm, provider, model, system, userText, reasoningEff
 					reasoningChars += chunk.text.length
 				} else if (chunk.type === 'usage' && chunk.usage && typeof chunk.usage === 'object') {
 					usage = mergeDreamUsage(usage, chunk.usage)
+				} else if (chunk.type === 'finish' && chunk.reason && typeof chunk.reason === 'object') {
+					const kind = chunk.reason.kind
+					if (kind === 'aborted') {
+						throw makeAbortError(externalSignal)
+					}
+					if (kind === 'error') {
+						const failure = chunk.reason.failure && typeof chunk.reason.failure === 'object' ? chunk.reason.failure : null
+						const msg = typeof failure?.message === 'string' && failure.message.trim() !== ''
+							? failure.message.trim()
+							: 'LLM stream failed'
+						const err = new Error(msg)
+						err.code = typeof failure?.code === 'string' && failure.code.trim() !== ''
+							? failure.code.trim()
+							: 'llm_stream_error'
+						throw err
+					}
 				}
 			}
 		}
