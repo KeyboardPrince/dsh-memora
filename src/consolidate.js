@@ -51,6 +51,22 @@ export const PINNED_LINE_RE = /\[pin\]|📌/i
 const TOP_BULLET_RE = /^[-*•]\s+/
 const INDENTED_LINE_RE = /^[ \t]+\S/
 const POINTER_RE = /详见专题分片[：:]/
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+
+function matchCodeFenceOpen(line) {
+	const match = FENCE_OPEN_RE.exec(String(line ?? ''))
+	if (match === null) return null
+	if (match[1][0] === '`' && match[2].includes('`')) return null
+	return { char: match[1][0], len: match[1].length }
+}
+
+function isCodeFenceClose(line, fence) {
+	if (fence === null) return false
+	const match = FENCE_CLOSE_RE.exec(String(line ?? ''))
+	if (match === null) return false
+	return match[1][0] === fence.char && match[1].length >= fence.len
+}
 
 let segInstance = null
 function wordSetOf(text) {
@@ -281,7 +297,19 @@ export function splitIntoSections(markdown) {
 	const lines = String(markdown ?? '').split(/\r?\n/)
 	const sections = []
 	let current = { heading: '', level: 0, headingLine: '', lines: [] }
+	let fence = null
 	for (const line of lines) {
+		if (fence !== null) {
+			current.lines.push(line)
+			if (isCodeFenceClose(line, fence)) fence = null
+			continue
+		}
+		const open = matchCodeFenceOpen(line)
+		if (open !== null) {
+			current.lines.push(line)
+			fence = open
+			continue
+		}
 		const m = /^(#{1,3})\s+(.*)$/.exec(line.trim())
 		if (m && m[1].length >= 2) {
 			sections.push(current)
@@ -343,6 +371,29 @@ export function parseSectionBlocks(lines) {
 	let i = 0
 	while (i < lines.length) {
 		const line = lines[i]
+		const fenceOpen = matchCodeFenceOpen(line)
+		if (fenceOpen !== null) {
+			const blockLines = [line]
+			i += 1
+			while (i < lines.length) {
+				const cur = lines[i]
+				blockLines.push(cur)
+				i += 1
+				if (isCodeFenceClose(cur, fenceOpen)) break
+			}
+			blocks.push({
+				index: blocks.length,
+				type: 'raw',
+				lines: blockLines,
+				text: blockLines.join('\n'),
+				parentLine: line,
+				pointer: false,
+				pinned: false,
+				protectedLabel: false,
+				protected: false,
+			})
+			continue
+		}
 		if (TOP_BULLET_RE.test(line)) {
 			const blockLines = [line]
 			i += 1
@@ -449,16 +500,40 @@ function classifyPair(oldBlock, newBlock, lookup) {
 		return { kind: 'conflict', similarity: simLine, reason: '同主题但取值不同' }
 	}
 
+	if (oldKv && newKv && oldKey !== newKey) {
+		// Differently-keyed structured facts are separate entities (e.g. prod vs
+		// staging cache URLs); never auto-retire one as a duplicate even when
+		// semantic cosine exceeds SEMANTIC_DUPLICATE_THRESHOLD.
+		const valuesEqual = normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)
+		if (valuesEqual) {
+			if (simLine >= SIMILARITY_THRESHOLD || (sem !== null && sem >= SEMANTIC_DUPLICATE_THRESHOLD)) {
+				return {
+					kind: 'conflict',
+					similarity: sem !== null ? Math.max(sem, simLine) : simLine,
+					reason: '不同主题但取值相同',
+				}
+			}
+			return null
+		}
+		const bothBold =
+			/^[-*•]\s+(?:(?:\[pin\]|📌)\s*)*\*\*[^*\n]{2,80}?\*\*\s*[:：]/.test(String(oldBlock.parentLine ?? '').trim()) &&
+			/^[-*•]\s+(?:(?:\[pin\]|📌)\s*)*\*\*[^*\n]{2,80}?\*\*\s*[:：]/.test(String(newBlock.parentLine ?? '').trim())
+		if (bothBold) {
+			if (sem !== null && sem >= SEMANTIC_CONFLICT_THRESHOLD) {
+				const simVal = textSimilarity(oldKv.value, newKv.value)
+				if (simVal < SIMILARITY_THRESHOLD) {
+					return { kind: 'conflict', similarity: sem, reason: '主题相近但取值不一致' }
+				}
+			}
+			return null
+		}
+	}
+
 	if (sem !== null && sem >= SEMANTIC_DUPLICATE_THRESHOLD) {
 		return { kind: 'duplicate', similarity: sem, reason: '语义相近' }
 	}
 	if (oldKv && newKv && oldKey !== newKey) {
-		// Two differently-keyed structured facts sharing a long template are not
-		const valuesEqual = normalizeForChars(oldKv.value) === normalizeForChars(newKv.value)
-		const lineSim = valuesEqual ? simLine : wordSim
-		if (lineSim >= SIMILARITY_THRESHOLD) {
-			return { kind: 'duplicate', similarity: lineSim, reason: '字面高度相似' }
-		}
+		return null
 	} else if (simLine >= SIMILARITY_THRESHOLD) {
 		return { kind: 'duplicate', similarity: simLine, reason: '字面高度相似' }
 	}
@@ -615,7 +690,17 @@ export function extractFactsFromMarkdown(markdown, defaultSubject = '全局偏�
 	for (const sec of sections) {
 		const subject = sec.heading || defaultSubject
 		if (!includeArchived && isArchivalSectionName(subject)) continue
+		let fence = null
 		for (const line of sec.lines) {
+			if (fence !== null) {
+				if (isCodeFenceClose(line, fence)) fence = null
+				continue
+			}
+			const open = matchCodeFenceOpen(line)
+			if (open !== null) {
+				fence = open
+				continue
+			}
 			if (POINTER_RE.test(line)) continue
 			const kv = parseKeyValueBullet(line)
 			if (!kv) continue

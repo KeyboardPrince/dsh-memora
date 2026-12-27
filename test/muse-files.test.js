@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -9,10 +9,13 @@ import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	MUSE_LEGACY_IDENTITY_BACKUP,
 	WORKSPACE_MEMORY_PROMPT_MAX_CHARS,
+	deleteTopicMemory,
+	deleteWorkspaceMemory,
 	ensureMuseFiles,
 	extractTopicLinks,
 	isSubstantiveMarkdown,
 	listWorkspaceMemories,
+	listWorkspaceTopicScopes,
 	parseIdentityCard,
 	readMuseFile,
 	renderMuseMemoryStanding,
@@ -20,6 +23,7 @@ import {
 	resolveWorkspaceMemoryLocation,
 	writeMuseFile,
 } from '../src/muse-files.js'
+import { pruneOrphanRestoredFiles } from '../src/panel-export.js'
 import {
 	museGlobalMemoryTool,
 	museIdentityWriteTool,
@@ -607,4 +611,60 @@ test('extractTopicLinks returns only prose topic links with decoded slugs and li
 	{ href: 'topics/deploy.md', slug: 'deploy', line: 24 },
 	{ href: 'topics/deploy.md', slug: 'deploy', line: 25 },
 	])
+})
+
+test('writeMuseFile, deletes and pruneOrphanRestoredFiles refuse to follow junctions outside mind', () => {
+	const home = makeTempHome()
+	const outside = mkdtempSync(join(tmpdir(), 'dsh-soul-outside-'))
+	let topicsLink = ''
+	let workspacesLink = ''
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		const outsideTopics = join(outside, 'topics')
+		mkdirSync(outsideTopics, { recursive: true })
+		const outsideTopic = join(outsideTopics, 'keep.md')
+		writeFileSync(outsideTopic, '# 外部专题\n- 必须保留\n', 'utf8')
+		topicsLink = join(paths.root, 'topics')
+		symlinkSync(outsideTopics, topicsLink, process.platform === 'win32' ? 'junction' : 'dir')
+
+		const writeRes = writeMuseFile(join(topicsLink, 'keep.md'), '# 不应写入\n')
+		assert.equal(writeRes.ok, false)
+		assert.equal(writeRes.code, 'path_escape')
+		assert.equal(readFileSync(outsideTopic, 'utf8'), '# 外部专题\n- 必须保留\n')
+		assert.equal(readMuseFile(join(topicsLink, 'keep.md')).exists, false, 'readMuseFile must refuse parent junction escape')
+		assert.equal(readMuseFile(join(topicsLink, 'keep.md')).content, '')
+		assert.equal(writeMuseFile(join(topicsLink, 'new.md'), '# 不应创建\n').ok, false)
+		assert.equal(existsSync(join(outsideTopics, 'new.md')), false)
+
+		const deleteRes = deleteTopicMemory(home, { topic: 'keep' })
+		assert.equal(deleteRes.ok, false)
+		assert.equal(deleteRes.code, 'path_escape')
+		assert.equal(existsSync(outsideTopic), true)
+
+		const outsideWorkspaces = join(outside, 'workspaces')
+		const outsideWorkspace = join(outsideWorkspaces, 'deploy-0123456789ab')
+		mkdirSync(outsideWorkspace, { recursive: true })
+		const outsideMemory = join(outsideWorkspace, 'MEMORY.md')
+		writeFileSync(outsideMemory, '# 外部工作区\n', 'utf8')
+		workspacesLink = join(paths.root, 'workspaces')
+		symlinkSync(outsideWorkspaces, workspacesLink, process.platform === 'win32' ? 'junction' : 'dir')
+
+		assert.deepEqual(listWorkspaceMemories(home), [])
+		assert.deepEqual(listWorkspaceTopicScopes(home), [])
+		const deleteWorkspace = deleteWorkspaceMemory(home, '0123456789ab')
+		assert.equal(deleteWorkspace.ok, false)
+		assert.equal(deleteWorkspace.code, 'path_escape')
+		assert.equal(existsSync(outsideMemory), true)
+
+		const pruned = pruneOrphanRestoredFiles(paths, new Set())
+		assert.equal(pruned, 0)
+		assert.equal(existsSync(outsideTopic), true)
+		assert.equal(existsSync(outsideMemory), true)
+	} finally {
+		if (topicsLink !== '' && existsSync(topicsLink)) unlinkSync(topicsLink)
+		if (workspacesLink !== '' && existsSync(workspacesLink)) unlinkSync(workspacesLink)
+		rmSync(home, { recursive: true, force: true })
+		rmSync(outside, { recursive: true, force: true })
+	}
 })

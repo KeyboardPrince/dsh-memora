@@ -53,7 +53,7 @@ import {
 	getStandingSourceStamp,
 	listTopicEntries,
 	listTopicMemories,
-	listWorkspaceMemories,
+	listWorkspaceTopicScopes,
 	readMuseFile,
 	renderMuseMemoryStanding,
 	resolveMusePaths,
@@ -511,7 +511,7 @@ export function apply(ctx, config = {}) {
 		try {
 			const home = resolveSoulHome()
 			total += listTopicMemories(home).length
-			for (const ws of listWorkspaceMemories(home)) {
+			for (const ws of listWorkspaceTopicScopes(home)) {
 				total += listTopicMemories(home, { scopeKey: ws.scopeKey }).length
 			}
 		} catch {}
@@ -548,14 +548,15 @@ export function apply(ctx, config = {}) {
 				if (!Array.isArray(vectors) || !accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
 				const batch = []
 				for (let j = 0; j < slice.length; j += 1) {
-					if (!vectors[j]) continue
+					const vec = vectors[j]
+					if ((!ArrayBuffer.isView(vec) && !Array.isArray(vec)) || vec.length === 0) return false
 					batch.push({
 						kind,
 						refId: slice[j].refId,
 						scopeKind: slice[j].scopeKind ?? null,
 						scopeKey: slice[j].scopeKey ?? null,
 						textHash: slice[j].textHash ?? null,
-						vector: vectors[j],
+						vector: vec,
 						ts: slice[j].ts ?? null,
 					})
 				}
@@ -620,7 +621,7 @@ export function apply(ctx, config = {}) {
 				}
 			}
 			scan(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
-			for (const ws of listWorkspaceMemories(home)) {
+			for (const ws of listWorkspaceTopicScopes(home)) {
 				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
 			}
 		} catch {}
@@ -793,7 +794,7 @@ export function apply(ctx, config = {}) {
 				}
 			}
 			scanTopics(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
-			for (const ws of listWorkspaceMemories(home)) {
+			for (const ws of listWorkspaceTopicScopes(home)) {
 				scanTopics(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
 			}
 		} catch {}
@@ -819,23 +820,33 @@ export function apply(ctx, config = {}) {
 						if (!accepting || store !== opened || rebuildState.rebuilding) break
 						let embeddedThisPass = 0
 						let hitLimit = false
+						let hadBackfillFailure = false
 
 						const backfillRows = async (rows, writeBatch, resetOnAbort) => {
 							if (rows.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
 							for (let i = 0; i < rows.length; i += EMBED_BACKFILL_SLICE) {
-								if (!accepting || store !== opened) break
+								if (!accepting || store !== opened) {
+									hadBackfillFailure = true
+									break
+								}
 								const slice = rows.slice(i, i + EMBED_BACKFILL_SLICE)
 								const vectors = await embedder.embed(slice.map((row) => row.text), { mode: 'passage' })
 								if (!Array.isArray(vectors)) {
+									hadBackfillFailure = true
 									if (resetOnAbort) embeddedThisPass = 0
 									break
 								}
 								const pairs = []
 								for (let j = 0; j < slice.length; j += 1) {
 									if (vectors[j]) pairs.push({ id: slice[j].id, vector: vectors[j] })
+									else hadBackfillFailure = true
 								}
 								if (pairs.length > 0 && store === opened) {
-									try { embeddedThisPass += writeBatch(pairs) } catch {}
+									try {
+										embeddedThisPass += writeBatch(pairs)
+									} catch {
+										hadBackfillFailure = true
+									}
 								}
 							}
 						}
@@ -866,9 +877,16 @@ export function apply(ctx, config = {}) {
 						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
 						if (hitLimit && embeddedThisPass > 0 && accepting && store === opened) {
 							embedBackfillPending = true
-						} else if (fullRebuild && !hitLimit && accepting && store === opened) {
+						} else if (fullRebuild && !hitLimit && !hadBackfillFailure && accepting && store === opened) {
 							try {
-								opened.setFullEmbedRebuildPending?.(false)
+								const remainingRaw = opened.listRawWithoutEmbedding({ limit: 1, coldDays: 0 }).length
+								const remainingChunks =
+									typeof opened.listRawChunksWithoutEmbedding === 'function'
+										? opened.listRawChunksWithoutEmbedding({ limit: 1, coldDays: 0 }).length
+										: 0
+								if (remainingRaw === 0 && remainingChunks === 0) {
+									opened.setFullEmbedRebuildPending?.(false)
+								}
 							} catch {
 								// Best-effort clear of rebuild flag.
 							}

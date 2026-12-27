@@ -156,6 +156,81 @@ test('indented sub-lists are an indivisible block: dedupe retires or keeps the w
 	assert.equal(dedup.content.includes('  - 旧块'), false)
 })
 
+test('autoSafeOnly keeps differently-keyed structured facts even when their values are identical', async () => {
+	await withHome(async ({ home }) => {
+		const paths = resolveMusePaths(home)
+		const original = [
+			'# 全体记忆',
+			'',
+			'## 跨项目规则',
+			'- **生产环境缓存**：redis://10.0.0.8:6379/0',
+			'- **预发环境缓存**：redis://10.0.0.8:6379/0',
+			'',
+		].join('\n')
+		writeMuseFile(paths.globalMemory, original)
+
+		const report = consolidateMemory({ home, dryRun: false, autoSafeOnly: true, now: 1_700_000_000_000 })
+		assert.equal(report.deduplicated, 0)
+		const after = readMuseFile(paths.globalMemory).content
+		assert.match(after, /生产环境缓存/)
+		assert.match(after, /预发环境缓存/)
+		assert.equal((after.match(/redis:\/\/10\.0\.0\.8:6379\/0/g) ?? []).length, 2)
+	})
+})
+
+test('consolidateMemory and extractFactsFromMarkdown treat fenced code blocks as opaque', async () => {
+	await withHome(async ({ home, store }) => {
+		const paths = resolveMusePaths(home)
+		const backtickFence = [
+			'```bash',
+			'## 假标题',
+			'- npm run build',
+			'- npm run build',
+			'- **port**：3000',
+			'- 示例状态（2020-01-01）：不应被归档',
+			'```',
+		].join('\n')
+		const tildeFence = [
+			'~~~text',
+			'## 另一个假标题',
+			'- **secret_port**：9999',
+			'~~~~',
+		].join('\n')
+		const original = [
+			'# 全体记忆',
+			'',
+			'## 当前高层状态',
+			'- 近期状态（2026-12-20）：保留',
+			backtickFence,
+			tildeFence,
+			'',
+		].join('\n')
+		writeMuseFile(paths.globalMemory, original)
+
+		const factsBefore = extractFactsFromMarkdown(original, '全局偏好')
+		assert.equal(factsBefore.some((f) => f.predicate === 'port' || f.predicate === 'secret_port'), false)
+		assert.equal(factsBefore.some((f) => f.subject === '假标题' || f.subject === '另一个假标题'), false)
+
+		const report = consolidateMemory({
+			home,
+			store,
+			dryRun: false,
+			autoSafeOnly: true,
+			archiveStaleDays: 30,
+			now: Date.parse('2026-12-22T00:00:00Z'),
+		})
+		assert.equal(report.deduplicated, 0)
+		assert.equal(report.archivedStaleCount, 0)
+		const after = readMuseFile(paths.globalMemory).content
+		assert.ok(after.includes(backtickFence), 'backtick fence content stays byte-for-byte identical')
+		assert.ok(after.includes(tildeFence), 'tilde fence content stays byte-for-byte identical')
+		const factsAfter = extractFactsFromMarkdown(after, '全局偏好')
+		assert.equal(factsAfter.some((f) => f.predicate === 'port' || f.predicate === 'secret_port'), false)
+		assert.equal(factsAfter.some((f) => f.subject === '假标题' || f.subject === '另一个假标题'), false)
+		assert.deepEqual(listTopicMemories(home), [])
+	})
+})
+
 test('radar: obvious duplicates are green/defaultSelected, conflicts are yellow/defaultSelected false and not auto-deleted', async () => {
 	await withHome(async ({ home }) => {
 		const paths = resolveMusePaths(home)
@@ -955,4 +1030,30 @@ test('deduplicateMarkdown treats key-value bullets linking distinct topics as un
 	assert.equal(dedup.retired.length, 0)
 	assert.ok(dedup.content.includes('- 归档：[topics/a.md](topics/a.md)'))
 	assert.ok(dedup.content.includes('- 归档：[topics/b.md](topics/b.md)'))
+})
+
+test('differently-keyed structured facts with high semantic similarity (>=0.86) are never auto-retired as duplicate', async () => {
+	await withHome(async ({ home }) => {
+		const paths = resolveMusePaths(home)
+		const lineA = '- **生产环境缓存**：redis://10.0.0.8:6379/0'
+		const lineB = '- **预发环境缓存**：redis://10.0.0.8:6379/0'
+		const doc = ['# 全体记忆', '', '## 运行环境', lineA, lineB, ''].join('\n')
+		writeMuseFile(paths.globalMemory, doc)
+
+		const embedPassages = async (texts) =>
+			texts.map((t) => (t === lineA ? [1, 0, 0] : t === lineB ? [0.98, 0.19, 0] : [0, 1, 0]))
+
+		const applied = await consolidateMemoryWithSemantic({
+			home,
+			dryRun: false,
+			autoSafeOnly: true,
+			now: 1_700_000_000_000,
+			embedPassages,
+		})
+		assert.equal(applied.deduplicated, 0)
+		assert.equal(applied.items.some((i) => i.kind === 'duplicate'), false)
+		const after = readMuseFile(paths.globalMemory).content
+		assert.ok(after.includes(lineA), 'prod cache entry must not be auto-retired')
+		assert.ok(after.includes(lineB), 'staging cache entry must stay')
+	})
 })

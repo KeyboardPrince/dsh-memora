@@ -3428,7 +3428,7 @@ export function createRawMethods({
 			)
 			setMetaValue(EMBED_MODEL_FINGERPRINT_KEY, trimmedFp)
 			prepare('DELETE FROM meta WHERE key = ?').run(EMBED_TARGET_FP_KEY)
-			setMetaInt(EMBED_FULL_REBUILD_META_KEY, 0)
+			setMetaInt(EMBED_FULL_REBUILD_META_KEY, clearUnstagedRaws > 0 || clearUnstagedChunks > 0 ? 1 : 0)
 			prepare('DELETE FROM vec_staging').run()
 			return {
 				rawsUpdated,

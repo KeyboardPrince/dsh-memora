@@ -1,11 +1,11 @@
 /** Markdown persona & memory files under `$DSH_HOME/mind/`: */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 import { atomicCopyFileStrict, atomicWriteFileStrict } from './atomic-write.js'
 import { migrateLegacySoulDir } from './db.js'
-import { resolveMindDir, resolveSoulHome } from './identity.js'
+import { MIND_DIR_NAME, resolveMindDir, resolveSoulHome } from './identity.js'
 import {
 	WORKSPACES_FILE,
 	activePersona,
@@ -146,10 +146,99 @@ export function getMuseSearchCacheStats() {
 	return { hits: noteIndexStats.hits, misses: noteIndexStats.misses, entries: noteIndexCache.size }
 }
 
+/** Resolve the nearest existing ancestor of a path through the filesystem's real path. */
+function canonicalPathWithNearestExisting(targetPath) {
+	let cursor = resolve(targetPath)
+	const missing = []
+	for (;;) {
+		let exists = false
+		try {
+			lstatSync(cursor)
+			exists = true
+		} catch (error) {
+			if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') return null
+		}
+		if (exists) {
+			let real
+			try {
+				real = realpathSync(cursor)
+			} catch {
+				return null
+			}
+			return missing.length === 0 ? real : join(real, ...missing)
+		}
+		const parent = dirname(cursor)
+		if (parent === cursor) return null
+		missing.unshift(basename(cursor))
+		cursor = parent
+	}
+}
+
+/**
+ * Assert that `targetPath` (resolving its nearest existing ancestor through symlinks/junctions)
+ * stays strictly inside `rootDir` (also resolved). Fails closed with `path_escape`.
+ */
+export function assertRealPathWithinRoot(rootDir, targetPath) {
+	const rootReal = canonicalPathWithNearestExisting(rootDir)
+	const targetReal = canonicalPathWithNearestExisting(targetPath)
+	if (rootReal === null || targetReal === null) {
+		throw Object.assign(new Error('无法解析真实路径：' + String(targetPath)), { code: 'path_escape' })
+	}
+	const normalize = (value) => (process.platform === 'win32' ? value.toLowerCase() : value)
+	const root = normalize(rootReal)
+	const target = normalize(targetReal)
+	const prefix = root.endsWith(sep) ? root : root + sep
+	if (!target.startsWith(prefix)) {
+		throw Object.assign(
+			new Error('路径越界：' + targetPath + ' 解析到 ' + targetReal + '，不在 ' + rootReal + ' 内'),
+			{ code: 'path_escape', rootRealPath: rootReal, targetRealPath: targetReal },
+		)
+	}
+	return targetReal
+}
+
+function isContainedRealDirectory(rootDir, dirPath) {
+	try {
+		const info = lstatSync(dirPath)
+		if (!info.isDirectory() || info.isSymbolicLink()) return false
+		assertRealPathWithinRoot(rootDir, dirPath)
+		return true
+	} catch {
+		return false
+	}
+}
+
+function isContainedRealFile(rootDir, filePath) {
+	try {
+		const info = lstatSync(filePath)
+		if (!info.isFile() || info.isSymbolicLink()) return false
+		assertRealPathWithinRoot(rootDir, filePath)
+		return true
+	} catch {
+		return false
+	}
+}
+
+function museRootForPath(filePath) {
+	let cursor = dirname(resolve(filePath))
+	for (;;) {
+		const dirName = basename(cursor)
+		if ((process.platform === 'win32' ? dirName.toLowerCase() : dirName) === MIND_DIR_NAME) return cursor
+		const parent = dirname(cursor)
+		if (parent === cursor) return null
+		cursor = parent
+	}
+}
+
 function cachedWorkspaceDirs(workspacesDir) {
+	const rootDir = dirname(workspacesDir)
+	if (!isContainedRealDirectory(rootDir, workspacesDir)) {
+		workspaceDirCache.delete(workspacesDir)
+		return null
+	}
 	let info
 	try {
-		info = statSync(workspacesDir, { bigint: true })
+		info = lstatSync(workspacesDir, { bigint: true })
 		if (!info.isDirectory()) {
 			workspaceDirCache.delete(workspacesDir)
 			return null
@@ -163,7 +252,15 @@ function cachedWorkspaceDirs(workspacesDir) {
 	if (cached !== undefined && cached.stamp === stamp) return cached.dirs
 	try {
 		const dirs = readdirSync(workspacesDir, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
+			.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+			.filter((entry) => {
+				try {
+					assertRealPathWithinRoot(rootDir, join(workspacesDir, entry.name))
+					return true
+				} catch {
+					return false
+				}
+			})
 			.map((entry) => entry.name)
 		workspaceDirCache.set(workspacesDir, { stamp, dirs })
 		return dirs
@@ -230,16 +327,20 @@ export function resolveWorkspaceMemoryLocation(home, target = {}) {
 	}
 }
 
-/** Read one Muse Markdown file safely, with nanosecond `stat` caching. */
+/** Read one Muse Markdown file safely, with nanosecond `lstat` caching and symlink/root-escape refusal. */
 export function readMuseFile(filePath) {
 	if (typeof filePath !== 'string' || filePath === '') {
 		return { exists: false, path: '', content: '', updatedAt: null }
 	}
 	try {
-		const info = statSync(filePath, { bigint: true })
-		if (!info.isFile()) {
+		const info = lstatSync(filePath, { bigint: true })
+		if (!info.isFile() || info.isSymbolicLink()) {
 			museFileCache.delete(filePath)
 			return { exists: false, path: filePath, content: '', updatedAt: null }
+		}
+		const rootDir = museRootForPath(filePath)
+		if (rootDir !== null) {
+			assertRealPathWithinRoot(rootDir, filePath)
 		}
 		const stamp = info.mtimeNs + ':' + info.ctimeNs + ':' + info.size
 		const cached = museFileCache.get(filePath)
@@ -279,6 +380,27 @@ export function writeMuseFile(filePath, content, options = {}) {
 				message: secretRefusal(hit),
 			}
 		}
+	}
+	const rootDir =
+		typeof options.rootDir === 'string' && options.rootDir !== ''
+			? options.rootDir
+			: museRootForPath(filePath)
+	if (rootDir !== null) {
+		try {
+			assertRealPathWithinRoot(rootDir, filePath)
+		} catch (error) {
+			if (error?.code === 'path_escape') {
+				return { ok: false, code: 'path_escape', message: error.message }
+			}
+			throw error
+		}
+	}
+	try {
+		if (lstatSync(filePath).isSymbolicLink()) {
+			return { ok: false, code: 'path_escape', message: '拒绝覆盖符号链接文件：' + filePath }
+		}
+	} catch {
+		// Target does not exist yet.
 	}
 	mkdirSync(dirname(filePath), { recursive: true })
 	atomicWriteFileStrict(filePath, body, 'utf8')
@@ -789,6 +911,7 @@ export function resolveTopicLocation(home, target = {}) {
 
 /** Fast `mtimeNs`-cached listing of L1 topic names (no file reads). */
 export function listTopicNames(home, target = {}) {
+	const rootDir = resolveMuseRoot(home)
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
 		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
@@ -798,11 +921,15 @@ export function listTopicNames(home, target = {}) {
 		if (wsLoc === null) return []
 		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
 	} else {
-		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+		dir = join(rootDir, MUSE_TOPICS_DIR)
+	}
+	if (!isContainedRealDirectory(rootDir, dir)) {
+		topicDirCache.delete(dir)
+		return []
 	}
 	let info
 	try {
-		info = statSync(dir, { bigint: true })
+		info = lstatSync(dir, { bigint: true })
 		if (!info.isDirectory()) {
 			topicDirCache.delete(dir)
 			return []
@@ -816,7 +943,7 @@ export function listTopicNames(home, target = {}) {
 	if (cached !== undefined && cached.stamp === stamp) return cached.names
 	try {
 		const names = readdirSync(dir, { withFileTypes: true })
-			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.md'))
 			.map((entry) => entry.name.slice(0, -3))
 			.sort()
 		topicDirCache.set(dir, { stamp, names })
@@ -869,6 +996,7 @@ export function parseTopicScope(content) {
 
 /** List L1 topic shards sorted lexicographically with optional explicit `scope` metadata. */
 export function listTopicEntries(home, target = {}) {
+	const rootDir = resolveMuseRoot(home)
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
 		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
@@ -878,12 +1006,13 @@ export function listTopicEntries(home, target = {}) {
 		if (wsLoc === null) return []
 		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
 	} else {
-		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+		dir = join(rootDir, MUSE_TOPICS_DIR)
 	}
+	if (!isContainedRealDirectory(rootDir, dir)) return []
 	let files
 	try {
 		files = readdirSync(dir, { withFileTypes: true })
-			.filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+			.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.md'))
 			.map((entry) => entry.name)
 	} catch {
 		return []
@@ -899,6 +1028,7 @@ export function listTopicEntries(home, target = {}) {
 
 /** Lightweight metadata listing of L1 topic shards: stats each file and never reads its Markdown content. */
 export function listTopicStats(home, target = {}) {
+	const rootDir = resolveMuseRoot(home)
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
 		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
@@ -908,13 +1038,13 @@ export function listTopicStats(home, target = {}) {
 		if (wsLoc === null) return []
 		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
 	} else {
-		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+		dir = join(rootDir, MUSE_TOPICS_DIR)
 	}
-	if (!existsSync(dir)) return []
+	if (!isContainedRealDirectory(rootDir, dir)) return []
 	const rows = []
 	try {
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+			if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.md')) continue
 			const filePath = join(dir, entry.name)
 			try {
 				const info = statSync(filePath, { bigint: true })
@@ -937,6 +1067,7 @@ export function listTopicStats(home, target = {}) {
 
 /** List all L1 topic Markdown shards in either global `topics/` or one workspace's `topics/`. */
 export function listTopicMemories(home, target = {}) {
+	const rootDir = resolveMuseRoot(home)
 	const hasWorkspace =
 		(typeof target.projectRoot === 'string' && target.projectRoot.trim() !== '') ||
 		(typeof target.scopeKey === 'string' && target.scopeKey.trim() !== '')
@@ -946,13 +1077,13 @@ export function listTopicMemories(home, target = {}) {
 		if (wsLoc === null) return []
 		dir = join(dirname(wsLoc.path), MUSE_TOPICS_DIR)
 	} else {
-		dir = join(resolveMuseRoot(home), MUSE_TOPICS_DIR)
+		dir = join(rootDir, MUSE_TOPICS_DIR)
 	}
-	if (!existsSync(dir)) return []
+	if (!isContainedRealDirectory(rootDir, dir)) return []
 	const rows = []
 	try {
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+			if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.md')) continue
 			const filePath = join(dir, entry.name)
 			const file = readMuseFile(filePath)
 			if (!file.exists) continue
@@ -1542,14 +1673,18 @@ export function ensureMuseFiles(options = {}) {
 
 /** List all workspace `MEMORY.md` files under `~/.dsh/soul/workspaces/`. */
 export function listWorkspaceMemories(home) {
-	const workspacesDir = join(resolveMuseRoot(home), MUSE_WORKSPACES_DIR)
-	if (!existsSync(workspacesDir)) return []
+	const rootDir = resolveMuseRoot(home)
+	const workspacesDir = join(rootDir, MUSE_WORKSPACES_DIR)
+	if (!isContainedRealDirectory(rootDir, workspacesDir)) return []
 	const names = readWorkspaceNames(home)
 	const rows = []
 	try {
 		for (const entry of readdirSync(workspacesDir, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue
-			const filePath = join(workspacesDir, entry.name, MUSE_MEMORY_FILE)
+			if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+			const dirPath = join(workspacesDir, entry.name)
+			if (!isContainedRealDirectory(rootDir, dirPath)) continue
+			const filePath = join(dirPath, MUSE_MEMORY_FILE)
+			if (!isContainedRealFile(rootDir, filePath)) continue
 			const file = readMuseFile(filePath)
 			if (!file.exists) continue
 			const match = /-([0-9a-f]{12})$/.exec(entry.name)
@@ -1578,6 +1713,7 @@ export function listWorkspaceMemories(home) {
 export function listWorkspaceTopicScopes(home) {
 	const rows = []
 	const seen = new Set()
+	const rootDir = resolveMuseRoot(home)
 	for (const ws of listWorkspaceMemories(home)) {
 		if (!isValidWorkspaceScopeKey(ws.scopeKey) || seen.has(ws.scopeKey)) continue
 		seen.add(ws.scopeKey)
@@ -1585,30 +1721,34 @@ export function listWorkspaceTopicScopes(home) {
 			scopeKey: ws.scopeKey,
 			workspaceName: ws.workspaceName,
 			memoryPath: ws.path,
+			hasMemoryFile: true,
 		})
 	}
-	const workspacesDir = join(resolveMuseRoot(home), MUSE_WORKSPACES_DIR)
-	if (!existsSync(workspacesDir)) return rows
+	const workspacesDir = join(rootDir, MUSE_WORKSPACES_DIR)
+	if (!isContainedRealDirectory(rootDir, workspacesDir)) return rows
 	const names = readWorkspaceNames(home)
 	try {
 		const dirs = readdirSync(workspacesDir, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory())
+			.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
 			.map((entry) => entry.name)
+			.filter((dirName) => isContainedRealDirectory(rootDir, join(workspacesDir, dirName)))
 			.sort()
 		for (const dirName of dirs) {
 			const match = /-([0-9a-f]{12})$/.exec(dirName)
 			const scopeKey = match !== null ? match[1] : dirName
 			if (!isValidWorkspaceScopeKey(scopeKey) || seen.has(scopeKey)) continue
 			const memoryPath = join(workspacesDir, dirName, MUSE_MEMORY_FILE)
-			const hasMemory = existsSync(memoryPath)
+			const hasMemory = isContainedRealFile(rootDir, memoryPath)
 			let hasTopics = false
 			if (!hasMemory) {
 				const topicsDir = join(workspacesDir, dirName, MUSE_TOPICS_DIR)
-				try {
-					hasTopics = readdirSync(topicsDir, { withFileTypes: true })
-						.some((entry) => entry.isFile() && entry.name.endsWith('.md'))
-				} catch {
-					hasTopics = false
+				if (isContainedRealDirectory(rootDir, topicsDir)) {
+					try {
+						hasTopics = readdirSync(topicsDir, { withFileTypes: true })
+							.some((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.md'))
+					} catch {
+						hasTopics = false
+					}
 				}
 			}
 			if (!hasMemory && !hasTopics) continue
@@ -1617,7 +1757,7 @@ export function listWorkspaceTopicScopes(home) {
 			const workspaceName =
 				(typeof recorded?.name === 'string' && recorded.name.trim() !== '' ? recorded.name.trim() : '') ||
 				(match !== null ? dirName.slice(0, match.index) : dirName)
-			rows.push({ scopeKey, workspaceName, memoryPath })
+			rows.push({ scopeKey, workspaceName, memoryPath, hasMemoryFile: hasMemory })
 		}
 	} catch {
 		return rows
@@ -1636,37 +1776,74 @@ export function deleteWorkspaceMemory(home, scopeKey) {
 	if (!isValidWorkspaceScopeKey(key)) {
 		return { ok: false, code: 'invalid_scope', message: '无效的工作区标识。' }
 	}
-	const workspacesDir = join(resolveMuseRoot(home), MUSE_WORKSPACES_DIR)
+	const rootDir = resolveMuseRoot(home)
+	const workspacesDir = join(rootDir, MUSE_WORKSPACES_DIR)
 	if (!existsSync(workspacesDir)) return { ok: true, deleted: false, scopeKey: key }
 	let deleted = false
 	try {
+		if (lstatSync(workspacesDir).isSymbolicLink()) {
+			throw Object.assign(new Error('拒绝操作符号链接目录：' + workspacesDir), { code: 'path_escape' })
+		}
+		assertRealPathWithinRoot(rootDir, workspacesDir)
+		const toDelete = []
 		for (const entry of readdirSync(workspacesDir, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue
-			if (entry.name === key || entry.name.endsWith('-' + key)) {
-				const dirPath = join(workspacesDir, entry.name)
-				museFileCache.delete(join(dirPath, MUSE_MEMORY_FILE))
-				noteIndexCache.clear()
-				rmSync(dirPath, { recursive: true, force: true })
-				deleted = true
+			if (entry.name !== key && !entry.name.endsWith('-' + key)) continue
+			const dirPath = join(workspacesDir, entry.name)
+			if (entry.isSymbolicLink()) {
+				throw Object.assign(new Error('拒绝删除符号链接目录：' + dirPath), { code: 'path_escape' })
 			}
+			if (!entry.isDirectory()) continue
+			assertRealPathWithinRoot(rootDir, dirPath)
+			toDelete.push(dirPath)
+		}
+		for (const dirPath of toDelete) {
+			museFileCache.delete(join(dirPath, MUSE_MEMORY_FILE))
+			noteIndexCache.clear()
+			rmSync(dirPath, { recursive: true, force: true })
+			deleted = true
 		}
 		if (deleted) workspaceDirCache.delete(workspacesDir)
 	} catch (error) {
-		return { ok: false, code: 'delete_failed', message: String(error?.message ?? error) }
+		return {
+			ok: false,
+			code: error?.code === 'path_escape' ? 'path_escape' : 'delete_failed',
+			message: String(error?.message ?? error),
+		}
 	}
 	return { ok: true, deleted, scopeKey: key }
 }
 
 /** Permanently remove a single L1 topic Markdown shard (`topics/<slug>.md`). */
 export function deleteTopicMemory(home, target = {}) {
+	const rootDir = resolveMuseRoot(home)
 	const loc = resolveTopicLocation(home, target)
 	if (loc === null) {
 		return { ok: false, code: 'invalid_topic', message: '无效的专题名称或工作区标识。' }
+	}
+	try {
+		assertRealPathWithinRoot(rootDir, loc.path)
+	} catch (error) {
+		return {
+			ok: false,
+			code: error?.code === 'path_escape' ? 'path_escape' : 'delete_failed',
+			message: String(error?.message ?? error),
+			topic: loc.topic,
+			path: loc.path,
+		}
 	}
 	if (!existsSync(loc.path)) {
 		return { ok: true, deleted: false, topic: loc.topic, path: loc.path }
 	}
 	try {
+		if (lstatSync(loc.path).isSymbolicLink()) {
+			return {
+				ok: false,
+				code: 'path_escape',
+				message: '拒绝删除符号链接文件：' + loc.path,
+				topic: loc.topic,
+				path: loc.path,
+			}
+		}
 		rmSync(loc.path, { force: true })
 		museFileCache.delete(loc.path)
 		noteIndexCache.delete(loc.path)

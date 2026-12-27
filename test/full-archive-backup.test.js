@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { resolveMusePaths } from '../src/muse-files.js'
 import { buildFullArchiveBuffer, restoreFullArchiveBuffer } from '../src/panel-export.js'
@@ -43,6 +43,102 @@ test('buildFullArchiveBuffer and restoreFullArchiveBuffer round-trip docs, topic
 		dstStore?.close()
 		rmSync(srcHome, { recursive: true, force: true })
 		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('buildFullArchiveBuffer and restoreFullArchiveBuffer preserve topic-only workspaces without MEMORY.md', () => {
+	const srcHome = mkdtempSync(join(tmpdir(), 'memora-arch-topic-only-src-'))
+	const dstHome = mkdtempSync(join(tmpdir(), 'memora-arch-topic-only-dst-'))
+	const srcStore = openStore(join(srcHome, 'mind', 'mind.db'))
+	try {
+		const srcPaths = resolveMusePaths(srcHome)
+		const workspaceDir = join(srcPaths.root, 'workspaces', 'deploy-0123456789ab')
+		mkdirSync(join(workspaceDir, 'topics'), { recursive: true })
+		const topicContent = '# 部署专题\n- 只有专题，没有 MEMORY.md\n'
+		writeFileSync(join(workspaceDir, 'topics', 'deploy.md'), topicContent, 'utf8')
+
+		const archive = buildFullArchiveBuffer(srcHome, srcStore)
+		const res = restoreFullArchiveBuffer(dstHome, archive)
+		assert.equal(res.ok, true)
+		assert.equal(res.prunedFiles, 0)
+
+		const dstPaths = resolveMusePaths(dstHome)
+		const restoredWorkspace = join(dstPaths.root, 'workspaces', 'deploy-0123456789ab')
+		assert.equal(readFileSync(join(restoredWorkspace, 'topics', 'deploy.md'), 'utf8'), topicContent)
+		assert.equal(existsSync(join(restoredWorkspace, 'MEMORY.md')), false, 'restore must not fabricate an empty MEMORY.md')
+	} finally {
+		srcStore.close()
+		rmSync(srcHome, { recursive: true, force: true })
+		rmSync(dstHome, { recursive: true, force: true })
+	}
+})
+
+test('restoreFullArchiveBuffer rejects a SQLite payload that fails PRAGMA quick_check without touching the destination', () => {
+	const home = mkdtempSync(join(tmpdir(), 'memora-arch-quickcheck-'))
+	let store = null
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		const dbPath = join(paths.root, 'mind.db')
+		store = openStore(dbPath)
+		const keptId = store.insertRaw({ text: '必须原样保留的记录', role: 'user' })
+		const beforeBytes = readFileSync(dbPath)
+
+		const brokenDb = Buffer.concat([Buffer.from('SQLite format 3\0', 'latin1'), Buffer.alloc(4096, 0x5a)])
+		const payload = gzipSync(
+			Buffer.from(JSON.stringify({
+				format: 'dsh-memora-archive',
+				version: 1,
+				documents: { globalTopics: [] },
+				dbBase64: brokenDb.toString('base64'),
+			})),
+		)
+		let closed = 0
+		const res = restoreFullArchiveBuffer(home, payload, {
+			closeStore: () => {
+				closed += 1
+				store.close()
+				store = null
+			},
+		})
+		assert.equal(res.ok, false)
+		assert.equal(res.code, 'invalid_database')
+		assert.equal(closed, 0, 'invalid archive is rejected before closing the live store')
+		assert.deepEqual(readFileSync(dbPath), beforeBytes, 'existing mind.db bytes stay intact')
+		assert.ok(store.getRaw(keptId), 'existing database remains readable')
+
+		// Also verify a real multi-page SQLite DB whose middle page is corrupted fails PRAGMA quick_check.
+		const multiPageHome = mkdtempSync(join(tmpdir(), 'memora-arch-multipage-'))
+		try {
+			const mpStore = openStore(join(multiPageHome, 'mp.db'))
+			for (let i = 0; i < 60; i += 1) {
+				mpStore.insertRaw({ text: `page-filler-${i}-` + 'x'.repeat(300), role: 'user' })
+			}
+			const validArchive = buildFullArchiveBuffer(multiPageHome, mpStore)
+			mpStore.close()
+			const env = JSON.parse(gunzipSync(validArchive).toString('utf8'))
+			const realDbBytes = Buffer.from(env.dbBase64, 'base64')
+			assert.ok(realDbBytes.length >= 16384, 'fixture DB must span multiple 4096-byte pages')
+			// Corrupt page 3 from its B-tree page header onward while keeping the 100-byte SQLite file header completely valid.
+			realDbBytes.fill(0xff, 8192, 8192 + 1900)
+			const pageCorruptArchive = gzipSync(Buffer.from(JSON.stringify({ ...env, dbBase64: realDbBytes.toString('base64') })))
+			const res2 = restoreFullArchiveBuffer(home, pageCorruptArchive, {
+				closeStore: () => {
+					closed += 1
+					store.close()
+					store = null
+				},
+			})
+			assert.equal(res2.ok, false)
+			assert.equal(res2.code, 'invalid_database')
+			assert.equal(closed, 0, 'page-corrupted archive is also rejected before closing live store')
+			assert.deepEqual(readFileSync(dbPath), beforeBytes, 'existing mind.db still intact after page-corrupt rejection')
+		} finally {
+			rmSync(multiPageHome, { recursive: true, force: true })
+		}
+	} finally {
+		try { store?.close() } catch {}
+		rmSync(home, { recursive: true, force: true })
 	}
 })
 

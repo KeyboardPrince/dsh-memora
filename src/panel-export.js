@@ -1,17 +1,20 @@
 /** Export and import of the Muse documents and the database. */
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { atomicWriteFileStrict } from './atomic-write.js'
 import { resolveSoulDbPath } from './db.js'
 import { resetIdentityCache, resolveSoulHome } from './identity.js'
 import {
+	assertRealPathWithinRoot,
 	isValidWorkspaceScopeKey,
 	listTopicMemories,
 	listWorkspaceMemories,
+	listWorkspaceTopicScopes,
 	MUSE_MEMORY_FILE,
 	MUSE_TOPICS_DIR,
 	readMuseFile,
@@ -106,17 +109,23 @@ export function buildJsonExport(home, store) {
 				updatedAt: t.updatedAt,
 				content: t.content,
 			})),
-			workspaces: listWorkspaceMemories(resolvedHome).map((ws) => ({
-				scopeKey: ws.scopeKey,
-				workspaceName: ws.workspaceName,
-				updatedAt: ws.updatedAt,
-				content: ws.content,
-				topics: listTopicMemories(resolvedHome, { scopeKey: ws.scopeKey }).map((t) => ({
-					topic: t.topic,
-					updatedAt: t.updatedAt,
-					content: t.content,
-				})),
-			})),
+			workspaces: listWorkspaceTopicScopes(resolvedHome).map((ws) => {
+				const memory = ws.hasMemoryFile === false
+					? { exists: false, content: '', updatedAt: null }
+					: readMuseFile(ws.memoryPath)
+				return {
+					scopeKey: ws.scopeKey,
+					workspaceName: ws.workspaceName,
+					updatedAt: memory.updatedAt,
+					hasMemoryFile: memory.exists,
+					content: memory.exists ? memory.content : '',
+					topics: listTopicMemories(resolvedHome, { scopeKey: ws.scopeKey }).map((t) => ({
+						topic: t.topic,
+						updatedAt: t.updatedAt,
+						content: t.content,
+					})),
+				}
+			}),
 		},
 		raws: raws.map((row) => ({
 			id: row.id,
@@ -147,6 +156,26 @@ export function backupDatabase(store) {
 	} catch (error) {
 		throw new Error('数据库备份写入失败', { cause: error })
 	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
+/** Validate an archive database copy with SQLite's integrity check before it may replace live files. */
+function verifyArchiveDatabaseBuffer(dbBuffer) {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-mind-verify-'))
+	const dbPath = join(dir, 'mind.db')
+	let db = null
+	try {
+		atomicWriteFileStrict(dbPath, dbBuffer)
+		db = new DatabaseSync(dbPath)
+		const rows = db.prepare('PRAGMA quick_check').all()
+		if (!Array.isArray(rows) || rows.length !== 1) return false
+		const values = Object.values(rows[0] ?? {})
+		return values.length === 1 && values[0] === 'ok'
+	} catch {
+		return false
+	} finally {
+		try { db?.close() } catch {}
 		rmSync(dir, { recursive: true, force: true })
 	}
 }
@@ -250,7 +279,9 @@ function buildArchiveRestorePlan(resolvedHome, paths, documents) {
 		if (loc === null || !isWithinDir(paths.workspacesDir, loc.path)) {
 			return archiveFail('归档工作区路径越界', 'invalid_scope')
 		}
-		plan.push({ kind: 'workspace', filePath: loc.path, content })
+		if (content !== '' || entry.hasMemoryFile !== false) {
+			plan.push({ kind: 'workspace', filePath: loc.path, content })
+		}
 		if (entry.topics !== undefined && entry.topics !== null && !Array.isArray(entry.topics)) {
 			return archiveFail('工作区专题不是数组', 'invalid_topic')
 		}
@@ -263,34 +294,69 @@ function buildArchiveRestorePlan(resolvedHome, paths, documents) {
 }
 
 /** Remove topic and workspace Markdown files that are not part of the archive's restore plan, so restoring behaves as a clean mirror instead of a merge. */
-function pruneOrphanRestoredFiles(paths, plannedSet) {
+export function pruneOrphanRestoredFiles(paths, plannedSet) {
 	let pruned = 0
 	const dropOrphan = (targetPath) => {
 		const resolvedTarget = resolve(targetPath)
 		if (!isWithinDir(paths.root, resolvedTarget)) return
 		if (plannedSet.has(resolvedTarget)) return
+		try {
+			const info = lstatSync(resolvedTarget)
+			if (!info.isFile() || info.isSymbolicLink()) return
+			assertRealPathWithinRoot(paths.root, resolvedTarget)
+		} catch {
+			return
+		}
 		rmSync(resolvedTarget, { force: true })
 		pruned += 1
 	}
 	const pruneTopicsDir = (topicsDir) => {
 		if (!existsSync(topicsDir)) return
+		try {
+			const info = lstatSync(topicsDir)
+			if (!info.isDirectory() || info.isSymbolicLink()) return
+			assertRealPathWithinRoot(paths.root, topicsDir)
+		} catch {
+			return
+		}
 		for (const entry of readdirSync(topicsDir, { withFileTypes: true })) {
-			if (!entry.isFile() || !entry.name.endsWith('.md')) continue
+			if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.md')) continue
 			dropOrphan(join(topicsDir, entry.name))
 		}
 	}
 	const removeEmptyDir = (dir) => {
 		const resolvedDir = resolve(dir)
 		if (resolvedDir === resolve(paths.root) || !isWithinDir(paths.root, resolvedDir)) return
-		if (existsSync(resolvedDir) && readdirSync(resolvedDir).length === 0) {
-			rmSync(resolvedDir, { recursive: true, force: true })
-		}
+		if (!existsSync(resolvedDir)) return
+		try {
+			const info = lstatSync(resolvedDir)
+			if (!info.isDirectory() || info.isSymbolicLink()) return
+			assertRealPathWithinRoot(paths.root, resolvedDir)
+			if (readdirSync(resolvedDir).length === 0) {
+				rmSync(resolvedDir, { recursive: true, force: true })
+			}
+		} catch {}
 	}
 	pruneTopicsDir(join(paths.root, MUSE_TOPICS_DIR))
 	if (existsSync(paths.workspacesDir)) {
-		for (const entry of readdirSync(paths.workspacesDir, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue
+		let entries = []
+		try {
+			const info = lstatSync(paths.workspacesDir)
+			if (info.isDirectory() && !info.isSymbolicLink()) {
+				assertRealPathWithinRoot(paths.root, paths.workspacesDir)
+				entries = readdirSync(paths.workspacesDir, { withFileTypes: true })
+			}
+		} catch {
+			entries = []
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory() || entry.isSymbolicLink()) continue
 			const wsDir = join(paths.workspacesDir, entry.name)
+			try {
+				assertRealPathWithinRoot(paths.root, wsDir)
+			} catch {
+				continue
+			}
 			const wsMemory = join(wsDir, MUSE_MEMORY_FILE)
 			if (existsSync(wsMemory)) dropOrphan(wsMemory)
 			const wsTopics = join(wsDir, MUSE_TOPICS_DIR)
@@ -350,6 +416,9 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 	if (dbBuffer.length < 16 || dbBuffer.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') {
 		return archiveFail('归档数据库不是有效的 SQLite 文件', 'invalid_database')
 	}
+	if (!verifyArchiveDatabaseBuffer(dbBuffer)) {
+		return archiveFail('归档数据库已损坏或未通过完整性校验', 'invalid_database')
+	}
 	const exportedAt = typeof envelope.exportedAt === 'string' ? envelope.exportedAt : null
 	const dbPath = resolveSoulDbPath(resolvedHome)
 	const legacyTopDbPath = join(resolvedHome, 'mind.db')
@@ -384,6 +453,7 @@ export function restoreFullArchiveBuffer(home, buffer, options = {}) {
 		const plannedSet = new Set(planResult.plan.map((item) => resolve(item.filePath)))
 		const prunedFiles = pruneOrphanRestoredFiles(paths, plannedSet)
 		for (const item of planResult.plan) {
+			assertRealPathWithinRoot(paths.root, item.filePath)
 			mkdirSync(dirname(item.filePath), { recursive: true })
 			// @internal test hook
 			options?._onBeforeWrite?.(item.filePath)

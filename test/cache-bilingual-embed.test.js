@@ -356,6 +356,37 @@ test('vec_staging atomic commit swaps main vectors, clears staging, and invalida
 	}
 })
 
+test('commitVecStaging keeps full-rebuild pending after clearing unstaged vectors and clears it on a complete commit', () => {
+	const dir1 = mkdtempSync(join(tmpdir(), 'dsh-vec-pending-clear-'))
+	const dir2 = mkdtempSync(join(tmpdir(), 'dsh-vec-pending-clean-'))
+	const store1 = openStore(join(dir1, 'mind.db'))
+	const store2 = openStore(join(dir2, 'mind.db'))
+	try {
+		const r1 = store1.insertRaw({ text: '已暂存条目', role: 'user', sessionId: 's1', seq: 1, ts: 1000 })
+		const r2 = store1.insertRaw({ text: '未暂存冷条目', role: 'user', sessionId: 's1', seq: 2, ts: 2000 })
+		store1.setRawEmbedding(r1, [1, 0, 0])
+		store1.setRawEmbedding(r2, [0, 1, 0])
+		store1.upsertVecStagingBatch([{ kind: 'raw', refId: r1, vector: [0, 0, 1] }])
+		const cleared = store1.commitVecStaging('model:3:test')
+		assert.equal(cleared.clearUnstagedRaws, 1)
+		assert.equal(store1.isFullEmbedRebuildPending(), true, 'cleared vectors must stay pending for a later backfill')
+
+		const r3 = store2.insertRaw({ text: '完整暂存条目', role: 'user', sessionId: 's1', seq: 1, ts: 1000 })
+		store2.setRawEmbedding(r3, [1, 0, 0])
+		store2.setFullEmbedRebuildPending(true)
+		store2.upsertVecStagingBatch([{ kind: 'raw', refId: r3, vector: [0, 1, 0] }])
+		const complete = store2.commitVecStaging('model:3:test')
+		assert.equal(complete.clearUnstagedRaws, 0)
+		assert.equal(complete.clearUnstagedChunks, 0)
+		assert.equal(store2.isFullEmbedRebuildPending(), false, 'complete staging clears the pending rebuild flag')
+	} finally {
+		store1.close()
+		store2.close()
+		rmSync(dir1, { recursive: true, force: true })
+		rmSync(dir2, { recursive: true, force: true })
+	}
+})
+
 test('panel settings normalize legacy embedModelPreset to default and expose rebuilding status', async () => {
 	await withTempHome(async (home) => {
 		assert.equal(readPanelSettings(home).embedModelPreset, 'default')
