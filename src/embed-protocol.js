@@ -91,6 +91,19 @@ export function resolveEmbedProfile(keyOrModelId) {
 			expectedDim: 384,
 		})
 	}
+	if (/multilingual-e5/i.test(raw)) {
+		const expectedDim = /large/i.test(raw) ? 1024 : /base/i.test(raw) ? 768 : 384
+		return Object.freeze({
+			key: 'custom',
+			modelId: raw,
+			pooling: 'mean',
+			queryPrefix: 'query: ',
+			passagePrefix: 'passage: ',
+			lowerCaseAscii: false,
+			minSimilarity: 0.48,
+			expectedDim,
+		})
+	}
 	if (/jina/i.test(raw)) {
 		return Object.freeze({
 			key: 'custom',

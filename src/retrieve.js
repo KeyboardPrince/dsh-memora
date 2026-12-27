@@ -1,8 +1,9 @@
 /** Hybrid retrieval over verbatim raw fragments (segmented CJK FTS5 + trigram companion + optional contiguous vector index, fused with balanced RRF, floored recency decay, project-scope boost, and fact-conflict downranking). */
 
-const RRF_K = 60
+const RRF_K = 20
 const DEFAULT_LIMIT = 8
-export const MIN_VECTOR_SIMILARITY = 0.46
+/** Default vector noise floor, aligned with the built-in embedding profile's minSimilarity. */
+export const MIN_VECTOR_SIMILARITY = 0.48
 const DAY_MS = 86_400_000
 const RECENCY_HALF_LIFE_DAYS = 30
 const RECENCY_FLOOR = 0.5
@@ -408,8 +409,8 @@ export function searchRaws(store, options = {}) {
 				if (row && row.id && !isExcludedRow(row)) andHitSet.add(row.id)
 				addRank(row, index, 1.4, 'keyword')
 			})
-			quorumHits.forEach((row, index) => addRank(row, index, 0.95, 'keyword'))
-			orOnlyHits.forEach((row, index) => addRank(row, index, 0.55, 'keyword'))
+			quorumHits.forEach((row, index) => addRank(row, index, 0.9, 'keyword'))
+			orOnlyHits.forEach((row, index) => addRank(row, index, 0.35, 'keyword'))
 			segHitsCount = andHits.length + quorumHits.length + orOnlyHits.length
 		} catch {
 			segHitsCount = 0
@@ -433,7 +434,7 @@ export function searchRaws(store, options = {}) {
 					limit: candidateLimit,
 				})
 				trigramCount = ftsHits.length
-				const triWeight = segHitsCount > 0 ? 0.25 : 1.0
+				const triWeight = segHitsCount > 0 ? 0.15 : 1.0
 				ftsHits.forEach((row, index) => addRank(row, index, triWeight, 'keyword'))
 			} catch {
 				trigramCount = 0
@@ -489,8 +490,8 @@ export function searchRaws(store, options = {}) {
 		const filtered = vecHits.filter((row) => Number.isFinite(row.similarity) && row.similarity >= minSimilarity)
 		filtered.forEach((row, index) => {
 			if (row && row.id && !isExcludedRow(row)) vecHitSet.add(row.id)
-			addRank(row, index, 1.0, 'semantic')
-			addScore(row, 0.002 * row.similarity, 'semantic')
+			addRank(row, index, 1.2, 'semantic')
+			addScore(row, 0.015 * Math.max(0, row.similarity - minSimilarity), 'semantic')
 		})
 	}
 

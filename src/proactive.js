@@ -13,13 +13,8 @@ import { extractSearchTerms } from './tokenize.js'
 export const RECALL_SECTION = 'soul:recall'
 export const RECALL_SECTION_ORDER = 10135
 
-export const MIN_PROACTIVE_VECTOR_SIM = 0.62
-export const MIN_PROACTIVE_COLD_VECTOR_SIM = 0.70
-export const MIN_PROACTIVE_ZSCORE = 1.6
+// Effective recall thresholds live in `recallProfile()` (src/recall-presets.js).
 export const ZSCORE_MIN_CORPUS = 12
-export const MIN_PROACTIVE_LEX_SCORE = 0.60
-export const MIN_PROACTIVE_EVIDENCE = 0.60
-export const MIN_PROACTIVE_MARGIN = 0.06
 export const MAX_PROACTIVE_CLUES = 3
 export const MAX_PROACTIVE_CHARS = 420
 const MAX_EMBED_PROMPT_CHARS = 320
@@ -1050,12 +1045,22 @@ export function buildProactiveRecall(options = {}) {
 		const semSim = Number.isFinite(cand.vectorSim) ? cand.vectorSim : 0
 		const corpusSize = Number.isFinite(cand.corpusSize) ? cand.corpusSize : 0
 		const zScore = Number.isFinite(cand.zScore) ? cand.zScore : 0
+		const lexPassed = specificHits >= 1 && lexScore >= profile.lexScore
+		const hasSpecificOverlap = specificHits > 0
+		// Without lexical overlap, semantic similarity alone is prone to topic-adjacent false positives
+		// on bilingual embeddings; require a higher semantic floor and stronger corpus z-score.
+		const semFloor = hasSpecificOverlap
+			? (corpusSize >= ZSCORE_MIN_CORPUS ? profile.vectorSim : profile.coldVectorSim)
+			: Math.max(
+					profile.pureSemanticVectorSim ?? profile.coldVectorSim,
+					corpusSize >= ZSCORE_MIN_CORPUS ? profile.vectorSim : profile.coldVectorSim,
+				)
+		const zFloor = hasSpecificOverlap
+			? profile.zScore
+			: Math.max(profile.zScore, profile.pureSemanticZScore ?? profile.zScore)
 		const semPassed =
 			semSim > 0 &&
-			(corpusSize >= ZSCORE_MIN_CORPUS
-				? semSim >= profile.vectorSim && zScore >= profile.zScore
-				: semSim >= profile.coldVectorSim)
-		const lexPassed = specificHits >= 1 && lexScore >= profile.lexScore
+			(corpusSize >= ZSCORE_MIN_CORPUS ? semSim >= semFloor && zScore >= zFloor : semSim >= semFloor)
 
 		if (!semPassed && !lexPassed) continue
 

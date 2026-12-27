@@ -94,8 +94,8 @@ test('searchRaws never lets another workspace answer this workspace’s query', 
 	}
 })
 
-test('MIN_VECTOR_SIMILARITY (0.46), recencyMultiplier floor (0.5), inclusive project+person ranking, conflict downrank, and matchedExcerpt', () => {
-	assert.equal(MIN_VECTOR_SIMILARITY, 0.46)
+test('MIN_VECTOR_SIMILARITY (0.48), recencyMultiplier floor (0.5), inclusive project+person ranking, conflict downrank, and matchedExcerpt', () => {
+	assert.equal(MIN_VECTOR_SIMILARITY, 0.48)
 	assert.equal(recencyMultiplier(0), 1)
 	assert.ok(Math.abs(recencyMultiplier(30) - 0.5) < 1e-9)
 	assert.equal(recencyMultiplier(365), 0.5, 'recency decay floors at 0.5')
@@ -111,7 +111,7 @@ test('MIN_VECTOR_SIMILARITY (0.46), recencyMultiplier floor (0.5), inclusive pro
 	const store = openStore(join(dir, 'mind.db'), { now: () => now })
 	try {
 		const scopeA = { kind: SCOPE_PROJECT, key: 'aaaaaaaaaaaa' }
-		// 1. Vector below 0.46 noise floor is excluded; >= 0.46 is kept.
+		// 1. Vector below the MIN_VECTOR_SIMILARITY noise floor is excluded; >= floor is kept.
 		const noisyId = store.insertRaw({ text: '完全无关的噪音记录', role: ROLE_USER, ts: now, scopeKind: SCOPE_PERSON, scopeKey: '' })
 		const validId = store.insertRaw({ text: '关于全局偏好：回复简短直接', role: ROLE_USER, ts: now - 5 * 86_400_000, scopeKind: SCOPE_PERSON, scopeKey: '' })
 		const projId = store.insertRaw({ text: '关于全局偏好：本项目也简短直接', role: ROLE_USER, ts: now - 5 * 86_400_000, scopeKind: SCOPE_PROJECT, scopeKey: 'aaaaaaaaaaaa' })
@@ -125,7 +125,7 @@ test('MIN_VECTOR_SIMILARITY (0.46), recencyMultiplier floor (0.5), inclusive pro
 
 		const vecHits = store.searchRawByVector({ vector: [1, 0, 0, 0], scope: scopeA, minSimilarity: MIN_VECTOR_SIMILARITY, topK: 10 })
 		const vecIds = vecHits.map((r) => r.id)
-		assert.equal(vecIds.includes(noisyId), false, 'below 0.46 noise floor excluded')
+		assert.equal(vecIds.includes(noisyId), false, 'below noise floor excluded')
 		assert.equal(vecIds.includes(otherProjId), false, 'other project strictly isolated')
 		assert.equal(vecIds[0], projId, 'project match outranks equal-similarity person match')
 		assert.ok(vecIds.includes(validId), 'person match visible inside project scope')

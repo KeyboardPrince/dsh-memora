@@ -111,7 +111,7 @@ export const SCHEMA_STATEMENTS = [
 	// Segmented CJK + code-token FTS5 index over `raw` (contentless mirror keyed
 	RAW_FTS_SEG_SQL,
 	// Sliding-window semantic chunks for long raw fragments (> 420 chars) so
-	// decisions buried past bge-small-zh-v1.5's 512-token window stay recallable.
+	// decisions buried past the embedding model's token window stay recallable.
 	`CREATE TABLE IF NOT EXISTS raw_chunk (
 		id TEXT PRIMARY KEY,
 		raw_id TEXT NOT NULL,

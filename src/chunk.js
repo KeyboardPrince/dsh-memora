@@ -3,7 +3,7 @@
 /** Minimum text length (in Unicode code points) before chunking triggers. */
 export const CHUNK_TRIGGER_CHARS = 420
 
-/** Target chunk size (comfortably within bge-small-zh-v1.5's 512-token window). */
+/** Target chunk size (keeps CJK/English chunks within the embedding model's token window). */
 export const DEFAULT_CHUNK_CHARS = 360
 
 /** Trailing context overlap carried between adjacent chunks. */
