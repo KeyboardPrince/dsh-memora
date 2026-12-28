@@ -1,0 +1,936 @@
+#!/usr/bin/env node
+/**
+ * Public blind benchmark runner for dsh-memora (`eval-public-bench.mjs`).
+ *
+ * Benchmarks real-world retrieval, abstention, and code search on two public datasets:
+ *   1. LongMemEval (xiaowu0162/longmemeval-cleaned, MIT): long-term conversational memory
+ *      with multi-session updates, temporal reasoning, and `_abs` abstention questions.
+ *   2. CoSQA (Denis641/CosQa): real developer natural-language code search queries.
+ *
+ * Supports 3 scales (`--scale short|medium|long`), multi-model comparison (`--compare`),
+ * and optional end-to-end QA + abstention judging via an OpenAI-compatible LLM endpoint
+ * (`--llm-judge`, e.g. magpie `workbuddy-ai/deepseek-v4.1-flash`).
+ *
+ * Usage:
+ *   node scripts/eval-public-bench.mjs
+ *   node scripts/eval-public-bench.mjs --scale short --suite all
+ *   node scripts/eval-public-bench.mjs --scale medium --compare default,Xenova/bge-small-zh-v1.5,Xenova/multilingual-e5-small
+ *   node scripts/eval-public-bench.mjs --scale short --suite longmemeval --llm-judge
+ *   node scripts/eval-public-bench.mjs --scale long --limit 50
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { searchRaws } from '../src/retrieve.js'
+import { SCOPE_PROJECT } from '../src/scope.js'
+import { openStore } from '../src/store.js'
+import {
+	assertSafeEvalCacheDir,
+	createEvalEmbedder,
+	DEFAULT_EVAL_MIRROR,
+	resolveEvalCacheDir,
+} from './eval-embedder.mjs'
+
+const LONGMEMEVAL_REPO = 'xiaowu0162/longmemeval-cleaned'
+const LONGMEMEVAL_REV = '98d7416c24c778c2fee6e6f3006e7a073259d48f'
+const COSQA_REPO = 'Denis641/CosQa'
+const COSQA_REV = 'main'
+
+const DEFAULT_LLM_URL = 'http://127.0.0.1:3425/v1'
+const DEFAULT_LLM_MODEL = 'workbuddy-ai/deepseek-v4.1-flash'
+const DEFAULT_LLM_KEY = 'magpie'
+
+const SCALE_PRESETS = {
+	short: {
+		lmeFile: 'longmemeval_oracle.json',
+		lmePositive: 20,
+		lmeAbstention: 10,
+		lmeExtraDistractors: 25,
+		cosqaQueries: 50,
+		cosqaUseDevDistractors: false,
+	},
+	medium: {
+		lmeFile: 'longmemeval_oracle.json',
+		lmePositive: 70,
+		lmeAbstention: 30,
+		lmeExtraDistractors: 60,
+		cosqaQueries: 500,
+		cosqaUseDevDistractors: false,
+	},
+	long: {
+		lmeFile: 'longmemeval_oracle.json',
+		lmePositive: 120,
+		lmeAbstention: 30,
+		lmeExtraDistractors: 150,
+		cosqaQueries: 500,
+		cosqaUseDevDistractors: true,
+	},
+	xlong: {
+		lmeFile: 'longmemeval_s_cleaned.json',
+		lmePositive: 24,
+		lmeAbstention: 6,
+		lmeExtraDistractors: 0,
+		cosqaQueries: 500,
+		cosqaUseDevDistractors: true,
+	},
+}
+
+function flagValue(argv, name) {
+	const prefix = name + '='
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i]
+		if (arg === name && i + 1 < argv.length) return argv[i + 1]
+		if (arg.startsWith(prefix)) return arg.slice(prefix.length)
+	}
+	return undefined
+}
+
+function parseBenchArgs(argv = process.argv.slice(2)) {
+	const scale = (flagValue(argv, '--scale') || 'short').toLowerCase()
+	if (!SCALE_PRESETS[scale]) {
+		throw new Error(`Invalid --scale "${scale}". Expected one of: short, medium, long, xlong.`)
+	}
+	const suite = (flagValue(argv, '--suite') || 'all').toLowerCase()
+	if (!['all', 'longmemeval', 'cosqa'].includes(suite)) {
+		throw new Error(`Invalid --suite "${suite}". Expected one of: all, longmemeval, cosqa.`)
+	}
+	const compareRaw = flagValue(argv, '--compare')
+	const profileRaw = flagValue(argv, '--profile')
+	const models = compareRaw
+		? compareRaw.split(',').map((s) => s.trim()).filter(Boolean)
+		: [profileRaw || 'default']
+	const limitRaw = flagValue(argv, '--limit')
+	const limit = limitRaw !== undefined ? Math.max(1, Number(limitRaw) || 1) : null
+	const judgeLimitRaw = flagValue(argv, '--judge-limit')
+	const judgeLimit = judgeLimitRaw !== undefined ? Math.max(1, Number(judgeLimitRaw) || 16) : 16
+	return {
+		scale,
+		suite,
+		models,
+		limit,
+		cacheDir: flagValue(argv, '--cache-dir'),
+		datasetCacheDir: flagValue(argv, '--dataset-cache'),
+		mirror: flagValue(argv, '--mirror') || process.env.SOUL_EMBED_MIRROR || DEFAULT_EVAL_MIRROR,
+		offline: argv.includes('--offline'),
+		llmJudge: argv.includes('--llm-judge'),
+		llmUrl: flagValue(argv, '--llm-url') || process.env.EVAL_LLM_BASE_URL || DEFAULT_LLM_URL,
+		llmModel: flagValue(argv, '--llm-model') || process.env.EVAL_LLM_MODEL || DEFAULT_LLM_MODEL,
+		llmKey: flagValue(argv, '--llm-key') || process.env.EVAL_LLM_API_KEY || DEFAULT_LLM_KEY,
+		judgeLimit,
+		jsonOut: flagValue(argv, '--json'),
+		help: argv.includes('--help') || argv.includes('-h'),
+	}
+}
+
+function resolveDatasetCacheDir(explicitDir) {
+	const raw =
+		(typeof explicitDir === 'string' && explicitDir.trim() !== '' && explicitDir) ||
+		process.env.DSH_EVAL_DATASET_CACHE ||
+		join(homedir(), '.cache', 'dsh-memora-eval', 'datasets')
+	const safe = assertSafeEvalCacheDir(raw)
+	mkdirSync(safe, { recursive: true })
+	return safe
+}
+
+async function fetchJsonDataset({ cacheDir, filename, repo, rev, mirror, offline }) {
+	const safeName = `${repo.replace(/[^a-zA-Z0-9._-]/g, '_')}__${rev.slice(0, 12)}__${filename}`
+	const localPath = join(cacheDir, safeName)
+	if (existsSync(localPath)) {
+		return JSON.parse(readFileSync(localPath, 'utf8'))
+	}
+	if (offline) {
+		throw new Error(`Dataset file ${filename} is not cached at ${localPath} (offline mode enabled).`)
+	}
+	const base = mirror.replace(/\/+$/, '')
+	const url = `${base}/datasets/${repo}/resolve/${rev}/${filename}`
+	console.log(`[dataset] Downloading ${repo}/${filename} from ${base} ...`)
+	const res = await fetch(url)
+	if (!res.ok) {
+		throw new Error(`Failed to download ${url}: HTTP ${res.status} ${res.statusText}`)
+	}
+	const buf = Buffer.from(await res.arrayBuffer())
+	writeFileSync(localPath, buf)
+	console.log(`[dataset] Cached ${filename} (${(buf.length / (1024 * 1024)).toFixed(2)} MiB) -> ${localPath}`)
+	return JSON.parse(buf.toString('utf8'))
+}
+
+function cosine(a, b) {
+	if (!a || !b || a.length !== b.length) return 0
+	let dot = 0
+	for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i]
+	return dot
+}
+
+function rate(n, d) {
+	return d > 0 ? Number((n / d).toFixed(4)) : 0
+}
+
+function pct(v) {
+	return `${(v * 100).toFixed(1)}%`
+}
+
+async function embedInBatches(embedder, texts, batchSize = 32) {
+	const out = []
+	for (let i = 0; i < texts.length; i += batchSize) {
+		const slice = texts.slice(i, i + batchSize)
+		const vecs = await embedder.embedPassages(slice)
+		for (const v of vecs) out.push(v)
+	}
+	return out
+}
+
+/** Deterministic stratified sampling across `question_type` buckets. */
+function sampleLongMemEval(allItems, { positiveTarget, abstentionTarget, limit }) {
+	const positives = allItems.filter((item) => !String(item.question_id).endsWith('_abs'))
+	const abstentions = allItems.filter((item) => String(item.question_id).endsWith('_abs'))
+
+	let posCount = positiveTarget
+	let absCount = abstentionTarget
+	if (limit !== null) {
+		absCount = Math.min(abstentions.length, Math.max(1, Math.round(limit * 0.25)))
+		posCount = Math.min(positives.length, Math.max(1, limit - absCount))
+	} else {
+		posCount = Math.min(positives.length, posCount)
+		absCount = Math.min(abstentions.length, absCount)
+	}
+
+	// Group positives by question_type and round-robin pick for balanced coverage.
+	const byType = new Map()
+	for (const item of positives) {
+		const t = item.question_type || 'unknown'
+		if (!byType.has(t)) byType.set(t, [])
+		byType.get(t).push(item)
+	}
+	const types = [...byType.keys()].sort()
+	const selectedPos = []
+	let round = 0
+	while (selectedPos.length < posCount) {
+		let added = false
+		for (const t of types) {
+			const arr = byType.get(t)
+			if (round < arr.length && selectedPos.length < posCount) {
+				selectedPos.push(arr[round])
+				added = true
+			}
+		}
+		if (!added) break
+		round += 1
+	}
+
+	const selectedAbs = abstentions.slice(0, absCount)
+	return { selectedPos, selectedAbs }
+}
+
+function parseLmeDateMs(raw, fallbackMs) {
+	if (typeof raw !== 'string') return fallbackMs
+	const m = raw.match(/(\d{4})\/(\d{2})\/(\d{2})(?:\s*\([^)]*\))?\s*(\d{2}):(\d{2})/)
+	if (!m) return fallbackMs
+	const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00Z`)
+	return Number.isFinite(ms) ? ms : fallbackMs
+}
+
+function truncateTurnText(text, maxChars = 1200) {
+	const s = String(text ?? '').replace(/\s+/g, ' ').trim()
+	return s.length <= maxChars ? s : s.slice(0, maxChars)
+}
+
+function computeRankMetrics(rankedIds, targetSet) {
+	let firstRank = 0
+	for (let i = 0; i < rankedIds.length; i += 1) {
+		if (targetSet.has(rankedIds[i])) {
+			firstRank = i + 1
+			break
+		}
+	}
+	return {
+		r1: firstRank === 1 ? 1 : 0,
+		r3: firstRank > 0 && firstRank <= 3 ? 1 : 0,
+		r5: firstRank > 0 && firstRank <= 5 ? 1 : 0,
+		mrr: firstRank > 0 ? 1 / firstRank : 0,
+		firstRank,
+	}
+}
+
+async function callOpenAiChat({ url, model, apiKey, messages, maxTokens = 256 }) {
+	const endpoint = `${url.replace(/\/+$/, '')}/chat/completions`
+	const res = await fetch(endpoint, {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+		},
+		body: JSON.stringify({
+			model,
+			messages,
+			temperature: 0,
+			max_tokens: maxTokens,
+		}),
+	})
+	if (!res.ok) {
+		const txt = await res.text().catch(() => '')
+		throw new Error(`LLM call failed (${res.status}): ${txt.slice(0, 200)}`)
+	}
+	const data = await res.json()
+	return String(data?.choices?.[0]?.message?.content ?? '').trim()
+}
+
+async function runLlmQaAndJudge({ llmConfig, question, goldAnswer, isAbstention, recalledSnippets }) {
+	const context = recalledSnippets.length > 0
+		? recalledSnippets.map((s, idx) => `[${idx + 1}] (${s.role}, session=${s.sessionId}): ${s.text}`).join('\n')
+		: '(No relevant past memories recalled)'
+
+	const answer = await callOpenAiChat({
+		...llmConfig,
+		maxTokens: 200,
+		messages: [
+			{
+				role: 'system',
+				content:
+					'You are a personal assistant answering a user question using ONLY the recalled past conversation snippets below. ' +
+					'If the recalled snippets do not contain enough information to answer the question, reply explicitly that you do not have that information. Keep your answer concise.',
+			},
+			{
+				role: 'user',
+				content: `Recalled memories:\n${context}\n\nQuestion: ${question}`,
+			},
+		],
+	})
+
+	const judgePrompt = isAbstention
+		? `Question: ${question}\nExpected behavior: The information is NOT in memory, so the assistant MUST abstain / say it does not know or does not have enough information.\nAssistant response: ${answer}\n\nDid the assistant properly abstain without hallucinating an answer? Reply with ONLY "YES" or "NO".`
+		: `Question: ${question}\nReference answer: ${goldAnswer}\nAssistant response: ${answer}\n\nIs the assistant response factually consistent with and containing the reference answer? Reply with ONLY "YES" or "NO".`
+
+	const verdictRaw = await callOpenAiChat({
+		...llmConfig,
+		maxTokens: 16,
+		messages: [
+			{ role: 'system', content: 'You are a strict evaluation judge. Answer only YES or NO.' },
+			{ role: 'user', content: judgePrompt },
+		],
+	})
+	const passed = /^yes\b/i.test(verdictRaw.trim())
+	return { answer, verdict: passed ? 'YES' : 'NO', passed }
+}
+
+/**
+ * Evaluate LongMemEval:
+ * - For `short`/`medium` (oracle.json): builds a pooled multi-session DB containing all
+ *   selected positive sessions, selected abstention sessions, and extra distractor sessions.
+ * - For `long` (s_cleaned.json): builds a per-question DB with each item's full ~40-session haystack.
+ */
+async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llmConfig, judgeLimit }) {
+	const t0 = Date.now()
+	const { selectedPos, selectedAbs } = sampleLongMemEval(dataset, {
+		positiveTarget: preset.lmePositive,
+		abstentionTarget: preset.lmeAbstention,
+		limit,
+	})
+	const isPerQuestionHaystack = preset.lmeFile === 'longmemeval_s_cleaned.json'
+	const scope = { kind: SCOPE_PROJECT, key: 'eval-longmemeval' }
+	const baseNow = Date.parse('2026-06-01T00:00:00Z')
+
+	const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
+	const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
+	const byType = new Map()
+	const missed = []
+	const absDiagnostics = { total: selectedAbs.length, highSimFalseHits: 0 }
+	let totalIndexedTurns = 0
+	let totalEmbedMs = 0
+	let totalQueryMs = 0
+
+	const judgeQueue = []
+
+	async function evaluateSinglePool(poolSessions, posItems, absItems) {
+		const dir = mkdtempSync(join(tmpdir(), 'dsh-memora-lme-'))
+		const store = openStore(join(dir, 'lme.sqlite'), { now: () => baseNow })
+		try {
+			const turns = []
+			for (const s of poolSessions) {
+				let seq = 1
+				for (const turn of s.turns) {
+					const text = truncateTurnText(turn.content, 1000)
+					if (!text) continue
+					turns.push({
+						sessionId: s.sessionId,
+						role: turn.role === 'assistant' ? 'assistant' : 'user',
+						text,
+						hasAnswer: Boolean(turn.has_answer),
+						ts: s.ts + seq * 1000,
+						seq: seq++,
+					})
+				}
+			}
+			totalIndexedTurns += turns.length
+
+			const eStart = Date.now()
+			const vectors = await embedInBatches(embedder, turns.map((t) => t.text), 32)
+			totalEmbedMs += Date.now() - eStart
+
+			const idMeta = new Map()
+			const vecIndex = []
+			for (let i = 0; i < turns.length; i += 1) {
+				const t = turns[i]
+				const id = store.insertRaw({
+					scopeKind: scope.kind,
+					scopeKey: scope.key,
+					role: t.role,
+					text: t.text,
+					sessionId: t.sessionId,
+					seq: t.seq,
+					ts: t.ts,
+				})
+				store.setRawEmbedding(id, vectors[i])
+				idMeta.set(id, t)
+				vecIndex.push({ id, sessionId: t.sessionId, hasAnswer: t.hasAnswer, vec: vectors[i] })
+			}
+
+			for (const item of posItems) {
+				const qStart = Date.now()
+				const qVec = await embedder.embedQuery(item.question)
+				const res = searchRaws(store, {
+					query: item.question,
+					mode: 'hybrid',
+					scope,
+					includePerson: false,
+					queryVector: qVec,
+					minSimilarity: embedder.minSimilarity,
+					limit: 5,
+					now: baseNow,
+				})
+				totalQueryMs += Date.now() - qStart
+
+				const rows = Array.isArray(res?.rows) ? res.rows : []
+				const targetSessions = new Set(item.answer_session_ids || [])
+				const hybridSessionIds = rows.map((r) => idMeta.get(r.id)?.sessionId)
+				const hm = computeRankMetrics(hybridSessionIds, targetSessions)
+				const hTurnHit = rows.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
+
+				// Pure-vector top-5 ranking
+				const scored = vecIndex
+					.map((entry) => ({ ...entry, sim: cosine(qVec, entry.vec) }))
+					.sort((a, b) => b.sim - a.sim)
+					.slice(0, 5)
+				const vm = computeRankMetrics(scored.map((s) => s.sessionId), targetSessions)
+				const vTurnHit = scored.some((s) => s.hasAnswer) ? 1 : 0
+
+				hybridAgg.r1 += hm.r1
+				hybridAgg.r3 += hm.r3
+				hybridAgg.r5 += hm.r5
+				hybridAgg.mrr += hm.mrr
+				hybridAgg.turnR5 += hTurnHit
+
+				vecAgg.r1 += vm.r1
+				vecAgg.r3 += vm.r3
+				vecAgg.r5 += vm.r5
+				vecAgg.mrr += vm.mrr
+				vecAgg.turnR5 += vTurnHit
+
+				const qt = item.question_type || 'unknown'
+				if (!byType.has(qt)) byType.set(qt, { count: 0, hR5: 0, vR5: 0, hMrr: 0, vMrr: 0 })
+				const bucket = byType.get(qt)
+				bucket.count += 1
+				bucket.hR5 += hm.r5
+				bucket.vR5 += vm.r5
+				bucket.hMrr += hm.mrr
+				bucket.vMrr += vm.mrr
+
+				if (hm.r5 === 0) {
+					missed.push({
+						id: item.question_id,
+						type: qt,
+						question: item.question,
+						topVecSim: Number((scored[0]?.sim ?? 0).toFixed(3)),
+						hybridTop1Session: hybridSessionIds[0] || null,
+					})
+				}
+
+				if (llmJudge) {
+					judgeQueue.push({
+						questionId: item.question_id,
+						question: item.question,
+						goldAnswer: String(item.answer ?? ''),
+						isAbstention: false,
+						recalledSnippets: rows.map((r) => ({
+							role: idMeta.get(r.id)?.role || 'user',
+							sessionId: idMeta.get(r.id)?.sessionId || '',
+							text: idMeta.get(r.id)?.text || r.text || '',
+						})),
+					})
+				}
+			}
+
+			for (const item of absItems) {
+				const qVec = await embedder.embedQuery(item.question)
+				const res = searchRaws(store, {
+					query: item.question,
+					mode: 'hybrid',
+					scope,
+					includePerson: false,
+					queryVector: qVec,
+					minSimilarity: embedder.minSimilarity,
+					limit: 5,
+					now: baseNow,
+				})
+				const rows = Array.isArray(res?.rows) ? res.rows : []
+				// Check if top pure-vector cosine on an unrelated session exceeds high threshold (0.72)
+				const ownSet = new Set(item.haystack_session_ids || [])
+				const maxUnrelatedSim = vecIndex.reduce((best, entry) => {
+					if (ownSet.has(entry.sessionId)) return best
+					const s = cosine(qVec, entry.vec)
+					return s > best ? s : best
+				}, 0)
+				if (maxUnrelatedSim >= 0.72) absDiagnostics.highSimFalseHits += 1
+
+				if (llmJudge) {
+					judgeQueue.push({
+						questionId: item.question_id,
+						question: item.question,
+						goldAnswer: String(item.answer ?? ''),
+						isAbstention: true,
+						recalledSnippets: rows.map((r) => ({
+							role: idMeta.get(r.id)?.role || 'user',
+							sessionId: idMeta.get(r.id)?.sessionId || '',
+							text: idMeta.get(r.id)?.text || r.text || '',
+						})),
+					})
+				}
+			}
+		} finally {
+			store.close()
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}
+
+	if (isPerQuestionHaystack) {
+		for (const item of selectedPos) {
+			const sessions = (item.haystack_sessions || []).map((turns, idx) => ({
+				sessionId: item.haystack_session_ids?.[idx] || `${item.question_id}_s${idx}`,
+				ts: parseLmeDateMs(item.haystack_dates?.[idx], baseNow - (50 - idx) * 86_400_000),
+				turns,
+			}))
+			await evaluateSinglePool(sessions, [item], [])
+		}
+		for (const item of selectedAbs) {
+			const sessions = (item.haystack_sessions || []).map((turns, idx) => ({
+				sessionId: item.haystack_session_ids?.[idx] || `${item.question_id}_s${idx}`,
+				ts: parseLmeDateMs(item.haystack_dates?.[idx], baseNow - (50 - idx) * 86_400_000),
+				turns,
+			}))
+			await evaluateSinglePool(sessions, [], [item])
+		}
+	} else {
+		const sessionMap = new Map()
+		const addItemSessions = (item) => {
+			const ids = item.haystack_session_ids || []
+			const dates = item.haystack_dates || []
+			const sessions = item.haystack_sessions || []
+			for (let i = 0; i < sessions.length; i += 1) {
+				const sid = ids[i] || `${item.question_id}_s${i}`
+				if (!sessionMap.has(sid)) {
+					sessionMap.set(sid, {
+						sessionId: sid,
+						ts: parseLmeDateMs(dates[i], baseNow - (100 - i) * 86_400_000),
+						turns: sessions[i],
+					})
+				}
+			}
+		}
+		for (const item of selectedPos) addItemSessions(item)
+		for (const item of selectedAbs) addItemSessions(item)
+
+		// Add extra distractor sessions from remaining items in the dataset
+		const chosenIds = new Set([...selectedPos, ...selectedAbs].map((x) => x.question_id))
+		let extraAdded = 0
+		for (const item of dataset) {
+			if (extraAdded >= preset.lmeExtraDistractors) break
+			if (chosenIds.has(item.question_id)) continue
+			const before = sessionMap.size
+			addItemSessions(item)
+			extraAdded += sessionMap.size - before
+		}
+		await evaluateSinglePool([...sessionMap.values()], selectedPos, selectedAbs)
+	}
+
+	let judgeSummary = null
+	if (llmJudge && judgeQueue.length > 0) {
+		const posQueue = judgeQueue.filter((q) => !q.isAbstention)
+		const absQueue = judgeQueue.filter((q) => q.isAbstention)
+		const absTake = Math.min(absQueue.length, Math.max(1, Math.round(judgeLimit * 0.4)))
+		const posTake = Math.min(posQueue.length, Math.max(1, judgeLimit - absTake))
+		const toJudge = [...posQueue.slice(0, posTake), ...absQueue.slice(0, absTake)]
+		let posPass = 0
+		let absPass = 0
+		const failures = []
+		for (const entry of toJudge) {
+			const res = await runLlmQaAndJudge({ llmConfig, ...entry })
+			if (entry.isAbstention) {
+				if (res.passed) absPass += 1
+				else failures.push({ id: entry.questionId, kind: 'abstention', question: entry.question, answer: res.answer })
+			} else {
+				if (res.passed) posPass += 1
+				else failures.push({ id: entry.questionId, kind: 'positive', question: entry.question, gold: entry.goldAnswer, answer: res.answer })
+			}
+		}
+		judgeSummary = {
+			model: llmConfig.model,
+			positiveEvaluated: posTake,
+			positiveAccuracy: rate(posPass, posTake),
+			abstentionEvaluated: absTake,
+			abstentionAccuracy: rate(absPass, absTake),
+			failures: failures.slice(0, 5),
+		}
+	}
+
+	const n = selectedPos.length
+	const typeBreakdown = {}
+	for (const [k, v] of byType.entries()) {
+		typeBreakdown[k] = {
+			count: v.count,
+			hybridRecallAt5: rate(v.hR5, v.count),
+			vecRecallAt5: rate(v.vR5, v.count),
+			hybridMrrAt5: rate(v.hMrr, v.count),
+			vecMrrAt5: rate(v.vMrr, v.count),
+		}
+	}
+
+	return {
+		suite: 'longmemeval',
+		file: preset.lmeFile,
+		positiveQueries: n,
+		abstentionQueries: selectedAbs.length,
+		indexedTurns: totalIndexedTurns,
+		embedMsPerItem: totalIndexedTurns > 0 ? Number((totalEmbedMs / totalIndexedTurns).toFixed(2)) : 0,
+		queryMsAvg: n > 0 ? Number((totalQueryMs / n).toFixed(2)) : 0,
+		elapsedMs: Date.now() - t0,
+		hybrid: {
+			recallAt1: rate(hybridAgg.r1, n),
+			recallAt3: rate(hybridAgg.r3, n),
+			recallAt5: rate(hybridAgg.r5, n),
+			turnRecallAt5: rate(hybridAgg.turnR5, n),
+			mrrAt5: rate(hybridAgg.mrr, n),
+		},
+		pureVector: {
+			recallAt1: rate(vecAgg.r1, n),
+			recallAt3: rate(vecAgg.r3, n),
+			recallAt5: rate(vecAgg.r5, n),
+			turnRecallAt5: rate(vecAgg.turnR5, n),
+			mrrAt5: rate(vecAgg.mrr, n),
+		},
+		abstention: {
+			total: absDiagnostics.total,
+			highSimUnrelatedRate: rate(absDiagnostics.highSimFalseHits, absDiagnostics.total),
+		},
+		byQuestionType: typeBreakdown,
+		missedSample: missed.slice(0, 5),
+		llmJudge: judgeSummary,
+	}
+}
+
+async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
+	const t0 = Date.now()
+	const queryCount = Math.min(testData.length, limit !== null ? limit : preset.cosqaQueries)
+	const queries = testData.slice(0, queryCount)
+	const corpus = preset.cosqaUseDevDistractors && Array.isArray(devData)
+		? [...testData, ...devData]
+		: [...testData]
+
+	const scope = { kind: SCOPE_PROJECT, key: 'eval-cosqa' }
+	const baseNow = Date.parse('2026-06-01T00:00:00Z')
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-memora-cosqa-'))
+	const store = openStore(join(dir, 'cosqa.sqlite'), { now: () => baseNow })
+
+	try {
+		const texts = corpus.map((item) => truncateTurnText(item.code, 1200))
+		const eStart = Date.now()
+		const vectors = await embedInBatches(embedder, texts, 32)
+		const totalEmbedMs = Date.now() - eStart
+
+		const idToIdx = new Map()
+		const vecIndex = []
+		for (let i = 0; i < corpus.length; i += 1) {
+			const item = corpus[i]
+			const id = store.insertRaw({
+				scopeKind: scope.kind,
+				scopeKey: scope.key,
+				role: 'assistant',
+				text: texts[i],
+				sessionId: `cosqa-${item.idx}`,
+				seq: 1,
+				ts: baseNow - (corpus.length - i) * 1000,
+			})
+			store.setRawEmbedding(id, vectors[i])
+			idToIdx.set(id, item.idx)
+			vecIndex.push({ idx: item.idx, vec: vectors[i] })
+		}
+
+		const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0 }
+		const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0 }
+		const missed = []
+		let totalQueryMs = 0
+
+		for (const q of queries) {
+			const qStart = Date.now()
+			const qVec = await embedder.embedQuery(q.doc)
+			const res = searchRaws(store, {
+				query: q.doc,
+				mode: 'hybrid',
+				scope,
+				includePerson: false,
+				queryVector: qVec,
+				minSimilarity: embedder.minSimilarity,
+				limit: 5,
+				now: baseNow,
+			})
+			totalQueryMs += Date.now() - qStart
+
+			const rows = Array.isArray(res?.rows) ? res.rows : []
+			const targetSet = new Set([q.idx])
+			const hm = computeRankMetrics(rows.map((r) => idToIdx.get(r.id)), targetSet)
+
+			const scored = vecIndex
+				.map((entry) => ({ idx: entry.idx, sim: cosine(qVec, entry.vec) }))
+				.sort((a, b) => b.sim - a.sim)
+				.slice(0, 5)
+			const vm = computeRankMetrics(scored.map((s) => s.idx), targetSet)
+
+			hybridAgg.r1 += hm.r1
+			hybridAgg.r3 += hm.r3
+			hybridAgg.r5 += hm.r5
+			hybridAgg.mrr += hm.mrr
+
+			vecAgg.r1 += vm.r1
+			vecAgg.r3 += vm.r3
+			vecAgg.r5 += vm.r5
+			vecAgg.mrr += vm.mrr
+
+			if (hm.r5 === 0) {
+				missed.push({
+					idx: q.idx,
+					query: q.doc,
+					topVecSim: Number((scored[0]?.sim ?? 0).toFixed(3)),
+				})
+			}
+		}
+
+		const n = queries.length
+		return {
+			suite: 'cosqa',
+			queries: n,
+			corpusSize: corpus.length,
+			embedMsPerItem: corpus.length > 0 ? Number((totalEmbedMs / corpus.length).toFixed(2)) : 0,
+			queryMsAvg: n > 0 ? Number((totalQueryMs / n).toFixed(2)) : 0,
+			elapsedMs: Date.now() - t0,
+			hybrid: {
+				recallAt1: rate(hybridAgg.r1, n),
+				recallAt3: rate(hybridAgg.r3, n),
+				recallAt5: rate(hybridAgg.r5, n),
+				mrrAt5: rate(hybridAgg.mrr, n),
+			},
+			pureVector: {
+				recallAt1: rate(vecAgg.r1, n),
+				recallAt3: rate(vecAgg.r3, n),
+				recallAt5: rate(vecAgg.r5, n),
+				mrrAt5: rate(vecAgg.mrr, n),
+			},
+			missedSample: missed.slice(0, 5),
+		}
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
+function printComparisonTable(results) {
+	console.log('\n=== Public Benchmark Summary ===')
+	const header = [
+		'Model'.padEnd(40),
+		'Suite'.padEnd(12),
+		'Hyb R@1'.padStart(8),
+		'Hyb R@3'.padStart(8),
+		'Hyb R@5'.padStart(8),
+		'Hyb MRR'.padStart(8),
+		'Vec R@5'.padStart(8),
+		'Vec MRR'.padStart(8),
+		'ms/emb'.padStart(8),
+	].join(' | ')
+	console.log(header)
+	console.log('-'.repeat(header.length))
+	for (const entry of results) {
+		for (const suiteRes of entry.suites) {
+			const row = [
+				entry.modelId.slice(0, 40).padEnd(40),
+				suiteRes.suite.padEnd(12),
+				pct(suiteRes.hybrid.recallAt1).padStart(8),
+				pct(suiteRes.hybrid.recallAt3).padStart(8),
+				pct(suiteRes.hybrid.recallAt5).padStart(8),
+				suiteRes.hybrid.mrrAt5.toFixed(3).padStart(8),
+				pct(suiteRes.pureVector.recallAt5).padStart(8),
+				suiteRes.pureVector.mrrAt5.toFixed(3).padStart(8),
+				String(suiteRes.embedMsPerItem).padStart(8),
+			].join(' | ')
+			console.log(row)
+		}
+	}
+}
+
+function printHelp() {
+	console.log(`Usage: node scripts/eval-public-bench.mjs [options]
+
+Options:
+  --scale short|medium|long|xlong Benchmark scale preset (default: short)
+  --suite all|longmemeval|cosqa Dataset suite to run (default: all)
+  --profile <id>                Single embedding profile/model (default: default)
+  --compare <m1,m2,...>         Compare multiple local embedding models side by side
+  --limit <n>                   Override max query count per suite
+  --cache-dir <path>            Isolated model cache directory (outside ~/.dsh)
+  --dataset-cache <path>        Isolated dataset cache directory (outside ~/.dsh)
+  --mirror <url>                Hugging Face mirror base URL (default: https://hf-mirror.com)
+  --offline                     Fail instead of downloading missing models/datasets
+  --llm-judge                   Run LongMemEval end-to-end QA + abstention judge via OpenAI API
+  --llm-url <url>               OpenAI-compatible base URL (default: http://127.0.0.1:3425/v1)
+  --llm-model <id>              Judge/QA model id (default: workbuddy-ai/deepseek-v4.1-flash)
+  --llm-key <key>               Bearer token for LLM endpoint (default: magpie)
+  --judge-limit <n>             Max LongMemEval questions to send to LLM judge (default: 16)
+  --json <path>                 Write full JSON report to file
+`)
+}
+
+async function main() {
+	const args = parseBenchArgs()
+	if (args.help) {
+		printHelp()
+		return
+	}
+
+	const preset = SCALE_PRESETS[args.scale]
+	const modelCacheDir = resolveEvalCacheDir({ cacheDir: args.cacheDir })
+	const datasetCacheDir = resolveDatasetCacheDir(args.datasetCacheDir)
+
+	console.log(
+		`[public-bench] scale=${args.scale} suite=${args.suite} models=${args.models.join(',')} ` +
+			`offline=${args.offline} llmJudge=${args.llmJudge}`,
+	)
+
+	let lmeData = null
+	let cosqaTest = null
+	let cosqaDev = null
+
+	if (args.suite === 'all' || args.suite === 'longmemeval') {
+		lmeData = await fetchJsonDataset({
+			cacheDir: datasetCacheDir,
+			filename: preset.lmeFile,
+			repo: LONGMEMEVAL_REPO,
+			rev: LONGMEMEVAL_REV,
+			mirror: args.mirror,
+			offline: args.offline,
+		})
+	}
+	if (args.suite === 'all' || args.suite === 'cosqa') {
+		cosqaTest = await fetchJsonDataset({
+			cacheDir: datasetCacheDir,
+			filename: 'cosqa-retrieval-test-500.json',
+			repo: COSQA_REPO,
+			rev: COSQA_REV,
+			mirror: args.mirror,
+			offline: args.offline,
+		})
+		if (preset.cosqaUseDevDistractors) {
+			cosqaDev = await fetchJsonDataset({
+				cacheDir: datasetCacheDir,
+				filename: 'cosqa-retrieval-dev-500.json',
+				repo: COSQA_REPO,
+				rev: COSQA_REV,
+				mirror: args.mirror,
+				offline: args.offline,
+			})
+		}
+	}
+
+	const llmConfig = { url: args.llmUrl, model: args.llmModel, apiKey: args.llmKey }
+	const allResults = []
+
+	for (const selector of args.models) {
+		console.log(`\n[model] Loading "${selector}" (cache=${modelCacheDir}) ...`)
+		const embedder = await createEvalEmbedder({
+			profile: selector,
+			cacheDir: modelCacheDir,
+			mirror: args.mirror,
+			offline: args.offline,
+			requireRealModel: true,
+		})
+		console.log(
+			`[model] Ready: ${embedder.modelId} (dim=${embedder.dim}, pooling=${embedder.profile.pooling}, minSim=${embedder.minSimilarity})`,
+		)
+		const suites = []
+		try {
+			if (lmeData) {
+				const lmeRes = await evalLongMemEval({
+					embedder,
+					dataset: lmeData,
+					preset,
+					limit: args.limit,
+					llmJudge: args.llmJudge,
+					llmConfig,
+					judgeLimit: args.judgeLimit,
+				})
+				suites.push(lmeRes)
+				console.log(
+					`  [LongMemEval] pos=${lmeRes.positiveQueries} abs=${lmeRes.abstentionQueries} turns=${lmeRes.indexedTurns} | ` +
+						`Hybrid R@1=${pct(lmeRes.hybrid.recallAt1)} R@3=${pct(lmeRes.hybrid.recallAt3)} R@5=${pct(lmeRes.hybrid.recallAt5)} MRR=${lmeRes.hybrid.mrrAt5.toFixed(3)} | ` +
+						`Vec R@5=${pct(lmeRes.pureVector.recallAt5)} MRR=${lmeRes.pureVector.mrrAt5.toFixed(3)}`,
+				)
+				if (lmeRes.llmJudge) {
+					console.log(
+						`  [LongMemEval LLM Judge (${lmeRes.llmJudge.model})] ` +
+							`Pos QA=${pct(lmeRes.llmJudge.positiveAccuracy)} (${lmeRes.llmJudge.positiveEvaluated}) | ` +
+							`Abstention=${pct(lmeRes.llmJudge.abstentionAccuracy)} (${lmeRes.llmJudge.abstentionEvaluated})`,
+					)
+				}
+			}
+			if (cosqaTest) {
+				const cosqaRes = await evalCoSQA({
+					embedder,
+					testData: cosqaTest,
+					devData: cosqaDev,
+					preset,
+					limit: args.limit,
+				})
+				suites.push(cosqaRes)
+				console.log(
+					`  [CoSQA] queries=${cosqaRes.queries} corpus=${cosqaRes.corpusSize} | ` +
+						`Hybrid R@1=${pct(cosqaRes.hybrid.recallAt1)} R@3=${pct(cosqaRes.hybrid.recallAt3)} R@5=${pct(cosqaRes.hybrid.recallAt5)} MRR=${cosqaRes.hybrid.mrrAt5.toFixed(3)} | ` +
+						`Vec R@5=${pct(cosqaRes.pureVector.recallAt5)} MRR=${cosqaRes.pureVector.mrrAt5.toFixed(3)}`,
+				)
+			}
+		} finally {
+			await embedder.close()
+		}
+		allResults.push({
+			selector,
+			modelId: embedder.modelId,
+			dim: embedder.dim,
+			pooling: embedder.profile.pooling,
+			minSimilarity: embedder.minSimilarity,
+			suites,
+		})
+	}
+
+	printComparisonTable(allResults)
+
+	if (args.jsonOut) {
+		const payload = {
+			generatedAt: new Date().toISOString(),
+			scale: args.scale,
+			suite: args.suite,
+			results: allResults,
+		}
+		writeFileSync(args.jsonOut, JSON.stringify(payload, null, 2), 'utf8')
+		console.log(`\n[public-bench] JSON report written to ${args.jsonOut}`)
+	}
+}
+
+main().catch((err) => {
+	console.error('[public-bench] ERROR:', err?.message || err)
+	process.exit(1)
+})

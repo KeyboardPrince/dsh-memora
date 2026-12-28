@@ -8,13 +8,12 @@
  *
  * Usage:
  *   node scripts/eval-l0-blind.mjs
- *   node scripts/eval-l0-blind.mjs --require-onnx
+ *   node scripts/eval-l0-blind.mjs --require-real-model
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 import { syncDocumentLedger } from '../src/maintenance.js'
 import {
@@ -28,68 +27,9 @@ import {
 import { buildProactiveRecall, buildStandingFactKeys } from '../src/proactive.js'
 import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 import { openStore } from '../src/store.js'
+import { createEvalEmbedder, parseEvalCliArgs } from './eval-embedder.mjs'
 
-const BGE_QUERY_PREFIX = '为这个句子生成表示以用于检索相关文章：'
-const REQUIRE_ONNX = process.argv.includes('--require-onnx')
-const FIXTURE_PATH = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'test', 'fixtures', 'l0-blind-eval.json')
-
-async function importTransformersPackage() {
-	try {
-		return await import('@huggingface/transformers')
-	} catch {
-		try {
-			const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim()
-			if (commonDir) {
-				const repoRoot = dirname(resolve(commonDir))
-				const candidate = join(repoRoot, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs')
-				if (existsSync(candidate)) {
-					return await import(pathToFileURL(candidate).href)
-				}
-			}
-		} catch {
-			// Ignore git lookup failure on non-git environments.
-		}
-		return null
-	}
-}
-
-async function createOnnxEmbedder() {
-	const cacheDir = join(homedir(), '.dsh', 'mind', 'models')
-	const onnxPath = join(cacheDir, 'Xenova', 'bge-small-zh-v1.5', 'onnx', 'model_quantized.onnx')
-	if (!existsSync(onnxPath)) return null
-	const tf = await importTransformersPackage()
-	if (!tf || typeof tf.pipeline !== 'function') return null
-	try {
-		tf.env.allowRemoteModels = false
-		tf.env.localModelPath = cacheDir
-		tf.env.cacheDir = cacheDir
-		tf.env.useFSCache = true
-		const extractor = await tf.pipeline('feature-extraction', 'Xenova/bge-small-zh-v1.5', {
-			dtype: 'q8',
-			local_files_only: true,
-		})
-		const embed = async (texts, mode = 'passage') => {
-			if (!Array.isArray(texts) || texts.length === 0) return []
-			const inputs = mode === 'query'
-				? texts.map((t) => BGE_QUERY_PREFIX + String(t ?? ''))
-				: texts.map((t) => String(t ?? ''))
-			const out = await extractor(inputs, { pooling: 'cls', normalize: true })
-			const dim = out.dims[out.dims.length - 1]
-			const res = []
-			for (let i = 0; i < texts.length; i += 1) {
-				res.push(Float32Array.from(out.data.subarray(i * dim, (i + 1) * dim)))
-			}
-			return res
-		}
-		return {
-			label: 'real-bge-small-zh-v1.5',
-			embedPassage: async (text) => (await embed([text], 'passage'))[0],
-			embedQuery: async (text) => (await embed([text], 'query'))[0],
-		}
-	} catch {
-		return null
-	}
-}
+const FIXTURE_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'l0-blind-eval.json')
 
 function containsAll(haystack, needles = []) {
 	if (!Array.isArray(needles) || needles.length === 0) return false
@@ -108,14 +48,27 @@ function rate(hits, total) {
 }
 
 async function main() {
-	const embedder = await createOnnxEmbedder()
+	const cli = parseEvalCliArgs()
+	let embedder = null
+	try {
+		const candidate = await createEvalEmbedder({
+			profile: cli.profileSelector,
+			cacheDir: cli.cacheDir,
+			offline: cli.offline,
+			requireRealModel: false,
+		})
+		if (candidate.kind === 'real') embedder = candidate
+		else if (typeof candidate.close === 'function') candidate.close()
+	} catch (error) {
+		if (cli.requireRealModel) throw error
+	}
 	if (!embedder) {
 		const payload = {
 			status: 'skipped_no_onnx',
-			reason: 'Local Xenova/bge-small-zh-v1.5 ONNX model is unavailable.',
+			reason: 'Local real ONNX model is unavailable (set --cache-dir or DSH_EVAL_MODEL_CACHE; pass --require-real-model to fail hard).',
 		}
 		console.log(JSON.stringify(payload, null, 2))
-		if (REQUIRE_ONNX) process.exit(1)
+		if (cli.requireRealModel) process.exit(1)
 		return
 	}
 
@@ -351,6 +304,7 @@ async function main() {
 		console.log(JSON.stringify(report, null, 2))
 	} finally {
 		store.close()
+		if (embedder) await embedder.close()
 		rmSync(home, { recursive: true, force: true })
 	}
 }

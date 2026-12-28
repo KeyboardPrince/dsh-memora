@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Scripted-vector deterministic & real-BGE evaluation runner (`eval-raw-timeline.mjs`).
+ * Scripted-vector deterministic & real-model evaluation runner (`eval-raw-timeline.mjs`).
  *
  * Evaluates raw-quote retrieval across 5 P0 buckets:
  *   1. coldVsHotDual
@@ -16,19 +16,18 @@
  *
  * Usage:
  *   node scripts/eval-raw-timeline.mjs
- *   node scripts/eval-raw-timeline.mjs --require-onnx
+ *   node scripts/eval-raw-timeline.mjs --require-real-model
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 import { searchRaws } from '../src/retrieve.js'
 import { SCOPE_PROJECT } from '../src/scope.js'
 import { openStore } from '../src/store.js'
+import { createEvalEmbedder, parseEvalCliArgs } from './eval-embedder.mjs'
 
-const BGE_QUERY_PREFIX = '为这个句子生成表示以用于检索相关文章：'
 const DAY_MS = 86_400_000
 const SCRIPTED_DIM = 16
 const FIXTURE_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'raw-timeline-eval.json')
@@ -48,64 +47,6 @@ function scriptedCosineVector(topicIndex, targetCosine = 0.96, dim = SCRIPTED_DI
 	v[idx] = c
 	v[orthIdx] = s
 	return v
-}
-
-async function importTransformersPackage() {
-	try {
-		return await import('@huggingface/transformers')
-	} catch {
-		try {
-			const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim()
-			if (commonDir) {
-				const repoRoot = dirname(resolve(commonDir))
-				const candidate = join(repoRoot, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs')
-				if (existsSync(candidate)) {
-					return await import(pathToFileURL(candidate).href)
-				}
-			}
-		} catch {
-			// Ignore git lookup failure on non-git environments.
-		}
-		return null
-	}
-}
-
-async function createOnnxEmbedder() {
-	const cacheDir = join(homedir(), '.dsh', 'mind', 'models')
-	const onnxPath = join(cacheDir, 'Xenova', 'bge-small-zh-v1.5', 'onnx', 'model_quantized.onnx')
-	if (!existsSync(onnxPath)) return null
-	const tf = await importTransformersPackage()
-	if (!tf || typeof tf.pipeline !== 'function') return null
-	try {
-		tf.env.allowRemoteModels = false
-		tf.env.localModelPath = cacheDir
-		tf.env.cacheDir = cacheDir
-		tf.env.useFSCache = true
-		const extractor = await tf.pipeline('feature-extraction', 'Xenova/bge-small-zh-v1.5', {
-			dtype: 'q8',
-			local_files_only: true,
-		})
-		const embed = async (texts, mode = 'passage') => {
-			if (!Array.isArray(texts) || texts.length === 0) return []
-			const inputs = mode === 'query'
-				? texts.map((t) => BGE_QUERY_PREFIX + String(t ?? ''))
-				: texts.map((t) => String(t ?? ''))
-			const out = await extractor(inputs, { pooling: 'cls', normalize: true })
-			const dim = out.dims[out.dims.length - 1]
-			const res = []
-			for (let i = 0; i < texts.length; i += 1) {
-				res.push(Float32Array.from(out.data.subarray(i * dim, (i + 1) * dim)))
-			}
-			return res
-		}
-		return {
-			label: 'real-bge-small-zh-v1.5',
-			embedPassage: async (text) => (await embed([text], 'passage'))[0],
-			embedQuery: async (text) => (await embed([text], 'query'))[0],
-		}
-	} catch {
-		return null
-	}
 }
 
 function rate(hits, total) {
@@ -192,6 +133,7 @@ async function evaluateRetrievalCase(item, { embedder, nowMs }) {
 				includePerson: false,
 				until: untilTs,
 				queryVector,
+				minSimilarity: embedder ? embedder.minSimilarity : undefined,
 				limit: 5,
 				now: nowMs,
 			})
@@ -265,16 +207,22 @@ function evaluateAsOfCase(item, { nowMs }) {
 	}
 }
 
-export async function runRawTimelineEval({ requireOnnx = false } = {}) {
+export async function runRawTimelineEval(options = {}) {
+	// Backward-compatible signature: runRawTimelineEval({ requireOnnx: false }) is used in unit tests.
+	const requireRealModel = options.requireRealModel ?? options.requireOnnx ?? false
+	const profile = options.profile
+	const cacheDir = options.cacheDir
+	const offline = options.offline === true
 	const fixture = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8'))
 	let embedder = null
-	if (requireOnnx) {
-		embedder = await createOnnxEmbedder()
-		if (!embedder) {
+	if (requireRealModel) {
+		try {
+			embedder = await createEvalEmbedder({ profile, cacheDir, offline, requireRealModel: true })
+		} catch (error) {
 			return {
 				status: 'skipped_no_onnx',
 				model: null,
-				reason: 'Local Xenova/bge-small-zh-v1.5 ONNX model is unavailable.',
+				reason: error?.message || String(error),
 			}
 		}
 	}
@@ -314,6 +262,8 @@ export async function runRawTimelineEval({ requireOnnx = false } = {}) {
 		}
 	}
 
+	if (embedder) await embedder.close()
+
 	return {
 		status: 'ok',
 		model: embedder ? embedder.label : 'scripted-basis-v1',
@@ -329,8 +279,13 @@ export async function runRawTimelineEval({ requireOnnx = false } = {}) {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
 if (isMain) {
-	const requireOnnx = process.argv.includes('--require-onnx')
-	const report = await runRawTimelineEval({ requireOnnx })
+	const cli = parseEvalCliArgs()
+	const report = await runRawTimelineEval({
+		requireRealModel: cli.requireRealModel,
+		profile: cli.profileSelector,
+		cacheDir: cli.cacheDir,
+		offline: cli.offline,
+	})
 	console.log(JSON.stringify(report, null, 2))
-	if (requireOnnx && report.status !== 'ok') process.exit(1)
+	if (cli.requireRealModel && report.status !== 'ok') process.exit(1)
 }

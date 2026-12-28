@@ -27,5 +27,32 @@ jobs:
       - name: Run unit & panel tests
         run: node scripts/run-tests.mjs
 
-      - name: Run 6-track memory evaluation
+      - name: Run offline deterministic evaluation smoke (Part 3 real-model gate skipped)
         run: node scripts/eval-memory.mjs
+
+  precision-gate:
+    name: Real-model precision gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install optional embedding runtime
+        run: npm install --no-save @huggingface/transformers
+
+      - name: Cache embedding model weights
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/eval-models
+          key: eval-model-asuka812378-bilingual-e5-small-zh-en-v3-bb3458e03a14-73fb89d86039
+          restore-keys: |
+            eval-model-asuka812378-bilingual-e5-small-zh-en-v3-
+
+      - name: Run real-model precision gate
+        env:
+          SOUL_EMBED_MIRROR: https://huggingface.co
+          DSH_EVAL_MODEL_CACHE: ${{ runner.temp }}/eval-models
+        run: npm run verify:recall-precision
