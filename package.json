@@ -1,6 +1,6 @@
 {
   "name": "dsh-memora",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Cross-session memory and persona for DeepSeek Harness: transparent Markdown docs + L1 topic shards, bi-temporal fact timeline, FTS5 + vector hybrid search, secret guardrails, and native DSH workbench + right-sidebar inspector.",
   "license": "MIT",
   "author": "KeyboardPrince",
@@ -47,11 +47,14 @@
     "test": "node scripts/run-tests.mjs",
     "lint": "node scripts/check-syntax.mjs",
     "eval": "node scripts/eval-memory.mjs",
-    "verify:recall-precision": "node scripts/eval-memory.mjs --require-real-bge --only-precision-gate",
+    "verify:recall-precision": "node scripts/eval-memory.mjs --require-real-model --only-precision-gate",
     "eval:l0-blind": "node scripts/eval-l0-blind.mjs",
     "eval:raw-timeline": "node scripts/eval-raw-timeline.mjs",
+    "eval:public-bench": "node scripts/eval-public-bench.mjs",
+    "eval:kv-cache": "node scripts/eval-kv-cache.mjs",
     "verify:tool-digest": "node scripts/eval-tool-digest.mjs",
-    "sync-locale": "node scripts/sync-locale.mjs"
+    "sync-locale": "node scripts/sync-locale.mjs",
+    "verify:release": "npm run lint && npm test && npm run verify:recall-precision"
   },
   "dsh": {
     "bundle": {

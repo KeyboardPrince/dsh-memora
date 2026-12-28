@@ -88,7 +88,7 @@ dsh plugin --profile <your-profile> add ./dsh-memora
 
 > After installing, refresh in the Plugins page, restart DSH, or hard-reload (`Cmd/Ctrl+Shift+R`) if HMR is off.
 >
-> **Optional Local Semantic Search**: Installing `@huggingface/transformers` automatically enables local `asuka812378/bilingual-e5-small-zh-en` (38 MB lightweight 384-dim Chinese/English bilingual embedding model with cross-lingual recall); without it, `dsh-memora` gracefully falls back to SQLite FTS5 keyword search.
+> **Optional Local Semantic Search**: Installing `@huggingface/transformers` automatically enables local `asuka812378/bilingual-e5-small-zh-en-v3` (35.5 MB lightweight 384-dim Chinese/English bilingual & code embedding model with cross-lingual recall); without it, `dsh-memora` gracefully falls back to SQLite FTS5 keyword search.
 
 ---
 
@@ -128,6 +128,43 @@ dsh plugin --profile <your-profile> add ./dsh-memora
 
 ---
 
+## Benchmarks & Cost Comparison
+
+### 1. Short / Medium / Long Sessions: Tokens, KV-Cache Hit Rate & Cost
+
+Measured with `node scripts/eval-kv-cache.mjs --scale short|medium|long` across real multi-turn sessions with 2–3 mid-session `MEMORY.md` updates, comparing the **legacy prefix-breaking baseline (1.0.7 and earlier)** against **frozen standing snapshots + tail `<memory-delta>` delivery**. Costs use DeepSeek official API reference rates (standard: ¥0.2/M cached, ¥2.0/M uncached, ¥3.0/M output; off-peak: 50% off):
+
+| Scale | Turns / Prompt Size | Prefix Breaks | Total Tokens (Prompt / Cached / Output) | KV-Cache Hit Rate (All / Follow-up) | Actual Cost (Off-peak / Standard) | Legacy Uncached Cost (Off-peak / Standard) | Savings |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Short (`short`)** | 6 turns / ~2.2k | **0 / 5** | 13,711 (13,546 / 8,448 / 165) | **62.4%** / **73.7%** | **¥0.0062** / **¥0.0124** | ¥0.0138 / ¥0.0276 | **55.1%** |
+| **Medium (`medium`)** | 10 turns / ~14.7k | **0 / 9** | 147,469 (147,142 / 116,480 / 327) | **79.2%** / **87.8%** | **¥0.0428** / **¥0.0856** | ¥0.1476 / ¥0.2953 | **71.0%** |
+| **Long (`long`)** | 12 turns / ~33.1k | **0 / 11** | 397,557 (397,144 / 361,728 / 413) | **91.1%** / **99.3%** | **¥0.0722** / **¥0.1444** | ¥0.3978 / ¥0.7955 | **81.8%** |
+
+> Local embeddings run entirely on local CPU with zero extra LLM API token cost.
+
+### 2. Short / Medium / Long Retrieval Quality (1.0.8 `v1` vs 1.0.9 `v3`)
+
+Measured with `node scripts/eval-public-bench.mjs --scale short|medium|long` on blind public benchmarks **LongMemEval** (long-term multi-session memory) and **CoSQA** (natural-language code search), comparing `bilingual-e5-small-zh-en` (v1, 38 MB) vs `bilingual-e5-small-zh-en-v3` (v3, 35.53 MB):
+
+| Scale | Suite | Model | Hyb R@1 | Hyb R@3 | Hyb R@5 | Hyb MRR | Vec R@5 | Vec MRR | ms/emb |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Short (`short`)**<br>*(20 pos / 1,015 turns, 50×500)* | LongMemEval | v1 (1.0.8) | 85.0% | 90.0% | 90.0% | 0.875 | 90.0% | 0.810 | 42.9 |
+| | | **v3 (1.0.9)** | 80.0% | **90.0%** | **90.0%** | 0.842 | 85.0% | **0.817** | **42.0** |
+| | CoSQA | v1 (1.0.8) | 60.0% | 78.0% | 86.0% | 0.707 | 90.0% | 0.730 | 29.4 |
+| | | **v3 (1.0.9)** | **60.0%** | **88.0%** | **94.0%** | **0.732** | **98.0%** | **0.791** | **26.6** |
+| **Medium (`medium`)**<br>*(70 pos / 2,835 turns, 500×500)* | LongMemEval | v1 (1.0.8) | 70.0% | 84.3% | 88.6% | 0.776 | 90.0% | 0.751 | 41.0 |
+| | | **v3 (1.0.9)** | 67.1% | **87.1%** | **90.0%** | 0.773 | 87.1% | 0.744 | 42.3 |
+| | CoSQA | v1 (1.0.8) | 60.6% | 82.6% | 90.0% | 0.723 | 89.6% | 0.747 | 28.0 |
+| | | **v3 (1.0.9)** | **61.8%** | **87.6%** | **92.0%** | **0.743** | **92.2%** | **0.790** | **26.5** |
+| **Long (`long`)**<br>*(120 pos / 4,979 turns, 500×1,000)* | LongMemEval | v1 (1.0.8) | 64.2% | 81.7% | 85.0% | 0.722 | 80.8% | — | 41.7 |
+| | | **v3 (1.0.9)** | **65.0%** | **83.3%** | **85.8%** | **0.738** | **83.3%** | — | **41.1** |
+| | CoSQA | v1 (1.0.8) | — | 74.6% | 82.8% | 0.629 | 84.2% | 0.652 | 31.1 |
+| | | **v3 (1.0.9)** | — | **76.8%** | **85.2%** | **0.637** | **88.0%** | **0.694** | **30.7** |
+
+- **Real-model precision gate (`npm run verify:recall-precision`)**: 43-case 3-preset suite (`restrained / balanced / active`) hits `positiveRecallAt3 = 100.0%`, `slotPrecision = 93.8%`, `hardNegFP / genericFP / leak = 0.0%`; on the 18-case cross-lingual/paraphrase subset, tool search hits `R@3 = 100.0%` and proactive recall rises from `33.3%` (v1) to **`41.7%` (+8.4%)** with **`0.0%`** false positives.
+
+---
+
 ## Development & Verification
 
 ```bash
@@ -141,8 +178,17 @@ npm run sync-locale   # or node scripts/sync-locale.mjs
 npm test              # or node scripts/run-tests.mjs
 
 # Run 5-track memory evaluation + 50-case adversarial suite + precision gate
+# Without a cached local model, falls back to deterministic vectors (offline smoke, skips real-model gate).
 npm run eval          # or node scripts/eval-memory.mjs
+
+# Enforced real-model precision gate (modelSpec + ONNX SHA-256 checks, plus cross-lingual/paraphrase subset)
+npm run verify:recall-precision
+
+# Full pre-release verification (lint + unit tests + real-model precision gate)
+npm run verify:release
 ```
+
+> **Evaluation isolation & model cache**: Evaluation scripts share `src/embed-protocol.js` profiles (pooling, prefixes, normalization, and min similarity match production), create databases in temporary directories only, and refuse to place the model cache inside `~/.dsh`. Set `--cache-dir <dir>` or `DSH_EVAL_MODEL_CACHE` / `SOUL_EMBED_CACHE` to use an isolated cache, `--offline` to disable network downloads, and `--profile <keyOrModelId>` to test another model profile. `eval:l0-blind` and `eval:raw-timeline` also accept `--require-real-model` (`--require-real-bge` and `--require-onnx` remain as deprecated aliases).
 
 ## License
 
