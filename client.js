@@ -4964,13 +4964,15 @@ window.__ModuleLoader__.load({
         var childDisabled = broken || !enabled
         var disabledSuffix = enabled ? '' : ' ' + t('mind_set_disabled_by_master')
         var frozenSuffix = broken ? ' ' + t('mind_set_config_frozen') : ''
-        var recallIndexLabel = vecLabel === t('mind_set_health_search_ready')
-          ? t('mind_set_recall_index_ready')
-          : (vecState === 'loading' || vecState === 'initializing' || vecState === 'warming')
-            ? t('mind_set_recall_index_loading')
-            : (vec === null || vecState === '')
-              ? t('mind_set_recall_index_unknown')
-              : t('mind_set_recall_index_off')
+        var recallIndexLabel = vec && vec.rebuilding === true
+          ? t('mind_set_embed_rebuilding', { 0: Number(vec.doneCount) || 0, 1: Number(vec.totalCount) || 0 })
+          : vecLabel === t('mind_set_health_search_ready')
+            ? t('mind_set_recall_index_ready')
+            : (vecState === 'loading' || vecState === 'initializing' || vecState === 'warming')
+              ? t('mind_set_recall_index_loading')
+              : (vec === null || vecState === '')
+                ? t('mind_set_recall_index_unknown')
+                : t('mind_set_recall_index_off')
         var sessionIdNow = data && typeof data.sessionId === 'string' ? data.sessionId : ''
         var sessionModeNow = data && typeof data.sessionMode === 'string' ? data.sessionMode : 'normal'
         var sessionModeLabel = sessionModeNow === 'read-only' ? t('mind_session_mode_read_only')
@@ -8819,6 +8821,7 @@ window.__ModuleLoader__.load({
       var [inspError, setInspError] = useState('')
       var [inspNotice, setInspNotice] = useState('')
       var [vectorState, setVectorState] = useState('')
+      var [vectorRebuild, setVectorRebuild] = useState(null)
       var [revertBusyId, setRevertBusyId] = useState(null)
       var [recalled, setRecalled] = useState([])
       var [hasRecalled, setHasRecalled] = useState(false)
@@ -8850,7 +8853,12 @@ window.__ModuleLoader__.load({
           if (json && json.ok) {
             if (json.muse) setMuse(json.muse)
             if (typeof json.enabled === 'boolean') setMemEnabled(json.enabled)
-            if (json.vector && typeof json.vector.state === 'string') setVectorState(json.vector.state)
+            if (json.vector && typeof json.vector === 'object') {
+              if (typeof json.vector.state === 'string') setVectorState(json.vector.state)
+              setVectorRebuild(json.vector.rebuilding === true
+                ? { done: Number(json.vector.doneCount) || 0, total: Number(json.vector.totalCount) || 0 }
+                : null)
+            }
             if (Array.isArray(json.recalled)) {
               setHasRecalled(true)
               setRecalled(json.recalled)
@@ -9229,12 +9237,14 @@ window.__ModuleLoader__.load({
         if (d.disabled || d.budget === null) return false
         return Array.from(d.content).length >= Math.round(d.budget * 0.85)
       })
-      var recallHealthy = !vectorState || vectorState === 'ready' || vectorState === 'idle'
-      var recallIndexLabel = recallHealthy
-        ? t('mind_set_recall_index_ready')
-        : (vectorState === 'loading' || vectorState === 'initializing' || vectorState === 'warming')
-          ? t('mind_set_recall_index_loading')
-          : t('mind_set_recall_index_off')
+      var recallHealthy = !vectorRebuild && (!vectorState || vectorState === 'ready' || vectorState === 'idle')
+      var recallIndexLabel = vectorRebuild
+        ? t('mind_set_embed_rebuilding', { 0: vectorRebuild.done, 1: vectorRebuild.total })
+        : recallHealthy
+          ? t('mind_set_recall_index_ready')
+          : (vectorState === 'loading' || vectorState === 'initializing' || vectorState === 'warming')
+            ? t('mind_set_recall_index_loading')
+            : t('mind_set_recall_index_off')
 
       return h('div', { className: 'soul-insp-root' },
         h('header', { className: 'soul-insp-head' },

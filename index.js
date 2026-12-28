@@ -385,8 +385,10 @@ export function apply(ctx, config = {}) {
 	}
 
 	// Passage embeddings for the slimming radar (semantic duplicate/conflict detection).
-	// Never throws: consolidation falls back to its zero-dependency lexical radar.
+	// Returns [] while `vec_staging` is rebuilding so same-dimension model upgrades
+	// never mix vectors from two different embedding spaces; never throws.
 	const embedPassages = async (texts) => {
+		if (rebuildState.rebuilding) return []
 		if (!Array.isArray(texts) || texts.length === 0) return []
 		try {
 			const vectors = await embedder.embed(texts, { waitMs: 1500, mode: 'passage' })

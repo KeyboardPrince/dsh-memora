@@ -51,7 +51,7 @@ const LEGACY_PRESET_ALIASES = new Set(['zh-fast', 'bilingual'])
 export const EMBED_MODEL_PROFILES = Object.freeze({
 	default: Object.freeze({
 		key: 'default',
-		modelId: 'asuka812378/bilingual-e5-small-zh-en',
+		modelId: 'asuka812378/bilingual-e5-small-zh-en-v3',
 		pooling: 'mean',
 		queryPrefix: '',
 		passagePrefix: '',
@@ -80,6 +80,7 @@ export function resolveEmbedProfile(keyOrModelId) {
 		if (profile.modelId.toLowerCase() === lower) return profile
 	}
 	if (/bilingual-e5/i.test(raw)) {
+		const expectedDim = /large/i.test(raw) ? 1024 : /base/i.test(raw) ? 768 : 384
 		return Object.freeze({
 			key: 'custom',
 			modelId: raw,
@@ -88,7 +89,7 @@ export function resolveEmbedProfile(keyOrModelId) {
 			passagePrefix: '',
 			lowerCaseAscii: false,
 			minSimilarity: 0.48,
-			expectedDim: 384,
+			expectedDim,
 		})
 	}
 	if (/multilingual-e5/i.test(raw)) {

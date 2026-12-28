@@ -259,7 +259,7 @@ test('role-aware context.next scans up to 3 rows for substantive user reply and 
 })
 
 test('EMBED_MODEL_PROFILES, normalizeEmbeddingText, buildModelFingerprint, and restartEmbedder', () => {
-	assert.equal(EMBED_MODEL_PROFILES.default.modelId, 'asuka812378/bilingual-e5-small-zh-en')
+	assert.equal(EMBED_MODEL_PROFILES.default.modelId, 'asuka812378/bilingual-e5-small-zh-en-v3')
 	assert.equal(EMBED_MODEL_PROFILES.default.pooling, 'mean')
 	assert.equal(EMBED_MODEL_PROFILES.default.queryPrefix, '')
 	assert.equal(EMBED_MODEL_PROFILES.default.passagePrefix, '')
@@ -269,9 +269,11 @@ test('EMBED_MODEL_PROFILES, normalizeEmbeddingText, buildModelFingerprint, and r
 	assert.equal(normalizeEmbedModelPreset('bilingual'), 'default')
 	assert.equal(normalizeEmbedModelPreset('zh-fast'), 'default')
 	assert.equal(normalizeEmbedModelPreset('invalid'), 'default')
-	assert.equal(resolveEmbedProfile('zh-fast').modelId, 'asuka812378/bilingual-e5-small-zh-en')
-	assert.equal(resolveEmbedProfile('bilingual').modelId, 'asuka812378/bilingual-e5-small-zh-en')
-	assert.equal(resolveEmbedProfile('asuka812378/bilingual-e5-small-zh-en').key, 'default')
+	assert.equal(resolveEmbedProfile('zh-fast').modelId, 'asuka812378/bilingual-e5-small-zh-en-v3')
+	assert.equal(resolveEmbedProfile('bilingual').modelId, 'asuka812378/bilingual-e5-small-zh-en-v3')
+	assert.equal(resolveEmbedProfile('asuka812378/bilingual-e5-small-zh-en-v3').key, 'default')
+	assert.equal(resolveEmbedProfile('asuka812378/bilingual-e5-small-zh-en').key, 'custom')
+	assert.equal(resolveEmbedProfile('asuka812378/bilingual-e5-small-zh-en').expectedDim, 384)
 	assert.equal(resolveEmbedProfile('Xenova/jina-embeddings-v2-base-zh').expectedDim, 768)
 
 	assert.equal(normalizeEmbeddingText('SQLITE_BUSY', 'default'), 'SQLITE_BUSY')
@@ -279,7 +281,7 @@ test('EMBED_MODEL_PROFILES, normalizeEmbeddingText, buildModelFingerprint, and r
 
 	const fpDefault = buildModelFingerprint('default', 384)
 	const fpCustom = buildModelFingerprint('Xenova/bge-small-zh-v1.5', 512)
-	assert.match(fpDefault, /asuka812378\/bilingual-e5-small-zh-en:384:default:norm/)
+	assert.match(fpDefault, /asuka812378\/bilingual-e5-small-zh-en-v3:384:default:norm/)
 	assert.match(fpCustom, /Xenova\/bge-small-zh-v1\.5:512:custom:norm/)
 
 	const embedder = createEmbedder({
@@ -288,7 +290,7 @@ test('EMBED_MODEL_PROFILES, normalizeEmbeddingText, buildModelFingerprint, and r
 	})
 	try {
 		assert.equal(embedder.profile().key, 'default')
-		assert.equal(embedder.status().modelId, 'asuka812378/bilingual-e5-small-zh-en')
+		assert.equal(embedder.status().modelId, 'asuka812378/bilingual-e5-small-zh-en-v3')
 		const r1 = embedder.restartEmbedder('default')
 		assert.equal(r1.restarted, false)
 		const r2 = embedder.restartEmbedder('Xenova/jina-embeddings-v2-base-zh')
