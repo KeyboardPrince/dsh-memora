@@ -2,9 +2,11 @@
 
 import { extractFactsFromMarkdown } from './consolidate.js'
 import { stripInjectedBlocks } from './echo.js'
-import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
+import { extractRelativeDateAnchor } from './graph.js'
+import { parseTopicAuxRef, readMuseFile, resolveTopicLocation, resolveTopicSectionContent, searchMuseNotes } from './muse-files.js'
 import { isJunkRaw } from './noise.js'
 import { recallProfile } from './recall-presets.js'
+import { rerankProfileForPreset, stripTopicMarkdownForRerank } from './rerank-protocol.js'
 import { effectiveActivityTs, recencyMultiplier } from './retrieve.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON } from './scope.js'
 import { extractSearchTerms } from './tokenize.js'
@@ -577,7 +579,20 @@ function computeKeywordCoverage(haystack, queryTerms) {
 export function formatRecallInjection({ items = [], mode = 'systemPrompt' } = {}) {
 	const list = Array.isArray(items)
 		? items
-				.map((item) => (typeof item === 'string' ? item : (item?.line ?? item?.text ?? '')))
+				.map((item) => {
+					if (typeof item === 'string') return item
+					const base = String(item?.line ?? item?.text ?? '').trim()
+					if (
+						base !== '' &&
+						item?.kind === 'fact' &&
+						typeof item?.dateAnchor === 'string' &&
+						item.dateAnchor !== '' &&
+						!base.includes(item.dateAnchor)
+					) {
+						return base + ' [时间锚点: ' + item.dateAnchor + ']'
+					}
+					return base
+				})
 				.map((s) => String(s).trim())
 				.filter((s) => s !== '')
 		: []
@@ -621,24 +636,154 @@ export function formatObsoleteNotice(retiredItems = []) {
 	].join('\n')
 }
 
-function parseTopicAuxRef(refId) {
-	if (typeof refId !== 'string' || refId === '') return null
-	const clean = refId.startsWith('topic:') ? refId.slice(6) : refId
-	if (clean.startsWith('global:')) {
-		return { scope: 'global', topic: clean.slice(7) }
-	}
-	if (clean.startsWith('ws:')) {
-		const rest = clean.slice(3)
-		const sep = rest.indexOf(':')
-		if (sep > 0) return { scope: 'workspace', scopeKey: rest.slice(0, sep), topic: rest.slice(sep + 1) }
-	}
-	const colon = clean.indexOf(':')
-	if (colon > 0) return { scope: 'workspace', scopeKey: clean.slice(0, colon), topic: clean.slice(colon + 1) }
-	return { scope: 'global', topic: clean }
-}
-
 function normalizeFactText(value) {
 	return String(value ?? '').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+const NUMERIC_UNIT_RE =
+	/(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(ms|毫秒|seconds?|secs?|s(?![A-Za-z])|秒|minutes?|mins?|m(?![A-Za-z])|分钟|hours?|hrs?|h(?![A-Za-z])|小时|days?|d(?![A-Za-z])|天|kb|mb|gb|tb|%|times?|次|轮|levels?|层|tables?|张|devices?|台|records?|条)/gi
+const CONFIRM_PREFIX_RE = /(?:是不是|是否|还是|对不对|没错吧|confirm|is it|was it|still)\s*$/i
+const CONFIG_ENUM_RE = /\b(?:volatile-lru|allkeys-lru|allkeys-lfu|volatile-lfu|volatile-ttl|noeviction|acks=all|acks=1|argon2id|bcrypt|pbkdf2)\b/gi
+
+function normalizeUnitFamily(rawUnit) {
+	const u = String(rawUnit ?? '').toLowerCase()
+	if (u === 'ms' || u === '毫秒') return 'ms'
+	if (u === 's' || u === 'sec' || u === 'secs' || u === 'second' || u === 'seconds' || u === '秒') return 's'
+	if (u === 'm' || u === 'min' || u === 'mins' || u === 'minute' || u === 'minutes' || u === '分钟') return 'm'
+	if (u === 'h' || u === 'hr' || u === 'hrs' || u === 'hour' || u === 'hours' || u === '小时') return 'h'
+	if (u === 'd' || u === 'day' || u === 'days' || u === '天') return 'd'
+	if (u === 'kb' || u === 'mb' || u === 'gb' || u === 'tb' || u === '%') return u
+	if (u === '次' || u === '轮' || u === 'time' || u === 'times') return 'times'
+	if (u === '层' || u === 'level' || u === 'levels') return 'levels'
+	if (u === '张' || u === 'table' || u === 'tables') return 'tables'
+	if (u === '台' || u === 'device' || u === 'devices') return 'devices'
+	if (u === '条' || u === 'record' || u === 'records') return 'records'
+	return u
+}
+
+function extractNumericQuantities(text) {
+	const found = []
+	if (typeof text !== 'string' || text === '') return found
+	NUMERIC_UNIT_RE.lastIndex = 0
+	let m
+	while ((m = NUMERIC_UNIT_RE.exec(text)) !== null) {
+		const num = Number(m[1])
+		if (!Number.isFinite(num)) continue
+		found.push({ key: `${num}:${normalizeUnitFamily(m[2])}`, index: m.index })
+	}
+	return found
+}
+
+/**
+ * Return true when the user prompt already explicitly states the candidate fact's
+ * concrete numeric value + unit (or distinct config enum), indicating a follow-up
+ * troubleshooting question rather than an information-seeking query for that value.
+ */
+export function isFactAlreadyStatedInPrompt(promptText, factObject) {
+	if (typeof promptText !== 'string' || promptText.trim() === '' || typeof factObject !== 'string' || factObject.trim() === '') {
+		return false
+	}
+	const promptQuantities = extractNumericQuantities(promptText)
+	if (promptQuantities.length > 0) {
+		const objQuantities = extractNumericQuantities(factObject)
+		if (objQuantities.length > 0) {
+			const objKeySet = new Set(objQuantities.map((q) => q.key))
+			for (const pq of promptQuantities) {
+				if (!objKeySet.has(pq.key)) continue
+				const before = promptText.slice(Math.max(0, pq.index - 18), pq.index)
+				if (CONFIRM_PREFIX_RE.test(before)) continue
+				return true
+			}
+		}
+	}
+	const objEnums = new Set((factObject.match(CONFIG_ENUM_RE) || []).map((s) => s.toLowerCase()))
+	if (objEnums.size > 0) {
+		CONFIG_ENUM_RE.lastIndex = 0
+		let m
+		while ((m = CONFIG_ENUM_RE.exec(promptText)) !== null) {
+			if (!objEnums.has(m[0].toLowerCase())) continue
+			const before = promptText.slice(Math.max(0, m.index - 18), m.index)
+			if (CONFIRM_PREFIX_RE.test(before)) continue
+			return true
+		}
+	}
+	return false
+}
+
+const TECH_COMPETITOR_FAMILIES = [
+	[
+		{ id: 'redis', re: /\bredis\b/i },
+		{ id: 'memcached', re: /\bmemcached\b/i },
+		{ id: 'valkey', re: /\bvalkey\b/i },
+		{ id: 'dragonfly', re: /\bdragonfly\b/i },
+	],
+	[
+		{ id: 'kafka', re: /\bkafka\b/i },
+		{ id: 'rabbitmq', re: /\brabbitmq\b/i },
+		{ id: 'rocketmq', re: /\brocketmq\b/i },
+		{ id: 'pulsar', re: /\bpulsar\b/i },
+		{ id: 'nats', re: /\bnats\b/i },
+	],
+	[
+		{ id: 'nginx', re: /\bnginx\b/i },
+		{ id: 'haproxy', re: /\bhaproxy\b/i },
+		{ id: 'envoy', re: /\benvoy\b/i },
+		{ id: 'caddy', re: /\bcaddy\b/i },
+		{ id: 'traefik', re: /\btraefik\b/i },
+	],
+	[
+		{ id: 'postgres', re: /\b(?:postgresql|postgres)\b/i },
+		{ id: 'mysql', re: /\b(?:mysql|mariadb)\b/i },
+		{ id: 'clickhouse', re: /\bclickhouse\b/i },
+		{ id: 'mongodb', re: /\bmongodb\b/i },
+		{ id: 'sqlite', re: /\bsqlite\b/i },
+		{ id: 'dynamodb', re: /\bdynamodb\b/i },
+	],
+	[
+		{ id: 'oauth_self', re: /\b(?:oauth|keycloak)\b/i },
+		{ id: 'auth0', re: /\bauth0\b/i },
+		{ id: 'okta', re: /\bokta\b/i },
+	],
+	[
+		{ id: 'sentry', re: /\bsentry\b/i },
+		{ id: 'datadog', re: /\bdatadog\b/i },
+		{ id: 'newrelic', re: /\bnew\s*relic\b/i },
+	],
+	[
+		{ id: 'terraform', re: /\bterraform\b/i },
+		{ id: 'pulumi', re: /\bpulumi\b/i },
+		{ id: 'cloudformation', re: /\bcloudformation\b/i },
+	],
+]
+const COMPARE_OR_REPLACE_RE = /\b(?:instead\s+of|rather\s+than|versus|vs\.?)\b|相比|对比|区别|替代|换成/i
+
+/**
+ * Return true when the user asks about a specific technology/competitor entity X
+ * while the candidate memory belongs to a peer competitor Y in the same family
+ * and does not mention X (either Y is absent from the prompt, or the prompt
+ * explicitly contrasts/replaces Y with X).
+ */
+export function hasConflictingTechEntity(promptText, candHaystack) {
+	if (typeof promptText !== 'string' || promptText === '' || typeof candHaystack !== 'string' || candHaystack === '') {
+		return false
+	}
+	const isCompare = COMPARE_OR_REPLACE_RE.test(promptText)
+	for (const family of TECH_COMPETITOR_FAMILIES) {
+		const promptIds = []
+		const candIds = []
+		for (const item of family) {
+			if (item.re.test(promptText)) promptIds.push(item.id)
+			if (item.re.test(candHaystack)) candIds.push(item.id)
+		}
+		if (promptIds.length === 0 || candIds.length === 0) continue
+		const candSet = new Set(candIds)
+		const hasUnmatchedPromptEntity = promptIds.some((id) => !candSet.has(id))
+		if (!hasUnmatchedPromptEntity) continue
+		const promptSet = new Set(promptIds)
+		const candAlsoMentioned = candIds.some((id) => promptSet.has(id))
+		if (!candAlsoMentioned || isCompare) return true
+	}
+	return false
 }
 
 /** Build a canonical structural dedup key for a fact (`subject\0predicate\0object`). */
@@ -652,7 +797,7 @@ export function canonicalFactKey(fact) {
 }
 
 /** Build canonical fact keys from rendered standing memory plus structured mid-session visible delta facts. */
-export function buildStandingFactKeys(renderedStanding, visibleDeltaFacts = []) {
+export function buildStandingFactKeys(renderedStanding, visibleDeltaFacts = [], docState = null) {
 	const keys = new Set()
 	if (typeof renderedStanding === 'string' && renderedStanding.trim() !== '') {
 		const cleaned = renderedStanding
@@ -662,6 +807,23 @@ export function buildStandingFactKeys(renderedStanding, visibleDeltaFacts = []) 
 		for (const f of extractFactsFromMarkdown(cleaned, '全局偏好')) {
 			const k = canonicalFactKey(f)
 			if (k) keys.add(k)
+		}
+	}
+	if (docState && typeof docState === 'object') {
+		if (typeof docState.globalMemory === 'string' && docState.globalMemory.trim() !== '') {
+			for (const f of extractFactsFromMarkdown(docState.globalMemory, '全局偏好')) {
+				const k = canonicalFactKey(f)
+				if (k) keys.add(k)
+			}
+		}
+		if (typeof docState.workspaceMemory === 'string' && docState.workspaceMemory.trim() !== '') {
+			const wsSubject = typeof docState.workspaceName === 'string' && docState.workspaceName.trim() !== ''
+				? docState.workspaceName.trim()
+				: '全局偏好'
+			for (const f of extractFactsFromMarkdown(docState.workspaceMemory, wsSubject)) {
+				const k = canonicalFactKey(f)
+				if (k) keys.add(k)
+			}
 		}
 	}
 	if (Array.isArray(visibleDeltaFacts)) {
@@ -809,9 +971,17 @@ export function buildProactiveRecall(options = {}) {
 			return
 		}
 		if (Number.isFinite(cand.vectorSim) && (!Number.isFinite(prev.vectorSim) || cand.vectorSim > prev.vectorSim)) {
+			const betterVector = Number.isFinite(prev.vectorSim) && cand.vectorSim > prev.vectorSim
 			prev.vectorSim = cand.vectorSim
 			if (Number.isFinite(cand.zScore)) prev.zScore = cand.zScore
 			if (Number.isFinite(cand.corpusSize)) prev.corpusSize = cand.corpusSize
+			if (cand.kind === 'topic' && cand.fromAuxVector === true && (betterVector || prev.fromAuxVector === true)) {
+				if (cand.line) prev.line = cand.line
+				if (cand.rawText) prev.rawText = cand.rawText
+				if (cand.haystack) prev.haystack = cand.haystack
+				if (cand.fieldText) prev.fieldText = cand.fieldText
+				if (cand.sectionHeading !== undefined) prev.sectionHeading = cand.sectionHeading
+			}
 		}
 		if (Number.isFinite(cand.bm25Score) && (!Number.isFinite(prev.bm25Score) || cand.bm25Score > prev.bm25Score)) {
 			prev.bm25Score = cand.bm25Score
@@ -824,6 +994,15 @@ export function buildProactiveRecall(options = {}) {
 		}
 		if (cand.fieldText && !prev.fieldText) {
 			prev.fieldText = cand.fieldText
+		}
+		if (cand.objectText && !prev.objectText) {
+			prev.objectText = cand.objectText
+		}
+		if (cand.dateAnchor && !prev.dateAnchor) {
+			prev.dateAnchor = cand.dateAnchor
+		}
+		if (cand.sectionHeading && !prev.sectionHeading) {
+			prev.sectionHeading = cand.sectionHeading
 		}
 	}
 
@@ -855,12 +1034,14 @@ export function buildProactiveRecall(options = {}) {
 					scopeKind: f.scopeKind ?? 'person',
 					ts: fTs,
 					line: fPrefix + clipOneLine(f.summary, 150),
+					objectText: typeof f.object === 'string' ? f.object : '',
 					haystack: [f.subject, f.predicate, f.object, f.summary].filter(Boolean).join(' '),
 					fieldText: [f.subject, f.predicate].filter(Boolean).join(' '),
 					bm25Score: Number.isFinite(f.bm25Score) ? f.bm25Score : null,
 					vectorSim: null,
 					zScore: null,
 					corpusSize: 0,
+					...(f.dateAnchor ? { dateAnchor: f.dateAnchor } : {}),
 				})
 			}
 		} catch {
@@ -913,7 +1094,7 @@ export function buildProactiveRecall(options = {}) {
 				vector: queryVector,
 				scope,
 				refTypes: ['fact', 'topic'],
-				limit: 10,
+				limit: 14,
 				minScore: Math.max(0.4, profile.vectorSim - 0.02),
 				includePerson: true,
 			})
@@ -935,6 +1116,8 @@ export function buildProactiveRecall(options = {}) {
 							const rTs = row.validFrom ?? row.eventTs ?? hit.ts ?? nowMs
 							const rDate = formatDateShort(rTs)
 							const rPrefix = rDate ? '[事实 ' + row.id + ' ' + rDate + '] ' : '[事实 ' + row.id + '] '
+							const anchorTs = Number.isFinite(row.eventTs) && row.eventTs > 0 ? row.eventTs : row.validFrom
+							const dateAnchor = extractRelativeDateAnchor(row.summary || row.object, anchorTs)
 							mergeCandidate({
 								ref,
 								kind: 'fact',
@@ -942,11 +1125,13 @@ export function buildProactiveRecall(options = {}) {
 								scopeKind: row.scopeKind ?? 'person',
 								ts: rTs,
 								line: rPrefix + clipOneLine(row.summary, 150),
+								objectText: typeof row.object === 'string' ? row.object : '',
 								haystack: [row.subject, row.predicate, row.object, row.summary].filter(Boolean).join(' '),
 								fieldText: [row.subject, row.predicate].filter(Boolean).join(' '),
 								vectorSim: hit.similarity,
 								zScore: hit.zScore,
 								corpusSize: hit.corpusSize,
+								...(dateAnchor ? { dateAnchor } : {}),
 							})
 						}
 					}
@@ -954,12 +1139,29 @@ export function buildProactiveRecall(options = {}) {
 					const parsed = parseTopicAuxRef(hit.refId)
 					if (!parsed) continue
 					const ref = 'topic:' + parsed.scope + ':' + parsed.topic
-					if (byRef.has(ref)) {
+					const prevEntry = byRef.get(ref)
+					if (prevEntry && Number.isFinite(prevEntry.vectorSim) && prevEntry.vectorSim >= hit.similarity) {
+						continue
+					}
+					if (prevEntry && prevEntry.fromAuxVector !== true) {
+						let matchedHeading = null
+						if (parsed.sectionIndex !== null && home) {
+							const loc = resolveTopicLocation(
+								home,
+								parsed.scope === 'workspace' ? { scopeKey: parsed.scopeKey, topic: parsed.topic } : { topic: parsed.topic },
+							)
+							const file = loc ? readMuseFile(loc.path) : null
+							if (file && file.exists) {
+								const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex)
+								if (sec.heading) matchedHeading = sec.heading
+							}
+						}
 						mergeCandidate({
 							ref,
 							vectorSim: hit.similarity,
 							zScore: hit.zScore,
 							corpusSize: hit.corpusSize,
+							...(matchedHeading ? { sectionHeading: matchedHeading } : {}),
 						})
 					} else if (home) {
 						const loc = resolveTopicLocation(
@@ -968,18 +1170,22 @@ export function buildProactiveRecall(options = {}) {
 						)
 						const file = loc ? readMuseFile(loc.path) : null
 						if (file && file.exists) {
+							const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex)
+							const headingLabel = sec.heading ? ' > ' + sec.heading : ''
 							mergeCandidate({
 								ref,
 								kind: 'topic',
 								topic: parsed.topic,
+								sectionHeading: sec.heading,
 								topicScope: parsed.scope,
 								topicScopeKey: parsed.scope === 'workspace' ? parsed.scopeKey : 'person',
 								scopeKind: parsed.scope === 'workspace' ? 'project' : 'person',
 								ts: file.updatedAt ?? hit.ts ?? nowMs,
-								rawText: file.content,
-								line: '[专题:' + parsed.topic + '] ' + clipOneLine(file.content, 150),
-								haystack: parsed.topic + ' ' + file.content,
-								fieldText: parsed.topic,
+								rawText: sec.fullText,
+								line: '[专题:' + parsed.topic + headingLabel + '] ' + focusExcerptOneLine(sec.body, specificTerms, 150),
+								haystack: [parsed.topic, sec.heading, sec.body].filter(Boolean).join(' '),
+								fieldText: [parsed.topic, sec.heading].filter(Boolean).join(' '),
+								fromAuxVector: true,
 								vectorSim: hit.similarity,
 								zScore: hit.zScore,
 								corpusSize: hit.corpusSize,
@@ -1016,8 +1222,15 @@ export function buildProactiveRecall(options = {}) {
 	if (rankedBm25Facts[1]) bm25RankBonusByRef.set(rankedBm25Facts[1].ref, 0.03)
 
 	// Unified cross-corpus scoring & calibrated evidence gate (identical for normal & explicit recall).
+	const cleanedPromptForGuards = cleanPromptText(gateText)
 	const scored = []
 	for (const cand of byRef.values()) {
+		if (cand.kind === 'fact' && cand.objectText && isFactAlreadyStatedInPrompt(cleanedPromptForGuards, cand.objectText)) {
+			continue
+		}
+		if (hasConflictingTechEntity(cleanedPromptForGuards, cand.haystack)) {
+			continue
+		}
 		const haystackLower = String(cand.haystack ?? '').toLowerCase()
 		const fieldLower = String(cand.fieldText ?? '').toLowerCase()
 
@@ -1154,6 +1367,239 @@ export function buildProactiveRecall(options = {}) {
 	const block = formatRecallInjection({ items: kept, mode })
 	const clues = kept.map((k) => ({ ref: k.ref, text: k.line }))
 	return withDebug({ block, refs, clues, items: kept })
+}
+
+/** Format a candidate's clean text representation for Cross-Encoder pair scoring. */
+export function formatCandidateForRerank(item) {
+	if (!item || typeof item !== 'object') return ''
+	if (typeof item.rerankDoc === 'string' && item.rerankDoc.trim() !== '') return item.rerankDoc.trim()
+	if (item.kind === 'topic') {
+		const raw = [item.topic || '', item.rawText || item.line || ''].filter(Boolean).join(' ')
+		return stripTopicMarkdownForRerank(raw)
+	}
+	const line = String(item.line ?? '').replace(/^\[事实\s+[^\]]+\]\s*/, '').trim()
+	return line || String(item.haystack ?? '').slice(0, 220)
+}
+
+/**
+ * Collect wide vector candidates (facts + topics) for second-stage Cross-Encoder reranking,
+ * pre-filtered by standing facts, mutes, already-injected refs, and Phase 1 hard guards.
+ */
+export function collectWideRerankCandidates(options = {}) {
+	const prompt = typeof options.prompt === 'string' ? options.prompt : ''
+	const gateText = typeof options.gateText === 'string' && options.gateText !== '' ? options.gateText : prompt
+	if (!shouldProactiveRecall(gateText)) return []
+	const store = options.store ?? null
+	const queryVector = options.queryVector
+	const hasQueryVector = ArrayBuffer.isView(queryVector) || (Array.isArray(queryVector) && queryVector.length > 0)
+	if (!store || !hasQueryVector || typeof store.searchAuxByVector !== 'function') return []
+
+	const home = options.home
+	const requestedScope = options.scope
+	const scope =
+		requestedScope?.kind === 'project' || requestedScope?.kind === 'person'
+			? requestedScope
+			: { kind: SCOPE_PERSON, key: PERSON_SCOPE_KEY }
+	const buffer = options.buffer ?? null
+	const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
+	const turnId = typeof options.turnId === 'string' ? options.turnId : ''
+	const nowMs = Number.isFinite(options.now) ? options.now : Date.now()
+	const rProf = rerankProfileForPreset(options.recallPreset)
+	const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 5
+	const standingFactKeys = options.standingFactKeys instanceof Set ? options.standingFactKeys : null
+	const mutedRefs = new Set(
+		(Array.isArray(options.mutedRefs) ? options.mutedRefs : [])
+			.filter((ref) => typeof ref === 'string' && ref.trim() !== '')
+			.map((ref) => ref.trim()),
+	)
+	const alreadyInjected = (refKey) => {
+		if (!buffer || !sessionId || typeof buffer.hasInjectedAllRefs !== 'function') return false
+		return buffer.hasInjectedAllRefs(sessionId, [refKey], turnId)
+	}
+
+	const cleanedWindow = cleanPromptText(gateText)
+	const query = extractRecallQuery(gateText)
+	const specificTerms = extractSpecificQueryTerms(query)
+
+	let auxHits = []
+	try {
+		auxHits = store.searchAuxByVector({
+			vector: queryVector,
+			scope,
+			refTypes: ['fact', 'topic'],
+			limit: limit + 10,
+			minScore: rProf.minAuxSim,
+			includePerson: true,
+		})
+	} catch {
+		return []
+	}
+
+	const out = []
+	const seen = new Set()
+	for (const hit of auxHits) {
+		if (out.length >= limit) break
+		if (hit.refType === 'fact') {
+			const ref = 'fact:' + hit.refId
+			if (seen.has(ref) || mutedRefs.has(ref) || alreadyInjected(ref) || !store.db) continue
+			const row = store.db
+				.prepare('SELECT id, scope_kind AS scopeKind, subject, predicate, object, summary, valid_from AS validFrom, event_ts AS eventTs FROM mem_fact WHERE id = ? AND valid_to IS NULL')
+				.get(hit.refId)
+			if (!row) continue
+			const fk = canonicalFactKey(row)
+			if (standingFactKeys && fk && standingFactKeys.has(fk)) continue
+			const haystack = [row.subject, row.predicate, row.object, row.summary].filter(Boolean).join(' ')
+			if (row.object && isFactAlreadyStatedInPrompt(cleanedWindow, row.object)) continue
+			if (hasConflictingTechEntity(cleanedWindow, haystack)) continue
+			const rTs = row.validFrom ?? row.eventTs ?? hit.ts ?? nowMs
+			const rDate = formatDateShort(rTs)
+			const rPrefix = rDate ? '[事实 ' + row.id + ' ' + rDate + '] ' : '[事实 ' + row.id + '] '
+			const lower = haystack.toLowerCase()
+			let specificHits = 0
+			for (const t of specificTerms) {
+				if (lower.includes(t.toLowerCase())) specificHits += 1
+			}
+			const anchorTs = Number.isFinite(row.eventTs) && row.eventTs > 0 ? row.eventTs : row.validFrom
+			const dateAnchor = extractRelativeDateAnchor(row.summary || row.object, anchorTs)
+			seen.add(ref)
+			out.push({
+				ref,
+				kind: 'fact',
+				factKey: fk,
+				scopeKind: row.scopeKind ?? 'person',
+				ts: rTs,
+				line: rPrefix + clipOneLine(row.summary, 150),
+				objectText: typeof row.object === 'string' ? row.object : '',
+				haystack,
+				rerankDoc: String(row.summary || `${row.subject} · ${row.predicate}：${row.object}`).trim(),
+				bestWindow: cleanedWindow || gateText,
+				vectorSim: hit.similarity,
+				specificHits,
+				...(dateAnchor ? { dateAnchor } : {}),
+			})
+		} else if (hit.refType === 'topic' && home) {
+			const parsed = parseTopicAuxRef(hit.refId)
+			if (!parsed) continue
+			const ref = 'topic:' + parsed.scope + ':' + parsed.topic
+			if (seen.has(ref) || mutedRefs.has(ref) || alreadyInjected(ref)) continue
+			const loc = resolveTopicLocation(
+				home,
+				parsed.scope === 'workspace' ? { scopeKey: parsed.scopeKey, topic: parsed.topic } : { topic: parsed.topic },
+			)
+			const file = loc ? readMuseFile(loc.path) : null
+			if (!file || !file.exists) continue
+			const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex)
+			const haystack = [parsed.topic, sec.heading, sec.body].filter(Boolean).join(' ')
+			if (hasConflictingTechEntity(cleanedWindow, haystack)) continue
+			const lower = haystack.toLowerCase()
+			let specificHits = 0
+			for (const t of specificTerms) {
+				if (lower.includes(t.toLowerCase())) specificHits += 1
+			}
+			const headingLabel = sec.heading ? ' > ' + sec.heading : ''
+			seen.add(ref)
+			out.push({
+				ref,
+				kind: 'topic',
+				topic: parsed.topic,
+				sectionHeading: sec.heading,
+				topicScope: parsed.scope,
+				topicScopeKey: parsed.scope === 'workspace' ? parsed.scopeKey : 'person',
+				scopeKind: parsed.scope === 'workspace' ? 'project' : 'person',
+				ts: file.updatedAt ?? hit.ts ?? nowMs,
+				rawText: sec.fullText,
+				line: '[专题:' + parsed.topic + headingLabel + '] ' + focusExcerptOneLine(sec.body, specificTerms, 150),
+				haystack,
+				rerankDoc: stripTopicMarkdownForRerank(haystack),
+				bestWindow: cleanedWindow || gateText,
+				vectorSim: hit.similarity,
+				specificHits,
+			})
+		}
+	}
+	return out
+}
+
+/**
+ * Dual-channel Cross-Encoder adjudication over Phase 1 base items and wide candidates:
+ * - If `ceProbsByRef` is null (CE disabled/downloading/timed out), returns `baseItems` unchanged.
+ * - Channel A (base items): kept when `ceProb >= keepTh`, or strong-lexical exemption
+ *   (`specificHits >= 2 && ceProb >= strongLexKeepTh`).
+ * - Channel B (wide non-base candidates): rescued when `ceProb >= rescueTh`; if Channel A
+ *   already retained items, Channel B only appends peers with `ceProb >= topCeProb * rescueMultiRatio`.
+ * - Deduplicates via `deduplicateSemanticItems` and enforces `maxClues` / `maxChars`.
+ */
+export function adjudicateProactiveWithRerank(options = {}) {
+	const baseItems = Array.isArray(options.baseItems) ? options.baseItems : []
+	const wideCandidates = Array.isArray(options.wideCandidates) ? options.wideCandidates : []
+	const ceProbsByRef = options.ceProbsByRef instanceof Map ? options.ceProbsByRef : null
+	if (ceProbsByRef === null) return baseItems
+
+	const profile = recallProfile(options.recallPreset)
+	const rProf = rerankProfileForPreset(options.recallPreset)
+	const maxClues = Number.isInteger(options.maxClues) && options.maxClues > 0 ? options.maxClues : profile.maxClues
+	const maxChars = Number.isInteger(options.maxChars) && options.maxChars > 60 ? options.maxChars : profile.maxChars
+
+	const baseRefSet = new Set(baseItems.map((it) => it.ref))
+	const retainedA = []
+	let topACe = 0
+	for (const item of baseItems) {
+		const prob = ceProbsByRef.get(item.ref)
+		if (!Number.isFinite(prob)) {
+			// If CE did not score this base item, preserve it conservatively.
+			retainedA.push(item)
+			continue
+		}
+		const strongLexExempt = (item.specificHits ?? 0) >= 2 && prob >= rProf.strongLexKeepTh
+		if (prob >= rProf.keepTh || strongLexExempt) {
+			if (prob > topACe) topACe = prob
+			retainedA.push({ ...item, ceProb: prob, rerankConfirmed: true, evidenceScore: Math.max(item.evidenceScore ?? 0, prob), finalScore: Math.max(item.finalScore ?? 0, prob) })
+		}
+	}
+
+	const rescuedB = []
+	for (const cand of wideCandidates) {
+		if (!cand || !cand.ref || baseRefSet.has(cand.ref)) continue
+		const prob = ceProbsByRef.get(cand.ref)
+		if (!Number.isFinite(prob) || prob < rProf.rescueTh) continue
+		if (retainedA.length > 0 && topACe > 0 && prob < topACe * rProf.rescueMultiRatio) continue
+		rescuedB.push({
+			...cand,
+			ceProb: prob,
+			evidenceScore: prob,
+			finalScore: prob,
+			reasonKind: 'rerank',
+		})
+	}
+	rescuedB.sort((a, b) => (b.ceProb ?? 0) - (a.ceProb ?? 0) || (b.vectorSim ?? 0) - (a.vectorSim ?? 0))
+
+	// When Channel A is empty, keep only top rescue plus close peers within rescueMultiRatio.
+	const filteredB = []
+	if (rescuedB.length > 0) {
+		const bestB = rescuedB[0].ceProb ?? 0
+		for (let i = 0; i < rescuedB.length; i += 1) {
+			if (i === 0 || (rescuedB[i].ceProb ?? 0) >= bestB * rProf.rescueMultiRatio) {
+				filteredB.push(rescuedB[i])
+			}
+		}
+	}
+
+	const merged = deduplicateSemanticItems([...retainedA, ...filteredB])
+	if (merged.length === 0) return []
+	merged.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
+
+	const kept = []
+	let usedChars = 0
+	for (let i = 0; i < merged.length; i += 1) {
+		if (kept.length >= maxClues) break
+		const item = merged[i]
+		const bullet = '- ' + item.line
+		const len = Array.from(bullet).length + 1
+		if (kept.length > 0 && usedChars + len > maxChars) break
+		kept.push(item)
+		usedChars += len
+	}
+	return kept
 }
 
 /** Run high-confidence, deduplicated proactive recall for the current turn. */

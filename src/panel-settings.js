@@ -99,6 +99,7 @@ function normalizePanelSettings(parsed) {
 			? true
 			: parsed.autoConsolidate !== false && parsed.idleMaintenance !== false
 	const proactiveRecall = parsed === null ? true : parsed.proactiveRecall !== false
+	const proactiveRerankEnabled = parsed === null ? true : parsed.proactiveRerankEnabled !== false
 	const rawKeepDays = parsed === null ? DEFAULT_RAW_KEEP_DAYS : normalizeRawKeepDays(parsed.rawKeepDays)
 	const trashDays =
 		parsed !== null && Number.isInteger(parsed.trashDays) && parsed.trashDays >= 0 ? parsed.trashDays : 30
@@ -117,6 +118,7 @@ function normalizePanelSettings(parsed) {
 		autoConsolidate,
 		idleMaintenance: autoConsolidate,
 		proactiveRecall,
+		proactiveRerankEnabled,
 		recallPreset,
 		recallMutedRefs,
 		dreamModel,
@@ -205,6 +207,7 @@ export function writePanelSettings(patch, homeOrOptions) {
 		next.idleMaintenance = patch.autoConsolidate
 	}
 	if (typeof patch?.proactiveRecall === 'boolean') next.proactiveRecall = patch.proactiveRecall
+	if (typeof patch?.proactiveRerankEnabled === 'boolean') next.proactiveRerankEnabled = patch.proactiveRerankEnabled
 	if (typeof patch?.idleMaintenance === 'boolean') {
 		next.idleMaintenance = patch.idleMaintenance
 		next.autoConsolidate = patch.idleMaintenance

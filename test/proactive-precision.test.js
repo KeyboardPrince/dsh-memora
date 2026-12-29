@@ -15,6 +15,8 @@ import {
 	deduplicateSemanticItems,
 	focusExcerptOneLine,
 	formatRecallInjection,
+	hasConflictingTechEntity,
+	isFactAlreadyStatedInPrompt,
 	shouldProactiveRecall,
 } from '../src/proactive.js'
 
@@ -615,5 +617,82 @@ describe('Task 5: progressive-disclosure prompt and tool descriptions', () => {
 		const sysBlock = formatRecallInjection({ items: ['[事实 1] SQLite WAL · busy_timeout：5000ms'], mode: 'systemPrompt' })
 		assert.ok(msgBlock.includes('仅含事实/专题；查历史原话与工程记录请调 mind_memory_search'))
 		assert.ok(sysBlock.includes('仅含事实/专题；查历史原话与工程记录请调 mind_memory_search'))
+	})
+})
+
+describe('Task 6: numeric redundancy suppression and competitor entity guards', () => {
+	it('isFactAlreadyStatedInPrompt suppresses already-stated numeric+unit values across ZH/EN units but preserves confirmation questions', () => {
+		assert.equal(isFactAlreadyStatedInPrompt('PostgreSQL 慢查询阈值设 300ms 打出来全是全表扫描，怎么建索引？', '300ms via log_min_duration_statement'), true)
+		assert.equal(isFactAlreadyStatedInPrompt('上次定过 Kafka order topic 保留 7 天，为什么磁盘还是满了？', '7 days with snappy compression'), true)
+		assert.equal(isFactAlreadyStatedInPrompt('Redis 淘汰策略已经配成 volatile-lru 了，为什么内存还是爆了？', 'volatile-lru with 2GB cap'), true)
+		assert.equal(isFactAlreadyStatedInPrompt('我们 PostgreSQL 慢查询阈值是不是 300ms？', '300ms via log_min_duration_statement'), false)
+		assert.equal(isFactAlreadyStatedInPrompt('PostgreSQL 慢查询阈值配了多少毫秒？', '300ms via log_min_duration_statement'), false)
+		assert.equal(isFactAlreadyStatedInPrompt('Nginx 配了 25MB 上传上限，为什么传 10MB 报 413？', '25MB via client_max_body_size'), true)
+	})
+
+	it('hasConflictingTechEntity blocks peer competitor queries and explicit contrast questions without harming normal queries', () => {
+		assert.equal(hasConflictingTechEntity('How do we configure eviction policy in Memcached?', 'Redis eviction policy volatile-lru'), true)
+		assert.equal(hasConflictingTechEntity('How do we configure eviction policy in Memcached instead of Redis?', 'Redis eviction policy volatile-lru'), true)
+		assert.equal(hasConflictingTechEntity('Pulumi 和 Terraform 相比状态锁有什么区别？', 'Terraform backend state lock DynamoDB'), true)
+		assert.equal(hasConflictingTechEntity('RabbitMQ 死信队列保留时间怎么配？', 'Kafka order topic retention 7 days'), true)
+		assert.equal(hasConflictingTechEntity('What eviction policy is configured on our Redis session nodes?', 'Redis eviction policy volatile-lru'), false)
+		assert.equal(hasConflictingTechEntity('How does Nginx keep idle upstream connections alive?', 'Nginx upstream keepalive 65s'), false)
+	})
+
+	it('buildProactiveRecall applies both guards end-to-end on stored facts', () => {
+		const env = createTempMindEnv('dsh-prec-t6-guards-')
+		const store = env.trackHandle(openStore(env.dbPath))
+		try {
+			const fRedis = store.upsertFact({
+				scopeKind: 'project',
+				scopeKey: 'proj_a',
+				subject: 'Redis',
+				predicate: 'eviction policy',
+				object: 'volatile-lru with 2GB cap',
+				summary: 'Redis · eviction policy：volatile-lru with 2GB cap',
+			})
+			const fPg = store.upsertFact({
+				scopeKind: 'project',
+				scopeKey: 'proj_a',
+				subject: 'PostgreSQL',
+				predicate: 'slow query threshold',
+				object: '300ms via log_min_duration_statement',
+				summary: 'PostgreSQL · slow query threshold：300ms via log_min_duration_statement',
+			})
+			store.upsertAuxEmbedding({ refType: 'fact', refId: String(fRedis.id), scopeKind: 'project', scopeKey: 'proj_a', embedding: new Float32Array([1, 0, 0, 0]), ts: Date.now() })
+			store.upsertAuxEmbedding({ refType: 'fact', refId: String(fPg.id), scopeKind: 'project', scopeKey: 'proj_a', embedding: new Float32Array([0, 1, 0, 0]), ts: Date.now() })
+
+			// Already stated 300ms -> suppressed
+			const r1 = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'PostgreSQL 慢查询阈值设 300ms 为什么还是全表扫描？',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([0, 1, 0, 0]),
+			})
+			assert.equal(r1.refs.length, 0)
+
+			// Asking Memcached instead of Redis -> suppressed
+			const r2 = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'How do we configure eviction policy in Memcached instead of Redis?',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+			})
+			assert.equal(r2.refs.length, 0)
+
+			// Normal query for Redis eviction policy -> still recalled!
+			const r3 = buildProactiveRecall({
+				store,
+				home: env.home,
+				prompt: 'What eviction policy is configured on our Redis nodes?',
+				scope: { kind: 'project', key: 'proj_a' },
+				queryVector: new Float32Array([1, 0, 0, 0]),
+			})
+			assert.ok(r3.refs.includes('fact:' + fRedis.id))
+		} finally {
+			env.cleanup()
+		}
 	})
 })
