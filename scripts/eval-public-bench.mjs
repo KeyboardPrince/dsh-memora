@@ -18,10 +18,11 @@
  *   node scripts/eval-public-bench.mjs --scale short --suite longmemeval --llm-judge
  *   node scripts/eval-public-bench.mjs --scale long --limit 50
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
+import { DEFAULT_RERANK_MODEL_ID, DEFAULT_RERANK_THREADS } from '../src/rerank-protocol.js'
 import { searchRaws } from '../src/retrieve.js'
 import { SCOPE_PROJECT } from '../src/scope.js'
 import { openStore } from '../src/store.js'
@@ -29,6 +30,7 @@ import {
 	assertSafeEvalCacheDir,
 	createEvalEmbedder,
 	DEFAULT_EVAL_MIRROR,
+	importTransformersPackage,
 	resolveEvalCacheDir,
 } from './eval-embedder.mjs'
 
@@ -104,6 +106,9 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 	const limit = limitRaw !== undefined ? Math.max(1, Number(limitRaw) || 1) : null
 	const judgeLimitRaw = flagValue(argv, '--judge-limit')
 	const judgeLimit = judgeLimitRaw !== undefined ? Math.max(1, Number(judgeLimitRaw) || 16) : 16
+	const rerankDir = flagValue(argv, '--rerank-dir') || null
+	const rerankTopNRaw = flagValue(argv, '--rerank-topn')
+	const rerankTopN = rerankTopNRaw !== undefined ? Math.max(5, Math.min(30, Number(rerankTopNRaw) || 10)) : 10
 	return {
 		scale,
 		suite,
@@ -113,6 +118,9 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 		datasetCacheDir: flagValue(argv, '--dataset-cache'),
 		mirror: flagValue(argv, '--mirror') || process.env.SOUL_EMBED_MIRROR || DEFAULT_EVAL_MIRROR,
 		offline: argv.includes('--offline'),
+		rerank: argv.includes('--rerank') || Boolean(rerankDir),
+		rerankDir,
+		rerankTopN,
 		llmJudge: argv.includes('--llm-judge'),
 		llmUrl: flagValue(argv, '--llm-url') || process.env.EVAL_LLM_BASE_URL || DEFAULT_LLM_URL,
 		llmModel: flagValue(argv, '--llm-model') || process.env.EVAL_LLM_MODEL || DEFAULT_LLM_MODEL,
@@ -120,6 +128,61 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 		judgeLimit,
 		jsonOut: flagValue(argv, '--json'),
 		help: argv.includes('--help') || argv.includes('-h'),
+	}
+}
+
+function sigmoid(x) {
+	return 1 / (1 + Math.exp(-x))
+}
+
+async function createEvalReranker({ modelDir, modelId, cacheDir, mirror, offline }) {
+	const tf = await importTransformersPackage()
+	if (!tf) throw new Error('@huggingface/transformers is required for --rerank')
+	let tempCache = null
+	let loadId = modelId || DEFAULT_RERANK_MODEL_ID
+	const host = mirror || process.env.SOUL_RERANK_MIRROR || DEFAULT_EVAL_MIRROR
+	tf.env.remoteHost = host.endsWith('/') ? host : host + '/'
+	if (modelDir) {
+		tempCache = mkdtempSync(join(tmpdir(), 'dsh-memora-pub-rerank-'))
+		loadId = 'local/bilingual-reranker-custom'
+		cpSync(resolve(modelDir), join(tempCache, 'local', 'bilingual-reranker-custom'), { recursive: true })
+		tf.env.localModelPath = tempCache
+		tf.env.allowRemoteModels = false
+		tf.env.allowLocalModels = true
+	} else {
+		const safeCache = resolveEvalCacheDir({ cacheDir })
+		tf.env.cacheDir = safeCache
+		tf.env.useFSCache = true
+		if (offline) {
+			tf.env.allowRemoteModels = false
+			tf.env.allowLocalModels = true
+		}
+	}
+	const localOpts = modelDir || offline ? { local_files_only: true } : undefined
+	const tokenizer = await tf.AutoTokenizer.from_pretrained(loadId, localOpts)
+	const model = await tf.AutoModelForSequenceClassification.from_pretrained(loadId, {
+		dtype: 'q8',
+		...(localOpts || {}),
+		session_options: { intraOpNumThreads: DEFAULT_RERANK_THREADS, interOpNumThreads: 1 },
+	})
+	async function scorePairs(pairs) {
+		if (!pairs.length) return []
+		const inputs = await tokenizer(
+			pairs.map((p) => p.query),
+			{ text_pair: pairs.map((p) => p.doc), padding: true, truncation: true, max_length: 192 },
+		)
+		const out = await model({ input_ids: inputs.input_ids, attention_mask: inputs.attention_mask })
+		const data = out.logits.data
+		const probs = []
+		for (let i = 0; i < pairs.length; i += 1) probs.push(sigmoid(Number(data[i])))
+		return probs
+	}
+	return {
+		modelId: modelDir ? `local:${modelDir}` : loadId,
+		scorePairs,
+		close: () => {
+			if (tempCache) rmSync(tempCache, { recursive: true, force: true })
+		},
 	}
 }
 
@@ -319,7 +382,7 @@ async function runLlmQaAndJudge({ llmConfig, question, goldAnswer, isAbstention,
  *   selected positive sessions, selected abstention sessions, and extra distractor sessions.
  * - For `long` (s_cleaned.json): builds a per-question DB with each item's full ~40-session haystack.
  */
-async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llmConfig, judgeLimit }) {
+async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dataset, preset, limit, llmJudge, llmConfig, judgeLimit }) {
 	const t0 = Date.now()
 	const { selectedPos, selectedAbs } = sampleLongMemEval(dataset, {
 		positiveTarget: preset.lmePositive,
@@ -331,13 +394,15 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 	const baseNow = Date.parse('2026-06-01T00:00:00Z')
 
 	const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
+	const rerankAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0, topCeProbSum: 0, passAt50: 0 }
 	const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
 	const byType = new Map()
 	const missed = []
-	const absDiagnostics = { total: selectedAbs.length, highSimFalseHits: 0 }
+	const absDiagnostics = { total: selectedAbs.length, highSimFalseHits: 0, ceFalseHitAt50: 0, ceTopProbSum: 0 }
 	let totalIndexedTurns = 0
 	let totalEmbedMs = 0
 	let totalQueryMs = 0
+	let totalRerankMs = 0
 
 	const judgeQueue = []
 
@@ -385,6 +450,7 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 				vecIndex.push({ id, sessionId: t.sessionId, hasAnswer: t.hasAnswer, vec: vectors[i] })
 			}
 
+			const fetchLimit = reranker ? Math.max(5, rerankTopN) : 5
 			for (const item of posItems) {
 				const qStart = Date.now()
 				const qVec = await embedder.embedQuery(item.question)
@@ -395,16 +461,44 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 					includePerson: false,
 					queryVector: qVec,
 					minSimilarity: embedder.minSimilarity,
-					limit: 5,
+					limit: fetchLimit,
 					now: baseNow,
 				})
 				totalQueryMs += Date.now() - qStart
 
-				const rows = Array.isArray(res?.rows) ? res.rows : []
+				const allRows = Array.isArray(res?.rows) ? res.rows : []
+				const rows = allRows.slice(0, 5)
 				const targetSessions = new Set(item.answer_session_ids || [])
 				const hybridSessionIds = rows.map((r) => idMeta.get(r.id)?.sessionId)
 				const hm = computeRankMetrics(hybridSessionIds, targetSessions)
 				const hTurnHit = rows.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
+
+				let rm = null
+				let rTurnHit = 0
+				let rerankedTop5 = rows
+				if (reranker && allRows.length > 0) {
+					const rStart = Date.now()
+					const pairs = allRows.map((r) => ({
+						query: item.question,
+						doc: idMeta.get(r.id)?.text || r.text || '',
+					}))
+					const probs = await reranker.scorePairs(pairs)
+					totalRerankMs += Date.now() - rStart
+					const ranked = allRows
+						.map((r, idx) => ({ row: r, prob: probs[idx] ?? 0, idx }))
+						.sort((a, b) => (b.prob !== a.prob ? b.prob - a.prob : a.idx - b.idx))
+					rerankedTop5 = ranked.slice(0, 5).map((x) => x.row)
+					rm = computeRankMetrics(rerankedTop5.map((r) => idMeta.get(r.id)?.sessionId), targetSessions)
+					rTurnHit = rerankedTop5.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
+					const topProb = ranked[0]?.prob ?? 0
+					rerankAgg.r1 += rm.r1
+					rerankAgg.r3 += rm.r3
+					rerankAgg.r5 += rm.r5
+					rerankAgg.mrr += rm.mrr
+					rerankAgg.turnR5 += rTurnHit
+					rerankAgg.topCeProbSum += topProb
+					if (topProb >= 0.5) rerankAgg.passAt50 += 1
+				}
 
 				// Pure-vector top-5 ranking
 				const scored = vecIndex
@@ -427,13 +521,18 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 				vecAgg.turnR5 += vTurnHit
 
 				const qt = item.question_type || 'unknown'
-				if (!byType.has(qt)) byType.set(qt, { count: 0, hR5: 0, vR5: 0, hMrr: 0, vMrr: 0 })
+				if (!byType.has(qt)) byType.set(qt, { count: 0, hR5: 0, vR5: 0, hMrr: 0, vMrr: 0, rR1: 0, rR5: 0, rMrr: 0 })
 				const bucket = byType.get(qt)
 				bucket.count += 1
 				bucket.hR5 += hm.r5
 				bucket.vR5 += vm.r5
 				bucket.hMrr += hm.mrr
 				bucket.vMrr += vm.mrr
+				if (rm) {
+					bucket.rR1 += rm.r1
+					bucket.rR5 += rm.r5
+					bucket.rMrr += rm.mrr
+				}
 
 				if (hm.r5 === 0) {
 					missed.push({
@@ -469,10 +568,19 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 					includePerson: false,
 					queryVector: qVec,
 					minSimilarity: embedder.minSimilarity,
-					limit: 5,
+					limit: fetchLimit,
 					now: baseNow,
 				})
-				const rows = Array.isArray(res?.rows) ? res.rows : []
+				const allAbsRows = Array.isArray(res?.rows) ? res.rows : []
+				const rows = allAbsRows.slice(0, 5)
+				if (reranker && allAbsRows.length > 0) {
+					const probs = await reranker.scorePairs(
+						allAbsRows.map((r) => ({ query: item.question, doc: idMeta.get(r.id)?.text || r.text || '' })),
+					)
+					const maxProb = probs.reduce((a, b) => (b > a ? b : a), 0)
+					absDiagnostics.ceTopProbSum += maxProb
+					if (maxProb >= 0.5) absDiagnostics.ceFalseHitAt50 += 1
+				}
 				// Check if top pure-vector cosine on an unrelated session exceeds high threshold (0.72)
 				const ownSet = new Set(item.haystack_session_ids || [])
 				const maxUnrelatedSim = vecIndex.reduce((best, entry) => {
@@ -602,6 +710,7 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 		indexedTurns: totalIndexedTurns,
 		embedMsPerItem: totalIndexedTurns > 0 ? Number((totalEmbedMs / totalIndexedTurns).toFixed(2)) : 0,
 		queryMsAvg: n > 0 ? Number((totalQueryMs / n).toFixed(2)) : 0,
+		rerankMsAvg: reranker && n > 0 ? Number((totalRerankMs / n).toFixed(2)) : null,
 		elapsedMs: Date.now() - t0,
 		hybrid: {
 			recallAt1: rate(hybridAgg.r1, n),
@@ -610,6 +719,18 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 			turnRecallAt5: rate(hybridAgg.turnR5, n),
 			mrrAt5: rate(hybridAgg.mrr, n),
 		},
+		rerank: reranker
+			? {
+				topN: rerankTopN,
+				recallAt1: rate(rerankAgg.r1, n),
+				recallAt3: rate(rerankAgg.r3, n),
+				recallAt5: rate(rerankAgg.r5, n),
+				turnRecallAt5: rate(rerankAgg.turnR5, n),
+				mrrAt5: rate(rerankAgg.mrr, n),
+				topCeProbAvg: n > 0 ? Number((rerankAgg.topCeProbSum / n).toFixed(3)) : 0,
+				passAt50Rate: rate(rerankAgg.passAt50, n),
+			}
+			: null,
 		pureVector: {
 			recallAt1: rate(vecAgg.r1, n),
 			recallAt3: rate(vecAgg.r3, n),
@@ -620,6 +741,10 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 		abstention: {
 			total: absDiagnostics.total,
 			highSimUnrelatedRate: rate(absDiagnostics.highSimFalseHits, absDiagnostics.total),
+			ceFalseHitAt50Rate: reranker ? rate(absDiagnostics.ceFalseHitAt50, absDiagnostics.total) : null,
+			ceTopProbAvg: reranker && absDiagnostics.total > 0
+				? Number((absDiagnostics.ceTopProbSum / absDiagnostics.total).toFixed(3))
+				: null,
 		},
 		byQuestionType: typeBreakdown,
 		missedSample: missed.slice(0, 5),
@@ -627,7 +752,7 @@ async function evalLongMemEval({ embedder, dataset, preset, limit, llmJudge, llm
 	}
 }
 
-async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
+async function evalCoSQA({ embedder, reranker = null, rerankTopN = 10, testData, devData, preset, limit }) {
 	const t0 = Date.now()
 	const queryCount = Math.min(testData.length, limit !== null ? limit : preset.cosqaQueries)
 	const queries = testData.slice(0, queryCount)
@@ -665,9 +790,12 @@ async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
 		}
 
 		const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0 }
+		const rerankAgg = { r1: 0, r3: 0, r5: 0, mrr: 0 }
 		const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0 }
 		const missed = []
 		let totalQueryMs = 0
+		let totalRerankMs = 0
+		const fetchLimit = reranker ? Math.max(5, rerankTopN) : 5
 
 		for (const q of queries) {
 			const qStart = Date.now()
@@ -679,14 +807,30 @@ async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
 				includePerson: false,
 				queryVector: qVec,
 				minSimilarity: embedder.minSimilarity,
-				limit: 5,
+				limit: fetchLimit,
 				now: baseNow,
 			})
 			totalQueryMs += Date.now() - qStart
 
-			const rows = Array.isArray(res?.rows) ? res.rows : []
+			const allRows = Array.isArray(res?.rows) ? res.rows : []
+			const rows = allRows.slice(0, 5)
 			const targetSet = new Set([q.idx])
 			const hm = computeRankMetrics(rows.map((r) => idToIdx.get(r.id)), targetSet)
+
+			if (reranker && allRows.length > 0) {
+				const rStart = Date.now()
+				const probs = await reranker.scorePairs(allRows.map((r) => ({ query: q.doc, doc: r.text || '' })))
+				totalRerankMs += Date.now() - rStart
+				const ranked = allRows
+					.map((r, idx) => ({ row: r, prob: probs[idx] ?? 0, idx }))
+					.sort((a, b) => (b.prob !== a.prob ? b.prob - a.prob : a.idx - b.idx))
+					.slice(0, 5)
+				const rm = computeRankMetrics(ranked.map((x) => idToIdx.get(x.row.id)), targetSet)
+				rerankAgg.r1 += rm.r1
+				rerankAgg.r3 += rm.r3
+				rerankAgg.r5 += rm.r5
+				rerankAgg.mrr += rm.mrr
+			}
 
 			const scored = vecIndex
 				.map((entry) => ({ idx: entry.idx, sim: cosine(qVec, entry.vec) }))
@@ -720,6 +864,7 @@ async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
 			corpusSize: corpus.length,
 			embedMsPerItem: corpus.length > 0 ? Number((totalEmbedMs / corpus.length).toFixed(2)) : 0,
 			queryMsAvg: n > 0 ? Number((totalQueryMs / n).toFixed(2)) : 0,
+			rerankMsAvg: reranker && n > 0 ? Number((totalRerankMs / n).toFixed(2)) : null,
 			elapsedMs: Date.now() - t0,
 			hybrid: {
 				recallAt1: rate(hybridAgg.r1, n),
@@ -727,6 +872,15 @@ async function evalCoSQA({ embedder, testData, devData, preset, limit }) {
 				recallAt5: rate(hybridAgg.r5, n),
 				mrrAt5: rate(hybridAgg.mrr, n),
 			},
+			rerank: reranker
+				? {
+					topN: rerankTopN,
+					recallAt1: rate(rerankAgg.r1, n),
+					recallAt3: rate(rerankAgg.r3, n),
+					recallAt5: rate(rerankAgg.r5, n),
+					mrrAt5: rate(rerankAgg.mrr, n),
+				}
+				: null,
 			pureVector: {
 				recallAt1: rate(vecAgg.r1, n),
 				recallAt3: rate(vecAgg.r3, n),
@@ -848,72 +1002,109 @@ async function main() {
 	}
 
 	const llmConfig = { url: args.llmUrl, model: args.llmModel, apiKey: args.llmKey }
-	const allResults = []
-
-	for (const selector of args.models) {
-		console.log(`\n[model] Loading "${selector}" (cache=${modelCacheDir}) ...`)
-		const embedder = await createEvalEmbedder({
-			profile: selector,
+	let reranker = null
+	if (args.rerank) {
+		console.log(`[rerank] Loading second-stage CE (${args.rerankDir || DEFAULT_RERANK_MODEL_ID}, topN=${args.rerankTopN}) ...`)
+		reranker = await createEvalReranker({
+			modelDir: args.rerankDir,
 			cacheDir: modelCacheDir,
 			mirror: args.mirror,
 			offline: args.offline,
-			requireRealModel: true,
 		})
-		console.log(
-			`[model] Ready: ${embedder.modelId} (dim=${embedder.dim}, pooling=${embedder.profile.pooling}, minSim=${embedder.minSimilarity})`,
-		)
-		const suites = []
-		try {
-			if (lmeData) {
-				const lmeRes = await evalLongMemEval({
-					embedder,
-					dataset: lmeData,
-					preset,
-					limit: args.limit,
-					llmJudge: args.llmJudge,
-					llmConfig,
-					judgeLimit: args.judgeLimit,
-				})
-				suites.push(lmeRes)
-				console.log(
-					`  [LongMemEval] pos=${lmeRes.positiveQueries} abs=${lmeRes.abstentionQueries} turns=${lmeRes.indexedTurns} | ` +
-						`Hybrid R@1=${pct(lmeRes.hybrid.recallAt1)} R@3=${pct(lmeRes.hybrid.recallAt3)} R@5=${pct(lmeRes.hybrid.recallAt5)} MRR=${lmeRes.hybrid.mrrAt5.toFixed(3)} | ` +
-						`Vec R@5=${pct(lmeRes.pureVector.recallAt5)} MRR=${lmeRes.pureVector.mrrAt5.toFixed(3)}`,
-				)
-				if (lmeRes.llmJudge) {
+		console.log(`[rerank] Ready: ${reranker.modelId}`)
+	}
+	const allResults = []
+
+	try {
+		for (const selector of args.models) {
+			console.log(`\n[model] Loading "${selector}" (cache=${modelCacheDir}) ...`)
+			const embedder = await createEvalEmbedder({
+				profile: selector,
+				cacheDir: modelCacheDir,
+				mirror: args.mirror,
+				offline: args.offline,
+				requireRealModel: true,
+			})
+			console.log(
+				`[model] Ready: ${embedder.modelId} (dim=${embedder.dim}, pooling=${embedder.profile.pooling}, minSim=${embedder.minSimilarity})`,
+			)
+			const suites = []
+			try {
+				if (lmeData) {
+					const lmeRes = await evalLongMemEval({
+						embedder,
+						reranker,
+						rerankTopN: args.rerankTopN,
+						dataset: lmeData,
+						preset,
+						limit: args.limit,
+						llmJudge: args.llmJudge,
+						llmConfig,
+						judgeLimit: args.judgeLimit,
+					})
+					suites.push(lmeRes)
 					console.log(
-						`  [LongMemEval LLM Judge (${lmeRes.llmJudge.model})] ` +
-							`Pos QA=${pct(lmeRes.llmJudge.positiveAccuracy)} (${lmeRes.llmJudge.positiveEvaluated}) | ` +
-							`Abstention=${pct(lmeRes.llmJudge.abstentionAccuracy)} (${lmeRes.llmJudge.abstentionEvaluated})`,
+						`  [LongMemEval] pos=${lmeRes.positiveQueries} abs=${lmeRes.abstentionQueries} turns=${lmeRes.indexedTurns} | ` +
+							`Hybrid R@1=${pct(lmeRes.hybrid.recallAt1)} R@3=${pct(lmeRes.hybrid.recallAt3)} R@5=${pct(lmeRes.hybrid.recallAt5)} MRR=${lmeRes.hybrid.mrrAt5.toFixed(3)} | ` +
+							`Vec R@5=${pct(lmeRes.pureVector.recallAt5)} MRR=${lmeRes.pureVector.mrrAt5.toFixed(3)}`,
 					)
+					if (lmeRes.rerank) {
+						console.log(
+							`  [LongMemEval + CE top${lmeRes.rerank.topN}] ` +
+								`R@1=${pct(lmeRes.rerank.recallAt1)} R@3=${pct(lmeRes.rerank.recallAt3)} R@5=${pct(lmeRes.rerank.recallAt5)} MRR=${lmeRes.rerank.mrrAt5.toFixed(3)} ` +
+								`TurnR@5=${pct(lmeRes.rerank.turnRecallAt5)} (vs Hyb ${pct(lmeRes.hybrid.turnRecallAt5)}) | ` +
+								`PosTopProb=${lmeRes.rerank.topCeProbAvg} (≥0.50: ${pct(lmeRes.rerank.passAt50Rate)}) | ` +
+								`AbsTopProb=${lmeRes.abstention.ceTopProbAvg} (≥0.50 FP: ${pct(lmeRes.abstention.ceFalseHitAt50Rate)}) | ` +
+								`rerank=${lmeRes.rerankMsAvg}ms/q`,
+						)
+					}
+					if (lmeRes.llmJudge) {
+						console.log(
+							`  [LongMemEval LLM Judge (${lmeRes.llmJudge.model})] ` +
+								`Pos QA=${pct(lmeRes.llmJudge.positiveAccuracy)} (${lmeRes.llmJudge.positiveEvaluated}) | ` +
+								`Abstention=${pct(lmeRes.llmJudge.abstentionAccuracy)} (${lmeRes.llmJudge.abstentionEvaluated})`,
+						)
+					}
 				}
+				if (cosqaTest) {
+					const cosqaRes = await evalCoSQA({
+						embedder,
+						reranker,
+						rerankTopN: args.rerankTopN,
+						testData: cosqaTest,
+						devData: cosqaDev,
+						preset,
+						limit: args.limit,
+					})
+					suites.push(cosqaRes)
+					console.log(
+						`  [CoSQA] queries=${cosqaRes.queries} corpus=${cosqaRes.corpusSize} | ` +
+							`Hybrid R@1=${pct(cosqaRes.hybrid.recallAt1)} R@3=${pct(cosqaRes.hybrid.recallAt3)} R@5=${pct(cosqaRes.hybrid.recallAt5)} MRR=${cosqaRes.hybrid.mrrAt5.toFixed(3)} | ` +
+							`Vec R@5=${pct(cosqaRes.pureVector.recallAt5)} MRR=${cosqaRes.pureVector.mrrAt5.toFixed(3)}`,
+					)
+					if (cosqaRes.rerank) {
+						console.log(
+							`  [CoSQA + CE top${cosqaRes.rerank.topN}] ` +
+								`R@1=${pct(cosqaRes.rerank.recallAt1)} R@3=${pct(cosqaRes.rerank.recallAt3)} R@5=${pct(cosqaRes.rerank.recallAt5)} MRR=${cosqaRes.rerank.mrrAt5.toFixed(3)} | ` +
+								`rerank=${cosqaRes.rerankMsAvg}ms/q`,
+						)
+					}
+				}
+			} finally {
+				await embedder.close()
 			}
-			if (cosqaTest) {
-				const cosqaRes = await evalCoSQA({
-					embedder,
-					testData: cosqaTest,
-					devData: cosqaDev,
-					preset,
-					limit: args.limit,
-				})
-				suites.push(cosqaRes)
-				console.log(
-					`  [CoSQA] queries=${cosqaRes.queries} corpus=${cosqaRes.corpusSize} | ` +
-						`Hybrid R@1=${pct(cosqaRes.hybrid.recallAt1)} R@3=${pct(cosqaRes.hybrid.recallAt3)} R@5=${pct(cosqaRes.hybrid.recallAt5)} MRR=${cosqaRes.hybrid.mrrAt5.toFixed(3)} | ` +
-						`Vec R@5=${pct(cosqaRes.pureVector.recallAt5)} MRR=${cosqaRes.pureVector.mrrAt5.toFixed(3)}`,
-				)
-			}
-		} finally {
-			await embedder.close()
+			allResults.push({
+				selector,
+				modelId: embedder.modelId,
+				dim: embedder.dim,
+				pooling: embedder.profile.pooling,
+				minSimilarity: embedder.minSimilarity,
+				reranker: reranker ? reranker.modelId : null,
+				suites,
+			})
 		}
-		allResults.push({
-			selector,
-			modelId: embedder.modelId,
-			dim: embedder.dim,
-			pooling: embedder.profile.pooling,
-			minSimilarity: embedder.minSimilarity,
-			suites,
-		})
+	} finally {
+		if (reranker) reranker.close()
 	}
 
 	printComparisonTable(allResults)

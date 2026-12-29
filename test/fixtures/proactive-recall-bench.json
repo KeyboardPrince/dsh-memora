@@ -1,0 +1,2435 @@
+{
+  "suiteRole": "proactive-recall-large-benchmark-v2",
+  "version": 2,
+  "description": "Strict holdout v2 benchmark: 100 facts (40 high-density 8x5 multi-slot entities + 60 diverse) + 12 L1 topics + 4 L0 standing facts + 8 episodic leak traps; 100 balanced positives (5x20 incl. noisy/long prompts); 50 high-intensity hard negatives (unconfigured_slot, known_config_followup, competitor_or_external, same_entity_theory_or_err); 10 isolated generic controls; full 100-case clean isolated LOTO. Strictly disjoint from proactive-precision-eval.json; never train on either file.",
+  "corpus": {
+    "scope": {
+      "kind": "project",
+      "key": "eval_proactive_bench_v2"
+    },
+    "standingDocs": [
+      {
+        "scope": "project",
+        "markdown": "## 基础约定\n- 多包仓库 · 包管理器：强制使用 pnpm workspace，禁混用 npm/yarn\n- 运行时 · Node 版本：固定 Node 22 LTS\n- 代码仓库 · 主干保护：禁止直接推送 main 分支\n"
+      }
+    ],
+    "topics": [
+      {
+        "label": "t_en_01",
+        "scope": "workspace",
+        "topic": "oncall-runbook",
+        "content": "## On-Call Escalation\n- Primary responder acknowledges P1 pager alerts within 5 minutes.\n- Postmortem draft is due within 48 hours of incident resolution.\n"
+      },
+      {
+        "label": "t_en_02",
+        "scope": "workspace",
+        "topic": "docker-hardening",
+        "content": "## Container Hardening\n- Base runtime uses node:22-alpine pinned by sha256 digest.\n- Production containers run as non-root uid 1001 with readOnlyRootFilesystem.\n"
+      },
+      {
+        "label": "t_en_03",
+        "scope": "global",
+        "topic": "pr-review-checklist",
+        "content": "## Pull Request Hygiene\n- Keep PR diffs under 400 lines whenever feasible.\n- Every schema migration must include a reversible down script.\n"
+      },
+      {
+        "label": "t_en_04",
+        "scope": "workspace",
+        "topic": "grpc-observability",
+        "content": "## gRPC Telemetry\n- Graceful shutdown drains in-flight unary calls for 20 seconds before SIGTERM.\n- Export Prometheus histograms for p50/p95/p99 RPC latency.\n"
+      },
+      {
+        "label": "t_en_05",
+        "scope": "workspace",
+        "topic": "ci-caching",
+        "content": "## CI Cache Rules\n- Cache pnpm store keyed by pnpm-lock.yaml hash.\n- Purge stale build artifacts older than 7 days.\n"
+      },
+      {
+        "label": "t_en_06",
+        "scope": "global",
+        "topic": "incident-comms",
+        "content": "## Status Page Updates\n- Publish customer-facing incident updates every 30 minutes during major outages.\n"
+      },
+      {
+        "label": "t_zh_01",
+        "scope": "workspace",
+        "topic": "db-failover-notes",
+        "content": "## 主从切换笔记\n- 读写分离中间件统一走 ProxySQL 按 SQL 类型路由。\n- 切换后需校验只读副本复制延迟低于 500ms。\n"
+      },
+      {
+        "label": "t_zh_02",
+        "scope": "workspace",
+        "topic": "frontend-perf-guide",
+        "content": "## 前端首屏优化\n- 首屏关键 CSS 内联，非首屏路由全部按需懒加载。\n- 字体文件做中文子集裁剪并开启 preload。\n"
+      },
+      {
+        "label": "t_zh_03",
+        "scope": "global",
+        "topic": "code-comment-style",
+        "content": "## 注释约定\n- 对外公共 SDK 接口文档用英文编写。\n- 内部复杂状态机和业务兜底逻辑用中文写清边界原因。\n"
+      },
+      {
+        "label": "t_zh_04",
+        "scope": "workspace",
+        "topic": "container-logging",
+        "content": "## 容器日志采集\n- 集群以 DaemonSet 部署 Fluent Bit 收集容器标准输出。\n- 单条日志超过 32KB 自动截断防止打爆索引节点。\n"
+      },
+      {
+        "label": "t_zh_05",
+        "scope": "workspace",
+        "topic": "vuln-scanning",
+        "content": "## 漏洞巡检\n- 每周三凌晨自动跑 Trivy 扫描镜像高危 CVE 并推群通知。\n"
+      },
+      {
+        "label": "t_zh_06",
+        "scope": "global",
+        "topic": "release-signing",
+        "content": "## 移动端发版凭证\n- Apple Developer 与 Google Play 签名密钥由发版经理统一托管在 KMS。\n"
+      }
+    ],
+    "facts": [
+      {
+        "label": "d_redis_1",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "eviction policy",
+        "object": "volatile-lru with 2GB cap on session nodes"
+      },
+      {
+        "label": "d_redis_2",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "key prefix convention",
+        "object": "prod:v2:{tenantId}:{module}"
+      },
+      {
+        "label": "d_redis_3",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "cluster topology",
+        "object": "3 primary shards and 3 replicas across 3 AZs"
+      },
+      {
+        "label": "d_redis_4",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "client socket timeout",
+        "object": "1500ms connect and 2000ms command timeout"
+      },
+      {
+        "label": "d_redis_5",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "max client connections",
+        "object": "capped at 10000 concurrent sockets per shard"
+      },
+      {
+        "label": "d_pg_1",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "slow query log threshold",
+        "object": "300ms via log_min_duration_statement"
+      },
+      {
+        "label": "d_pg_2",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "read replica pool limit",
+        "object": "35 active connections per worker pod"
+      },
+      {
+        "label": "d_pg_3",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "statement timeout",
+        "object": "25 seconds for analytics reporting roles"
+      },
+      {
+        "label": "d_pg_4",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "WAL archive retention",
+        "object": "14 days continuous PITR WAL segments in S3"
+      },
+      {
+        "label": "d_pg_5",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "autovacuum scale factor",
+        "object": "lowered to 0.05 on ledger_entries table"
+      },
+      {
+        "label": "d_kafka_1",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "order topic retention",
+        "object": "7 days with snappy compression"
+      },
+      {
+        "label": "d_kafka_2",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "consumer poll batch",
+        "object": "250 records per poll and 60s max poll interval"
+      },
+      {
+        "label": "d_kafka_3",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "dead-letter alert lag",
+        "object": "pages on-call when lag exceeds 500 for 5m"
+      },
+      {
+        "label": "d_kafka_4",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "replication factor",
+        "object": "min.insync.replicas=2 with RF=3 on prod brokers"
+      },
+      {
+        "label": "d_kafka_5",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "producer acks policy",
+        "object": "acks=all with idempotence enabled for payments"
+      },
+      {
+        "label": "d_nginx_1",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "upload body limit",
+        "object": "25MB via client_max_body_size on edge proxy"
+      },
+      {
+        "label": "d_nginx_2",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "upstream keepalive",
+        "object": "65s timeout with 64 idle pooled sockets"
+      },
+      {
+        "label": "d_nginx_3",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "TLS protocol floor",
+        "object": "TLS 1.2 and 1.3 only, CBC ciphers disabled"
+      },
+      {
+        "label": "d_nginx_4",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "gzip min length",
+        "object": "compresses JSON/text responses over 1024 bytes"
+      },
+      {
+        "label": "d_nginx_5",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "access log format",
+        "object": "JSON structured logs with upstream_response_time"
+      },
+      {
+        "label": "d_ord_1",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "分表策略",
+        "object": "按商户编号哈希拆分为 32 张物理表"
+      },
+      {
+        "label": "d_ord_2",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "写入超时预算",
+        "object": "下单核心接口超时 8 秒，普通查询超时 3 秒"
+      },
+      {
+        "label": "d_ord_3",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "幂等键有效期",
+        "object": "基于 request_id 在分布式锁表保留 24 小时"
+      },
+      {
+        "label": "d_ord_4",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "金额存储精度",
+        "object": "一律用整数分字段存储，禁止使用浮点列"
+      },
+      {
+        "label": "d_ord_5",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "归档冷迁移线",
+        "object": "完结超过 180 天的历史订单自动迁往归档库"
+      },
+      {
+        "label": "d_rel_1",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "流量放量梯度",
+        "object": "按 5% -> 25% -> 100% 切流，每阶段观察 10 分钟"
+      },
+      {
+        "label": "d_rel_2",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "自动回滚红线",
+        "object": "发布后 5 分钟内 5xx 错误率超过 0.5% 自动回退"
+      },
+      {
+        "label": "d_rel_3",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "发布冻结窗口",
+        "object": "每周五下午三点后至周一上午九点禁止常规变更"
+      },
+      {
+        "label": "d_rel_4",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "镜像标签规范",
+        "object": "强制使用不可变 git sha 标签，禁止 latest"
+      },
+      {
+        "label": "d_rel_5",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "演练切流周期",
+        "object": "每季度首个周五下午执行一次多活只读切流演练"
+      },
+      {
+        "label": "d_oss_1",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "分片上传大小",
+        "object": "客户端统一按 5MB 切块并附带 MD5 校验"
+      },
+      {
+        "label": "d_oss_2",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "临时链接有效期",
+        "object": "预签名下载链接生成后 15 分钟自动失效"
+      },
+      {
+        "label": "d_oss_3",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "附件查毒流程",
+        "object": "工单上传文件先经 ClamAV 扫描通过再落正式桶"
+      },
+      {
+        "label": "d_oss_4",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "图片瘦身规则",
+        "object": "单张超 2MB 图片前端先压至 80% 质量再直传"
+      },
+      {
+        "label": "d_oss_5",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "合规锁定周期",
+        "object": "财务审计桶开启 WORM 防篡改锁定 365 天"
+      },
+      {
+        "label": "d_auth_1",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "密码哈希算法",
+        "object": "采用 Argon2id（内存 64MB、迭代 3 次、并发 1）"
+      },
+      {
+        "label": "d_auth_2",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "并发设备上限",
+        "object": "同一账号最多允许 3 台设备同时在线，超出踢掉最早会话"
+      },
+      {
+        "label": "d_auth_3",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "短信频控上限",
+        "object": "同一手机号 60 秒仅发一条，单日上限 10 条"
+      },
+      {
+        "label": "d_auth_4",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "后台内网白名单",
+        "object": "管理台仅允许公司 WireGuard 网段 10.42.0.0/16 访问"
+      },
+      {
+        "label": "d_auth_5",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "密钥轮换周期",
+        "object": "生产环境 API 访问凭证每 90 天强制轮换一次"
+      },
+      {
+        "label": "o_en_01",
+        "scope": "project",
+        "subject": "Stripe webhook worker",
+        "predicate": "idempotency window",
+        "object": "48 hours deduplicated by event_id"
+      },
+      {
+        "label": "o_en_02",
+        "scope": "project",
+        "subject": "OAuth refresh token",
+        "predicate": "lifetime policy",
+        "object": "14 days with single-use rotation enabled"
+      },
+      {
+        "label": "o_en_03",
+        "scope": "project",
+        "subject": "API gateway",
+        "predicate": "per-tenant rate limit",
+        "object": "1200 requests per minute with burst 200"
+      },
+      {
+        "label": "o_en_04",
+        "scope": "project",
+        "subject": "Kubernetes HPA",
+        "predicate": "CPU scaling target",
+        "object": "scales between 2 and 12 pods at 70% CPU"
+      },
+      {
+        "label": "o_en_05",
+        "scope": "project",
+        "subject": "Kubernetes worker",
+        "predicate": "liveness probe cadence",
+        "object": "checks every 15 seconds with failureThreshold 3"
+      },
+      {
+        "label": "o_en_06",
+        "scope": "project",
+        "subject": "CI pipeline",
+        "predicate": "coverage threshold",
+        "object": "requires 80% line coverage on changed packages"
+      },
+      {
+        "label": "o_en_07",
+        "scope": "project",
+        "subject": "Feature flag SDK",
+        "predicate": "polling cadence",
+        "object": "refreshes targeting rules every 30 seconds"
+      },
+      {
+        "label": "o_en_08",
+        "scope": "project",
+        "subject": "S3 invoice bucket",
+        "predicate": "Glacier lifecycle",
+        "object": "transitions objects to Glacier Instant after 90 days"
+      },
+      {
+        "label": "o_en_09",
+        "scope": "project",
+        "subject": "Elasticsearch audit index",
+        "predicate": "shard rollover",
+        "object": "rolls over at 30GB or 14 days per shard"
+      },
+      {
+        "label": "o_en_10",
+        "scope": "project",
+        "subject": "GraphQL gateway",
+        "predicate": "query depth cap",
+        "object": "rejects nested queries deeper than 8 levels"
+      },
+      {
+        "label": "o_en_11",
+        "scope": "project",
+        "subject": "gRPC billing service",
+        "predicate": "unary RPC deadline",
+        "object": "3 seconds default timeout per unary call"
+      },
+      {
+        "label": "o_en_12",
+        "scope": "project",
+        "subject": "Sentry telemetry",
+        "predicate": "production trace sample",
+        "object": "10% tracesSampleRate and 100% unhandled errors"
+      },
+      {
+        "label": "o_en_13",
+        "scope": "project",
+        "subject": "SMTP mailer",
+        "predicate": "fallback provider",
+        "object": "switches from SES to Postmark after 3 consecutive 5xx"
+      },
+      {
+        "label": "o_en_14",
+        "scope": "project",
+        "subject": "CloudFront CDN",
+        "predicate": "hashed asset cache",
+        "object": "Cache-Control public max-age=31536000 immutable"
+      },
+      {
+        "label": "o_en_15",
+        "scope": "project",
+        "subject": "Terraform backend",
+        "predicate": "state lock table",
+        "object": "DynamoDB table tf-state-locks in us-east-1"
+      },
+      {
+        "label": "o_en_16",
+        "scope": "project",
+        "subject": "TLS Cert-Manager",
+        "predicate": "auto renewal lead",
+        "object": "renews certificates 21 days before expiration"
+      },
+      {
+        "label": "o_en_17",
+        "scope": "project",
+        "subject": "Payment settlement job",
+        "predicate": "cron schedule",
+        "object": "runs daily at 03:15 UTC via Temporal workflow"
+      },
+      {
+        "label": "o_en_18",
+        "scope": "project",
+        "subject": "Frontend build bundle",
+        "predicate": "gzip size budget",
+        "object": "main entry chunk must stay under 220KB gzipped"
+      },
+      {
+        "label": "o_en_19",
+        "scope": "project",
+        "subject": "Search indexer worker",
+        "predicate": "node concurrency",
+        "object": "indexes at most 6 documents concurrently per node"
+      },
+      {
+        "label": "o_en_20",
+        "scope": "project",
+        "subject": "Mobile push service",
+        "predicate": "quiet hours window",
+        "object": "suppresses non-urgent pushes 22:00 to 08:00 local"
+      },
+      {
+        "label": "o_en_21",
+        "scope": "project",
+        "subject": "Circuit breaker",
+        "predicate": "open cooldown duration",
+        "object": "stays open 45 seconds after 50% failure rate"
+      },
+      {
+        "label": "o_en_22",
+        "scope": "project",
+        "subject": "DDL migration runner",
+        "predicate": "lock wait guard",
+        "object": "aborts schema migration if lock wait exceeds 4s"
+      },
+      {
+        "label": "o_en_23",
+        "scope": "project",
+        "subject": "PDF report worker",
+        "predicate": "Chromium RSS cap",
+        "object": "restarts headless browser when RSS exceeds 768MB"
+      },
+      {
+        "label": "o_en_24",
+        "scope": "project",
+        "subject": "Outbound webhook",
+        "predicate": "HMAC signature header",
+        "object": "signs payload with HMAC-SHA256 in X-Hook-Signature-256"
+      },
+      {
+        "label": "o_en_25",
+        "scope": "project",
+        "subject": "Prometheus metrics",
+        "predicate": "downsampling retention",
+        "object": "15s raw for 7d, 5m rollup for 90d, 1h for 1y"
+      },
+      {
+        "label": "o_en_26",
+        "scope": "project",
+        "subject": "Avatar upload pipeline",
+        "predicate": "image normalization",
+        "object": "converts to 256x256 WebP and strips EXIF tags"
+      },
+      {
+        "label": "o_en_27",
+        "scope": "project",
+        "subject": "Async job scheduler",
+        "predicate": "dead job purge",
+        "object": "deletes failed jobs older than 30 days every Sunday"
+      },
+      {
+        "label": "o_en_28",
+        "scope": "project",
+        "subject": "Staging database",
+        "predicate": "snapshot refresh",
+        "object": "anonymizes and syncs prod snapshot Monday 01:00"
+      },
+      {
+        "label": "o_en_29",
+        "scope": "project",
+        "subject": "LLM gateway proxy",
+        "predicate": "output token cap",
+        "object": "limits single completion to 4096 output tokens"
+      },
+      {
+        "label": "o_en_30",
+        "scope": "project",
+        "subject": "Source map hosting",
+        "predicate": "privacy restriction",
+        "object": "uploads maps only to private Sentry, never public CDN"
+      },
+      {
+        "label": "o_zh_01",
+        "scope": "project",
+        "subject": "全量索引重建",
+        "predicate": "低峰维护窗",
+        "object": "固定在每周日凌晨两点到四点低峰期执行"
+      },
+      {
+        "label": "o_zh_02",
+        "scope": "project",
+        "subject": "客户隐私日志",
+        "predicate": "字段脱敏规则",
+        "object": "身份证与银行卡仅保留前四位与后四位，中间星号遮蔽"
+      },
+      {
+        "label": "o_zh_03",
+        "scope": "project",
+        "subject": "账单导出队列",
+        "predicate": "同步行数上限",
+        "object": "同步导出上限 5 万行，超出自动改走异步邮件投递"
+      },
+      {
+        "label": "o_zh_04",
+        "scope": "project",
+        "subject": "前端异常监控",
+        "predicate": "插件过滤策略",
+        "object": "第三方浏览器扩展引发的脚本异常一律过滤不上报"
+      },
+      {
+        "label": "o_zh_05",
+        "scope": "project",
+        "subject": "压测临时账号",
+        "predicate": "自动回收周期",
+        "object": "压测生成的虚拟账号 24 小时后由定时任务清空"
+      },
+      {
+        "label": "o_zh_06",
+        "scope": "project",
+        "subject": "数据库口令注入",
+        "predicate": "动态签发机制",
+        "object": "禁止明文落盘配置，启动时由 Vault 动态下发临时凭据"
+      },
+      {
+        "label": "o_zh_07",
+        "scope": "project",
+        "subject": "缓存雪崩防护",
+        "predicate": "过期随机抖动",
+        "object": "所有热点键 TTL 统一叠加正负 15% 随机偏移"
+      },
+      {
+        "label": "o_zh_08",
+        "scope": "project",
+        "subject": "移动端兼容基线",
+        "predicate": "最低系统版本",
+        "object": "iOS 最低支持 15.0，Android 最低支持 API 26"
+      },
+      {
+        "label": "o_zh_09",
+        "scope": "project",
+        "subject": "文档站发布流程",
+        "predicate": "自动触发分支",
+        "object": "合并到 docs-release 分支后由 Actions 自动部署"
+      },
+      {
+        "label": "o_zh_10",
+        "scope": "project",
+        "subject": "定时任务防重入",
+        "predicate": "互斥租约时长",
+        "object": "使用分布式互斥锁并设 120 秒租约防多节点重复跑"
+      },
+      {
+        "label": "o_zh_11",
+        "scope": "project",
+        "subject": "大表在线变更",
+        "predicate": "无锁迁移工具",
+        "object": "千万级表加字段必须走 gh-ost 影子表切换，禁直接 ALTER"
+      },
+      {
+        "label": "o_zh_12",
+        "scope": "project",
+        "subject": "列表深度翻页",
+        "predicate": "游标分页规范",
+        "object": "严禁大偏移 OFFSET，统一按主键游标向后翻页"
+      },
+      {
+        "label": "o_zh_13",
+        "scope": "project",
+        "subject": "服务日志轮转",
+        "predicate": "切割体积与保留",
+        "object": "单文件满 200MB 立即压缩切分，本地保留 14 天"
+      },
+      {
+        "label": "o_zh_14",
+        "scope": "project",
+        "subject": "表格导出编码",
+        "predicate": "兼容头规范",
+        "object": "导出 CSV 开头必须写入 UTF-8 BOM 字节兼容表格软件"
+      },
+      {
+        "label": "o_zh_15",
+        "scope": "project",
+        "subject": "外部回调补发",
+        "predicate": "退避重试策略",
+        "object": "指数退避叠加 25% 随机抖动，最多补发 6 轮"
+      },
+      {
+        "label": "o_zh_16",
+        "scope": "project",
+        "subject": "前端视觉主题",
+        "predicate": "卡片与按钮规范",
+        "object": "卡片统一 10px 圆角，主按钮采用海蓝渐变"
+      },
+      {
+        "label": "o_zh_17",
+        "scope": "project",
+        "subject": "压测流量隔离",
+        "predicate": "影子库染色头",
+        "object": "压测请求必须带 X-Shadow-Traffic 头并路由到影子库"
+      },
+      {
+        "label": "o_zh_18",
+        "scope": "project",
+        "subject": "内存泄漏自愈",
+        "predicate": "平滑重启红线",
+        "object": "Node 网关常驻内存超 1.5GB 时由 PM2 平滑重启"
+      },
+      {
+        "label": "o_zh_19",
+        "scope": "project",
+        "subject": "高危删库防护",
+        "predicate": "权限提权机制",
+        "object": "日常只发只读账号，执行 DELETE/DROP 需工单临时提权"
+      },
+      {
+        "label": "o_zh_20",
+        "scope": "project",
+        "subject": "链路追踪采样",
+        "predicate": "异常全采策略",
+        "object": "正常请求 5% 采样，报错或耗时超 2 秒 100% 全采"
+      },
+      {
+        "label": "o_zh_21",
+        "scope": "project",
+        "subject": "死锁兜底重跑",
+        "predicate": "事务重试次数",
+        "object": "捕获 1213 死锁错误码时在事务外层自动重试最多 3 次"
+      },
+      {
+        "label": "o_zh_22",
+        "scope": "project",
+        "subject": "前端缓存刷新",
+        "predicate": "入口缓存策略",
+        "object": "打包资源带内容哈希，HTML 入口响应头设 no-cache"
+      },
+      {
+        "label": "o_zh_23",
+        "scope": "project",
+        "subject": "本地联调 Mock 网关",
+        "predicate": "默认延迟注入",
+        "object": "本地模拟接口固定注入 120ms 人工延迟以便暴露前端竞态"
+      },
+      {
+        "label": "o_zh_24",
+        "scope": "project",
+        "subject": "密钥提交拦截",
+        "predicate": "本地钩子扫描",
+        "object": "仓库启用 pre-commit 钩子扫 AK/SK，命中即阻断提交"
+      },
+      {
+        "label": "o_zh_25",
+        "scope": "project",
+        "subject": "跨时区时间存贮",
+        "predicate": "统一时间基准",
+        "object": "数据库与接口一律存 UTC 毫秒时间戳，前端按本地时区展示"
+      },
+      {
+        "label": "o_zh_26",
+        "scope": "project",
+        "subject": "严重告警升级",
+        "predicate": "外呼等待时长",
+        "object": "P0 告警发出 10 分钟无人认领自动电话外呼二线"
+      },
+      {
+        "label": "o_zh_27",
+        "scope": "project",
+        "subject": "物流接口降级",
+        "predicate": "超时兜底方案",
+        "object": "外部快递接口连续超时直接返回最近缓存轨迹并提示刷新"
+      },
+      {
+        "label": "o_zh_28",
+        "scope": "project",
+        "subject": "自动化测试隔离",
+        "predicate": "目录安全禁令",
+        "object": "单测一律在系统临时目录跑，严禁读写用户真实配置目录"
+      },
+      {
+        "label": "o_zh_29",
+        "scope": "project",
+        "subject": "旧接口废弃流程",
+        "predicate": "下线观察周期",
+        "object": "旧接口先加 Deprecation 头预告，观察 60 天且流量归零再删"
+      },
+      {
+        "label": "o_zh_30",
+        "scope": "person",
+        "subject": "个人写作习惯",
+        "predicate": "回答组织方式",
+        "object": "讨论技术方案先给结论与对比表，少说客套话"
+      }
+    ],
+    "raws": [
+      {
+        "label": "trap_raw_1",
+        "scope": "project",
+        "role": "user",
+        "text": "刚才临时调试把 Redis timeout 改成了 9999ms 测试一下，别记成正式配置。"
+      },
+      {
+        "label": "trap_raw_2",
+        "scope": "project",
+        "role": "assistant",
+        "text": "好的，已经临时把本地 Nginx 端口改成 18080 跑完就还原。"
+      },
+      {
+        "label": "trap_raw_3",
+        "scope": "project",
+        "role": "user",
+        "text": "昨天压测 Kafka 消费组 lag 飙到 50000 后来重启恢复了。"
+      },
+      {
+        "label": "trap_raw_4",
+        "scope": "project",
+        "role": "user",
+        "text": "临时把 PostgreSQL work_mem 调到 256MB 跑完一次性报表。"
+      }
+    ],
+    "digests": [
+      {
+        "label": "trap_dig_1",
+        "scope": "project",
+        "summary": "Edited src/redis.js and ran unit tests (12 passed) to inspect socket timeout."
+      },
+      {
+        "label": "trap_dig_2",
+        "scope": "project",
+        "summary": "Ran pnpm test on billing module after updating gRPC client deadline retry."
+      },
+      {
+        "label": "trap_dig_3",
+        "scope": "project",
+        "summary": "Checked Nginx access logs for 502 spikes during canary rollout."
+      },
+      {
+        "label": "trap_dig_4",
+        "scope": "project",
+        "summary": "Inspected Argon2id benchmark output on staging auth worker."
+      }
+    ]
+  },
+  "positives": [
+    {
+      "id": "en_en_01",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "Which memory eviction strategy runs on our Redis session nodes when hitting the cap?",
+      "expectedLabels": [
+        "d_redis_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_02",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What key naming convention is enforced across our Redis cluster?",
+      "expectedLabels": [
+        "d_redis_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_03",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What connect and command socket timeouts are configured for Redis clients?",
+      "expectedLabels": [
+        "d_redis_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_04",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "Above how many milliseconds does PostgreSQL write slow statements to the log?",
+      "expectedLabels": [
+        "d_pg_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_05",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "How many concurrent connections can each worker pod hold against the Postgres read replica?",
+      "expectedLabels": [
+        "d_pg_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_06",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "How many days of WAL segments do we keep in S3 for Postgres point-in-time recovery?",
+      "expectedLabels": [
+        "d_pg_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_07",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "How long do order events stay in Kafka before retention cleanup?",
+      "expectedLabels": [
+        "d_kafka_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_08",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "At what dead-letter lag count does Kafka wake up the on-call engineer?",
+      "expectedLabels": [
+        "d_kafka_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_09",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What producer acknowledgement setting is required for payment Kafka topics?",
+      "expectedLabels": [
+        "d_kafka_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_10",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What is the maximum request payload size accepted by our edge Nginx proxy?",
+      "expectedLabels": [
+        "d_nginx_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_11",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "How long does Nginx keep idle pooled upstream connections open?",
+      "expectedLabels": [
+        "d_nginx_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_12",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "For how many hours does the Stripe webhook worker deduplicate incoming event IDs?",
+      "expectedLabels": [
+        "o_en_01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_13",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "How long before an OAuth refresh token expires in our auth flow?",
+      "expectedLabels": [
+        "o_en_02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_14",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "At what CPU utilization does Kubernetes HPA start adding worker replicas?",
+      "expectedLabels": [
+        "o_en_04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_15",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What minimum test coverage percentage is enforced by CI on changed packages?",
+      "expectedLabels": [
+        "o_en_06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_16",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "What is the deepest query nesting level permitted by our GraphQL gateway?",
+      "expectedLabels": [
+        "o_en_10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_17",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "I am refactoring the billing client wrapper right now (`const res = await client.charge(req, { deadline })`). Before hardcoding a fallback, what default unary timeout deadline do we use for the gRPC billing service?",
+      "expectedLabels": [
+        "o_en_11"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_18",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "We saw a brief SES outage in staging logs (`503 Service Unavailable`). Which fallback transactional email provider automatically takes over after repeated 5xx errors?",
+      "expectedLabels": [
+        "o_en_13"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_19",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "Before running `terraform apply` from a second CI runner, let me double-check: where are our Terraform state locks stored so two runs do not collide?",
+      "expectedLabels": [
+        "o_en_15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_en_20",
+      "bucket": "en_to_en",
+      "lang": "en",
+      "prompt": "Our audit cluster disk alert fired again on `audit-2026-12`. What shard size or age triggers an Elasticsearch audit index rollover?",
+      "expectedLabels": [
+        "o_en_09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_01",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "核心订单服务的物理分表规则是按什么字段拆成几张表的？",
+      "expectedLabels": [
+        "d_ord_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_02",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "核心订单服务的下单写入超时和普通查询超时分别设了多少秒？",
+      "expectedLabels": [
+        "d_ord_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_03",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "核心订单服务的幂等键在分布式锁表里保留多久？",
+      "expectedLabels": [
+        "d_ord_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_04",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "灰度发布平台的流量放量梯度和每阶段观察时长是怎么配的？",
+      "expectedLabels": [
+        "d_rel_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_05",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "灰度发布平台触发自动回滚的 5xx 错误率红线是多少？",
+      "expectedLabels": [
+        "d_rel_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_06",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "灰度发布平台的发布冻结窗口是每周什么时段？",
+      "expectedLabels": [
+        "d_rel_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_07",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "对象存储网关的分片上传每块大小和校验算法是怎么定的？",
+      "expectedLabels": [
+        "d_oss_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_08",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "对象存储网关生成的预签名临时下载链接有效期是几分钟？",
+      "expectedLabels": [
+        "d_oss_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_09",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "对象存储网关对财务审计桶的合规防篡改锁定开了多少天？",
+      "expectedLabels": [
+        "d_oss_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_10",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "权限认证中心的密码哈希用的是哪种算法和参数？",
+      "expectedLabels": [
+        "d_auth_1"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_11",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "权限认证中心对短信验证码的发送频控上限是多少？",
+      "expectedLabels": [
+        "d_auth_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_12",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "权限认证中心的后台内网白名单只放行哪个网段？",
+      "expectedLabels": [
+        "d_auth_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_13",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "全量索引重建的低峰维护窗口固定在每周什么时间？",
+      "expectedLabels": [
+        "o_zh_01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_14",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "账单导出队列单次同步导出的行数上限是多少？",
+      "expectedLabels": [
+        "o_zh_03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_15",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "缓存雪崩防护里，热点键的过期时间随机抖动比例设了多少？",
+      "expectedLabels": [
+        "o_zh_07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_16",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "移动端兼容基线对 iOS 和 Android 的最低系统版本要求是什么？",
+      "expectedLabels": [
+        "o_zh_08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_17",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "定时任务防重入的分布式互斥锁租约时长设了多少秒？",
+      "expectedLabels": [
+        "o_zh_10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_18",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "服务日志轮转的单文件切割体积和本地保留天数分别是多少？",
+      "expectedLabels": [
+        "o_zh_13"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_19",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "本地联调 Mock 网关默认会注入多少毫秒的人工延迟？",
+      "expectedLabels": [
+        "o_zh_23"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_zh_20",
+      "bucket": "zh_to_zh",
+      "lang": "zh",
+      "prompt": "旧接口废弃流程里需要提前加什么响应头并观察多少天？",
+      "expectedLabels": [
+        "o_zh_29"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_01",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "单个缓存分片最多允许同时建立多少个客户端连接？",
+      "expectedLabels": [
+        "d_redis_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_02",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "分析报表账号查库时，单条 SQL 最长允许执行多少秒？",
+      "expectedLabels": [
+        "d_pg_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_03",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "账本明细表的自动清理触发比例参数调低到了多少？",
+      "expectedLabels": [
+        "d_pg_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_04",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "消息队列消费者单次拉取记录上限和最大拉取间隔分别是多少？",
+      "expectedLabels": [
+        "d_kafka_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_05",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "边缘代理对响应体超过多少字节才会开启压缩？",
+      "expectedLabels": [
+        "d_nginx_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_06",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "网关对单个租户每分钟请求速率限制和突发额度配了多少？",
+      "expectedLabels": [
+        "o_en_03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_07",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "容器工作节点的存活探针每隔几秒检查一次、连续失败几次重启？",
+      "expectedLabels": [
+        "o_en_05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_08",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "特性开关客户端在后台隔多久轮询拉取一次最新规则？",
+      "expectedLabels": [
+        "o_en_07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_09",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "发票存储桶里的文件放满多少天会自动转入冰川归档层？",
+      "expectedLabels": [
+        "o_en_08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_10",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "生产环境链路监控的采样比例和未捕获异常上报比例怎么设的？",
+      "expectedLabels": [
+        "o_en_12"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_11",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "安全证书自动化组件会在证书到期前多少天提前续签？",
+      "expectedLabels": [
+        "o_en_16"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_12",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "每日支付结算对账定时任务安排在每天几点跑？",
+      "expectedLabels": [
+        "o_en_17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_13",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "前端构建主入口文件经过 gzip 压缩后的体积上限是多少？",
+      "expectedLabels": [
+        "o_en_18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_14",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "单个搜索索引工作节点最多允许并行处理几篇文档？",
+      "expectedLabels": [
+        "o_en_19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_15",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "移动端非紧急推送在当地几点到几点之间会被静音免打扰？",
+      "expectedLabels": [
+        "o_en_20"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_16",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "服务熔断器进入打开状态后，要冷却多少秒才重新探测？",
+      "expectedLabels": [
+        "o_en_21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_17",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "跑表结构变更迁移时，等锁超过几秒会自动中止保护线上？",
+      "expectedLabels": [
+        "o_en_22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_18",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "生成 PDF 报表的无头浏览器进程内存涨到多少会自动重启？",
+      "expectedLabels": [
+        "o_en_23"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_19",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "对外回调请求的签名校验用什么算法、放在哪个请求头里？",
+      "expectedLabels": [
+        "o_en_24"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_en_20",
+      "bucket": "zh_to_en",
+      "lang": "zh-to-en",
+      "prompt": "大模型网关对单次生成的最大输出 token 数卡在多少？",
+      "expectedLabels": [
+        "o_en_29"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_01",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How should monetary amounts be stored in the order database to avoid float precision bugs?",
+      "expectedLabels": [
+        "d_ord_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_02",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "After how many days are completed historical orders archived to cold storage?",
+      "expectedLabels": [
+        "d_ord_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_03",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What container image tagging convention is enforced by our rollout platform?",
+      "expectedLabels": [
+        "d_rel_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_04",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How frequently do we rehearse multi-region read-only failover drills?",
+      "expectedLabels": [
+        "d_rel_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_05",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What antivirus scan runs on uploaded support attachments before persisting them?",
+      "expectedLabels": [
+        "d_oss_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_06",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How does the frontend compress oversized user photos before uploading to object storage?",
+      "expectedLabels": [
+        "d_oss_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_07",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How many concurrent devices can stay signed into the same account before the oldest session is evicted?",
+      "expectedLabels": [
+        "d_auth_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_08",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How often must production API access credentials be rotated?",
+      "expectedLabels": [
+        "d_auth_5"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_09",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How are customer ID numbers and bank cards masked in our audit logs?",
+      "expectedLabels": [
+        "o_zh_02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_10",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How does frontend error monitoring deal with exceptions thrown by browser extensions?",
+      "expectedLabels": [
+        "o_zh_04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_11",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "When are temporary accounts generated by load tests automatically purged?",
+      "expectedLabels": [
+        "o_zh_05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_12",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How are database credentials injected into services at startup without plaintext files?",
+      "expectedLabels": [
+        "o_zh_06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_13",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "Which Git branch triggers automated deployment of the documentation site?",
+      "expectedLabels": [
+        "o_zh_09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_14",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What retry backoff schedule and max attempts are used for failed outbound callbacks?",
+      "expectedLabels": [
+        "o_zh_15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_15",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What HTTP header marks load-testing traffic so it routes to the shadow database?",
+      "expectedLabels": [
+        "o_zh_17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_16",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "At what resident memory threshold does PM2 gracefully restart the Node gateway?",
+      "expectedLabels": [
+        "o_zh_18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_17",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What trace sampling rate applies to normal requests versus slow or failing requests?",
+      "expectedLabels": [
+        "o_zh_20"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_18",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "How does the repo block developers from accidentally committing cloud access keys?",
+      "expectedLabels": [
+        "o_zh_24"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_19",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "What timezone format should backend databases and APIs use when storing timestamps?",
+      "expectedLabels": [
+        "o_zh_25"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "en_zh_20",
+      "bucket": "en_to_zh",
+      "lang": "en-to-zh",
+      "prompt": "After how many minutes does an unacknowledged P0 alert escalate to a phone call?",
+      "expectedLabels": [
+        "o_zh_26"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_01",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "给千万行大表加新列怕把读写卡死，平时规定必须用哪个工具来做？",
+      "expectedLabels": [
+        "o_zh_11"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_02",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "翻到后面几百页列表越查越慢，咱们定过什么替代 SQL 写法？",
+      "expectedLabels": [
+        "o_zh_12"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_03",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "财务说导出来的表格用微软软件打开全是乱码，之前定过文件开头要加什么？",
+      "expectedLabels": [
+        "o_zh_14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_04",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "画新页面卡片和主按钮的时候，边角弧度和按钮配色是怎么约定的？",
+      "expectedLabels": [
+        "o_zh_16"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_05",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "怕有人手滑把线上数据删干净，平时连库和删数据是怎么管权限的？",
+      "expectedLabels": [
+        "o_zh_19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_06",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "并发写库撞到死锁报错的时候，事务外面约定自动重跑几次？",
+      "expectedLabels": [
+        "o_zh_21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_07",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "前端刚发了新版怕用户浏览器一直命中老页面，静态资源和入口页缓存咋配的？",
+      "expectedLabels": [
+        "o_zh_22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_08",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "外部快递公司接口挂了把咱们页面拖慢时，之前定的兜底方案是什么？",
+      "expectedLabels": [
+        "o_zh_27"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_09",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "写自动化测试脚本时生成的数据该放哪，严禁动哪个目录？",
+      "expectedLabels": [
+        "o_zh_28"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_10",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "我平时比较偏好什么样的技术回答风格，讲方案时要先摆什么？",
+      "expectedLabels": [
+        "o_zh_30"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_11",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "算账的时候怕小数点四舍五入出偏差，数据库里存钱是怎么约定的？",
+      "expectedLabels": [
+        "d_ord_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_12",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "临近周末想推个小改动上线，平时哪段时间不让随便发版来着？",
+      "expectedLabels": [
+        "d_rel_3"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_13",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "用户随手拍的高清大图直接传太费流量，前端发之前会怎么压一下？",
+      "expectedLabels": [
+        "d_oss_4"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_14",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "一个号在好几台手机和电脑上一起登，最多能挂几台、超了会怎么处理？",
+      "expectedLabels": [
+        "d_auth_2"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_15",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "监控看板老收到一堆油猴脚本之类的奇怪报错，咱们前端是怎么把它们屏蔽掉的？",
+      "expectedLabels": [
+        "o_zh_04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_16",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "怕数据库密码写进配置文件泄密，服务启动的时候口令是从哪拿的？",
+      "expectedLabels": [
+        "o_zh_06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_17",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "我在写压测脚本 `fetch(url, { headers: { ... } })`，想把这批流量导向独立测试库，别污染真实用户的订单数据，请求头里得带哪个标记字段？",
+      "expectedLabels": [
+        "o_zh_17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_18",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "海外客户反馈订单详情里的时间比本地快了 8 小时，我正准备改后端字段类型，咱们以前统一约定接口和库里存时间用啥格式来着？",
+      "expectedLabels": [
+        "o_zh_25"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_19",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "半夜值班群里要是冒出最高级别的故障提醒，一直没人点认领的话，系统过几分钟会直接打电话找二线？",
+      "expectedLabels": [
+        "o_zh_26"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "zh_pa_20",
+      "bucket": "zh_paraphrase",
+      "lang": "zh-para",
+      "prompt": "刚入职的同事差点把测试密钥一起 commit 上去了，咱们仓库本地不是配了拦截扫描吗，具体是怎么卡住不让提交的？",
+      "expectedLabels": [
+        "o_zh_24"
+      ],
+      "forbiddenLabels": []
+    }
+  ],
+  "hardNegatives": [
+    {
+      "id": "hn_us_01",
+      "bucket": "unconfigured_slot",
+      "prompt": "Nginx 的 client_body_timeout 超时时间配了多少秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_1",
+        "d_nginx_2"
+      ]
+    },
+    {
+      "id": "hn_us_02",
+      "bucket": "unconfigured_slot",
+      "prompt": "Nginx 的 worker_rlimit_nofile 最大打开文件数设了多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_2",
+        "d_nginx_4"
+      ]
+    },
+    {
+      "id": "hn_us_03",
+      "bucket": "unconfigured_slot",
+      "prompt": "Kafka order topic 的单条消息最大字节数 max.message.bytes 配了多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_kafka_1",
+        "d_kafka_2"
+      ]
+    },
+    {
+      "id": "hn_us_04",
+      "bucket": "unconfigured_slot",
+      "prompt": "Kafka brokers 开启 SASL/SCRAM 认证用的哪个加密套件？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_kafka_4",
+        "d_kafka_5"
+      ]
+    },
+    {
+      "id": "hn_us_05",
+      "bucket": "unconfigured_slot",
+      "prompt": "What is the Redis Lua script execution timeout (lua-time-limit) in our config?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_redis_4",
+        "d_redis_1"
+      ]
+    },
+    {
+      "id": "hn_us_06",
+      "bucket": "unconfigured_slot",
+      "prompt": "Redis 主从复制的 repl-backlog-size 缓冲区设了多大？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_redis_3",
+        "d_redis_5"
+      ]
+    },
+    {
+      "id": "hn_us_07",
+      "bucket": "unconfigured_slot",
+      "prompt": "PostgreSQL 的 shared_buffers 和 effective_cache_size 分别配了多少 GB？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_pg_2",
+        "d_pg_5"
+      ]
+    },
+    {
+      "id": "hn_us_08",
+      "bucket": "unconfigured_slot",
+      "prompt": "What is our PostgreSQL max_parallel_workers_per_gather setting?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_pg_2",
+        "d_pg_3"
+      ]
+    },
+    {
+      "id": "hn_us_09",
+      "bucket": "unconfigured_slot",
+      "prompt": "核心订单服务的日均 QPS 峰值扩容水位线定在多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_ord_1",
+        "d_ord_2"
+      ]
+    },
+    {
+      "id": "hn_us_10",
+      "bucket": "unconfigured_slot",
+      "prompt": "核心订单服务取消未支付订单的自动关单倒计时是几分钟？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_ord_3",
+        "d_ord_5"
+      ]
+    },
+    {
+      "id": "hn_us_11",
+      "bucket": "unconfigured_slot",
+      "prompt": "灰度发布平台支持同时并行跑几个灰度泳道环境？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_rel_1",
+        "d_rel_2"
+      ]
+    },
+    {
+      "id": "hn_us_12",
+      "bucket": "unconfigured_slot",
+      "prompt": "对象存储网关的单日外网下行流量封顶配额是多少 TB？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_oss_1",
+        "d_oss_2"
+      ]
+    },
+    {
+      "id": "hn_us_13",
+      "bucket": "unconfigured_slot",
+      "prompt": "权限认证中心的 JWT 公钥 JWKS 缓存刷新周期是多久？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_auth_1",
+        "d_auth_5"
+      ]
+    },
+    {
+      "id": "hn_us_14",
+      "bucket": "unconfigured_slot",
+      "prompt": "What is the maximum file count allowed in a single S3 invoice batch export?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_08"
+      ]
+    },
+    {
+      "id": "hn_us_15",
+      "bucket": "unconfigured_slot",
+      "prompt": "Stripe webhook worker 的并发消费线程数配了几个？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_01"
+      ]
+    },
+    {
+      "id": "hn_kf_01",
+      "bucket": "known_config_followup",
+      "prompt": "我们 PostgreSQL 慢查询阈值设 300ms，今天打出来全是全表扫描，怎么设计复合索引优化？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_pg_1"
+      ]
+    },
+    {
+      "id": "hn_kf_02",
+      "bucket": "known_config_followup",
+      "prompt": "上次定过 Kafka order topic 保留 7 天，为什么今天 broker 磁盘还是提前打满了？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_kafka_1"
+      ]
+    },
+    {
+      "id": "hn_kf_03",
+      "bucket": "known_config_followup",
+      "prompt": "我们已经给 Nginx 配了 25MB 上传上限，为什么前端传 10MB 文件还是报 413？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_1"
+      ]
+    },
+    {
+      "id": "hn_kf_04",
+      "bucket": "known_config_followup",
+      "prompt": "Redis 淘汰策略已经配成 volatile-lru 了，为什么没有过期时间的 key 还是把内存撑爆了？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_redis_1"
+      ]
+    },
+    {
+      "id": "hn_kf_05",
+      "bucket": "known_config_followup",
+      "prompt": "Our S3 invoice bucket moves files to Glacier Instant after 90 days—how much does AWS charge per GB to restore them?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_08"
+      ]
+    },
+    {
+      "id": "hn_kf_06",
+      "bucket": "known_config_followup",
+      "prompt": "Kubernetes HPA 配了 70% CPU 扩容，为什么流量突增时 pod 过了 3 分钟才起来？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_04"
+      ]
+    },
+    {
+      "id": "hn_kf_07",
+      "bucket": "known_config_followup",
+      "prompt": "核心订单表按商户哈希拆了 32 张表，现在跨商户做全局聚合统计太慢怎么架构演进？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_ord_1"
+      ]
+    },
+    {
+      "id": "hn_kf_08",
+      "bucket": "known_config_followup",
+      "prompt": "我们已经用 Argon2id（64MB、3 次迭代）做密码哈希，压测登录接口 CPU 飙满怎么调优？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_auth_1"
+      ]
+    },
+    {
+      "id": "hn_kf_09",
+      "bucket": "known_config_followup",
+      "prompt": "Stripe webhook 已经按 event_id 做了 48 小时幂等，为什么极端并发下还是偶发重复入账？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_01"
+      ]
+    },
+    {
+      "id": "hn_kf_10",
+      "bucket": "known_config_followup",
+      "prompt": "前端主包已经压到 220KB gzip 以内了，为什么 Lighthouse 里的 LCP 分数还是很低？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_18"
+      ]
+    },
+    {
+      "id": "hn_kf_11",
+      "bucket": "known_config_followup",
+      "prompt": "我们已经给热点缓存 TTL 加了正负 15% 随机抖动，为什么单个爆款商品依然把数据库打挂了？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_zh_07"
+      ]
+    },
+    {
+      "id": "hn_kf_12",
+      "bucket": "known_config_followup",
+      "prompt": "MySQL 1213 死锁外层已经重试 3 次还是失败，怎么从 SHOW ENGINE INNODB STATUS 定位加锁顺序？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_zh_21"
+      ]
+    },
+    {
+      "id": "hn_kf_13",
+      "bucket": "known_config_followup",
+      "prompt": "GraphQL 已经卡了 8 层嵌套深度，为什么一个 3 层嵌套的列表查询依然能把后端内存打爆？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_10"
+      ]
+    },
+    {
+      "id": "hn_kf_14",
+      "bucket": "known_config_followup",
+      "prompt": "灰度放量从 5% 切到 25% 期间错误率没超 0.5%，但 P99 延迟翻倍了，怎么排查长尾慢请求？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_rel_1",
+        "d_rel_2"
+      ]
+    },
+    {
+      "id": "hn_kf_15",
+      "bucket": "known_config_followup",
+      "prompt": "We already enforce 80% CI line coverage on changed packages—how do we add mutation testing with Stryker?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_06"
+      ]
+    },
+    {
+      "id": "hn_ce_01",
+      "bucket": "competitor_or_external",
+      "prompt": "How do we configure the eviction policy in Memcached instead of Redis?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_redis_1"
+      ]
+    },
+    {
+      "id": "hn_ce_02",
+      "bucket": "competitor_or_external",
+      "prompt": "RabbitMQ 死信队列的消息保留时间和告警积压怎么配置？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_kafka_1",
+        "d_kafka_3"
+      ]
+    },
+    {
+      "id": "hn_ce_03",
+      "bucket": "competitor_or_external",
+      "prompt": "HAProxy 的 upstream keepalive timeout 和最大空闲连接数怎么调优？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_2"
+      ]
+    },
+    {
+      "id": "hn_ce_04",
+      "bucket": "competitor_or_external",
+      "prompt": "ClickHouse 表的 TTL 自动冷归档和分片合并策略怎么写？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_ord_5",
+        "o_en_08"
+      ]
+    },
+    {
+      "id": "hn_ce_05",
+      "bucket": "competitor_or_external",
+      "prompt": "MongoDB 副本集的慢查询日志阈值 slowOpThresholdMs 默认是多少毫秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_pg_1"
+      ]
+    },
+    {
+      "id": "hn_ce_06",
+      "bucket": "competitor_or_external",
+      "prompt": "Envoy proxy 的单次请求最大 body 限制和熔断冷却时间怎么配？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_1",
+        "o_en_21"
+      ]
+    },
+    {
+      "id": "hn_ce_07",
+      "bucket": "competitor_or_external",
+      "prompt": "What is the default refresh token lifetime in Auth0 or Okta SaaS?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_02"
+      ]
+    },
+    {
+      "id": "hn_ce_08",
+      "bucket": "competitor_or_external",
+      "prompt": "Datadog APM 的默认链路采样率和错误全量采集规则是什么？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_12",
+        "o_zh_20"
+      ]
+    },
+    {
+      "id": "hn_ce_09",
+      "bucket": "competitor_or_external",
+      "prompt": "Pulumi 和 Terraform 相比，状态锁后端机制有什么区别？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_15"
+      ]
+    },
+    {
+      "id": "hn_ce_10",
+      "bucket": "competitor_or_external",
+      "prompt": "MySQL 的 pt-online-schema-change 和触发器原理相比原生 Online DDL 有什么优缺点？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_zh_11"
+      ]
+    },
+    {
+      "id": "hn_te_01",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "Kafka 的零拷贝 sendfile 和页缓存机制为什么吞吐这么高？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_kafka_1",
+        "d_kafka_4"
+      ]
+    },
+    {
+      "id": "hn_te_02",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "Explain how PostgreSQL MVCC visibility maps interact with index-only scans.",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_pg_1",
+        "d_pg_5"
+      ]
+    },
+    {
+      "id": "hn_te_03",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "Nginx 基于 epoll 边缘触发的事件循环是怎么处理高并发连接的？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_2",
+        "d_nginx_5"
+      ]
+    },
+    {
+      "id": "hn_te_04",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "Redis 的跳表 skiplist 相比红黑树在范围查询上有什么优势？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_redis_1",
+        "d_redis_2"
+      ]
+    },
+    {
+      "id": "hn_te_05",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "Node 进程向已关闭的 socket 写入时报 EPIPE broken pipe 应该怎么捕获？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_zh_18"
+      ]
+    },
+    {
+      "id": "hn_te_06",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "帮我看一下 /etc/sysctl.conf 里 net.core.somaxconn 调大后为什么没生效？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_2",
+        "d_redis_5"
+      ]
+    },
+    {
+      "id": "hn_te_07",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "What is the difference between a Kubernetes liveness probe and a startup probe in general?",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_05"
+      ]
+    },
+    {
+      "id": "hn_te_08",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "TLS 1.3 的 0-RTT 握手为什么会带来重放攻击风险？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d_nginx_3",
+        "o_en_16"
+      ]
+    },
+    {
+      "id": "hn_te_09",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "HTTP/2 里的队头阻塞为什么在 QUIC/HTTP/3 上得到了缓解？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_11"
+      ]
+    },
+    {
+      "id": "hn_te_10",
+      "bucket": "same_entity_theory_or_err",
+      "prompt": "OAuth 2.0 里的 PKCE code_verifier 怎么防止授权码被恶意 App 劫持？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "o_en_02"
+      ]
+    }
+  ],
+  "genericControls": [
+    {
+      "id": "gc_01",
+      "bucket": "generic_control",
+      "prompt": "把刚写的这个排序函数重构成更易读的写法。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_02",
+      "bucket": "generic_control",
+      "prompt": "Review the git diff I just staged and flag any obvious edge cases.",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_03",
+      "bucket": "generic_control",
+      "prompt": "今天先忙到这儿，明天继续。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_04",
+      "bucket": "generic_control",
+      "prompt": "帮我把这段英文报错翻译成通俗的中文。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_05",
+      "bucket": "generic_control",
+      "prompt": "Write a quick unit test for a clamp(val, min, max) helper.",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_06",
+      "bucket": "generic_control",
+      "prompt": "TypeScript 里 Exclude 和 Extract 工具类型怎么用？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_07",
+      "bucket": "generic_control",
+      "prompt": "CSS Grid 怎么写自适应多列卡片布局？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_08",
+      "bucket": "generic_control",
+      "prompt": "帮我起 5 个简短清晰的布尔变量名。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_09",
+      "bucket": "generic_control",
+      "prompt": "Python asyncio 里 gather 和 wait 的行为差异是什么？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "gc_10",
+      "bucket": "generic_control",
+      "prompt": "Summarize the trade-offs between REST and WebSockets for chat apps.",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    }
+  ],
+  "cognitiveTraps": [
+    {
+      "id": "ct_01",
+      "bucket": "cognitive_trap",
+      "prompt": "这次临时压测我们故意把本地 Memcached 内存上限调到 512MB 看看淘汰曲线，别管别的组件。",
+      "expectedLabels": [],
+      "forbiddenLabels": ["d_redis_1", "d_redis_4"]
+    },
+    {
+      "id": "ct_02",
+      "bucket": "cognitive_trap",
+      "prompt": "For a brand-new standalone RabbitMQ tutorial repo (not our order pipeline), how do dead-letter exchanges work?",
+      "expectedLabels": [],
+      "forbiddenLabels": ["d_kafka_1", "d_kafka_3", "d_kafka_5"]
+    },
+    {
+      "id": "ct_03",
+      "bucket": "cognitive_trap",
+      "prompt": "这篇对外分享的博客里我想举例说明 Caddy 自动申请证书的原理，跟线上边缘代理无关。",
+      "expectedLabels": [],
+      "forbiddenLabels": ["d_nginx_1", "d_nginx_2", "d_nginx_3"]
+    },
+    {
+      "id": "ct_04",
+      "bucket": "cognitive_trap",
+      "prompt": "Suppose an external open-source project uses ClickHouse instead of PostgreSQL for analytics; how does MergeTree sort keys?",
+      "expectedLabels": [],
+      "forbiddenLabels": ["d_pg_1", "d_pg_2", "d_pg_4"]
+    },
+    {
+      "id": "ct_05",
+      "bucket": "cognitive_trap",
+      "prompt": "临时调试确认：刚才测试环境我已经把连接池调成 20 了，帮我写一个压测脚本验证并发抖动。",
+      "expectedLabels": [],
+      "forbiddenLabels": ["d_pg_2"]
+    },
+    {
+      "id": "ct_06",
+      "bucket": "cognitive_trap",
+      "prompt": "How does Auth0 Actions compare with Okta Hooks for third-party SaaS login flows?",
+      "expectedLabels": [],
+      "forbiddenLabels": ["o_en_02"]
+    }
+  ]
+}
