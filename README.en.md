@@ -2,60 +2,83 @@
 
 [中文](README.md) | English
 
-A cross-session **memory and persona** plugin for DeepSeek Harness (DSH): manages your assistant's identity, principles, and long-term memory through four transparent, editable local Markdown files plus on-demand L1 topic shards, powered by CJK-aware FTS5 + local vector hybrid search, a bi-temporal fact timeline, zero-model automatic consolidation, optional Deep Dream verification, secret guardrails, and a native DSH workbench + right-sidebar inspector.
+A cross-session **memory and persona** plugin for DeepSeek Harness (DSH): manages your assistant's identity, principles, and long-term memory through four transparent, editable local Markdown files plus section-indexed L1 topic shards, powered by CJK-aware FTS5 + local bilingual embeddings + a 35.8 MB local cross-lingual reranker, a bi-temporal fact timeline, zero-model consolidation and post-compaction bridging, optional Deep Dream verification, atomic persistence & secret guardrails, and a native DSH workbench + right-sidebar inspector.
+
+![dsh-memora Local Memory Architecture](docs/media/architecture-en.webp)
 
 - **Transparent & Local-First**: Every persona, memory doc, and topic shard is plain Markdown stored in `~/.dsh/mind/`—**never written into your project's Git repository**.
-- **Fast & Cache-Friendly**: Session-level KV-Cache prefix locking preserves prompt cache hits; dual-path CJK FTS5 + flat typed-array vector search delivers millisecond local recall; gated proactive recall injects high-confidence clues only when relevant.
-- **Non-Intrusive & Safe**: Never hijacks DSH tool permissions or clutters your slash commands; keeps an always-on **secret guardrail** before any write.
+- **Fast & Cache-Friendly**: Session-level KV-Cache prefix locking preserves prompt cache hits and zero-model post-compaction bridging keeps context continuous; dual local CPU models (35.5 MB bi-encoder + 35.8 MB cross-lingual reranker) deliver millisecond recall at 0 API token cost.
+- **Non-Intrusive & Safe**: Never hijacks DSH tool permissions or clutters slash commands; enforces an always-on **secret guardrail** and `tmp → fsync → rename` atomic writes while cleanly decoupling memory toggles from Plan/read-only gates.
+
+---
+
+## How It Works
+
+### 1. Four-Step Turn Lifecycle (Matching `01–04` Above)
+
+- **`01 Prefix Lock` (`assemble / pre-step`)**: Freezes `IDENTITY.md`, `SOUL.md`, and standing `MEMORY.md` into a session-level L0 snapshot so the prompt prefix stays byte-identical (0 KV-Cache breaks); mid-session edits append cleanly as tail `<memory-delta>` entries instead of invalidating the cache.
+- **`02 Dual Recall` (`FTS5 + e5-small-v3 → Reranker`)**: When a turn touches past decisions, debugging history, or temporal cues, local CJK FTS5 and `bilingual-e5-small-zh-en-v3` (35.5 MB) retrieve broad candidates, then local `bilingual-reranker-small-zh-en-v1` (35.8 MB) applies two-channel scoring and hard guards within a 1.5s budget to append only high-confidence clues to the tail (0 API tokens).
+- **`03 Guarded Write` (`6 × mind_*` + `secrets.js`)**: Model or user writes pass through secret detection before `tmp → fsync → rename` atomic commits, advancing the bi-temporal fact ledger and queueing updates in `pendingDelta` for the next turn.
+- **`04 Async Archive` (`turn/end` + `compaction`)**: Turn-end archiving runs non-blocking in the background (noise slimming, semantic chunking into FTS5, async embedding backfill, and Digest v2 extraction); when context compaction occurs, the frozen snapshot invalidates and a zero-LLM ≤400-char bridge carries recent engineering changes and unresolved errors into the next turn.
+
+### 2. Transparent Markdown Docs & Topic Shards (all in `~/.dsh/mind/`)
+
+| File | Purpose | Update Policy |
+| :--- | :--- | :--- |
+| `IDENTITY.md` | Identity card: assistant name, how it addresses you, role, and tone | Injected every turn; updated only on explicit user request (`mind_identity_write`) or manual workbench edits |
+| `SOUL.md` | Core principles, boundaries, and style guidelines | Injected every turn; updated only on explicit user request (`mind_soul_write`) or manual edits |
+| `MEMORY.md` | Global memory: `## 关于你` (preferences/background) + `## 跨项目记忆` (3,000-char budget) | Injected every turn; maintained via `mind_global_note_write`, workbench editing, or consolidation |
+| `topics/<topic>.md` | Global L1 topic shards for deep notes or specs | Not counted against standing budget; indexed per `##` section to return the exact matched section (capped at 1 slot per topic) with automatic orphan-index cleanup on external delete/rename |
+| `workspaces/<project>-<key>/MEMORY.md` | Workspace-scoped progress, conventions, and pitfalls (2,000-char budget) | Injected only inside that workspace; maintained via `mind_project_note_write` |
+| `workspaces/<project>-<key>/topics/<topic>.md` | Workspace L1 topic shards (architecture, checklists, release notes) | Isolated per workspace with section-level vector search; never touches your project Git repo |
+
+### 3. Local SQLite Store (`~/.dsh/mind/mind.db`)
+
+- **Verbatim Quotes & Persistent Vectors**: Archives valuable turns asynchronously, chunks long replies, and backfills local vectors in batches; older vectors are retained rather than evicted, and `mind.vec.bin` verifies `meta.vec_epoch` to prevent stale cache reads. **Quote slimming** (on by default) filters low-value pleasantries and collapses progress chatter.
+- **Bi-Temporal Fact Ledger & Date Anchors**: Tracks evolving decisions (`v1 → v2 → v3`) with validity intervals; relative time phrases ("yesterday / next week") receive sidecar `dateAnchor` timestamps without mutating Markdown or FTS; retracting a fact removes matching Markdown lines in the same scope so it cannot resurface.
+- **Engineering Digests (Digest v2)**: Extracts file edits, command runs, and error resolutions; adds workspace-isolated pure-Node **code-drift badges (`files changed`)** and automatic same-turn/cross-turn **error → fix pairing (`fixPairs`)**.
+- **Retention & Recycle Bin**: Configure day-based retention, permanent retention, or immediate cleanup in `Settings → Advanced`; `Quotes → Trash` supports multi-select batch restore/delete, restore-all, single permanent delete, clickable active-conclusion citation jumps to Timeline, and a shared count-preview purge modal with Settings.
+
+### 4. Six Core Model Tools (`mind_*`)
+
+- `mind_identity_write` — Read or explicitly update `IDENTITY.md` (reads are concurrency-safe; writes require `user_requested: true`)
+- `mind_soul_write` — Read or explicitly update `SOUL.md` (reads are concurrency-safe; writes require `user_requested: true`)
+- `mind_global_note_write` — Read/write global `MEMORY.md` and global topics (overwrite, replace, or append); omits full-doc echo on write to save 80%+ context tokens and nudges newly added oversized details toward topics
+- `mind_project_note_write` — Read/write workspace `MEMORY.md` and workspace topics with the same token-saving and L0-governance rules
+- `mind_memory_search` — Multi-path hybrid search across quotes, section-indexed topics, bi-temporal facts, and engineering digests with strict `mode/role/scope` enums, 15s timeout + `AbortSignal` cascading cancel, full-payload 30s PTC cache reuse, time filters, and surrounding-turn context
+- `mind_memory_manage` — Archive, retract outdated conclusions (cleaning matching Markdown lines to prevent resurrection), or manage entries; `dry_run` stays usable in Plan/read-only modes while remaining gated when memory is globally off
+
+### 5. Guardrails, Atomic Persistence & Lossless Migration
+
+- **Always-On Secret Guardrail**: Blocks API keys, npm/Stripe/SendGrid tokens, JWTs, database URIs, private keys, and similar credentials before writing to Markdown; redacts or refuses sensitive quotes automatically.
+- **Atomic Persistence & Boundary Safety**: All Markdown and settings writes use `tmp → fsync → rename` atomic replacement; blocks symlink/junction traversal outside `~/.dsh/mind/`; cleanly separates master memory toggles from Plan/read-only write gates.
+- **Automatic Legacy Migration**: On first run, if `~/.dsh/soul/` exists and `~/.dsh/mind/` does not, copies and migrates data (`soul.db` → `mind.db`) losslessly while leaving the original directory intact as backup.
 
 ---
 
 ## Interface Preview
 
-| Workbench Documents (Read / Edit / Split & L1 Topic Shards) | Right Sidebar (Session Injection & Quick Note) |
+| Workbench Documents (Compact Topic Tree & H2 Outline) | Right Sidebar (Inline Doc Diff, Recall Attribution & Quick Note) |
 | :---: | :---: |
 | ![Workbench Documents](docs/screenshots/workbench-docs.png) | ![Right Sidebar](docs/screenshots/right-sidebar.png) |
 
-| Bi-Temporal Fact Timeline | Quotes Search | Engineering Digests (Digest v2) |
+| Bi-Temporal Fact Timeline (Inline Calendar & Diff) | Quotes Search (Live Tab Counts) | Engineering Digests (Digest v2, Code Drift & Fix Pairs) |
 | :---: | :---: | :---: |
 | ![Timeline](docs/screenshots/workbench-timeline.png) | ![Quotes Search](docs/screenshots/workbench-quotes.png) | ![Engineering Digests](docs/screenshots/workbench-digests.png) |
 
-| Consolidation Preview & Snapshot Line Diff | `Ctrl+K` Command Palette | Settings, Deep Dream & Backup (Expanded) |
+| Consolidation Preview & Snapshot Line Diff | `Ctrl+K` Command Palette | Light Theme & Split Editor |
 | :---: | :---: | :---: |
-| ![Consolidation & Snapshot Diff](docs/screenshots/consolidate-diff.png) | ![Command Palette](docs/screenshots/command-palette.png) | ![Settings](docs/screenshots/workbench-settings.jpg) |
+| ![Consolidation & Snapshot Diff](docs/screenshots/consolidate-diff.png) | ![Command Palette](docs/screenshots/command-palette.png) | ![Light Theme & Split Editor](docs/screenshots/workbench-docs-light.png) |
 
----
-
-## Core Features
-
-### Memory Engine
-
-- **L0/L1 Layered Markdown Memory**: `IDENTITY.md`, `SOUL.md`, and global/workspace `MEMORY.md` stay injected each turn; detailed notes shard into on-demand `topics/*.md` files with `[pin]` / `📌` protection and recency-preserving truncation.
-- **Fast Local Hybrid Retrieval**: Fine-grained CJK + trigram FTS5, automatic semantic chunking for long messages, contiguous Float32/Int8 flat vector index, SQL-pushed time windows, and same-session surrounding context—millisecond recall even at 5k+ entries.
-- **Engineering Digests (Digest v2)**: Automatically captures file edits, command runs, and error troubleshooting with error/episode lifecycle and supersession tracking, zero-model short title distillation (`meta.taskTitle`), entity cross-lookup, and FTS v4 indexing.
-- **Bi-Temporal Fact Ledger & Zero-Model Consolidation**: `mem_fact` tracks evolving decisions (`v1 → v2 → v3`) with validity intervals; local deterministic consolidation previews and executes deduplication, overflow sharding, and fact sync at zero LLM token cost, with line-by-line snapshot diff previews before undo.
-- **KV-Cache Prefix Lock & Gated Proactive Recall**: Locks the standing prompt prefix per session and appends incremental updates as tail deltas to preserve cache hits; injects high-confidence memories only when the turn touches past decisions, debugging history, or temporal cues.
-- **Long-Message Recall Budget**: Extracts focused semantic queries from long prompts with a ~1.5s budget target (falling back to keyword recall for remaining windows). Tune via `SOUL_RECALL_BUDGET_MS` (e.g. `1000`, or `0` to disable).
-
-### Native DSH UI
-
-- **4-Tab Workbench + `Ctrl+K` Command Palette**:
-  - **Documents**: Two-column tree (with collapsible global & workspace `topics/*.md` shards), `Read / Edit / Split` modes, H2 outline, Markdown tables/code/checkboxes/`[pin]` highlights, `[topics/...]` internal links, and a Consolidation dry-run preview modal with line-level snapshot diff inspection.
-  - **Timeline**: Filter bi-temporal facts by Active / Historical / All, workspace, inline calendar date range (All / Last 7d / Last 30d / custom start–end), and Changed-only; inspect version rails, Markdown source previews, single-source retraction, and direct jump to original quotes.
-  - **Quotes & Digests**: Compact three-row filter bar with unified inline calendar date range across all sub-views (`All / Mine / Digests`), recall match rationale, Markdown reader with copy & long-text collapse, formatted surrounding-turn context with a "Current quote" anchor divider, Engineering Digests with distilled titles, and manual cleanup + recycle bin recovery.
-  - **Settings**: Split into Basic and Advanced sections—master memory switch with dependent auto-record toggle, 4-state per-session override, 3 proactive recall presets + per-item muting, low-risk auto-consolidation, conflict review entry, and full JSON/Markdown/SQLite backup & restore.
-- **Right Sidebar Inspector**:
-  - Lightweight view of injected documents, character budget bar (auto-surfaces a one-click Tidy action above 85%), active L1 topic shards, and current-turn recalled memories with inline mute/retire actions.
-  - Full activity stream (doc edits, topic writes, consolidation reports, fact revisions, searches, secret blocks) with expandable before/after previews and one-click revert.
-  - Bottom quick-note composer targeting Workspace or Global memory; prefix `#topic note` to file directly into a topic shard.
-- **Read-Only Topic Diagnostics**: Health checks surface broken topic links, stale unlinked shards, possible duplicate topics, and oversized or intra-section duplicate entries without modifying files automatically.
-- **Deep Dream (Optional LLM Verification)**: Enabled on demand under `Settings → Advanced` using any host-configured model and reasoning effort; includes a 6-case synthetic self-test (safety veto, zero disk writes), optional idle auto-runs (24h interval + ≥15 new quotes, off by default), manual runs, and safe undo backed by full pre-change snapshots with **read-only line diff previews** and automatic pre-undo backups.
+| Basic Settings & Cross-Lingual Reranker | Advanced Diagnostics, Health Check & Deep Dream |
+| :---: | :---: |
+| ![Basic Settings](docs/screenshots/workbench-settings.jpg) | ![Advanced Diagnostics & Deep Dream](docs/screenshots/workbench-settings-advanced.png) |
 
 ---
 
 ## Installation
 
-Requires DeepSeek Harness `>=0.2.2-rc.1 <0.4.0` (`package.json#engines.dsh`) and Node.js 22+.
+Requires DeepSeek Harness `>=0.2.2-rc.1 <0.5.0` (`package.json#engines.dsh`) and Node.js 22+.
 
 ### Option 1: npm Package (Recommended)
 
@@ -88,43 +111,34 @@ dsh plugin --profile <your-profile> add ./dsh-memora
 
 > After installing, refresh in the Plugins page, restart DSH, or hard-reload (`Cmd/Ctrl+Shift+R`) if HMR is off.
 >
-> **Optional Local Semantic Search**: Installing `@huggingface/transformers` automatically enables local `asuka812378/bilingual-e5-small-zh-en-v3` (35.5 MB lightweight 384-dim Chinese/English bilingual & code embedding model with cross-lingual recall); without it, `dsh-memora` gracefully falls back to SQLite FTS5 keyword search.
+> **Optional Local Semantic Search & Second-Stage Reranker**: Installing `@huggingface/transformers` automatically enables local `asuka812378/bilingual-e5-small-zh-en-v3` (35.5 MB first-stage bi-encoder) paired with `asuka812378/bilingual-reranker-small-zh-en-v1` (35.8 MB local second-stage cross-encoder with 30-min idle memory reclamation and an independent Settings toggle); when unavailable or downloading, `dsh-memora` falls back seamlessly to the base gate and SQLite FTS5 keyword search.
 
 ---
 
-## How It Works
+## Core Features
 
-### 1. Transparent Markdown Docs & Topic Shards (all in `~/.dsh/mind/`)
+### Memory Engine
 
-| File | Purpose | Update Policy |
-| :--- | :--- | :--- |
-| `IDENTITY.md` | Identity card: assistant name, how it addresses you, role, and tone | Injected every turn; updated only on explicit user request (`mind_identity_write`) or manual workbench edits |
-| `SOUL.md` | Core principles, boundaries, and style guidelines | Injected every turn; updated only on explicit user request (`mind_soul_write`) or manual edits |
-| `MEMORY.md` | Global memory: `## 关于你` (preferences/background) + `## 跨项目记忆` (3,000-char budget) | Injected every turn; maintained via `mind_global_note_write`, workbench editing, or consolidation |
-| `topics/<topic>.md` | Global L1 topic shards for deep notes or specs | Not counted against standing budget; retrieved on demand via dialogue or `mind_memory_search` |
-| `workspaces/<project>-<key>/MEMORY.md` | Workspace-scoped progress, conventions, and pitfalls (2,000-char budget) | Injected only inside that workspace; maintained via `mind_project_note_write` |
-| `workspaces/<project>-<key>/topics/<topic>.md` | Workspace L1 topic shards (architecture, checklists, release notes) | Isolated per workspace; never touches your project Git repo |
+- **L0/L1 Layered Markdown & Section-Indexed Topics**: `IDENTITY.md`, `SOUL.md`, and global/workspace `MEMORY.md` stay injected each turn; detailed notes shard into on-demand `topics/*.md` files with `[pin]` / `📌` protection, L0 oversized-entry nudges, `##` section-level vectorization returning the exact matched section (capped at 1 slot per topic), and automatic orphan-index cleanup when files are deleted or renamed externally.
+- **Dual Local Models & Second-Stage Cross-Lingual Reranker**: First-stage `CJK + trigram` FTS5 paired with `bilingual-e5-small-zh-en-v3` (35.5 MB) and a contiguous Float32/Int8 flat vector index delivers millisecond recall at 5k+ scale (retaining older vectors with `vec_epoch` cache validation while keeping `mind_memory_search` sharp on code and long docs); second-stage `bilingual-reranker-small-zh-en-v1` (35.8 MB) runs dual-channel proactive adjudication + hard guards, lifting 200-case proactive recall from `56.0% → 88.0%` (up to `+75.0%` cross-lingual) while cutting hard-negative FPs from `50.0% → 6.0%`, reclaiming idle memory after 30 min at 0 API token cost.
+- **Engineering Digests (Digest v2), Code Drift & Fix Pairs**: Automatically captures file edits, command runs, and error troubleshooting with lifecycle/supersession tracking, zero-model short title distillation (`meta.taskTitle`), workspace-isolated pure-Node file fingerprint drift badges (`files changed`), automatic same-turn/cross-turn `error → fix` pairs (`fixPairs`), entity lookup, and FTS v4 indexing.
+- **Bi-Temporal Fact Ledger, Date Anchors & Zero-Model Consolidation**: `mem_fact` tracks evolving decisions (`v1 → v2 → v3`) with sidecar `dateAnchor` resolution for relative time words and Markdown-synced retraction so retired facts stay retired; local deterministic consolidation previews and executes deduplication, overflow sharding, and fact sync at zero LLM cost with line-level snapshot diff previews before undo.
+- **KV-Cache Prefix Lock, Post-Compaction Bridge & Recall Budget**: Locks the standing prompt prefix per session with tail `<memory-delta>` updates to preserve cache hits; automatically injects a deduplicated, zero-LLM ≤400-char append-only working bridge (recent changes + unresolved errors) after context compaction; caps long-message multi-window semantic recall to ~1.5s via `SOUL_RECALL_BUDGET_MS` (`0` disables).
+- **DSH 0.4 Concurrency, Cancellation & PTC Compatibility**: Read/write tools declare dynamic concurrency safety; doc writes omit full-text echo to save 80%+ context tokens; `mind_memory_search` enforces strict enums, 15s timeout + cascading `AbortSignal` cancel, and full-payload 30s PTC cache reuse; write gates accurately track Plan mode and global/session overrides.
 
-### 2. Local SQLite Store (`~/.dsh/mind/mind.db`)
+### Native DSH UI
 
-- **Verbatim Quotes & Semantic Chunks**: Archives valuable turns automatically, chunks long replies, and backfills local embeddings asynchronously. **Quote slimming** (on by default) filters low-value pleasantries and collapses progress chatter.
-- **Bi-Temporal Fact Ledger**: Stores structured long-term decision chains shared by the Timeline UI and hybrid recall.
-- **Engineering Digests**: Extracts file edits, command runs, and error resolutions for fast cross-session engineering lookup.
-- **Retention & Recycle Bin**: Configure day-based retention, permanent retention, or immediate cleanup; manage trash retention and empty/restore directly in `Quotes → Trash`.
-
-### 3. Six Core Model Tools (`mind_*`)
-
-- `mind_identity_write` — Read or explicitly update `IDENTITY.md` (`user_requested: true` required for writes)
-- `mind_soul_write` — Read or explicitly update `SOUL.md` (`user_requested: true` required for writes)
-- `mind_global_note_write` — Read/write global `MEMORY.md` and global topics (overwrite, replace, or append)
-- `mind_project_note_write` — Read/write workspace `MEMORY.md` and workspace topics
-- `mind_memory_search` — Multi-path hybrid search across quotes, topic notes, bi-temporal facts, and engineering digests with time filters and surrounding-turn context
-- `mind_memory_manage` — Archive, retract outdated conclusions, or manage memory entries on demand
-
-### 4. Security & Lossless Migration
-
-- **Always-On Secret Guardrail**: Blocks API keys, npm/Stripe/SendGrid tokens, JWTs, database URIs, private keys, and similar credentials before writing to Markdown; redacts or refuses sensitive quotes automatically.
-- **Automatic Legacy Migration**: On first run, if `~/.dsh/soul/` exists and `~/.dsh/mind/` does not, copies and migrates data (`soul.db` → `mind.db`) losslessly while leaving the original directory intact as backup.
+- **4-Tab Workbench + `Ctrl+K` Command Palette**:
+  - **Documents**: Two-column tree (compact topic shards with auto-collapse past 6 items, create/filter/delete), `Read / Edit / Split` modes, unified compact H2 outline across all docs including `SOUL.md`, Markdown tables/code/checkboxes/`[pin]` highlights, `[topics/...]` internal links, and a Consolidation dry-run preview modal with line-level snapshot diff inspection.
+  - **Timeline**: Filter bi-temporal facts by Active / Historical / All, workspace, inline calendar date range (All / Last 7d / Last 30d / custom start–end), and Changed-only; inspect version rails, Markdown source previews, single-source retraction, and direct jump to original quotes.
+  - **Quotes & Digests**: Compact three-row filter bar with unified inline calendar date range across all sub-views (`All / Mine / Digests`), recall match rationale, Markdown reader with copy & long-text collapse, formatted surrounding-turn context with a "Current quote" anchor divider, Engineering Digests with live counts, distilled titles, code-drift alerts & error-to-fix pairs, manual cleanup with previews, and a redesigned Recycle Bin with multi-select batch restore/delete, single permanent delete, clickable cited-conclusion jumps, and a shared count-preview confirmation modal.
+  - **Settings**: Split into Basic and Advanced sections—master memory switch with dependent auto-record toggle, 4-state per-session override, 3 proactive recall presets + per-item muting, cross-lingual reranker toggle, low-risk auto-consolidation, recycle bin retention days & shared empty-bin preview modal, conflict review entry, and full JSON/Markdown/SQLite backup & restore.
+- **Right Sidebar Inspector**:
+  - Lightweight view of injected documents, character budget bar (auto-surfaces a one-click Tidy action above 85%), active L1 topic shards, inline recent doc line diffs, and transparent current-turn recall attribution (hybrid / rerank confirmed / matched section) with inline mute/retire actions.
+  - Full activity stream (doc edits, topic writes, consolidation reports, fact revisions, searches, secret blocks) with expandable before/after previews and safe `prevText + postHash` full-overwrite undo or workbench jump.
+  - Bottom quick-note composer targeting Workspace or Global memory; prefix `#topic note` to file directly into a topic shard.
+- **Read-Only Health Diagnostics**: Surfaces broken topic links, stale unlinked shards, possible duplicate/oversized/intra-section duplicate topics, plus oversized L0 detail bullets and exact `MEMORY.md / SOUL.md` duplicate lines—without modifying files automatically.
+- **Deep Dream (Optional LLM Verification)**: Enabled on demand under `Settings → Advanced` using any host-configured model and reasoning effort; includes a 6-case synthetic self-test (safety veto, zero disk writes), optional idle auto-runs (24h interval + ≥15 new quotes, off by default), manual runs, and safe undo backed by full pre-change snapshots with **read-only line diff previews** and automatic pre-undo backups.
 
 ---
 
@@ -136,15 +150,15 @@ Measured with `node scripts/eval-kv-cache.mjs --scale short|medium|long` across 
 
 | Scale | Turns / Prompt Size | Prefix Breaks | Total Tokens (Prompt / Cached / Output) | KV-Cache Hit Rate (All / Follow-up) | Actual Cost (Off-peak / Standard) | Legacy Uncached Cost (Off-peak / Standard) | Savings |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Short (`short`)** | 6 turns / ~2.2k | **0 / 5** | 13,711 (13,546 / 8,448 / 165) | **62.4%** / **73.7%** | **¥0.0062** / **¥0.0124** | ¥0.0138 / ¥0.0276 | **55.1%** |
-| **Medium (`medium`)** | 10 turns / ~14.7k | **0 / 9** | 147,469 (147,142 / 116,480 / 327) | **79.2%** / **87.8%** | **¥0.0428** / **¥0.0856** | ¥0.1476 / ¥0.2953 | **71.0%** |
-| **Long (`long`)** | 12 turns / ~33.1k | **0 / 11** | 397,557 (397,144 / 361,728 / 413) | **91.1%** / **99.3%** | **¥0.0722** / **¥0.1444** | ¥0.3978 / ¥0.7955 | **81.8%** |
+| **Short (`short`)** | 6 turns / ~2.2k | **0 / 5** | 13,716 (13,548 / 8,448 / 168) | **62.4%** / **73.7%** | **¥0.0062** / **¥0.0124** | ¥0.0138 / ¥0.0276 | **55.1%** |
+| **Medium (`medium`)** | 10 turns / ~14.7k | **0 / 9** | 147,620 (147,267 / 116,480 / 353) | **79.1%** / **87.7%** | **¥0.0430** / **¥0.0859** | ¥0.1478 / ¥0.2956 | **70.9%** |
+| **Long (`long`)** | 12 turns / ~33.1k | **0 / 11** | 397,535 (397,137 / 361,728 / 398) | **91.1%** / **99.3%** | **¥0.0722** / **¥0.1444** | ¥0.3977 / ¥0.7955 | **81.9%** |
 
-> Local embeddings run entirely on local CPU with zero extra LLM API token cost.
+> Both local embeddings and the second-stage reranker run entirely on local CPU with zero extra LLM API token cost (measured on `1.1.0`).
 
-### 2. Short / Medium / Long Retrieval Quality (1.0.8 `v1` vs 1.0.9 `v3`)
+### 2. Short / Medium / Long Retrieval Quality (1.0.8 `v1` vs 1.0.9 / 1.1.0 `v3`)
 
-Measured with `node scripts/eval-public-bench.mjs --scale short|medium|long` on blind public benchmarks **LongMemEval** (long-term multi-session memory) and **CoSQA** (natural-language code search), comparing `bilingual-e5-small-zh-en` (v1, 38 MB) vs `bilingual-e5-small-zh-en-v3` (v3, 35.53 MB):
+Measured with `node scripts/eval-public-bench.mjs --scale short|medium|long` on blind public benchmarks **LongMemEval** (long-term multi-session memory) and **CoSQA** (natural-language code search), comparing `bilingual-e5-small-zh-en` (v1, 38 MB) vs `bilingual-e5-small-zh-en-v3` (v3, 35.53 MB, unchanged as the first-stage retriever in `1.1.0`; see Section 3 for the `1.1.0` second-stage reranker proactive recall gains):
 
 | Scale | Suite | Model | Hyb R@1 | Hyb R@3 | Hyb R@5 | Hyb MRR | Vec R@5 | Vec MRR | ms/emb |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -162,6 +176,20 @@ Measured with `node scripts/eval-public-bench.mjs --scale short|medium|long` on 
 | | | **v3 (1.0.9)** | — | **76.8%** | **85.2%** | **0.637** | **88.0%** | **0.694** | **30.7** |
 
 - **Real-model precision gate (`npm run verify:recall-precision`)**: 43-case 3-preset suite (`restrained / balanced / active`) hits `positiveRecallAt3 = 100.0%`, `slotPrecision = 93.8%`, `hardNegFP / genericFP / leak = 0.0%`; on the 18-case cross-lingual/paraphrase subset, tool search hits `R@3 = 100.0%` and proactive recall rises from `33.3%` (v1) to **`41.7%` (+8.4%)** with **`0.0%`** false positives.
+
+### 3. Strict 200-Case Proactive Recall Benchmark (1.0.9 Bi-Encoder vs 1.1.0 + 35.8 MB Reranker)
+
+Measured with `npm run verify:proactive-bench` on a strict holdout suite (100 high-density multi-slot facts + 12 topics + 100 positives + 50 high-intensity hard negatives + 100 clean isolated Leave-One-Target-Out abstention tests):
+
+| Metric (`preset=balanced`) | 1.0.9 (Base) | 1.1.0 (Guards) | **1.1.0 (+ 35.8 MB CE)** | Delta |
+| :--- | :---: | :---: | :---: | :---: |
+| **100 Positives · Proactive Recall** | 56.0% | 56.0% | **88.0% (88/100)** | **+32.0%** |
+| ├ `zh_to_en` (ZH query → EN fact) | 15.0% | 15.0% | **90.0% (18/20)** | **+75.0%** |
+| ├ `en_to_zh` (EN query → ZH fact) | 10.0% | 10.0% | **70.0% (14/20)** | **+60.0%** |
+| └ `zh_paraphrase` (ZH colloquial) | 65.0% | 65.0% | **85.0% (17/20)** | **+20.0%** |
+| **50 High-Intensity Hard Neg FP** | 50.0% (25/50) | 12.0% (6/50) | **6.0% (3/50)** | **-44.0%** |
+| **100 Clean LOTO (Target Deleted) FP** | 13.0% | 13.0% | **11.0% (11/100)** | **-2.0%** |
+| **WrongSlot / Episodic Leak** | 2 / 0 | 2 / 0 | **1 / 0** | Cleaner |
 
 ---
 
@@ -183,6 +211,10 @@ npm run eval          # or node scripts/eval-memory.mjs
 
 # Enforced real-model precision gate (modelSpec + ONNX SHA-256 checks, plus cross-lingual/paraphrase subset)
 npm run verify:recall-precision
+
+# 200-case strict proactive recall & local reranker gate / engineering digest gate
+npm run verify:proactive-bench
+npm run verify:tool-digest
 
 # Full pre-release verification (lint + unit tests + real-model precision gate)
 npm run verify:release
