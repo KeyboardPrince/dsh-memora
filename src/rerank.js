@@ -70,8 +70,18 @@ export function createReranker(options = {}) {
 		}
 	}
 
+	function syncChildRef() {
+		if (child === null) return
+		if (pending.size > 0 || readyWaiters.length > 0) {
+			if (typeof child.ref === 'function') child.ref()
+		} else if (typeof child.unref === 'function') {
+			child.unref()
+		}
+	}
+
 	function bumpIdleTimer() {
 		clearIdleTimer()
+		syncChildRef()
 		if (closed || child === null || idleTimeoutMs <= 0) return
 		idleTimer = setTimeout(() => {
 			idleTimer = null
@@ -164,7 +174,7 @@ export function createReranker(options = {}) {
 				windowsHide: true,
 			})
 			child = proc
-			if (typeof proc.unref === 'function') proc.unref()
+			syncChildRef()
 			proc.stdin?.on('error', () => {})
 			proc.stdout?.on('error', () => {})
 			proc.stderr?.on('error', () => {})
@@ -204,7 +214,7 @@ export function createReranker(options = {}) {
 					else entry.resolve(null)
 				}
 			})
-			proc.on('exit', () => {
+			proc.on('close', () => {
 				if (child === proc) {
 					const nextState = state === RERANK_UNAVAILABLE ? RERANK_UNAVAILABLE : RERANK_IDLE
 					teardownChild(nextState, reason)
@@ -238,16 +248,17 @@ export function createReranker(options = {}) {
 					try { signal.removeEventListener('abort', onAbort) } catch {}
 					onAbort = null
 				}
+				syncChildRef()
 				resolve(ok)
 			}
 			const timer = setTimeout(() => finish(false), waitMs)
-			if (typeof timer.unref === 'function') timer.unref()
 			const onReady = (ok) => finish(ok)
 			onAbort = signal ? () => finish(false) : null
 			if (signal && onAbort) {
 				try { signal.addEventListener('abort', onAbort, { once: true }) } catch {}
 			}
 			readyWaiters.push(onReady)
+			syncChildRef()
 		})
 	}
 
@@ -292,6 +303,7 @@ export function createReranker(options = {}) {
 				if (settled) return
 				settled = true
 				cleanup()
+				syncChildRef()
 				resolve(value)
 			}
 			const sendCancel = () => {
@@ -308,7 +320,6 @@ export function createReranker(options = {}) {
 				sendCancel()
 				finish(null)
 			}, remaining)
-			if (typeof timer.unref === 'function') timer.unref()
 			onAbort = signal
 				? () => {
 						clearTimeout(timer)
@@ -321,6 +332,7 @@ export function createReranker(options = {}) {
 				try { signal.addEventListener('abort', onAbort, { once: true }) } catch {}
 			}
 			pending.set(id, { resolve: finish, timer, cleanup })
+			syncChildRef()
 			try {
 				child.stdin.write(JSON.stringify({ id, pairs }) + '\n')
 			} catch {
