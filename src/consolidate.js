@@ -16,6 +16,7 @@ import {
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveWorkspaceMemoryLocation,
+	stripHtmlComments,
 	topicSlug,
 	writeMuseFile,
 } from './muse-files.js'
@@ -364,6 +365,47 @@ export function isProtectedLabelLine(line) {
 		if (body.startsWith(word)) return true
 	}
 	return false
+}
+
+export const L0_LONG_ENTRY_MIN_CHARS = 300
+const TOPIC_POINTER_LINE_RE = /详见专题|topics\//i
+
+/**
+ * Find oversized non-protected bullet lines in an L0 MEMORY.md document.
+ * Exempts `[pin]`/`📌`, protected-label lines, and topic-pointer lines.
+ */
+export function findLongL0Entries(markdown, options = {}) {
+	const minChars = Number.isInteger(options?.minChars) && options.minChars > 0 ? options.minChars : L0_LONG_ENTRY_MIN_CHARS
+	const stripped = stripHtmlComments(String(markdown ?? ''))
+	const out = []
+	let fence = null
+	for (const rawLine of stripped.split(/\r?\n/)) {
+		if (fence !== null) {
+			const trimmed = rawLine.trim()
+			if (trimmed.startsWith(fence.char.repeat(fence.len)) && trimmed.slice(fence.len).replaceAll(fence.char, '').trim() === '') {
+				fence = null
+			}
+			continue
+		}
+		const opened = matchCodeFenceOpen(rawLine)
+		if (opened !== null) {
+			fence = opened
+			continue
+		}
+		const line = rawLine.trim()
+		if (!/^[-*•]\s+/.test(line)) continue
+		if (PINNED_LINE_RE.test(line)) continue
+		if (isProtectedLabelLine(line)) continue
+		if (TOPIC_POINTER_LINE_RE.test(line)) continue
+		const chars = Array.from(line).length
+		if (chars < minChars) continue
+		out.push({
+			line,
+			chars,
+			snippet: Array.from(line).slice(0, 40).join(''),
+		})
+	}
+	return out
 }
 
 export function parseSectionBlocks(lines) {
@@ -1731,7 +1773,9 @@ function syncPlanFacts({ home, store, plan, target, nowMs }) {
 	const workspaceName = target.workspaceName
 	let factsSynced = 0
 
+	// Only record bitemporal old->new history for explicit conflicts, not ordinary duplicate dedupes.
 	for (const item of plan.retired) {
+		if (item?.kind !== 'conflict') continue
 		const oldKv = parseKeyValueBullet(item.oldLine)
 		const newKv = parseKeyValueBullet(item.keptLine)
 		const oldPred = oldKv ? normalizeFactPredicate(oldKv.key) : ''

@@ -4,7 +4,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { resolveMemoryBudget } from './config.js'
-import { consolidateMemory, extractFactsFromMarkdown, isArchivalSectionName } from './consolidate.js'
+import { consolidateMemory, extractFactsFromMarkdown, findLongL0Entries, isArchivalSectionName } from './consolidate.js'
 import {
 	effectiveCharCount,
 	listTopicMemories,
@@ -131,14 +131,46 @@ export function runIdleMaintenance(options = {}) {
 	if (store) {
 		if (aiSlimDays > 0 && typeof store.db?.prepare === 'function') {
 			report.aiSlimmed = safeCall(() => slimExpiredAiRaws(store, { days: aiSlimDays, now: nowMs }), null)
+			const unloadedCount = Array.isArray(report.aiSlimmed?.unloadedIds) ? report.aiSlimmed.unloadedIds.length : 0
+			if (unloadedCount > 0 && typeof store.recordActivity === 'function') {
+				safeCall(
+					() =>
+						store.recordActivity({
+							actor: 'system',
+							kind: 'cleanup',
+							title: '自动卸载过期 AI 长回复',
+							subtitle: `已将 ${unloadedCount} 条超过 ${aiSlimDays} 天未引用的 AI 长回复移入回收站`,
+							target: 'trash',
+							detail: { kind: 'ai_slim', days: aiSlimDays, unloaded: unloadedCount },
+						}),
+					null,
+				)
+			}
 		}
-		if (typeof store.unloadColdRawVectors === 'function') {
-			report.coldVectorsUnloaded = safeCall(() => store.unloadColdRawVectors({ coldDays: 14, now: nowMs }), null)
+		if (Number.isFinite(options.coldVectorDays) && options.coldVectorDays > 0 && typeof store.unloadColdRawVectors === 'function') {
+			report.coldVectorsUnloaded = safeCall(
+				() => store.unloadColdRawVectors({ coldDays: Math.floor(options.coldVectorDays), now: nowMs }),
+				null,
+			)
 		}
 		if (trashDays > 0 && typeof store.purgeDeletedRaws === 'function') {
 			report.trashPurged = Number(
 				safeCall(() => store.purgeDeletedRaws({ olderThanMs: trashDays * DAY_MS, now: nowMs }), 0) ?? 0,
 			)
+			if (report.trashPurged > 0 && typeof store.recordActivity === 'function') {
+				safeCall(
+					() =>
+						store.recordActivity({
+							actor: 'system',
+							kind: 'cleanup',
+							title: '自动清空到期回收站',
+							subtitle: `已永久清除 ${report.trashPurged} 条超过 ${trashDays} 天的回收站原话`,
+							target: 'trash',
+							detail: { kind: 'trash_purge', days: trashDays, purged: report.trashPurged },
+						}),
+					null,
+				)
+			}
 		}
 		if (typeof store.rechunkLegacyRawChunks === 'function') {
 			report.rechunked = safeCall(() => store.rechunkLegacyRawChunks(), null)
@@ -284,6 +316,8 @@ export function computeHealthReminders(options = {}) {
 	let genericHeadings = 0
 	let transientSnapshots = 0
 	let topicOverlaps = 0
+	let longEntries = 0
+	let soulOverlaps = 0
 	let brokenTopicLinks = 0
 	let orphanTopics = 0
 	let similarTopics = 0
@@ -302,6 +336,9 @@ export function computeHealthReminders(options = {}) {
 		}
 		return out
 	}
+
+	const soulFile = safeCall(() => readMuseFile(paths.soul), { exists: false, content: '' })
+	const soulLines = soulFile.exists ? substantiveSetOf(soulFile.content) : new Set()
 
 	const inspectDiagnosticsForDoc = (scope, scopeKey, label, filePath, topicTarget) => {
 		const file = safeCall(() => readMuseFile(filePath), { exists: false, content: '', updatedAt: null })
@@ -344,7 +381,38 @@ export function computeHealthReminders(options = {}) {
 				}
 			}
 
+			for (const entry of findLongL0Entries(file.content)) {
+				longEntries += 1
+				diagnostics.push({
+					id: 'long_entry:' + scope + ':' + (scopeKey || 'global') + ':' + entry.snippet,
+					kind: 'long_entry',
+					severity: 'info',
+					scope,
+					scopeKey,
+					label,
+					chars: entry.chars,
+					message: label + ' 存在超长条目（' + entry.chars + ' 字），建议拆入专题并保留短指针：' + entry.snippet,
+				})
+			}
+
 			const docLines = substantiveSetOf(file.content)
+			if (docLines.size > 0 && soulLines.size > 0) {
+				for (const line of docLines) {
+					if (soulLines.has(line)) {
+						soulOverlaps += 1
+						const snippet = Array.from(line).slice(0, 40).join('')
+						diagnostics.push({
+							id: 'soul_overlap:' + scope + ':' + (scopeKey || 'global') + ':' + snippet,
+							kind: 'soul_overlap',
+							severity: 'info',
+							scope,
+							scopeKey,
+							label,
+							message: label + ' 与 SOUL.md 存在重复行，建议从 MEMORY.md 去重：' + snippet,
+						})
+					}
+				}
+			}
 			if (docLines.size > 0) {
 				for (const topic of topics) {
 					if (!topic || isArchivalSectionName(topic.topic)) continue
@@ -482,6 +550,8 @@ export function computeHealthReminders(options = {}) {
 			genericHeadings,
 			transientSnapshots,
 			topicOverlaps,
+			longEntries,
+			soulOverlaps,
 			brokenTopicLinks,
 			orphanTopics,
 			similarTopics,

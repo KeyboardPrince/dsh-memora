@@ -1,6 +1,8 @@
 /** Mind Markdown model tools: */
 
-import { extractFactsFromMarkdown } from './consolidate.js'
+import { createHash } from 'node:crypto'
+
+import { extractFactsFromMarkdown, findLongL0Entries } from './consolidate.js'
 import {
 	GLOBAL_MEMORY_PROMPT_MAX_CHARS,
 	MUSE_IDENTITY_FILE,
@@ -15,6 +17,7 @@ import {
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveWorkspaceMemoryLocation,
+	stripHtmlComments,
 	writeMuseFile,
 } from './muse-files.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT } from './scope.js'
@@ -76,7 +79,7 @@ export function syncMuseScopeFacts(options = {}) {
 
 /** Prompt guidance telling the conversation model how to maintain Mind Markdown files. */
 export const MUSE_MAINTAIN_NOTICE =
-	'【dsh-memora 维护】MEMORY.md 已注入；自动预召回仅含高置信度事实与专题（默认静默、不含对话原话与工程流水）；查结论演进与语义调 mind_memory_search（字面原话优先 session_search）。有写权限时改动/决策/偏好在回复前更新 MEMORY.md（长细节入专题、勿记瞬时流水）；冲突调 mind_memory_manage(retract_fact,conflict_verified:true)；过时/删除传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
+	'【dsh-memora 维护】MEMORY.md 已注入；自动预召回仅含高置信度事实与专题（静默、不含对话原话与工程流水）；查历史结论或原话调 mind_memory_search。有写权限且非 Plan/只读模式时，仅将跨会话决策、偏好与已验证结论写入 MEMORY.md（长细节入专题，勿记代码改动、测试通过等瞬时流水与未验证猜测）。冲突已核实调 mind_memory_manage(conflict_verified:true)；过时/删除须用户要求并传 user_requested: true。IDENTITY/SOUL 仅在用户明确要求时修改。'
 
 /** The one-line subtitle an activity row shows for a write mode. */
 export function writeModeSubtitle(mode, section, upsertKey) {
@@ -94,28 +97,117 @@ export function writeModeSubtitle(mode, section, upsertKey) {
 	return '整篇覆写'
 }
 
+export const MAX_REVERT_PREV_TEXT_BYTES = 32 * 1024
+const ACTIVITY_DIFF_MAX_LINES = 8
+const ACTIVITY_DIFF_LINE_MAX_CHARS = 160
+
+/** Stable SHA-256 hex digest of a Markdown document for optimistic-lock revert checks. */
+export function hashDocumentText(text) {
+	return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex')
+}
+
+function clipDiffLine(line) {
+	const chars = Array.from(String(line ?? ''))
+	if (chars.length <= ACTIVITY_DIFF_LINE_MAX_CHARS) return chars.join('')
+	return chars.slice(0, ACTIVITY_DIFF_LINE_MAX_CHARS).join('') + '…'
+}
+
+/**
+ * Compute a compact, bounded line-level diff summary for full-text writes (`mode === 'text'`),
+ * plus optional `prevText` + `postHash` for safe revert when overwriting a non-empty file <= 32 KB.
+ */
+export function buildTextWriteDiff(prevText, nextText, existedBefore) {
+	const prev = typeof prevText === 'string' ? prevText : ''
+	const next = typeof nextText === 'string' ? nextText : ''
+	const prevLines = prev.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+	const nextLines = next.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+
+	const prevCounts = new Map()
+	for (const l of prevLines) prevCounts.set(l, (prevCounts.get(l) || 0) + 1)
+	const nextCounts = new Map()
+	for (const l of nextLines) nextCounts.set(l, (nextCounts.get(l) || 0) + 1)
+
+	const remPrev = new Map(prevCounts)
+	const addedAll = []
+	for (const l of nextLines) {
+		const c = remPrev.get(l) || 0
+		if (c > 0) remPrev.set(l, c - 1)
+		else addedAll.push(l)
+	}
+	const remNext = new Map(nextCounts)
+	const removedAll = []
+	for (const l of prevLines) {
+		const c = remNext.get(l) || 0
+		if (c > 0) remNext.set(l, c - 1)
+		else removedAll.push(l)
+	}
+
+	const diff = {
+		existedBefore: Boolean(existedBefore),
+		addedLines: addedAll.slice(0, ACTIVITY_DIFF_MAX_LINES).map(clipDiffLine),
+		removedLines: removedAll.slice(0, ACTIVITY_DIFF_MAX_LINES).map(clipDiffLine),
+		addedCount: addedAll.length,
+		removedCount: removedAll.length,
+	}
+	if (
+		existedBefore === true &&
+		prev.trim() !== '' &&
+		Buffer.byteLength(prev, 'utf8') <= MAX_REVERT_PREV_TEXT_BYTES
+	) {
+		diff.prevText = prev
+		diff.postHash = hashDocumentText(next)
+	}
+	return diff
+}
+
 /** Record one real document write in the activity stream. */
 export function recordDocWrite(store, input = {}) {
 	if (!store || typeof store.recordActivity !== 'function') return null
 	try {
+		const detail = {
+			mode: typeof input.mode === 'string' ? input.mode : 'text',
+			file: typeof input.file === 'string' ? input.file : '',
+			scopeKey: typeof input.scopeKey === 'string' ? input.scopeKey : '',
+			section: typeof input.section === 'string' ? input.section : '',
+			oldText: typeof input.oldText === 'string' ? input.oldText : '',
+			newText: typeof input.newText === 'string' ? input.newText : '',
+			appendText: typeof input.appendText === 'string' ? input.appendText : '',
+			charCount: Number.isFinite(input.charCount) ? input.charCount : 0,
+			prevCharCount: Number.isFinite(input.prevCharCount) ? input.prevCharCount : 0,
+			truncatedInPrompt: input.truncatedInPrompt === true,
+		}
+		if (typeof input.existedBefore === 'boolean') detail.existedBefore = input.existedBefore
+		if (Array.isArray(input.addedLines)) {
+			detail.addedLines = input.addedLines
+				.filter((l) => typeof l === 'string' && l !== '')
+				.slice(0, ACTIVITY_DIFF_MAX_LINES)
+				.map(clipDiffLine)
+		}
+		if (Array.isArray(input.removedLines)) {
+			detail.removedLines = input.removedLines
+				.filter((l) => typeof l === 'string' && l !== '')
+				.slice(0, ACTIVITY_DIFF_MAX_LINES)
+				.map(clipDiffLine)
+		}
+		if (Number.isInteger(input.addedCount) && input.addedCount >= 0) detail.addedCount = input.addedCount
+		if (Number.isInteger(input.removedCount) && input.removedCount >= 0) detail.removedCount = input.removedCount
+		if (
+			typeof input.prevText === 'string' &&
+			input.prevText.trim() !== '' &&
+			Buffer.byteLength(input.prevText, 'utf8') <= MAX_REVERT_PREV_TEXT_BYTES &&
+			typeof input.postHash === 'string' &&
+			input.postHash !== ''
+		) {
+			detail.prevText = input.prevText
+			detail.postHash = input.postHash
+		}
 		return store.recordActivity({
 			actor: input.actor === 'user' ? 'user' : 'model',
 			kind: input.kind === 'quick_note' ? 'quick_note' : 'doc_write',
 			title: typeof input.title === 'string' ? input.title : '',
 			subtitle: typeof input.subtitle === 'string' ? input.subtitle : '',
 			target: typeof input.target === 'string' ? input.target : '',
-			detail: {
-				mode: typeof input.mode === 'string' ? input.mode : 'text',
-				file: typeof input.file === 'string' ? input.file : '',
-				scopeKey: typeof input.scopeKey === 'string' ? input.scopeKey : '',
-				section: typeof input.section === 'string' ? input.section : '',
-				oldText: typeof input.oldText === 'string' ? input.oldText : '',
-				newText: typeof input.newText === 'string' ? input.newText : '',
-				appendText: typeof input.appendText === 'string' ? input.appendText : '',
-				charCount: Number.isFinite(input.charCount) ? input.charCount : 0,
-				prevCharCount: Number.isFinite(input.prevCharCount) ? input.prevCharCount : 0,
-				truncatedInPrompt: input.truncatedInPrompt === true,
-			},
+			detail,
 		})
 	} catch {
 		return null
@@ -216,7 +308,7 @@ function replaceOnce(current, oldText, newText, label) {
 		return {
 			ok: false,
 			code: 'not_found',
-			message: label + '里找不到 old_text 这段原文，原文件没有改动。请先读出原文再逐字复制。',
+			message: label + '里找不到 old_text 这段原文，原文件没有改动。请先不带写入参数（或仅传 topic）调用本工具读出全文后再逐字复制。',
 		}
 	}
 	if (current.indexOf(oldText, first + oldText.length) >= 0) {
@@ -573,6 +665,25 @@ function runMemoryFileTool({
 	const sizeFields = budgetLimit
 		? budgetFields(saved.content, budgetLimit)
 		: { charCount: charCountOf(saved.content), truncatedInPrompt: false }
+	const longEntryFields = {}
+	if (budgetLimit) {
+		const prevLines = new Set(
+			stripHtmlComments(String(existing.content ?? ''))
+				.split(/\r?\n/)
+				.map((l) => l.trim())
+				.filter(Boolean),
+		)
+		const newLongEntries = findLongL0Entries(saved.content).filter((e) => !prevLines.has(e.line))
+		if (newLongEntries.length > 0) {
+			const maxEntryChars = Math.max(...newLongEntries.map((e) => e.chars))
+			longEntryFields.longEntryHint =
+				'本次写入含 ' +
+				newLongEntries.length +
+				' 条较长条目（最长 ' +
+				maxEntryChars +
+				' 字），建议后续顺手拆入 topic 专题（L0 仅留一行短指针），无需立即二次调用。'
+		}
+	}
 	return {
 		ok: true,
 		wrote: true,
@@ -584,6 +695,8 @@ function runMemoryFileTool({
 		prevCharCount,
 		writtenFactIds,
 		...sizeFields,
+		...longEntryFields,
+		...(plan.mode === 'text' ? { _activityDiff: buildTextWriteDiff(existing.content, saved.content, existing.exists) } : {}),
 		...(plan.mode === 'upsert'
 			? {
 					upsertKey: plan.upsertKey,
@@ -744,7 +857,9 @@ function readOrWritePersonaFile(filePath, fileName, args = {}, options = {}) {
 		file: fileName,
 		path: saved.path,
 		text: saved.content,
+		...(plan.mode === 'text' ? { _activityDiff: buildTextWriteDiff(existing.content, saved.content, existing.exists) } : {}),
 		updatedAt: saved.updatedAt,
+		charCount: charCountOf(saved.content),
 		prevCharCount,
 		card: isIdentity ? parseIdentityCard(saved.content) : undefined,
 	}

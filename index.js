@@ -18,6 +18,8 @@ import { resolveDefineTool } from './src/define-tool.js'
 import { createDreamModelCache, resolveLlm } from './src/dream-models.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
+import { createReranker } from './src/rerank.js'
+import { RERANK_UNAVAILABLE, rerankProfileForPreset } from './src/rerank-protocol.js'
 import {
 	EMBED_MODEL_ENV,
 	EMBED_READY,
@@ -49,6 +51,7 @@ import {
 } from './src/identity.js'
 import { createSessionBuffer, isInheritedForkEvent, isSubagentSession } from './src/ingest.js'
 import {
+	buildTopicAuxChunks,
 	ensureMuseFiles,
 	getStandingSourceStamp,
 	listTopicEntries,
@@ -66,12 +69,16 @@ import {
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
 	DEFAULT_RECALL_BUDGET_MS,
+	adjudicateProactiveWithRerank,
 	buildProactiveRecall,
 	buildRecallQueryWindows,
 	buildStandingFactKeys,
+	cleanPromptText,
+	collectWideRerankCandidates,
 	deduplicateSemanticItems,
 	embedRecallQueryWindows,
 	extractRecallQuery,
+	formatCandidateForRerank,
 	formatObsoleteNotice,
 	formatRecallInjection,
 	shouldProactiveRecall,
@@ -89,7 +96,7 @@ import {
 	createStandingSnapshotCache,
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
-import { captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
+import { buildCompactionBridge, captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
 import { determineEpisodeAssignment, CHUNK_READ_TEXT_SQL } from './src/store-raw.js'
 
 const defineTool = await resolveDefineTool()
@@ -286,6 +293,7 @@ export function apply(ctx, config = {}) {
 	}
 	const rawSlimEnabled = () => panelFlag('rawSlim')
 	const proactiveRecallEnabled = () => panelFlag('proactiveRecall')
+	const proactiveRerankEnabled = () => panelFlag('proactiveRerankEnabled')
 	const autoMaintenanceEnabled = () => panelFlag('autoConsolidate')
 	const effectiveRecallPreset = () => {
 		const preset = safePanelSettings()?.recallPreset
@@ -371,13 +379,22 @@ export function apply(ctx, config = {}) {
 		},
 	})
 
+	const reranker = createReranker({
+		workerPath: process.env.SOUL_RERANK_WORKER || undefined,
+		logger: ctx.logger,
+	})
+
 	// One timeout-guarded query embedder for both the model tools and the
 	// proactive recall path. Returns null while `vec_staging` is rebuilding
 	// so search smoothly degrades to pure FTS5.
-	const embedQuery = async (text) => {
-		if (rebuildState.rebuilding) return null
+	const embedQuery = async (text, opts = {}) => {
+		if (rebuildState.rebuilding || opts?.signal?.aborted) return null
 		try {
-			const vectors = await embedder.embed([text], { waitMs: 500, mode: 'query' })
+			const vectors = await embedder.embed([text], {
+				waitMs: 500,
+				mode: 'query',
+				...(opts?.signal ? { signal: opts.signal } : {}),
+			})
 			return vectors?.[0] ?? null
 		} catch {
 			return null
@@ -416,6 +433,7 @@ export function apply(ctx, config = {}) {
 			}
 			dreamInFlightByScope.clear()
 			embedder.close()
+			reranker.close()
 			if (store !== null) {
 				try {
 					store.close()
@@ -447,10 +465,25 @@ export function apply(ctx, config = {}) {
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: strip echo raws failed: ' + errorForWarning(error))
 		}
+		const nowMs = Date.now()
 		try {
 			// 30-day skeleton slimming: only long unreferenced AI replies are unloaded;
 			// the user's own words, digests and cited quotes are never touched.
-			slimExpiredAiRaws(opened, { days: effectiveAiSlimDays(), now: Date.now() })
+			const aiSlimDays = effectiveAiSlimDays()
+			const slimRes = slimExpiredAiRaws(opened, { days: aiSlimDays, now: nowMs })
+			const unloadedCount = Array.isArray(slimRes?.unloadedIds) ? slimRes.unloadedIds.length : 0
+			if (unloadedCount > 0 && typeof opened.recordActivity === 'function') {
+				try {
+					opened.recordActivity({
+						actor: 'system',
+						kind: 'cleanup',
+						title: '自动卸载过期 AI 长回复',
+						subtitle: `已将 ${unloadedCount} 条超过 ${aiSlimDays} 天未引用的 AI 长回复移入回收站`,
+						target: 'trash',
+						detail: { kind: 'ai_slim', days: aiSlimDays, unloaded: unloadedCount },
+					})
+				} catch {}
+			}
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: skeleton slim failed: ' + errorForWarning(error))
 		}
@@ -628,21 +661,35 @@ export function apply(ctx, config = {}) {
 		} catch {}
 		if (!(await flushStagingSlice(digestRows, 'digest'))) return false
 
-		// 5. Topics
+		// 5. Topics (whole-topic for short notes, `##` section chunks with heading prefixes for long notes)
 		const topicRows = []
 		try {
 			const home = resolveSoulHome()
-			const scan = (topics, scopeKind, scopeKey, prefix) => {
+			const scan = (topics, scopeKind, scopeKey) => {
 				for (const t of topics) {
-					const refId = prefix + t.topic
-					if (stagedTopics.has(refId)) continue
-					const text = t.topic + '\n' + String(t.content ?? '').slice(0, 600)
-					topicRows.push({ refId, scopeKind, scopeKey, text, textHash: sha1Hash(text), ts: t.updatedAt ?? Date.now() })
+					const chunks = buildTopicAuxChunks({
+						topic: t.topic,
+						content: t.content,
+						scopeKind,
+						scopeKey,
+						updatedAt: t.updatedAt,
+					})
+					for (const chunk of chunks) {
+						if (stagedTopics.has(chunk.refId)) continue
+						topicRows.push({
+							refId: chunk.refId,
+							scopeKind,
+							scopeKey,
+							text: chunk.embedText,
+							textHash: sha1Hash(chunk.hashSource),
+							ts: chunk.ts,
+						})
+					}
 				}
 			}
-			scan(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
+			scan(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY)
 			for (const ws of listWorkspaceTopicScopes(home)) {
-				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
+				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey)
 			}
 		} catch {}
 		if (!(await flushStagingSlice(topicRows, 'topic'))) return false
@@ -729,6 +776,63 @@ export function apply(ctx, config = {}) {
 		modelFingerprintChecked = true
 	}
 
+	const pruneOrphanTopicAuxVectors = (opened, home = resolveSoulHome()) => {
+		if (!accepting || opened === null || typeof opened.pruneTopicAuxEmbeddings !== 'function') {
+			return 0
+		}
+		const validTopicRefIds = new Set()
+		const scannedScopes = []
+		const scanTopicScope = (scopeKind, scopeKey) => {
+			try {
+				const topics =
+					scopeKind === SCOPE_PERSON
+						? listTopicMemories(home)
+						: listTopicMemories(home, { scopeKey })
+				for (const t of topics) {
+					const chunks = buildTopicAuxChunks({
+						topic: t.topic,
+						content: t.content,
+						scopeKind,
+						scopeKey,
+						updatedAt: t.updatedAt,
+					})
+					for (const chunk of chunks) validTopicRefIds.add(chunk.refId)
+				}
+				scannedScopes.push({ scopeKind, scopeKey })
+			} catch {
+				// Skip unreadable scope so its existing topic vectors are never wiped.
+			}
+		}
+		scanTopicScope(SCOPE_PERSON, PERSON_SCOPE_KEY)
+		const projectScopeKeys = new Set()
+		try {
+			for (const ws of listWorkspaceTopicScopes(home)) {
+				if (typeof ws?.scopeKey === 'string' && ws.scopeKey !== '') projectScopeKeys.add(ws.scopeKey)
+			}
+		} catch {
+			// Continue with scope keys discovered from aux_vec.
+		}
+		try {
+			const auxScopes = opened.db
+				.prepare("SELECT DISTINCT scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic' AND scope_kind = ?")
+				.all(SCOPE_PROJECT)
+			for (const row of auxScopes) {
+				if (typeof row?.scopeKey === 'string' && row.scopeKey !== '') projectScopeKeys.add(row.scopeKey)
+			}
+		} catch {
+			// Best-effort discovery of scopes whose last topic file was deleted externally.
+		}
+		for (const scopeKey of projectScopeKeys) {
+			scanTopicScope(SCOPE_PROJECT, scopeKey)
+		}
+		if (scannedScopes.length === 0) return 0
+		try {
+			return opened.pruneTopicAuxEmbeddings(validTopicRefIds, { scopes: scannedScopes })
+		} catch {
+			return 0
+		}
+	}
+
 	const syncAuxEmbeddings = async (opened) => {
 		if (
 			!accepting ||
@@ -738,8 +842,8 @@ export function apply(ctx, config = {}) {
 		) {
 			return 0
 		}
-		const enqueueAux = (pending, refType, refId, scopeKind, scopeKey, text, ts) => {
-			const textHash = sha1Hash(text)
+		const enqueueAux = (pending, refType, refId, scopeKind, scopeKey, text, ts, hashSource = text) => {
+			const textHash = sha1Hash(hashSource)
 			const meta = opened.getAuxEmbeddingMeta(refType, refId)
 			if (meta && meta.textHash === textHash) return
 			pending.push({ refType, refId, scopeKind, scopeKey, text, textHash, ts })
@@ -806,19 +910,76 @@ export function apply(ctx, config = {}) {
 			if (rows.length < pageSize) break
 		}
 		const topicPending = []
+		const validTopicRefIds = new Set()
+		const scannedTopicScopes = []
 		try {
 			const home = resolveSoulHome()
-			const scanTopics = (topics, scopeKind, scopeKey, prefix) => {
-				for (const t of topics) {
-					enqueueAux(topicPending, 'topic', prefix + t.topic, scopeKind, scopeKey, t.topic + '\n' + String(t.content ?? '').slice(0, 600), t.updatedAt ?? Date.now())
+			const scanTopics = (scopeKind, scopeKey) => {
+				try {
+					const topics =
+						scopeKind === SCOPE_PERSON
+							? listTopicMemories(home)
+							: listTopicMemories(home, { scopeKey })
+					for (const t of topics) {
+						const chunks = buildTopicAuxChunks({
+							topic: t.topic,
+							content: t.content,
+							scopeKind,
+							scopeKey,
+							updatedAt: t.updatedAt,
+						})
+						for (const chunk of chunks) {
+							validTopicRefIds.add(chunk.refId)
+							enqueueAux(
+								topicPending,
+								'topic',
+								chunk.refId,
+								scopeKind,
+								scopeKey,
+								chunk.embedText,
+								chunk.ts,
+								chunk.hashSource,
+							)
+						}
+					}
+					scannedTopicScopes.push({ scopeKind, scopeKey })
+				} catch {
+					// Skip unreadable scope so its existing topic vectors are never wiped.
 				}
 			}
-			scanTopics(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY, 'global:')
-			for (const ws of listWorkspaceTopicScopes(home)) {
-				scanTopics(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey, 'ws:' + ws.scopeKey + ':')
+			scanTopics(SCOPE_PERSON, PERSON_SCOPE_KEY)
+			const projectScopeKeys = new Set()
+			try {
+				for (const ws of listWorkspaceTopicScopes(home)) {
+					if (typeof ws?.scopeKey === 'string' && ws.scopeKey !== '') projectScopeKeys.add(ws.scopeKey)
+				}
+			} catch {
+				// Best-effort workspace scope listing.
 			}
-		} catch {}
+			try {
+				const auxScopes = opened.db
+					.prepare("SELECT DISTINCT scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic' AND scope_kind = ?")
+					.all(SCOPE_PROJECT)
+				for (const row of auxScopes) {
+					if (typeof row?.scopeKey === 'string' && row.scopeKey !== '') projectScopeKeys.add(row.scopeKey)
+				}
+			} catch {
+				// Best-effort discovery of scopes whose last topic file was deleted externally.
+			}
+			for (const scopeKey of projectScopeKeys) {
+				scanTopics(SCOPE_PROJECT, scopeKey)
+			}
+		} catch {
+			// Best-effort topic scan.
+		}
 		indexed += await flushPending(topicPending)
+		if (scannedTopicScopes.length > 0 && accepting && store === opened && typeof opened.pruneTopicAuxEmbeddings === 'function') {
+			try {
+				opened.pruneTopicAuxEmbeddings(validTopicRefIds, { scopes: scannedTopicScopes })
+			} catch {
+				// Best-effort orphan topic section vector cleanup.
+			}
+		}
 		return indexed
 	}
 
@@ -874,7 +1035,7 @@ export function apply(ctx, config = {}) {
 						const fullRebuild = opened.isFullEmbedRebuildPending?.() === true
 						const backfillOpts = {
 							limit: EMBED_BACKFILL_LIMIT,
-							...(fullRebuild ? { coldDays: 0 } : {}),
+							coldDays: 0,
 						}
 
 						await backfillRows(
@@ -946,6 +1107,7 @@ export function apply(ctx, config = {}) {
 						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
 					},
 				})
+				pruneOrphanTopicAuxVectors(opened, resolveSoulHome())
 			} catch (error) {
 				logSafely(ctx.logger, 'warn', 'dsh-memora: idle maintenance failed: ' + errorForWarning(error))
 			}
@@ -1059,6 +1221,20 @@ export function apply(ctx, config = {}) {
 			sections = { head: '', tail: '' }
 		}
 	}
+	refreshIdentity()
+
+	const PLAN_ACTIVE_SESSION_MAX = 256
+	const planActiveBySession = new Map()
+	const rememberPlanActive = (sessionId, active) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return
+		planActiveBySession.delete(sessionId)
+		planActiveBySession.set(sessionId, active === true)
+		while (planActiveBySession.size > PLAN_ACTIVE_SESSION_MAX) {
+			const oldest = planActiveBySession.keys().next().value
+			if (oldest === undefined) break
+			planActiveBySession.delete(oldest)
+		}
+	}
 
 	const standingSnapshotFor = (agent) => {
 		if (!memoryEnabled()) {
@@ -1153,7 +1329,33 @@ export function apply(ctx, config = {}) {
 	const obsoleteQueueBySession = new Map()
 	const turnRecallBySession = new Map()
 	const turnDeltaBySession = new Map()
-	let preStepObserved = false
+	const pendingCompactionBridgeBySession = new Map()
+	const seenCompactionIdsBySession = new Map()
+	const BRIDGE_TRIGGER_EVENTS = new Set(['compaction/summary', 'session/compacted', 'compact/done', 'context/compacted'])
+	const recordCompactionSeen = (sessionId, compactionId) => {
+		let set = seenCompactionIdsBySession.get(sessionId)
+		if (!set) {
+			set = new Set()
+			setBoundedSessionMap(seenCompactionIdsBySession, sessionId, set)
+		}
+		if (set.has(compactionId)) return false
+		set.add(compactionId)
+		while (set.size > 32) {
+			const oldest = set.values().next().value
+			if (oldest === undefined) break
+			set.delete(oldest)
+		}
+		return true
+	}
+	const preStepSessions = new Set()
+	const markPreStepObserved = (sessionId) => {
+		if (typeof sessionId !== 'string' || sessionId === '') return
+		preStepSessions.add(sessionId)
+		if (preStepSessions.size > 128) {
+			const first = preStepSessions.values().next().value
+			preStepSessions.delete(first)
+		}
+	}
 	const lastTurnRecallBySession = new Map()
 	const sessionModeBySession = new Map()
 	const supportsInHistory = (agent) =>
@@ -1225,6 +1427,8 @@ export function apply(ctx, config = {}) {
 				scopeKind: it.scopeKind ?? 'person',
 				reasonKind: typeof it.reasonKind === 'string' ? it.reasonKind : '',
 				reasonTerms: Array.isArray(it.reasonTerms) ? it.reasonTerms.slice(0, 3) : [],
+				rerankConfirmed: it.rerankConfirmed === true,
+				sectionTitle: typeof it.sectionHeading === 'string' ? it.sectionHeading : '',
 				retired,
 			}
 		})
@@ -1440,30 +1644,74 @@ export function apply(ctx, config = {}) {
 				}
 			}
 			const snap = standingSnapshotFor({ session })
-			const standingFactKeys = buildStandingFactKeys(snap.standing, snap.visibleDeltaFacts)
+			const deliveredDeltaFacts =
+				typeof standingSnapshots.getDeliveredDeltaFacts === 'function'
+					? standingSnapshots.getDeliveredDeltaFacts(sessionId)
+					: []
+			const allVisibleDeltaFacts = [
+				...(Array.isArray(snap.visibleDeltaFacts) ? snap.visibleDeltaFacts : []),
+				...deliveredDeltaFacts,
+			]
+			const standingFactKeys = buildStandingFactKeys(snap.standing, allVisibleDeltaFacts, snap.docState)
+			const wideByRef = new Map()
+			const useRerank =
+				proactiveRerankEnabled() &&
+				opened !== null &&
+				!rebuildState.rebuilding &&
+				embedder.status().state === EMBED_READY &&
+				reranker.status().state !== RERANK_UNAVAILABLE
+			const mergeWide = (list) => {
+				for (const c of list) {
+					const prev = wideByRef.get(c.ref)
+					if (!prev || (c.vectorSim ?? 0) > (prev.vectorSim ?? 0)) wideByRef.set(c.ref, c)
+				}
+			}
+
+			let baseItems = []
 			if (windows.length <= 1) {
+				const w0 = windows[0] ?? prompt
 				const recalled = buildProactiveRecall({
 					store: opened,
 					home,
 					prompt,
 					scope,
 					queryVector: windowVectors[0] ?? null,
-					preExtractedQuery: extractRecallQuery(windows[0] ?? prompt),
+					preExtractedQuery: extractRecallQuery(w0),
 					standingFactKeys,
 					buffer,
 					sessionId,
 					turnId,
+					markRefs: false,
 					recallPreset,
 					mutedRefs,
 				})
-				items = recalled.items
+				baseItems = recalled.items.map((it) => ({ ...it, bestWindow: cleanPromptText(w0) || w0 }))
+				if (useRerank && windowVectors[0]) {
+					mergeWide(
+						collectWideRerankCandidates({
+							store: opened,
+							home,
+							prompt,
+							gateText: w0,
+							scope,
+							queryVector: windowVectors[0],
+							standingFactKeys,
+							buffer,
+							sessionId,
+							turnId,
+							recallPreset,
+							mutedRefs,
+							limit: 5,
+						}),
+					)
+				}
 			} else {
 				const byRef = new Map()
 				for (let i = 0; i < windows.length; i += 1) {
 					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
 					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
 					const windowQuery = extractRecallQuery(windows[i])
-					const keywordQuery = hasWindowVector && sharedKeywordQuery !== '' ? sharedKeywordQuery : windowQuery
+					const keywordQuery = windowQuery
 					const recalled = buildProactiveRecall({
 						store: opened,
 						home,
@@ -1482,18 +1730,112 @@ export function apply(ctx, config = {}) {
 						recallPreset,
 						mutedRefs,
 					})
+					const cleanedW = cleanPromptText(windows[i]) || windows[i]
 					for (const item of recalled.items) {
 						const key = item.ref ?? item.kind + ':' + (item.id ?? item.line)
 						const prev = byRef.get(key)
-						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) byRef.set(key, item)
+						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) {
+							byRef.set(key, { ...item, bestWindow: cleanedW })
+						}
+					}
+					if (useRerank && hasWindowVector) {
+						mergeWide(
+							collectWideRerankCandidates({
+								store: opened,
+								home,
+								prompt,
+								gateText: windows[i],
+								scope,
+								queryVector: windowVectors[i],
+								standingFactKeys,
+								buffer,
+								sessionId,
+								turnId,
+								recallPreset,
+								mutedRefs,
+								limit: 4,
+							}),
+						)
 					}
 				}
-				items = deduplicateSemanticItems([...byRef.values()])
+				baseItems = deduplicateSemanticItems([...byRef.values()])
 					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
 					.slice(0, recallProfile(recallPreset).maxClues)
-				if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
-					buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
+			}
+
+			items = baseItems
+			if (useRerank && (baseItems.length > 0 || wideByRef.size > 0)) {
+				const rProf = rerankProfileForPreset(recallPreset)
+				const pairEntries = []
+				const seenPairRef = new Set()
+				for (const it of baseItems) {
+					if (!it.ref || seenPairRef.has(it.ref)) continue
+					seenPairRef.add(it.ref)
+					pairEntries.push({
+						ref: it.ref,
+						query: it.bestWindow || cleanPromptText(windows[0] ?? prompt),
+						doc: formatCandidateForRerank(it),
+					})
 				}
+				const sortedWide = [...wideByRef.values()].sort((a, b) => (b.vectorSim ?? 0) - (a.vectorSim ?? 0))
+				for (const c of sortedWide) {
+					if (pairEntries.length >= rProf.maxPairs) break
+					if (!c.ref || seenPairRef.has(c.ref)) continue
+					seenPairRef.add(c.ref)
+					pairEntries.push({
+						ref: c.ref,
+						query: c.bestWindow || cleanPromptText(windows[0] ?? prompt),
+						doc: formatCandidateForRerank(c),
+					})
+				}
+				if (pairEntries.length > 0) {
+					const rStat = reranker.status()
+					// When weights are not cached locally yet, kick off background download via warmup()
+					// and skip waiting on this turn so first-time download never stalls the user's message.
+					if (rStat.state !== 'ready' && !rStat.cached) {
+						reranker.warmup()
+					} else {
+						const waitMs = Math.min(effectiveRecallBudgetMs(), rStat.state === 'ready' ? 120 : 1200)
+						const probs = await reranker
+							.scorePairs(
+								pairEntries.map((p) => ({ query: p.query, doc: p.doc })),
+								{ waitMs },
+							)
+							.catch(() => null)
+						if (Array.isArray(probs) && probs.length === pairEntries.length) {
+							const ceProbsByRef = new Map()
+							for (let i = 0; i < pairEntries.length; i += 1) {
+								ceProbsByRef.set(pairEntries[i].ref, probs[i])
+							}
+							items = adjudicateProactiveWithRerank({
+								baseItems,
+								wideCandidates: sortedWide,
+								ceProbsByRef,
+								recallPreset,
+							})
+						}
+					}
+				}
+			}
+
+			if (items.length > 0 && opened !== null && typeof opened.recordTopicHit === 'function') {
+				const recordedTopics = new Set()
+				for (const it of items) {
+					if (it.kind !== 'topic' || !it.topic || it.reasonKind !== 'rerank') continue
+					const sKey = it.topicScope === 'workspace' ? (it.topicScopeKey ?? '') : 'person'
+					const tk = sKey + '\0' + it.topic
+					if (recordedTopics.has(tk)) continue
+					recordedTopics.add(tk)
+					try {
+						opened.recordTopicHit({ scopeKey: sKey, topic: it.topic })
+					} catch {
+						// Best-effort topic heat tracking for rerank-rescued topics.
+					}
+				}
+			}
+
+			if (items.length > 0 && typeof buffer.markInjectedRefs === 'function') {
+				buffer.markInjectedRefs(sessionId, items.map((it) => it.ref).filter((r) => typeof r === 'string'), turnId)
 			}
 		}
 
@@ -1554,6 +1896,10 @@ export function apply(ctx, config = {}) {
 				const pendingDeltaMsgs = []
 				const pendingRecallMsgs = []
 				let pendingRecallItems = null
+				let pendingDeltaAck = null
+				let pendingDeltaTurn = null
+				let pendingBridgeAck = null
+				let pendingRecallEntry = null
 				let injectFn = null
 				let messagesArr = null
 				try {
@@ -1569,9 +1915,9 @@ export function apply(ctx, config = {}) {
 						messagesArr = Array.isArray(target.messages) ? target.messages : null
 						if (injectFn !== null || messagesArr !== null) {
 							const promptOverride = messagesArr ? promptTextFromMessages(messagesArr) : ''
-							preStepObserved = true
+							markPreStepObserved(sessionId)
 
-							// 1. Incremental <memory-delta> injection (once per new user turn, at history tail).
+							// 1. Incremental <memory-delta> + post-compaction working-memory bridge injection (once per new user turn, at history tail).
 							const currentPromptKey = buffer.latestPrompt(sessionId) || promptOverride || ''
 							const turnNo = first?.turn ?? second?.turn
 							const turnKey = Number.isFinite(turnNo) ? 'turn:' + turnNo : 'prompt:' + currentPromptKey
@@ -1580,22 +1926,40 @@ export function apply(ctx, config = {}) {
 								deltaTurn = { turnKey, preStepInjected: false }
 								setBoundedSessionMap(turnDeltaBySession, sessionId, deltaTurn)
 							}
-							if (!deltaTurn.preStepInjected) {
+							const pendingBridge = pendingCompactionBridgeBySession.get(sessionId) ?? null
+							if (!deltaTurn.preStepInjected || pendingBridge !== null) {
 								const alreadyDeltaInMessages =
 									messagesArr !== null &&
 									messagesArr.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'memory-delta')
 								if (!alreadyDeltaInMessages) {
 									const snap = standingSnapshotFor(agent ?? { session })
-									const consumed = snap.docState
-										? standingSnapshots.consumePendingDelta(sessionId, snap.docState)
-										: { delta: '' }
-									if (consumed.delta !== '') {
-										const deltaMsg = makePluginUserMessage(consumed.delta, 'memory-delta')
-										if (injectFn !== null) injectFn(deltaMsg)
-										else pendingDeltaMsgs.push(deltaMsg)
+									const peeked =
+										!deltaTurn.preStepInjected && snap.docState
+											? standingSnapshots.peekPendingDelta(sessionId, snap.docState)
+											: { delta: '', nextAck: null }
+									const combinedDelta = [pendingBridge?.text ?? '', peeked.delta].filter(Boolean).join('\n\n')
+									if (combinedDelta !== '') {
+										const deltaMsg = makePluginUserMessage(combinedDelta, 'memory-delta')
+										if (injectFn !== null) {
+											injectFn(deltaMsg)
+											if (peeked.nextAck) standingSnapshots.ackPendingDelta(sessionId, peeked.nextAck)
+											if (pendingBridge && pendingCompactionBridgeBySession.get(sessionId)?.compactionId === pendingBridge.compactionId) {
+												pendingCompactionBridgeBySession.delete(sessionId)
+											}
+											deltaTurn.preStepInjected = true
+										} else {
+											pendingDeltaMsgs.push(deltaMsg)
+											pendingDeltaAck = peeked.nextAck
+											pendingDeltaTurn = deltaTurn
+											pendingBridgeAck = pendingBridge
+										}
+									} else {
+										if (peeked.nextAck) standingSnapshots.ackPendingDelta(sessionId, peeked.nextAck)
+										deltaTurn.preStepInjected = true
 									}
+								} else {
+									deltaTurn.preStepInjected = true
 								}
-								deltaTurn.preStepInjected = true
 								const assembledForDelta = assembledFor(agent) ?? assembledBySession.get(sessionId)
 								if (assembledForDelta) assembledForDelta.delta = ''
 							}
@@ -1610,6 +1974,7 @@ export function apply(ctx, config = {}) {
 									const recallMsg = makePluginUserMessage(entry.recallMsgText, 'recall')
 									if (injectFn !== null) {
 										injectFn(recallMsg)
+										entry.preStepInjected = true
 										if (Array.isArray(entry.items) && entry.items.length > 0) {
 											recordProactiveDelivery(
 												{
@@ -1623,12 +1988,14 @@ export function apply(ctx, config = {}) {
 										}
 									} else {
 										pendingRecallMsgs.push(recallMsg)
+										pendingRecallEntry = entry
 										if (Array.isArray(entry.items) && entry.items.length > 0) {
 											pendingRecallItems = entry.items
 										}
 									}
+								} else {
+									entry.preStepInjected = true
 								}
-								entry.preStepInjected = true
 								const assembled = assembledFor(agent) ?? assembledBySession.get(sessionId)
 								if (assembled) assembled.recall = ''
 							}
@@ -1638,7 +2005,11 @@ export function apply(ctx, config = {}) {
 					logSafely(ctx.logger, 'warn', 'dsh-memora: pre-step recall failed: ' + errorForWarning(error))
 				}
 				const downstream = typeof next === 'function' ? await next() : undefined
-				if (pendingDeltaMsgs.length > 0 || pendingRecallMsgs.length > 0) {
+				const isRejectedDecision =
+					downstream !== null &&
+					typeof downstream === 'object' &&
+					downstream.kind === 'reject'
+				if (!isRejectedDecision && (pendingDeltaMsgs.length > 0 || pendingRecallMsgs.length > 0)) {
 					const isEnterDecision =
 						downstream !== null &&
 						typeof downstream === 'object' &&
@@ -1652,6 +2023,14 @@ export function apply(ctx, config = {}) {
 						!baseMsgs.some((m) => m?.source?.kind === 'plugin:dsh-memora' && m?.source?.form === 'memory-delta')
 					) {
 						toAppend.push(...pendingDeltaMsgs)
+						if (pendingDeltaAck) standingSnapshots.ackPendingDelta(sessionId, pendingDeltaAck)
+						if (
+							pendingBridgeAck &&
+							pendingCompactionBridgeBySession.get(sessionId)?.compactionId === pendingBridgeAck.compactionId
+						) {
+							pendingCompactionBridgeBySession.delete(sessionId)
+						}
+						if (pendingDeltaTurn) pendingDeltaTurn.preStepInjected = true
 					}
 					let appendedRecall = false
 					if (
@@ -1660,6 +2039,7 @@ export function apply(ctx, config = {}) {
 					) {
 						toAppend.push(...pendingRecallMsgs)
 						appendedRecall = true
+						if (pendingRecallEntry) pendingRecallEntry.preStepInjected = true
 					}
 					if (appendedRecall && pendingRecallItems) {
 						try {
@@ -1704,6 +2084,13 @@ export function apply(ctx, config = {}) {
 			const snap = standingSnapshotFor(agent ?? undefined)
 			nextStanding = snap.standing
 			nextDelta = snap.delta
+			const sid = typeof agent?.session?.id === 'string' ? agent.session.id : ''
+			if (sid !== '' && !preStepSessions.has(sid) && memoryEnabled()) {
+				const pendingBridge = pendingCompactionBridgeBySession.get(sid)
+				if (pendingBridge?.text) {
+					nextDelta = [pendingBridge.text, nextDelta].filter(Boolean).join('\n\n')
+				}
+			}
 		} catch (error) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: standing refresh failed: ' + errorForWarning(error))
 			nextStanding = ''
@@ -1752,6 +2139,9 @@ export function apply(ctx, config = {}) {
 		const session = second !== undefined ? first : first?.session
 		const event = second !== undefined ? second : first?.event
 		try {
+			if (event?.type === 'plan/mode' && typeof session?.id === 'string' && session.id !== '') {
+				rememberPlanActive(session.id, event.data?.active === true)
+			}
 			if (isSubagentSession(session) || isInheritedForkEvent(session, event)) return
 			lastActivityAt = Date.now()
 			if (getSessionMode(session?.id) === 'paused') {
@@ -1760,16 +2150,37 @@ export function apply(ctx, config = {}) {
 				return
 			}
 			if (COMPACTION_EVENT_TYPES.has(event?.type)) {
-				const prevAgent = agentBySession.get(session?.id)
+				const sid = typeof session?.id === 'string' ? session.id : ''
+				const prevAgent = agentBySession.get(sid)
 				if (prevAgent) assembledByAgent.delete(prevAgent)
-				agentBySession.delete(session?.id)
-				standingSnapshots.invalidate(session?.id)
-				standingStampCache.delete(session?.id)
-				assembledBySession.delete(session?.id)
-				buffer.clearInjectedRefs(session?.id)
-				obsoleteQueueBySession.delete(session?.id)
-				turnRecallBySession.delete(session?.id)
-				turnDeltaBySession.delete(session?.id)
+				agentBySession.delete(sid)
+				standingSnapshots.invalidate(sid)
+				standingStampCache.delete(sid)
+				assembledBySession.delete(sid)
+				buffer.clearInjectedRefs(sid)
+				obsoleteQueueBySession.delete(sid)
+				turnRecallBySession.delete(sid)
+				turnDeltaBySession.delete(sid)
+				if (event?.type === 'compaction/start') {
+					pendingCompactionBridgeBySession.delete(sid)
+				} else if (sid !== '' && memoryEnabled() && BRIDGE_TRIGGER_EVENTS.has(event?.type)) {
+					const rawCid = event?.data?.compactionId ?? event?.compactionId ?? (Number.isFinite(event?.seq) ? 'seq:' + event.seq : '')
+					const cid = String(rawCid || ('auto:' + Math.floor(Date.now() / 5000)))
+					if (recordCompactionSeen(sid, cid)) {
+						try {
+							const opened = store ?? (existsSync(resolveSoulDbPath()) ? getStore() : null)
+							if (opened && typeof opened.listSessionToolDigests === 'function') {
+								const digests = opened.listSessionToolDigests(sid, { limit: 12 })
+								const bridgeText = buildCompactionBridge(digests, { maxChars: 400 })
+								if (bridgeText !== '') {
+									setBoundedSessionMap(pendingCompactionBridgeBySession, sid, { compactionId: cid, text: bridgeText })
+								}
+							}
+						} catch (bridgeError) {
+							logSafely(ctx.logger, 'warn', 'dsh-memora: build compaction bridge failed: ' + errorForWarning(bridgeError))
+						}
+					}
+				}
 				return
 			}
 			const enabled = memoryEnabled()
@@ -1913,7 +2324,10 @@ export function apply(ctx, config = {}) {
 			ctx.systemPrompt.section({
 				name: IDENTITY_SECTION,
 				order: IDENTITY_SECTION_ORDER,
-				text: () => sections.head,
+				text: () => {
+					refreshIdentity()
+					return sections.head
+				},
 			}),
 		'dsh-memora: ' + IDENTITY_SECTION,
 	)
@@ -1943,18 +2357,64 @@ export function apply(ctx, config = {}) {
 			ctx.systemPrompt.section({
 				name: IDENTITY_TAIL_SECTION,
 				order: IDENTITY_TAIL_SECTION_ORDER,
-				text: () => sections.tail,
+				text: () => {
+					refreshIdentity()
+					return sections.tail
+				},
 			}),
 		'dsh-memora: ' + IDENTITY_TAIL_SECTION,
 	)
+
+	let auxBackfillTimer = null
+	const scheduleAuxBackfillDebounced = () => {
+		if (!accepting) return
+		if (auxBackfillTimer !== null) return
+		auxBackfillTimer = setTimeout(() => {
+			auxBackfillTimer = null
+			if (accepting) scheduleEmbedBackfill()
+		}, 2000)
+		if (typeof auxBackfillTimer.unref === 'function') auxBackfillTimer.unref()
+	}
 
 	const modelToolRegistrations = createModelToolRegistrations({
 		defineTool,
 		memoryEnabled,
 		memoryWriteEnabled,
-		sessionWriteAllowed: (sessionId) => {
-			const mode = getSessionMode(sessionId)
-			return mode !== 'read-only' && mode !== 'paused'
+		sessionWriteAllowed: (sessionId, session, args, agent) => {
+			if (typeof sessionId === 'string' && sessionId !== '') {
+				const mode = getSessionMode(sessionId)
+				if (mode === 'read-only' || mode === 'paused') return false
+			}
+			if (session && isSubagentSession(session) && args?.user_requested !== true) return false
+			let planCheckedViaService = false
+			try {
+				const planModeSvc = ctx.get?.('planMode')
+				if (planModeSvc && typeof planModeSvc.get === 'function' && agent) {
+					const state = planModeSvc.get(agent)
+					if (state && typeof state === 'object') {
+						planCheckedViaService = true
+						if (state.active === true || state.pending === true) return false
+					}
+				}
+			} catch {
+				// Older hosts without planMode service fall back to session event tracking.
+			}
+			if (!planCheckedViaService && session) {
+				let planActive = typeof sessionId === 'string' && sessionId !== '' ? planActiveBySession.get(sessionId) : undefined
+				if (planActive === undefined && typeof session.snapshotEvents === 'function') {
+					try {
+						planActive = false
+						for (const ev of session.snapshotEvents()) {
+							if (ev?.type === 'plan/mode') planActive = ev.data?.active === true
+						}
+						rememberPlanActive(sessionId, planActive)
+					} catch {
+						// Keep fail-open on snapshot read error.
+					}
+				}
+				if (planActive === true) return false
+			}
+			return true
 		},
 		projectRootForSession,
 		getStore,
@@ -1964,6 +2424,7 @@ export function apply(ctx, config = {}) {
 		observabilityHome: resolveSoulHome(),
 		recentTurnRawIdsForSession: (sessionId) => recentTurnRawIdsBySession.get(sessionId) ?? [],
 		onMemoryRetired,
+		onAuxDirty: scheduleAuxBackfillDebounced,
 		onSemanticWrite: (sid, refs) => {
 			if (!sid || !Array.isArray(refs) || refs.length === 0) return
 			const tid = buffer.turnId(sid) || ('write_' + Date.now())
@@ -2017,12 +2478,16 @@ export function apply(ctx, config = {}) {
 				order: MEMORY_DELTA_SECTION_ORDER,
 				text: (context) => {
 					if (!memoryEnabled()) return ''
-					if (preStepObserved) return ''
 					const agent = context?.agent ?? null
 					if (agent === null || typeof agent !== 'object') return ''
+					const sid = typeof agent.session?.id === 'string' ? agent.session.id : ''
+					if (sid !== '' && preStepSessions.has(sid)) return ''
 					if (!supportsInHistory(agent)) return ''
 					const assembled = assembledFor(agent)
 					if (assembled === undefined || assembled.delta === null) return ''
+					if (sid !== '' && pendingCompactionBridgeBySession.has(sid) && assembled.delta !== '') {
+						pendingCompactionBridgeBySession.delete(sid)
+					}
 					return assembled.delta
 				},
 			}),
@@ -2045,7 +2510,7 @@ export function apply(ctx, config = {}) {
 					if (assembled === undefined || assembled.recall === null) return ''
 					const body = assembled.recall
 					assembled.recall = null
-					if (turnRecall && body !== '') {
+					if (turnRecall && body !== '' && !turnRecall.sectionConsumed) {
 						turnRecall.sectionConsumed = true
 						if (Array.isArray(turnRecall.items) && turnRecall.items.length > 0) {
 							recordProactiveDelivery(
@@ -2116,6 +2581,7 @@ export function apply(ctx, config = {}) {
 									targetModel: rebuildState.targetModel,
 									doneCount: rebuildState.doneCount,
 									totalCount: rebuildState.totalCount,
+									rerank: reranker.status(),
 								}
 							},
 							toolStatus: () => toolTracker.snapshot(),

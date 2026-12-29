@@ -6,7 +6,9 @@ import test from 'node:test'
 
 import {
 	CORE_SECTIONS,
+	L0_LONG_ENTRY_MIN_CHARS,
 	SOFT_CORE_SECTIONS,
+	findLongL0Entries,
 } from '../src/consolidate.js'
 import { createModelToolRegistrations } from '../src/host-tools.js'
 import { BUDGET_REMINDER_RATIO, computeHealthReminders } from '../src/maintenance.js'
@@ -311,9 +313,114 @@ test('computeHealthReminders emits read-only diagnostics and metrics without pol
 			assert.equal(cleanRes.metrics.orphanTopics, 0)
 			assert.equal(cleanRes.metrics.similarTopics, 0)
 			assert.equal(cleanRes.metrics.bloatedTopics, 0)
+			assert.equal(cleanRes.metrics.longEntries, 0)
+			assert.equal(cleanRes.metrics.soulOverlaps, 0)
 		} finally {
 			rmSync(cleanHome, { recursive: true, force: true })
 		}
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('mind_memory_search exposes enum constraints for mode, role, and scope without clamping limit via schema', () => {
+	const home = makeTempHome()
+	try {
+		const regs = createModelToolRegistrations({
+			defineTool: (spec) => spec,
+			getStore: () => ({}),
+			resolveHome: () => home,
+			projectRootForSession: () => '',
+			scopeForRoot: () => null,
+			memoryEnabled: () => true,
+		})
+		const searchEntry = regs.find(([name]) => name === 'mind_memory_search')
+		assert.ok(searchEntry)
+		let searchDef = null
+		searchEntry[1]({ register: (def) => { searchDef = def } })
+		assert.ok(searchDef)
+		const props = searchDef.parameters?.properties ?? searchDef.parameters ?? {}
+		assert.deepEqual(props.mode?.enum, ['auto', 'exact', 'hybrid'])
+		assert.deepEqual(props.role?.enum, ['user', 'assistant'])
+		assert.deepEqual(props.scope?.enum, ['auto', 'all'])
+		assert.equal(props.limit?.minimum, undefined)
+		assert.equal(props.limit?.maximum, undefined)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('longEntryHint advises on new >=300-char L0 bullets only, exempts protected/pin/topic lines, and never nags on unchanged entries', () => {
+	const home = makeTempHome()
+	try {
+		const body260 = '驱'.repeat(260)
+		const body310 = '详'.repeat(310)
+		const pinned320 = '- [pin] ' + '固'.repeat(320)
+		const protected320 = '- **原则**：' + '规'.repeat(320)
+		const pointer320 = '- ' + '引'.repeat(300) + '，详见专题「驱动排查」'
+
+		// Under threshold (<300) -> no hint
+		const r1 = museGlobalMemoryTool(home, {
+			text: ['# 全体记忆', '## 常用工具', '- ' + body260, pinned320, protected320, pointer320].join('\n'),
+		})
+		assert.equal(r1.ok, true)
+		assert.equal(r1.longEntryHint, undefined)
+		assert.equal(findLongL0Entries(r1.note.text).length, 0)
+
+		// Append a >=300-char non-protected bullet -> longEntryHint fires with non-urgent wording
+		const r2 = museGlobalMemoryTool(home, { append: '- ' + body310 })
+		assert.equal(r2.ok, true)
+		assert.equal(typeof r2.longEntryHint, 'string')
+		assert.match(r2.longEntryHint, /无需立即二次调用/)
+		assert.equal(findLongL0Entries(r2.note.text).length, 1)
+		assert.ok(findLongL0Entries(r2.note.text)[0].chars >= L0_LONG_ENTRY_MIN_CHARS)
+
+		// Subsequent unrelated short append -> does NOT re-trigger for the existing long line
+		const r3 = museGlobalMemoryTool(home, { append: '- 短偏好：默认中文回复' })
+		assert.equal(r3.ok, true)
+		assert.equal(r3.longEntryHint, undefined)
+
+		// Topic write with >=300-char bullet -> never triggers longEntryHint
+		const rTopic = museGlobalMemoryTool(home, {
+			topic: '驱动排查',
+			text: '> 适用范围：笔记本驱动明细\n- ' + body310,
+		})
+		assert.equal(rTopic.ok, true)
+		assert.equal(rTopic.longEntryHint, undefined)
+	} finally {
+		rmSync(home, { recursive: true, force: true })
+	}
+})
+
+test('computeHealthReminders reports long_entry and exact soul_overlap diagnostics', () => {
+	const home = makeTempHome()
+	try {
+		const paths = resolveMusePaths(home)
+		mkdirSync(paths.root, { recursive: true })
+		const sharedRule = '- 默认使用自然行文，不堆砌项目符号式状态汇报；先给结论再解释关键推理。'
+		const longDetail = '- 硬件驱动明细：' + '详'.repeat(310)
+		writeFileSync(
+			paths.soul,
+			['# 核心原则', '## 语言与表达', sharedRule, '- 短行'].join('\n'),
+			'utf8',
+		)
+		writeFileSync(
+			paths.globalMemory,
+			['# 全体记忆', '## 沟通与协作', sharedRule, '- 短行', longDetail].join('\n'),
+			'utf8',
+		)
+
+		const res = computeHealthReminders({ home, store: null })
+		assert.equal(res.metrics.longEntries, 1)
+		assert.equal(res.metrics.soulOverlaps, 1)
+		const longDiag = res.diagnostics.find((d) => d.kind === 'long_entry')
+		const soulDiag = res.diagnostics.find((d) => d.kind === 'soul_overlap')
+		assert.ok(longDiag)
+		assert.equal(longDiag.severity, 'info')
+		assert.ok(longDiag.chars >= L0_LONG_ENTRY_MIN_CHARS)
+		assert.ok(soulDiag)
+		assert.equal(soulDiag.severity, 'info')
+		assert.match(soulDiag.message, /SOUL\.md/)
 	} finally {
 		rmSync(home, { recursive: true, force: true })
 	}

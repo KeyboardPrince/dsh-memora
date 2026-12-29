@@ -6,7 +6,18 @@ import { resolveMemoryBudget } from './config.js'
 import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
 import { recordMemorySearchEvent } from './recall-observability.js'
-import { readMuseFile, resolveTopicLocation, searchMuseNotes } from './muse-files.js'
+import {
+	listTopicMemories,
+	parseTopicAuxRef,
+	readMuseFile,
+	resolveMusePaths,
+	resolveTopicLocation,
+	resolveTopicSectionContent,
+	resolveWorkspaceMemoryLocation,
+	searchMuseNotes,
+	writeMuseFile,
+} from './muse-files.js'
+import { joinSections, normalizeFactPredicate, parseKeyValueBullet, parseSectionBlocks, splitIntoSections } from './consolidate.js'
 import {
 	museGlobalMemoryTool,
 	museIdentityWriteTool,
@@ -18,6 +29,8 @@ import {
 } from './muse-tools.js'
 import { mergeContextWindows, MIN_VECTOR_SIMILARITY, searchRaws } from './retrieve.js'
 import { ALL_SCOPE, PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from './scope.js'
+import { basename } from 'node:path'
+import { extractRelativeDateAnchor } from './graph.js'
 import { computeCodeDrift } from './store-raw.js'
 import { captureGitFileBlobs } from './tool-digest.js'
 
@@ -27,9 +40,6 @@ const DUPLICATE_SEARCH_MESSAGE = '刚已按完全相同条件检索过，结果�
 
 /** Module-level origin metadata keyed by row object so `renderSearchMarkdown` can group adjacent hits without mutating `execute` outputs. */
 const rowOrigins = new WeakMap()
-
-/** Module-level last-search cache per session for identical-query short-circuiting. */
-const lastSearchBySession = new Map()
 
 function roleLabelOf(role) {
 	if (role === 'user') return '用户'
@@ -68,31 +78,135 @@ function recordEmittedText(text, emittedTexts) {
 
 function formatSupplementLines(value) {
 	const lines = []
+	const MAX_TOTAL = 2
 	const facts = Array.isArray(value?.facts) ? value.facts : []
 	const digests = Array.isArray(value?.digests) ? value.digests : []
 	const notes = Array.isArray(value?.notes) ? value.notes : []
+	const hasOther = digests.length > 0 || notes.length > 0
+	const factCap = hasOther ? 1 : MAX_TOTAL
 
+	let addedFacts = 0
 	for (const f of facts) {
-		if (lines.length >= 2) break
+		if (addedFacts >= factCap || lines.length >= MAX_TOTAL) break
 		const summary = f?.summary || [f?.subject, f?.predicate, f?.object].filter(Boolean).join(' ')
 		if (!summary) continue
 		const date = typeof f?.date === 'string' && f.date ? f.date.slice(0, 10) + ' ' : ''
-		lines.push('- [结论] ' + date + singleLineClip(summary, 100))
+		const anchorSuffix =
+			typeof f?.dateAnchor === 'string' && f.dateAnchor !== '' && !summary.includes(f.dateAnchor)
+				? ' [时间锚点: ' + f.dateAnchor + ']'
+				: ''
+		lines.push('- [结论] ' + date + singleLineClip(summary, 100) + anchorSuffix)
+		addedFacts += 1
 	}
 	for (const d of digests) {
-		if (lines.length >= 2) break
+		if (lines.length >= MAX_TOTAL) break
 		const summary = d?.summary || d?.taskHint || ''
 		if (!summary) continue
 		const date = typeof d?.date === 'string' && d.date ? d.date.slice(0, 10) + ' ' : ''
-		lines.push('- [工程] ' + date + singleLineClip(summary, 90))
+		const changedNames = Array.isArray(d?.changedFiles)
+			? d.changedFiles.filter((p) => typeof p === 'string' && p !== '').slice(0, 2).map((p) => basename(p))
+			: []
+		const driftSuffix =
+			d?.codeDrifted === true
+				? changedNames.length > 0
+					? ' [文件已变更: ' + changedNames.join(', ') + ']'
+					: ' [文件已变更]'
+				: ''
+		const fixPairs = Array.isArray(d?.fixPairs)
+			? d.fixPairs
+			: Array.isArray(d?.meta?.fixPairs)
+				? d.meta.fixPairs
+				: []
+		let fixSuffix = ''
+		if (fixPairs.length > 0 && fixPairs[0]) {
+			const fp = fixPairs[0]
+			const cmdPart = typeof fp.fixCmd === 'string' && fp.fixCmd !== '' ? singleLineClip(fp.fixCmd, 48) : ''
+			const filePart =
+				Array.isArray(fp.files) && fp.files.length > 0
+					? fp.files.slice(0, 2).map((p) => basename(String(p))).join(', ')
+					: ''
+			if (cmdPart !== '' && filePart !== '') fixSuffix = ' 修复参考: ' + cmdPart + '（' + filePart + '）'
+			else if (cmdPart !== '') fixSuffix = ' 修复参考: ' + cmdPart
+			else if (filePart !== '') fixSuffix = ' 修复参考: ' + filePart
+		}
+		lines.push('- [工程] ' + date + singleLineClip(summary, 90) + driftSuffix + fixSuffix)
 	}
 	for (const n of notes) {
-		if (lines.length >= 2) break
-		const label = n?.topic ? '专题 ' + n.topic : (n?.file || '笔记')
+		if (lines.length >= MAX_TOTAL) break
+		const label = n?.topic
+			? '专题 ' + n.topic + (n.heading ? ' > ' + n.heading : '')
+			: (n?.file || '笔记')
 		const body = singleLineClip(n?.text || '', 80)
 		lines.push('- [' + label + '] ' + body)
 	}
 	return lines
+}
+
+function removeFactFromScopeDocs(home, fact) {
+	if (!home || !fact || typeof fact.predicate !== 'string' || fact.predicate.trim() === '') return 0
+	const normKey = (raw) => {
+		let k = normalizeFactPredicate(raw)
+		const bold = /^\*\*([\s\S]+?)\*\*$/.exec(k)
+		if (bold) k = bold[1]
+		return normalizeFactPredicate(k).trim().toLowerCase()
+	}
+	const normVal = (v) => String(v ?? '').replace(/\s+/g, ' ').trim()
+	const sameVal = (a, b) => {
+		const na = normVal(a)
+		const nb = normVal(b)
+		if (na === nb) return true
+		const ca = normVal(normalizeFactPredicate(na))
+		const cb = normVal(normalizeFactPredicate(nb))
+		return ca !== '' && ca === cb
+	}
+	const targetPred = normKey(fact.predicate)
+	if (targetPred === '') return 0
+
+	const docPaths = new Set()
+	if (fact.scopeKind === SCOPE_PROJECT) {
+		const loc = resolveWorkspaceMemoryLocation(home, { scopeKey: fact.scopeKey })
+		if (loc) docPaths.add(loc.path)
+		for (const t of listTopicMemories(home, { scopeKey: fact.scopeKey })) docPaths.add(t.path)
+	} else {
+		docPaths.add(resolveMusePaths(home).globalMemory)
+		for (const t of listTopicMemories(home)) docPaths.add(t.path)
+	}
+
+	let removedFiles = 0
+	for (const docPath of docPaths) {
+		const file = readMuseFile(docPath)
+		if (!file.exists) continue
+		const parsed = splitIntoSections(file.content).map((section) => ({
+			section,
+			blocks: parseSectionBlocks(section.lines),
+		}))
+		let removed = 0
+		for (const entry of parsed) {
+			const removeIndexes = new Set()
+			for (const block of entry.blocks) {
+				if (block.type !== 'bullet' || block.pointer) continue
+				const kv = parseKeyValueBullet(block.parentLine)
+				if (!kv) continue
+				if (normKey(kv.key) !== targetPred) continue
+				if (!sameVal(kv.value, fact.object)) continue
+				removeIndexes.add(block.index)
+				removed += 1
+			}
+			if (removeIndexes.size === 0) continue
+			const kept = []
+			for (const block of entry.blocks) {
+				if (removeIndexes.has(block.index)) continue
+				kept.push(...block.lines)
+			}
+			entry.section.lines = kept
+		}
+		if (removed > 0) {
+			const nextContent = joinSections(parsed.map((entry) => entry.section))
+			writeMuseFile(docPath, nextContent)
+			removedFiles += 1
+		}
+	}
+	return removedFiles
 }
 
 function formatDateHead(dateStr) {
@@ -420,31 +534,43 @@ export function createModelToolRegistrations(deps) {
 		recentTurnRawIdsForSession,
 		onMemoryRetired,
 		onSemanticWrite,
+		onAuxDirty,
 		budgetConfig,
 		observabilityHome,
 		dedupeIdenticalSearch = true,
 	} = deps
 
-	const defineMemoryTool = (definition, isWrite) =>
+	const lastSearchBySession = new Map()
+	let noteWriteVersion = 0
+
+	const defineMemoryTool = (definition, isWrite, gateOptions) =>
 		defineTool(
-			gateMemoryWrite(definition, memoryEnabled, isWrite, (exec, args) => {
-				if (memoryWriteEnabled() === false && args?.user_requested !== true) {
-					return {
-						ok: false,
-						code: 'memory_auto_record_off',
-						message: '自动记录已关闭；仅当用户明确要求（user_requested=true）时模型才可写入，你仍可在工作台手动编辑。',
+			gateMemoryWrite(
+				definition,
+				memoryEnabled,
+				isWrite,
+				(exec, args) => {
+					if (memoryWriteEnabled() === false && args?.user_requested !== true) {
+						return {
+							ok: false,
+							code: 'memory_auto_record_off',
+							message: '自动记录已关闭；仅当用户明确要求（user_requested=true）时模型才可写入，你仍可在工作台手动编辑。',
+						}
 					}
-				}
-				const sessionId = exec?.agent?.session?.id ?? exec?.session?.id ?? ''
-				if (typeof sessionId === 'string' && sessionId !== '' && sessionWriteAllowed(sessionId) === false) {
-					return {
-						ok: false,
-						code: 'session_read_only',
-						message: '当前会话处于只读或暂停模式，模型不能写入记忆。',
+					const agentObj = exec?.agent ?? null
+					const sessionObj = exec?.agent?.session ?? exec?.session
+					const sessionId = typeof sessionObj?.id === 'string' ? sessionObj.id : ''
+					if ((sessionId !== '' || agentObj !== null) && sessionWriteAllowed(sessionId, sessionObj, args, agentObj) === false) {
+						return {
+							ok: false,
+							code: 'session_read_only',
+							message: '当前会话处于只读或暂停模式，模型不能写入记忆。',
+						}
 					}
-				}
-				return null
-			}),
+					return null
+				},
+				gateOptions,
+			),
 		)
 	/** Any of the four write shapes counts as a write, so the switch can gate them too. */
 	const isWrite = (args) => {
@@ -514,20 +640,6 @@ export function createModelToolRegistrations(deps) {
 			rowOrigins.set(out, { sessionId: row.sessionId ?? null, seq: row.seq })
 		}
 		return out
-	}
-
-	const parseTopicAuxRef = (refId) => {
-		if (typeof refId !== 'string' || refId === '') return null
-		const clean = refId.startsWith('topic:') ? refId.slice(6) : refId
-		if (clean.startsWith('global:')) return { scope: 'global', scopeKey: '', topic: clean.slice(7) }
-		if (clean.startsWith('ws:')) {
-			const rest = clean.slice(3)
-			const sep = rest.indexOf(':')
-			if (sep > 0) return { scope: 'workspace', scopeKey: rest.slice(0, sep), topic: rest.slice(sep + 1) }
-		}
-		const colon = clean.indexOf(':')
-		if (colon > 0) return { scope: 'workspace', scopeKey: clean.slice(0, colon), topic: clean.slice(colon + 1) }
-		return { scope: 'global', scopeKey: '', topic: clean }
 	}
 
 	const snapshotActiveScopeFacts = (store, scopeKind, scopeKey) => {
@@ -607,13 +719,50 @@ export function createModelToolRegistrations(deps) {
 		render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
 	}
 
+	const noteWriteOutput = {
+		schema: output.schema,
+		render: (_args, value) => {
+			if (!value || value.ok !== true) {
+				return [{ type: 'text', text: JSON.stringify(value) }]
+			}
+			if (value.wrote === true) {
+				const compact = { ...value }
+				if (compact.note && typeof compact.note === 'object') {
+					const { text: _omitted, ...restNote } = compact.note
+					compact.note = restNote
+				}
+				if (typeof compact.text === 'string') delete compact.text
+				if ('_activityDiff' in compact) delete compact._activityDiff
+				return [{ type: 'text', text: JSON.stringify(compact) }]
+			}
+			const fromNote = value.note !== null && typeof value.note === 'object' && typeof value.note.text === 'string'
+			const body = fromNote ? value.note.text : (typeof value.text === 'string' ? value.text : '')
+			const fileLabel =
+				typeof value.file === 'string' && value.file !== ''
+					? value.file
+					: (value.topic ? 'topic:' + value.topic : 'memory')
+			const metaParts = [fileLabel, Array.from(body).length + ' 字']
+			if (value.note === null) metaParts.push('文件尚未创建')
+			if (Array.isArray(value.topics) && value.topics.length > 0) {
+				const names = value.topics.map((t) => t && t.topic).filter(Boolean).join('、')
+				if (names) metaParts.push('专题：' + names)
+			}
+			if (Array.isArray(value.workspaces) && value.workspaces.length > 0) {
+				const names = value.workspaces.map((w) => w && (w.workspaceName || w.scopeKey)).filter(Boolean).join('、')
+				if (names) metaParts.push('工作区：' + names)
+			}
+			const head = '[memora 只读] ' + metaParts.join(' | ') + '\n---\n'
+			const renderedBody = value.note === null ? '（目标文件不存在，写入后将自动创建）' : (body || '（空）')
+			return [{ type: 'text', text: head + renderedBody }]
+		},
+	}
+
 	const searchOutput = {
 		schema: output.schema,
 		render: renderSearchMarkdown,
 	}
 
-	const REASON_DESCRIPTION =
-		'可选：用 6～12 字概括这次改了什么（例如「记住目标统一用中文」），会显示在右侧栏的近期动态里。'
+	const REASON_DESCRIPTION = '可选：6–12 字变更摘要（显示在动态流）。'
 
 	/** Record one document-tool call in the activity stream. */
 	const trackDocWrite = (result, args, target, fallbackTitle) => {
@@ -625,6 +774,8 @@ export function createModelToolRegistrations(deps) {
 		}
 		const reason = typeof args?.reason === 'string' ? args.reason.trim() : ''
 		const isUpsert = result.mode === 'upsert'
+		const activityDiff = result._activityDiff && typeof result._activityDiff === 'object' ? result._activityDiff : null
+		if ('_activityDiff' in result) delete result._activityDiff
 		recordDocWrite(store, {
 			actor: 'model',
 			kind: 'doc_write',
@@ -641,6 +792,7 @@ export function createModelToolRegistrations(deps) {
 			charCount: result.charCount,
 			prevCharCount: result.prevCharCount,
 			truncatedInPrompt: result.truncatedInPrompt,
+			...(activityDiff ?? {}),
 		})
 	}
 
@@ -650,8 +802,8 @@ export function createModelToolRegistrations(deps) {
 	}
 
 	const REPLACE_PARAMS = {
-		old_text: { type: 'string', description: '要被替换的原文片段，必须与文档里的内容逐字一致且只出现 1 次。' },
-		new_text: { type: 'string', description: '替换后的新内容；传空字符串表示删掉这一段。' },
+		old_text: { type: 'string', description: '要替换的唯一原文片段。' },
+		new_text: { type: 'string', description: '替换后的内容（空串=删除）。' },
 	}
 
 	const executeNoteWrite = ({ isProject, args, exec }) => {
@@ -688,6 +840,14 @@ export function createModelToolRegistrations(deps) {
 			}
 			if (writtenRefs.length > 0) onSemanticWrite(session.id, writtenRefs)
 		}
+		if (writing && result?.ok && result?.wrote) {
+			noteWriteVersion += 1
+		}
+		if (writing && result?.ok && result?.wrote && typeof onAuxDirty === 'function') {
+			try {
+				onAuxDirty()
+			} catch {}
+		}
 		const target = isProject
 			? (topic ? 'topic:ws:' + (projectScope?.key ?? '') + ':' + topic : 'ws:' + (projectScope?.key ?? ''))
 			: (topic ? 'topic:global:' + topic : 'global-memory')
@@ -705,24 +865,23 @@ export function createModelToolRegistrations(deps) {
 				defineMemoryTool(
 					{
 						name: 'mind_project_note_write',
+						isConcurrencySafe: (args) => !isWrite(args),
 						description:
-							'维护「本项目记忆」（~/.dsh/mind/workspaces/<项目>/MEMORY.md）：当前工作区的 L0 常驻记忆（项目定位 / 当前高层状态 / 核心边界）。' +
-							'对话里出现值得长期记住的项目进展、结论或约定时，主动调用更新；也可以不带任何写入参数只读。' +
-							'L0/L1 分层：长细节、操作步骤或历史复盘写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
-							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新当前状态时请优先用 old_text + new_text 原地替换旧状态行。' +
-							'写入四选一：upsert_key + value + section（按小节与键名严格单槽更新，状态/配置键首选）、old_text + new_text（把原文里唯一出现的一处替换掉）、append（追加到文档末尾，或用 section 指定小节末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+							'读写本项目 MEMORY.md（L0 常驻：项目定位/当前高层状态/核心边界）或专题 topics/<topic>.md（长细节放此，顶部写 `> 适用范围：...` <=50字）。' +
+							'不带写入参数=只读。禁写瞬时流水（commit hash/测试通过数/未 push/工作区干净）。' +
+							'写入四选一：upsert_key+value+section（单槽首选）、old_text + new_text（原地替换）、append、text（仅大幅整理）。',
 						parameters: {
-							text: { type: 'string', description: '本项目 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
+							text: { type: 'string', description: '整篇覆写全文。' },
 							...REPLACE_PARAMS,
-							append: { type: 'string', description: '要追加的正文。' },
-							upsert_key: { type: 'string', description: '单槽覆盖的键名（1–80 字，不含冒号/换行/**），需与 section 和 value 一起传。' },
-							value: { type: 'string', description: '单槽覆盖的新值（1–400 字单行），需与 section 和 upsert_key 一起传。' },
-							section: { type: 'string', description: '可选小节标题（如「## 当前高层状态」）：用于 append 目标小节或 upsert 必填小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「database」「踩坑记录」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
+							append: { type: 'string', description: '追加正文。' },
+							upsert_key: { type: 'string', description: '单槽键名（1–80字，配合 section+value）。' },
+							value: { type: 'string', description: '单槽新值（1–400字单行，配合 section+upsert_key）。' },
+							section: { type: 'string', description: '目标小节标题（如「## 当前高层状态」）。' },
+							topic: { type: 'string', description: '专题名（读写 topics/<topic>.md，不占常驻预算）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
-							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
+							user_requested: { type: 'boolean', description: '用户明确要求写入时置 true。' },
 						},
-						output,
+						output: noteWriteOutput,
 						async execute(args, exec) {
 							return executeNoteWrite({ isProject: true, args, exec })
 						},
@@ -740,24 +899,23 @@ export function createModelToolRegistrations(deps) {
 				defineMemoryTool(
 					{
 						name: 'mind_global_note_write',
+						isConcurrencySafe: (args) => !isWrite(args),
 						description:
-							'维护「全体记忆」（~/.dsh/mind/MEMORY.md）：顶部「## 关于你」放用户长期偏好与背景，「## 跨项目规则」放跨工作区的重要结论与长期安排。' +
-							'单个工作区的细节写「本项目记忆」。不带任何写入参数 = 读取当前全体记忆与各工作区记忆摘要。' +
-							'L0/L1 分层：长细节、操作步骤或专题规范写入 topic 专题分片（topics/<topic>.md），并在专题顶部写一行 `> 适用范围：...`（<= 50 字）。' +
-							'严禁写入瞬时流水（如 commit hash、测试通过数、未 push、工作区干净）；更新状态或偏好时请优先用 old_text + new_text 原地替换旧条目。' +
-							'写入四选一：upsert_key + value + section（按小节与键名严格单槽更新，状态/配置键首选）、old_text + new_text（把原文里唯一出现的一处替换掉）、append（追加到文档末尾，或用 section 指定「## 关于你」「## 跨项目规则」末尾）、text（整篇覆写，仅在大幅整理或瘦身压缩时用）。',
+							'读写全体 MEMORY.md（`## 关于你` 放个人偏好，`## 跨项目规则` 放跨项目约定；单项目写本项目记忆）或全局专题（顶部写 `> 适用范围：...` <=50字）。' +
+							'不带写入参数=只读。禁写瞬时流水（commit hash/测试通过数/未 push/工作区干净）。' +
+							'写入四选一：upsert_key+value+section、old_text + new_text、append、text。',
 						parameters: {
-							text: { type: 'string', description: '全体 MEMORY.md 全文（整篇覆写）。省略 = 不走整篇覆写。' },
+							text: { type: 'string', description: '整篇覆写全文。' },
 							...REPLACE_PARAMS,
-							append: { type: 'string', description: '要追加的正文。' },
-							upsert_key: { type: 'string', description: '单槽覆盖的键名（1–80 字，不含冒号/换行/**），需与 section 和 value 一起传。' },
-							value: { type: 'string', description: '单槽覆盖的新值（1–400 字单行），需与 section 和 upsert_key 一起传。' },
-							section: { type: 'string', description: '可选小节标题（如「## 关于你」「## 跨项目规则」）：用于 append 目标小节或 upsert 必填小节。' },
-							topic: { type: 'string', description: '可选专题分片名（如「deploy」「编码规范」）：读写 topics/<topic>.md，不占主 MEMORY.md 常驻字数预算；新建专题时请在顶部写一行 `> 适用范围：...`（<= 50 字）。' },
+							append: { type: 'string', description: '追加正文。' },
+							upsert_key: { type: 'string', description: '单槽键名（1–80字，配合 section+value）。' },
+							value: { type: 'string', description: '单槽新值（1–400字单行，配合 section+upsert_key）。' },
+							section: { type: 'string', description: '目标小节标题（如「## 关于你」「## 跨项目规则」）。' },
+							topic: { type: 'string', description: '专题名（读写 topics/<topic>.md，不占常驻预算）。' },
 							reason: { type: 'string', description: REASON_DESCRIPTION },
-							user_requested: { type: 'boolean', description: '仅当用户在对话中明确要求保存或修改记忆时置 true；关闭自动记录后只有显式请求才允许写入。' },
+							user_requested: { type: 'boolean', description: '用户明确要求写入时置 true。' },
 						},
-						output,
+						output: noteWriteOutput,
 						async execute(args, exec) {
 							return executeNoteWrite({ isProject: false, args, exec })
 						},
@@ -774,17 +932,16 @@ export function createModelToolRegistrations(deps) {
 			tools.register(
 				defineMemoryTool({
 					name: 'mind_identity_write',
+					isConcurrencySafe: (args) => !isWrite(args),
 					description:
-						'读取或按用户明确要求更新 IDENTITY.md（你的名字、对用户的称呼、角色设定、风格气质、Emoji）。' +
-						'平时绝不可主动修改；只有当用户明确吩咐你修改名字、称呼或角色身份时，才带上 user_requested: true 写入。' +
-						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
+						'读写 IDENTITY.md（名字/称呼/角色/风格）。仅用户明确要求时传 user_requested: true 写入（text 或 old_text+new_text）；不带写入参数=只读。',
 					parameters: {
-						text: { type: 'string', description: '更新后的 IDENTITY.md 全文。省略 = 不走整篇覆写。' },
+						text: { type: 'string', description: '整篇覆写全文。' },
 						...REPLACE_PARAMS,
-						user_requested: { type: 'boolean', description: '仅当用户明确要求修改身份时置 true，否则拒绝写入。' },
+						user_requested: { type: 'boolean', description: '用户明确要求修改时置 true，否则拒绝。' },
 						reason: { type: 'string', description: REASON_DESCRIPTION },
 					},
-					output,
+					output: noteWriteOutput,
 					async execute(args) {
 						const result = museIdentityWriteTool(resolveSoulHome(), args, { onSaved: onIdentitySaved })
 						trackDocWrite(result, args, 'identity', '更新了 IDENTITY.md')
@@ -801,17 +958,16 @@ export function createModelToolRegistrations(deps) {
 			tools.register(
 				defineMemoryTool({
 					name: 'mind_soul_write',
+					isConcurrencySafe: (args) => !isWrite(args),
 					description:
-						'读取或按用户明确要求更新 SOUL.md（核心原则、行为边界、语言与表达规范）。' +
-						'平时绝不可主动修改；只有当用户明确吩咐你修改原则、规矩或表达风格时，才带上 user_requested: true 写入。' +
-						'写入二选一：text（整篇覆写）或 old_text + new_text（精准替换一处原文）。都不带 = 只读。',
+						'读写 SOUL.md（核心原则/边界/表达规范）。仅用户明确要求时传 user_requested: true 写入（text 或 old_text+new_text）；不带写入参数=只读。',
 					parameters: {
-						text: { type: 'string', description: '更新后的 SOUL.md 全文。省略 = 不走整篇覆写。' },
+						text: { type: 'string', description: '整篇覆写全文。' },
 						...REPLACE_PARAMS,
-						user_requested: { type: 'boolean', description: '仅当用户明确要求修改原则/风格时置 true，否则拒绝写入。' },
+						user_requested: { type: 'boolean', description: '用户明确要求修改时置 true，否则拒绝。' },
 						reason: { type: 'string', description: REASON_DESCRIPTION },
 					},
-					output,
+					output: noteWriteOutput,
 					async execute(args) {
 						const result = museSoulWriteTool(resolveSoulHome(), args, { onSaved: onIdentitySaved })
 						trackDocWrite(result, args, 'soul', '更新了 SOUL.md')
@@ -828,35 +984,36 @@ export function createModelToolRegistrations(deps) {
 			tools.register(
 				defineTool({
 					name: 'mind_memory_search',
+					isConcurrencySafe: () => true,
+					timeoutMs: 15_000,
 					description:
-						'自动预召回不含历史对话原话与工程流水；本工具用于检索已沉淀的长期记忆、历史结论演进与相关对话原话。适用：①问用户偏好/既往项目决策/某问题后来修没修好；②只有大意不记得原词（hybrid 语义检索）；③回溯某时点结论（as_of）或演进链（include_history）；④按 anchor_raw_id 展开上下文。若宿主提供 session_search 且任务仅需精确查找某句原话、报错码或工具输出原文，优先用 session_search；需语义相近召回、结论演进或跨工作区长期结论时再调本工具。' +
-						'query 只写 2~4 个核心名词或实体（如「象棋 局面」「数据库备份」），勿照抄整句问句或带虚词；仅当用户明确给出完整年月日（含年份）时才传 since 和 until（闭区间含当天全天），若只说了月日未提年份切勿猜年份，留空 since/until 直接用关键词检索。' +
-						'每轮只调一次本工具，勿并发多个相似查询；无结果时换更短关键词最多再试 1 次。' +
-						'结果附前后上下文（助手提问会自动带出后续实质用户回答，最长 1000 字；相邻命中已合并上下文）。',
+						'自动预召回不含历史对话原话与工程流水；本工具检索长期记忆、结论演进与原话（支持语义 hybrid、精确 exact、时点 as_of、演进链 include_history、anchor_raw_id 展开上下文）。' +
+						'query 只写 2–4 个核心名词/实体，勿照抄整句。同一问题检索 1 次即可，无结果换更短核心词再试 1 次；不同独立问题可并行检索，30 秒内相同查询直接返回缓存结果。',
 					parameters: {
-						query: { type: 'string', description: '要搜的核心关键词或短语（与 anchor_raw_id 互斥，二选一）。支持引号短语与 -排除词。' },
-						anchor_raw_id: { type: 'string', description: '按原话 ID 展开同会话前后上下文（与 query 互斥，仅允许搭配 context_depth 与 scope）。' },
-						context_depth: { type: 'integer', description: '可选：前后各展开多少条同会话原话（1～8；查询模式默认 1，锚点模式默认 3）。' },
-						limit: { type: 'integer', description: '可选：返回原话条数（1~8，默认 6）。' },
-						mode: { type: 'string', description: '可选：exact（严格字面匹配）或 hybrid（混合 RRF）；省略时对引号/代码标识符/报错串自动走 exact。' },
-						role: { type: 'string', description: '可选：按发言角色过滤（user 或 assistant）。' },
-						scope: {
-							type: 'string',
-							description: '检索范围：auto（默认，先查当前工作区，无命中时自动回退全局）或 all（跨所有工作区搜索）。',
-						},
-						days: {
-							type: 'integer',
-							description: '可选：只返回最近这么多天内的原话（与 since 互斥）。',
-						},
-						since: { type: 'string', description: '可选：原话与摘要记录时间下界（YYYY-MM-DD、ISO 时间或毫秒时间戳）。' },
-						until: { type: 'string', description: '可选：原话与摘要记录时间上界（YYYY-MM-DD、ISO 时间或毫秒时间戳）。' },
-						as_of: { type: 'string', description: '可选：将事实快照回溯到指定时点（YYYY-MM-DD、ISO 时间或毫秒时间戳），同时作为原话/摘要默认上界。' },
-						include_history: { type: 'boolean', description: '可选：是否包含已替代的历史事实并附带演进链。' },
+						query: { type: 'string', description: '2–4 个核心关键词（与 anchor_raw_id 互斥；支持引号短语与 -排除词）。' },
+						anchor_raw_id: { type: 'string', description: '按原话 ID 展开同会话上下文（与 query 互斥）。' },
+						context_depth: { type: 'integer', description: '前后展开条数（1–8；查询默认 1，锚点默认 3）。' },
+						limit: { type: 'integer', description: '返回条数（1–8，默认 6）。' },
+						mode: { type: 'string', enum: ['auto', 'exact', 'hybrid'], description: 'auto（默认自动路由）、exact 或 hybrid。' },
+						role: { type: 'string', enum: ['user', 'assistant'], description: '按原话角色过滤。' },
+						scope: { type: 'string', enum: ['auto', 'all'], description: 'auto（当前工作区优先，默认）或 all（跨工作区）。' },
+						days: { type: 'integer', description: '仅查最近 N 天（与 since 互斥）。' },
+						since: { type: 'string', description: '起始时间（YYYY-MM-DD / ISO / ms）。' },
+						until: { type: 'string', description: '截止时间（YYYY-MM-DD / ISO / ms）。' },
+						as_of: { type: 'string', description: '回溯指定时点的事实快照（YYYY-MM-DD / ISO / ms）。' },
+						include_history: { type: 'boolean', description: '包含已替代历史事实及演进链。' },
 					},
 					output: searchOutput,
 					async execute(args, exec) {
 						const startedAt = Date.now()
 						const result = await (async () => {
+						if (exec?.signal?.aborted) {
+							return {
+								ok: false,
+								code: 'aborted',
+								message: '检索已取消。',
+							}
+						}
 						if (typeof memoryEnabled === 'function' && memoryEnabled() === false) {
 							return {
 								ok: false,
@@ -915,6 +1072,24 @@ export function createModelToolRegistrations(deps) {
 									examples: [{ anchor_raw_id: anchorRawId, context_depth: 3, scope: 'auto' }],
 								}
 							}
+							const sessionId = typeof session?.id === 'string' ? session.id : ''
+							const anchorCacheKey =
+								dedupeIdenticalSearch && sessionId !== ''
+									? sessionId +
+										'\0' +
+										JSON.stringify({
+											anchor: anchorRawId,
+											scope: wantAll ? 'all' : (projectScope?.key ?? 'person'),
+											contextDepth,
+											rawRev: typeof store.getRawListRevision === 'function' ? store.getRawListRevision() : '0',
+										})
+									: null
+							if (anchorCacheKey !== null) {
+								const prev = lastSearchBySession.get(anchorCacheKey)
+								if (prev && prev.payload && Date.now() - prev.at <= DUPLICATE_SEARCH_WINDOW_MS) {
+									return { ...prev.payload, cached: true }
+								}
+							}
 							const resolved = store.resolveRawAnchorContext({
 								anchorId: anchorRawId,
 								depth: contextDepth,
@@ -922,7 +1097,7 @@ export function createModelToolRegistrations(deps) {
 								includePerson: true,
 							})
 							if (!resolved.ok) return resolved
-							return {
+							const anchorPayload = {
 								ok: true,
 								mode: 'anchor_context',
 								anchor: searchRowOf(resolved.anchor),
@@ -930,6 +1105,16 @@ export function createModelToolRegistrations(deps) {
 								after: resolved.after.map(searchRowOf),
 								filters: { scope: wantAll ? 'all' : 'auto', contextDepth },
 							}
+							if (anchorCacheKey !== null) {
+								lastSearchBySession.delete(anchorCacheKey)
+								lastSearchBySession.set(anchorCacheKey, { payload: anchorPayload, at: Date.now() })
+								while (lastSearchBySession.size > 200) {
+									const oldest = lastSearchBySession.keys().next().value
+									if (oldest === undefined) break
+									lastSearchBySession.delete(oldest)
+								}
+							}
+							return anchorPayload
 						}
 
 						const modeArg = typeof a.mode === 'string' && a.mode.trim() !== '' ? a.mode.trim() : undefined
@@ -979,7 +1164,6 @@ export function createModelToolRegistrations(deps) {
 						}
 						const effectiveUntil = untilTs ?? asOfTs ?? null
 						const includeHistory = a.include_history === true
-						const queryVector = typeof embedQuery === 'function' ? await embedQuery(query).catch(() => null) : null
 						const activeMinSim = (() => {
 							try {
 								const v = typeof getMinSimilarity === 'function' ? getMinSimilarity() : MIN_VECTOR_SIMILARITY
@@ -993,10 +1177,13 @@ export function createModelToolRegistrations(deps) {
 								? Math.max(1, Math.min(8, Math.floor(Number(a.limit))))
 								: 6
 						const sessionId = typeof session?.id === 'string' ? session.id : ''
-						const searchSignature =
+						const buildSearchCacheKey = () =>
 							dedupeIdenticalSearch && sessionId !== ''
-								? JSON.stringify({
+								? sessionId +
+									'\0' +
+									JSON.stringify({
 										q: query,
+										anchor: null,
 										mode: modeArg ?? 'auto',
 										role: role ?? null,
 										scope: wantAll ? 'all' : (projectScope?.key ?? 'person'),
@@ -1007,12 +1194,29 @@ export function createModelToolRegistrations(deps) {
 										includeHistory,
 										contextDepth,
 										limit,
+										minSim: activeMinSim,
+										noteRev: noteWriteVersion,
+										factRev: typeof store.getFactRevision === 'function' ? store.getFactRevision() : '0',
+										rawRev: typeof store.getRawListRevision === 'function' ? store.getRawListRevision() : '0',
+										digestRev: typeof store.getDigestRevision === 'function' ? store.getDigestRevision() : '0',
 									})
 								: null
-						if (searchSignature !== null) {
-							const prev = lastSearchBySession.get(sessionId)
-							if (prev && prev.hit === true && prev.signature === searchSignature && Date.now() - prev.at <= DUPLICATE_SEARCH_WINDOW_MS) {
-								return { ok: true, duplicate: true, message: DUPLICATE_SEARCH_MESSAGE }
+						const searchCacheKey = buildSearchCacheKey()
+						if (searchCacheKey !== null) {
+							const prev = lastSearchBySession.get(searchCacheKey)
+							if (prev && prev.payload && Date.now() - prev.at <= DUPLICATE_SEARCH_WINDOW_MS) {
+								return { ...prev.payload, cached: true }
+							}
+						}
+						const queryVector =
+							typeof embedQuery === 'function'
+								? await (exec?.signal ? embedQuery(query, { signal: exec.signal }) : embedQuery(query)).catch(() => null)
+								: null
+						if (exec?.signal?.aborted) {
+							return {
+								ok: false,
+								code: 'aborted',
+								message: '检索已取消。',
 							}
 						}
 
@@ -1120,17 +1324,21 @@ export function createModelToolRegistrations(deps) {
 										limit: 3,
 									})
 								: []
+						const belongsToProject = (d) => Boolean(projectScope?.key && d && d.scopeKey === projectScope.key)
 						const driftPaths = new Set()
 						for (const d of rawDigests) {
+							if (!belongsToProject(d)) continue
 							const blobs = d.meta?.fileBlobs
 							if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
 								for (const p of Object.keys(blobs)) driftPaths.add(p)
 							}
 						}
 						const currentWorkingBlobs =
-							root && driftPaths.size > 0 ? captureGitFileBlobs(root, [...driftPaths]) : {}
+							root && driftPaths.size > 0
+								? captureGitFileBlobs(root, [...driftPaths], { maxFiles: Math.max(12, driftPaths.size) })
+								: {}
 						const digests = rawDigests.map((d) => {
-							const drift = computeCodeDrift(d, currentWorkingBlobs)
+							const drift = belongsToProject(d) ? computeCodeDrift(d, currentWorkingBlobs) : { drifted: null, changedFiles: [] }
 							return {
 								id: d.id,
 								summary: d.summary,
@@ -1143,6 +1351,8 @@ export function createModelToolRegistrations(deps) {
 								supersededBy: d.supersededBy ?? null,
 								supersessionReason: d.supersessionReason ?? null,
 								codeDrifted: drift.drifted,
+								...(drift.drifted === true && drift.changedFiles.length > 0 ? { changedFiles: drift.changedFiles.slice(0, 2) } : {}),
+								...(Array.isArray(d.meta?.fixPairs) && d.meta.fixPairs.length > 0 ? { fixPairs: d.meta.fixPairs } : {}),
 								gitBranch: d.gitBranch ?? null,
 								gitHead: d.gitHead ?? null,
 								resolution: d.meta?.resolution ?? null,
@@ -1174,6 +1384,7 @@ export function createModelToolRegistrations(deps) {
 											validTo: f.validTo ?? null,
 											date: formatRowDate(f.validFrom),
 											active: f.active,
+											...(f.dateAnchor ? { dateAnchor: f.dateAnchor } : {}),
 										}))
 								: []
 
@@ -1185,7 +1396,7 @@ export function createModelToolRegistrations(deps) {
 									vector: queryVector,
 									scope: effectiveScope,
 									refTypes: sinceTs !== null || effectiveUntil !== null || asOfTs !== null ? ['fact', 'digest'] : ['fact', 'digest', 'topic'],
-									limit: 8,
+									limit: 12,
 									minScore: activeMinSim,
 									includePerson: true,
 									atTs: asOfTs ?? undefined,
@@ -1204,6 +1415,7 @@ export function createModelToolRegistrations(deps) {
 													? factIncludeHistory || row.validTo === null
 													: Number(row.validFrom) <= asOfTs && (row.validTo === null || Number(row.validTo) > asOfTs)
 											if (validAtAsOf) {
+												const dateAnchor = extractRelativeDateAnchor(row.summary || row.object, Number.isFinite(row.eventTs) && row.eventTs > 0 ? row.eventTs : row.validFrom)
 												facts.push({
 													id: row.id,
 													scopeKind: row.scopeKind,
@@ -1217,6 +1429,7 @@ export function createModelToolRegistrations(deps) {
 													date: formatRowDate(row.validFrom),
 													active: row.validTo === null,
 													similarity: hit.similarity,
+													...(dateAnchor ? { dateAnchor } : {}),
 												})
 											}
 										}
@@ -1232,6 +1445,17 @@ export function createModelToolRegistrations(deps) {
 										const inSince = sinceTs === null || (Number.isFinite(row?.ts) && row.ts >= sinceTs)
 										const inUntil = effectiveUntil === null || (Number.isFinite(row?.ts) && row.ts <= effectiveUntil)
 										if (row && inSince && inUntil) {
+											const rowInProject = Boolean(projectScope?.key && row.scopeKey === projectScope.key)
+											const rowBlobs = rowInProject ? row.meta?.fileBlobs : null
+											const rowPaths =
+												rowBlobs && typeof rowBlobs === 'object' && !Array.isArray(rowBlobs)
+													? Object.keys(rowBlobs)
+													: []
+											const rowWorkingBlobs =
+												root && rowPaths.length > 0
+													? captureGitFileBlobs(root, rowPaths, { maxFiles: Math.max(12, rowPaths.length) })
+													: {}
+											const drift = rowInProject ? computeCodeDrift(row, rowWorkingBlobs) : { drifted: null, changedFiles: [] }
 											digests.push({
 												id: row.id,
 												summary: row.summary,
@@ -1240,6 +1464,13 @@ export function createModelToolRegistrations(deps) {
 												taskHint: row.taskHint ?? null,
 												meta: row.meta ?? null,
 												sourceRawIds: row.sourceRawIds ?? [],
+												codeDrifted: drift.drifted,
+												...(drift.drifted === true && drift.changedFiles.length > 0
+													? { changedFiles: drift.changedFiles.slice(0, 2) }
+													: {}),
+												...(Array.isArray(row.meta?.fixPairs) && row.meta.fixPairs.length > 0
+													? { fixPairs: row.meta.fixPairs }
+													: {}),
 												ts: row.ts,
 												date: formatRowDate(row.ts),
 												similarity: hit.similarity,
@@ -1263,11 +1494,13 @@ export function createModelToolRegistrations(deps) {
 										)
 										const file = loc ? readMuseFile(loc.path) : null
 										if (file && file.exists) {
+											const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex)
 											notes.push({
 												scope: parsed.scope,
 												...(parsed.scopeKey ? { scopeKey: parsed.scopeKey } : {}),
 												topic: parsed.topic,
-												text: file.content.slice(0, 320),
+												...(sec.heading ? { heading: sec.heading } : {}),
+												text: sec.fullText.slice(0, 400),
 												updatedAt: file.updatedAt,
 												similarity: hit.similarity,
 											})
@@ -1396,9 +1629,10 @@ export function createModelToolRegistrations(deps) {
 							...(facts.length > 0 ? { facts } : {}),
 							...(digests.length > 0 ? { digests } : {}),
 						}
-						if (searchSignature !== null && totalHits > 0) {
-							lastSearchBySession.delete(sessionId)
-							lastSearchBySession.set(sessionId, { signature: searchSignature, at: Date.now(), hit: true })
+						if (searchCacheKey !== null && totalHits > 0) {
+							const postSearchCacheKey = buildSearchCacheKey() ?? searchCacheKey
+							lastSearchBySession.delete(postSearchCacheKey)
+							lastSearchBySession.set(postSearchCacheKey, { payload, at: Date.now() })
 							while (lastSearchBySession.size > 200) {
 								const oldest = lastSearchBySession.keys().next().value
 								if (oldest === undefined) break
@@ -1458,33 +1692,26 @@ export function createModelToolRegistrations(deps) {
 					{
 						name: 'mind_memory_manage',
 						description:
-							'清理、删除、撤回或恢复本地记忆（原话、工程摘要、时间线结论）。' +
-							'删除/清理原话或工程摘要、清空回收站时仅限用户明确要求，必须传 user_requested: true，否则拒绝。' +
-							'用户说某条旧回忆过时或别再翻出时，调 retire_raw 或 retract_fact（传 user_requested: true）。' +
-							'执行任务时若核实某条已召回的时间线结论与当前代码/文件现状明确冲突，可直接调 retract_fact 并传 conflict_verified: true、明确的 ids 和 reason 将其标为过时。' +
-							'用 ids 指定目标，或用 query 按 scope/days/role 匹配（最多 50 条）；query 命中超过 10 条且未传 confirm_batch: true 时只返回预览不执行。' +
-							'purge_trash 默认移除活跃工程摘要对回收站原话的引用，但被现行时间线结论引用的原话仍会保留并报告 skippedCited。',
+							'管理本地记忆（原话/工程摘要/结论）。删除、清理、恢复或标记过时须用户明确要求并传 user_requested: true；已核实与现状冲突的旧结论可直接调 retract_fact(conflict_verified:true, ids, reason)。' +
+							'query 命中 >10 条未传 confirm_batch:true 时仅预览；purge_trash 自动保护被现行结论引用的原话。',
 						parameters: {
 							action: {
 								type: 'string',
 								required: true,
 								enum: ['trash_raw', 'retire_raw', 'restore_raw', 'purge_trash', 'trash_digest', 'retire_digest', 'retract_fact'],
-								description: '要执行的管理动作。',
+								description: '管理动作。',
 							},
-							user_requested: { type: 'boolean', description: '用户明确要求删除、清理或恢复这些记忆时置 true。' },
-							conflict_verified: {
-								type: 'boolean',
-								description: '仅用于 retract_fact：当已核实召回的旧结论与当前代码/文件现状明确冲突时置 true（必须同时传 ids 和 reason）。',
-							},
-							ids: { type: 'array', items: { type: 'string' }, description: '可选：明确的记录 ID 列表。' },
-							query: { type: 'string', description: '可选：未提供 ids 时按关键词匹配记录，多个词需同时命中。' },
-							scope: { type: 'string', enum: ['project', 'global', 'all'], description: '匹配范围：project、global 或 all（默认 all）。' },
-							days: { type: 'number', description: '可选：仅匹配最近 N 天内的记录。' },
-							role: { type: 'string', enum: ['user', 'assistant'], description: '可选：仅匹配该角色的原话。' },
-							dry_run: { type: 'boolean', description: '可选：只预览不执行；query 命中超过 10 条且未传 confirm_batch: true 时自动预览。' },
-							confirm_batch: { type: 'boolean', description: '可选：确认执行超过 10 条的 query 批量清理。' },
-							force_cited: { type: 'boolean', description: '可选（purge_trash）：默认 true，移除活跃工程摘要对回收站原话的引用；现行结论引用的原话仍受保护。' },
-							reason: { type: 'string', description: '可选：简短审计说明，会显示在近期动态里。' },
+							user_requested: { type: 'boolean', description: '用户明确要求时置 true。' },
+							conflict_verified: { type: 'boolean', description: '仅 retract_fact：已核实与现状冲突时置 true（须配 ids+reason）。' },
+							ids: { type: 'array', items: { type: 'string' }, description: '目标记录 ID 列表。' },
+							query: { type: 'string', description: '按关键词匹配（无 ids 时用，最多 50 条）。' },
+							scope: { type: 'string', enum: ['project', 'global', 'all'], description: '范围（默认 all）。' },
+							days: { type: 'number', description: '仅匹配最近 N 天。' },
+							role: { type: 'string', enum: ['user', 'assistant'], description: '按原话角色过滤。' },
+							dry_run: { type: 'boolean', description: '仅预览不执行。' },
+							confirm_batch: { type: 'boolean', description: '确认 >10 条批量操作。' },
+							force_cited: { type: 'boolean', description: 'purge_trash 默认 true：解除工程摘要引用，保留现行结论引用。' },
+							reason: { type: 'string', description: '简短审计说明。' },
 						},
 						output,
 						async execute(args, exec) {
@@ -1703,11 +1930,22 @@ export function createModelToolRegistrations(deps) {
 									}
 								}
 							} else if (action === 'retract_fact') {
+								const home = resolveSoulHome()
 								for (const item of matched) {
 									const fact = store.retractFact(item.id, at)
 									if (!fact) continue
+									try {
+										removeFactFromScopeDocs(home, fact)
+									} catch {
+										// Best-effort Markdown cleanup so syncDocumentLedger does not resurrect the retracted fact.
+									}
 									affectedIds.push(item.id)
 									affectedItems.push({ id: item.id, summary: String(fact.summary ?? item.id).slice(0, 120) })
+								}
+								if (affectedIds.length > 0 && typeof onAuxDirty === 'function') {
+									try {
+										onAuxDirty()
+									} catch {}
 								}
 							} else if (action === 'purge_trash') {
 								let beforeTrashed = []
@@ -1777,6 +2015,7 @@ export function createModelToolRegistrations(deps) {
 							}
 
 							const mutated = action === 'purge_trash' ? counts.removed > 0 || counts.detachedDigests > 0 : affectedIds.length > 0
+							if (mutated) noteWriteVersion += 1
 							let activityId = null
 							if (mutated && typeof store.recordActivity === 'function') {
 								try {
@@ -1803,7 +2042,8 @@ export function createModelToolRegistrations(deps) {
 							}
 						},
 					},
-					() => true,
+					(args) => args?.dry_run !== true,
+					{ requireMemoryEnabled: () => true },
 				),
 			),
 		'dsh-memora: 记忆清理工具',

@@ -44,11 +44,13 @@ export function localDefineTool(options) {
 }
 
 /** The model-only memory write boundary. */
-export function gateMemoryWrite(definition, memoryEnabled, isWrite = () => true, beforeWrite = null) {
+export function gateMemoryWrite(definition, memoryEnabled, isWrite = () => true, beforeWrite = null, options = {}) {
+	const requireMemoryEnabled =
+		typeof options?.requireMemoryEnabled === 'function' ? options.requireMemoryEnabled : isWrite
 	return {
 		...definition,
 		async execute(args, exec) {
-			if (isWrite(args) && memoryEnabled() === false) {
+			if (requireMemoryEnabled(args) && memoryEnabled() === false) {
 				return { ok: false, code: 'memory_off', message: '记忆开关已关闭，模型工具没有写入。' }
 			}
 			if (isWrite(args) && typeof beforeWrite === 'function') {

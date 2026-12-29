@@ -243,18 +243,17 @@ export function createStandingSnapshotCache(options = {}) {
 	}
 
 	/**
-	 * Compute and consume only the incremental delta since the last acknowledged watermark.
-	 * Advances the watermark cursor whenever a non-empty delta is returned so future turns
-	 * never repeat already-delivered changes.
+	 * Preview incremental delta since the last acknowledged watermark without advancing it.
+	 * Call `ackPendingDelta(sessionId, preview.nextAck)` only after delivery is confirmed.
 	 */
-	function consumePendingDelta(sessionId, current) {
+	function peekPendingDelta(sessionId, current) {
 		if (typeof sessionId !== 'string' || sessionId === '') {
-			return { delta: '', visibleDeltaFacts: [], changed: false }
+			return { delta: '', visibleDeltaFacts: [], changed: false, nextAck: null }
 		}
 		const existing = snapshots.get(sessionId)
 		if (existing === undefined) {
 			resolve(sessionId, current)
-			return { delta: '', visibleDeltaFacts: [], changed: false }
+			return { delta: '', visibleDeltaFacts: [], changed: false, nextAck: null }
 		}
 		touch(sessionId, existing)
 		const nextGlobal = current?.globalMemory ?? ''
@@ -268,7 +267,7 @@ export function createStandingSnapshotCache(options = {}) {
 			JSON.stringify(nextGlobalTopics) === JSON.stringify(existing.ackedGlobalTopics) &&
 			JSON.stringify(nextWorkspaceTopics) === JSON.stringify(existing.ackedWorkspaceTopics)
 		) {
-			return { delta: '', visibleDeltaFacts: [], changed: false }
+			return { delta: '', visibleDeltaFacts: [], changed: false, nextAck: null }
 		}
 
 		const ackedBase = {
@@ -289,14 +288,55 @@ export function createStandingSnapshotCache(options = {}) {
 			current ?? {},
 			delta,
 		)
-		existing.ackedGlobal = nextGlobal
-		existing.ackedWorkspace = nextWorkspace
-		existing.ackedGlobalTopics = nextGlobalTopics
-		existing.ackedWorkspaceTopics = nextWorkspaceTopics
 		return {
 			delta,
 			visibleDeltaFacts,
 			changed: delta !== '',
+			nextAck: {
+				ackedGlobal: nextGlobal,
+				ackedWorkspace: nextWorkspace,
+				ackedGlobalTopics: nextGlobalTopics,
+				ackedWorkspaceTopics: nextWorkspaceTopics,
+				visibleDeltaFacts,
+			},
+		}
+	}
+
+	/** Commit a previously peeked delta watermark after delivery succeeds. */
+	function ackPendingDelta(sessionId, nextAck) {
+		if (typeof sessionId !== 'string' || sessionId === '' || !nextAck) return false
+		const existing = snapshots.get(sessionId)
+		if (existing === undefined) return false
+		existing.ackedGlobal = nextAck.ackedGlobal
+		existing.ackedWorkspace = nextAck.ackedWorkspace
+		existing.ackedGlobalTopics = nextAck.ackedGlobalTopics
+		existing.ackedWorkspaceTopics = nextAck.ackedWorkspaceTopics
+		if (Array.isArray(nextAck.visibleDeltaFacts) && nextAck.visibleDeltaFacts.length > 0) {
+			if (!Array.isArray(existing.deliveredDeltaFacts)) existing.deliveredDeltaFacts = []
+			existing.deliveredDeltaFacts.push(...nextAck.visibleDeltaFacts)
+		}
+		return true
+	}
+
+	/** Return all delta facts already acknowledged for this session. */
+	function getDeliveredDeltaFacts(sessionId) {
+		if (typeof sessionId !== 'string' || sessionId === '') return []
+		const existing = snapshots.get(sessionId)
+		return Array.isArray(existing?.deliveredDeltaFacts) ? existing.deliveredDeltaFacts : []
+	}
+
+	/**
+	 * Compute and consume only the incremental delta since the last acknowledged watermark.
+	 * Advances the watermark cursor whenever a non-empty delta is returned so future turns
+	 * never repeat already-delivered changes.
+	 */
+	function consumePendingDelta(sessionId, current) {
+		const peeked = peekPendingDelta(sessionId, current)
+		if (peeked.nextAck) ackPendingDelta(sessionId, peeked.nextAck)
+		return {
+			delta: peeked.delta,
+			visibleDeltaFacts: peeked.visibleDeltaFacts,
+			changed: peeked.changed,
 		}
 	}
 
@@ -312,6 +352,9 @@ export function createStandingSnapshotCache(options = {}) {
 
 	return {
 		resolve,
+		peekPendingDelta,
+		ackPendingDelta,
+		getDeliveredDeltaFacts,
 		consumePendingDelta,
 		invalidate,
 		clear,
