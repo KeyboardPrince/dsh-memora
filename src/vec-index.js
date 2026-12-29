@@ -286,8 +286,8 @@ export function readVecCache(cachePath, expectedFingerprint) {
 const INITIAL_CAPACITY = 256
 const QUANTIZE_MIN_DIM = 32
 const QUANTIZE_MIN_ROWS = 2048
-const COARSE_TOP_MULT = 6
-const COARSE_TOP_MIN = 48
+const COARSE_TOP_MULT = 12
+const COARSE_TOP_MIN = 256
 
 /** A slot holding a whole `raw` fragment's vector. */
 const SLOT_KIND_RAW = 0

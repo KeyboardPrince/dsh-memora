@@ -1,14 +1,16 @@
 /** Best-effort local JSONL observability for proactive recall, explicit search, and mute actions. */
 
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { atomicWriteFileStrict } from './atomic-write.js'
 import { resolveMindDir } from './identity.js'
 
 export const OBSERVABILITY_DIR = 'observability'
 export const OBSERVABILITY_FILE = 'recall-events.jsonl'
 export const RECALL_EVENT_VERSION = 1
+export const OBSERVABILITY_MAX_BYTES = 2 * 1024 * 1024
 
 export function resolveObservabilityPath(homeOrOptions) {
 	if (typeof homeOrOptions === 'string') {
@@ -54,6 +56,18 @@ export function recordRecallEvent(event, homeOrOptions) {
 			ts,
 		}
 		mkdirSync(dirname(filePath), { recursive: true })
+		try {
+			const st = statSync(filePath)
+			if (st.size > OBSERVABILITY_MAX_BYTES) {
+				const buf = readFileSync(filePath)
+				const half = Math.floor(buf.length / 2)
+				const nl = buf.indexOf(0x0a, half)
+				const tail = nl >= 0 ? buf.subarray(nl + 1) : buf.subarray(half)
+				atomicWriteFileStrict(filePath, tail)
+			}
+		} catch {
+			// File may not exist yet; proceed to append.
+		}
 		appendFileSync(filePath, JSON.stringify(payload) + '\n', 'utf8')
 		return true
 	} catch {

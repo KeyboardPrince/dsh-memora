@@ -1853,3 +1853,172 @@ export function deleteTopicMemory(home, target = {}) {
 	}
 	return { ok: true, deleted: true, topic: loc.topic, path: loc.path }
 }
+
+/** Minimum effective length before a multi-`##` topic splits into section-level `aux_vec` chunks. */
+export const TOPIC_SECTION_CHUNK_MIN_CHARS = 900
+
+const TOPIC_H2_RE = /^##\s+(.+)$/
+const TOPIC_SCOPE_QUOTE_RE = /^>\s*适用范围[：:]/
+
+/**
+ * Split a topic Markdown file strictly on level-2 (`## `) headings outside code fences,
+ * keeping level-3 (`###`) subheadings inside their parent `##` section.
+ */
+export function splitTopicH2Sections(content) {
+	const raw = String(content ?? '')
+	if (raw.trim() === '') return []
+	const lines = raw.split(/\r?\n/)
+	const rawSections = []
+	let current = { heading: '', lines: [] }
+	let fence = null
+
+	for (const line of lines) {
+		if (fence !== null) {
+			current.lines.push(line)
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+		const open = matchFenceOpen(line)
+		if (open !== null) {
+			current.lines.push(line)
+			fence = open
+			continue
+		}
+		const h2 = TOPIC_H2_RE.exec(line.trim())
+		if (h2) {
+			rawSections.push(current)
+			current = { heading: h2[1].trim(), lines: [] }
+		} else {
+			current.lines.push(line)
+		}
+	}
+	rawSections.push(current)
+
+	const out = []
+	for (const sec of rawSections) {
+		const body = sec.lines.join('\n').trim()
+		if (sec.heading === '') {
+			const substantivePreamble = sec.lines
+				.filter((ln) => {
+					const t = ln.trim()
+					if (t === '' || /^#\s+/.test(t) || TOPIC_SCOPE_QUOTE_RE.test(t)) return false
+					return true
+				})
+				.join('\n')
+				.trim()
+			if (effectiveCharCount(substantivePreamble) >= 30 && isSubstantiveMarkdown(substantivePreamble)) {
+				out.push({ heading: '', body: substantivePreamble, fullText: substantivePreamble })
+			}
+		} else if (isSubstantiveMarkdown(body)) {
+			out.push({
+				heading: sec.heading,
+				body,
+				fullText: '## ' + sec.heading + '\n' + body,
+			})
+		}
+	}
+	return out
+}
+
+/**
+ * Build deterministic `aux_vec` chunk descriptors for one topic Markdown file.
+ * Short topics (or topics with < 2 substantive `##` sections) stay a single whole-topic entry
+ * keeping the original `global:<topic>` / `ws:<scopeKey>:<topic>` ref_id.
+ * Longer multi-`##` topics split into `<baseRefId>#s<idx>` chunks with deterministic
+ * `[专题:<slug> > <H2> | <scope>]` heading prefixes.
+ */
+export function buildTopicAuxChunks({ topic, content, scopeKind = 'person', scopeKey = '', updatedAt = Date.now() } = {}) {
+	const slug = typeof topic === 'string' ? topic.trim() : ''
+	if (slug === '') return []
+	const isProject = scopeKind === 'project' && typeof scopeKey === 'string' && scopeKey !== ''
+	const baseRefId = isProject ? 'ws:' + scopeKey + ':' + slug : 'global:' + slug
+	const scopeLabel = isProject ? '项目' : '全局'
+	const fullContent = String(content ?? '')
+	const ts = Number.isFinite(updatedAt) ? updatedAt : Date.now()
+	const sections = splitTopicH2Sections(fullContent)
+	const h2Count = sections.filter((s) => s.heading !== '').length
+
+	if (effectiveCharCount(fullContent) <= TOPIC_SECTION_CHUNK_MIN_CHARS || h2Count < 2) {
+		const prefix = '[专题:' + slug + ' | ' + scopeLabel + ']'
+		const embedText = prefix + '\n' + fullContent.slice(0, 1200)
+		return [
+			{
+				refId: baseRefId,
+				baseRefId,
+				sectionIndex: null,
+				heading: '',
+				embedText,
+				hashSource: baseRefId + '\0' + prefix + '\n' + fullContent,
+				ts,
+			},
+		]
+	}
+
+	return sections.map((sec, idx) => {
+		const refId = baseRefId + '#s' + idx
+		const prefix = sec.heading
+			? '[专题:' + slug + ' > ' + sec.heading + ' | ' + scopeLabel + ']'
+			: '[专题:' + slug + ' | ' + scopeLabel + ']'
+		const embedText = prefix + '\n' + sec.body.slice(0, 1100)
+		return {
+			refId,
+			baseRefId,
+			sectionIndex: idx,
+			heading: sec.heading,
+			embedText,
+			hashSource: refId + '\0' + prefix + '\n' + sec.body,
+			ts,
+		}
+	})
+}
+
+/**
+ * Parse a `topic` `aux_vec` `ref_id` (whole-topic or `#s<idx>` section chunk) into structured coordinates.
+ * Backward compatible with `global:<topic>`, `ws:<scopeKey>:<topic>`, `<scopeKey>:<topic>`, and `topic:...`.
+ */
+export function parseTopicAuxRef(refId) {
+	if (typeof refId !== 'string' || refId === '') return null
+	let clean = refId.startsWith('topic:') ? refId.slice(6) : refId
+	let sectionIndex = null
+	const secMatch = /#s(\d+)$/.exec(clean)
+	if (secMatch) {
+		sectionIndex = Number.parseInt(secMatch[1], 10)
+		clean = clean.slice(0, secMatch.index)
+	}
+	if (clean === '') return null
+	if (clean.startsWith('global:')) {
+		const topic = clean.slice(7)
+		if (topic === '') return null
+		return { scope: 'global', scopeKey: '', topic, baseRefId: 'global:' + topic, sectionIndex }
+	}
+	if (clean.startsWith('ws:')) {
+		const rest = clean.slice(3)
+		const sep = rest.indexOf(':')
+		if (sep > 0 && sep + 1 < rest.length) {
+			const scopeKey = rest.slice(0, sep)
+			const topic = rest.slice(sep + 1)
+			return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex }
+		}
+		return null
+	}
+	const colon = clean.indexOf(':')
+	if (colon > 0 && colon + 1 < clean.length) {
+		const scopeKey = clean.slice(0, colon)
+		const topic = clean.slice(colon + 1)
+		return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex }
+	}
+	return { scope: 'global', scopeKey: '', topic: clean, baseRefId: 'global:' + clean, sectionIndex }
+}
+
+/** Resolve the matched `##` section body for a parsed topic ref, falling back cleanly to full content. */
+export function resolveTopicSectionContent(content, sectionIndex) {
+	const raw = String(content ?? '')
+	if (Number.isInteger(sectionIndex) && sectionIndex >= 0) {
+		const sections = splitTopicH2Sections(raw)
+		if (sectionIndex < sections.length) {
+			const sec = sections[sectionIndex]
+			return { heading: sec.heading, body: sec.body, fullText: sec.fullText, isSection: true }
+		}
+	}
+	return { heading: '', body: raw, fullText: raw, isSection: false }
+}

@@ -70,6 +70,7 @@ export class JsonLineWorker {
 		for (const waiter of this.waiting.splice(0)) waiter(false)
 		for (const entry of this.inFlight.values()) {
 			clearTimeout(entry.timer)
+			entry.cleanup?.()
 			entry.settle(null)
 		}
 		this.inFlight = new Map()
@@ -117,6 +118,7 @@ export class JsonLineWorker {
 		if (entry === undefined) return
 		this.inFlight.delete(message.id)
 		clearTimeout(entry.timer)
+		entry.cleanup?.()
 		this.scheduleIdleUnload()
 		const decoded = this.decodeResponse
 			? this.decodeResponse(message)
@@ -184,6 +186,7 @@ export class JsonLineWorker {
 				for (const waiter of this.waiting.splice(0)) waiter(false)
 				for (const entry of this.inFlight.values()) {
 					clearTimeout(entry.timer)
+					entry.cleanup?.()
 					entry.settle(null)
 				}
 				this.inFlight = new Map()
@@ -194,50 +197,90 @@ export class JsonLineWorker {
 		})
 	}
 
-	/** Wait for readiness, with the existing cold-load backoff. */
-	awaitReady(limitMs) {
+	/** Wait for readiness, with the existing cold-load backoff and optional AbortSignal. */
+	awaitReady(limitMs, signal = null) {
+		if (signal?.aborted) return Promise.resolve(false)
 		if (this.state === this.protocol.ready) return Promise.resolve(true)
 		if (this.state === this.protocol.unavailable || this.state === this.protocol.closed) return Promise.resolve(false)
 		if (!(limitMs > 0)) return Promise.resolve(false)
 		if (Date.now() - this.lastTimeoutAt < this.coldBackoffMs) return Promise.resolve(false)
 		return new Promise((resolve) => {
-			const timer = setTimeout(() => {
-				this.waiting = this.waiting.filter((entry) => entry !== waiter)
-				this.lastTimeoutAt = Date.now()
-				resolve(false)
-			}, limitMs)
-			const waiter = (value) => {
+			let settled = false
+			let onAbort = null
+			const finish = (value) => {
+				if (settled) return
+				settled = true
 				clearTimeout(timer)
+				this.waiting = this.waiting.filter((entry) => entry !== waiter)
+				if (signal && onAbort) {
+					try { signal.removeEventListener('abort', onAbort) } catch {}
+					onAbort = null
+				}
 				resolve(value)
+			}
+			const timer = setTimeout(() => {
+				this.lastTimeoutAt = Date.now()
+				finish(false)
+			}, limitMs)
+			const waiter = (value) => finish(value)
+			onAbort = signal ? () => finish(false) : null
+			if (signal && onAbort) {
+				try { signal.addEventListener('abort', onAbort, { once: true }) } catch {}
 			}
 			this.waiting.push(waiter)
 		})
 	}
 
 	/** Send one payload with a fresh id and return its response array, or null. */
-	request(payload, timeoutMs = this.requestTimeoutMs) {
+	request(payload, timeoutMs = this.requestTimeoutMs, signal = null) {
 		return new Promise((resolve) => {
-			if (this.child === null || this.state !== this.protocol.ready) {
+			if (signal?.aborted || this.child === null || this.state !== this.protocol.ready) {
 				resolve(null)
 				return
 			}
 			this.clearIdleTimer()
 			const id = this.nextId
 			this.nextId += 1
+			let settled = false
+			let onAbort = null
+			const cleanup = () => {
+				if (signal && onAbort) {
+					try { signal.removeEventListener('abort', onAbort) } catch {}
+					onAbort = null
+				}
+			}
+			const settle = (value) => {
+				if (settled) return
+				settled = true
+				cleanup()
+				resolve(value)
+			}
 			const timer = setTimeout(() => {
 				this.inFlight.delete(id)
 				this.cancel(id)
 				this.scheduleIdleUnload()
-				resolve(null)
+				settle(null)
 			}, timeoutMs)
-			this.inFlight.set(id, { timer, settle: resolve })
+			onAbort = signal
+				? () => {
+						clearTimeout(timer)
+						this.inFlight.delete(id)
+						this.cancel(id)
+						this.scheduleIdleUnload()
+						settle(null)
+					}
+				: null
+			if (signal && onAbort) {
+				try { signal.addEventListener('abort', onAbort, { once: true }) } catch {}
+			}
+			this.inFlight.set(id, { timer, settle, cleanup })
 			try {
 				this.child.stdin.write(JSON.stringify({ id, ...payload }) + '\n')
 			} catch {
 				clearTimeout(timer)
 				this.inFlight.delete(id)
 				this.scheduleIdleUnload()
-				resolve(null)
+				settle(null)
 			}
 		})
 	}
@@ -265,6 +308,7 @@ export class JsonLineWorker {
 		for (const waiter of this.waiting.splice(0)) waiter(false)
 		for (const entry of this.inFlight.values()) {
 			clearTimeout(entry.timer)
+			entry.cleanup?.()
 			entry.settle(null)
 		}
 		this.inFlight = new Map()
@@ -411,7 +455,8 @@ export function createEmbedder(options = {}) {
 	return {
 		/** Embed a batch of texts, one vector each, position for position. */
 		async embed(texts, embedOptions = {}) {
-			if (closed) return null
+			const signal = embedOptions?.signal ?? null
+			if (closed || signal?.aborted) return null
 			const t0 = Date.now()
 			const list = (Array.isArray(texts) ? texts : []).map((text) =>
 				(typeof text === 'string' ? text : '').slice(0, EMBED_TEXT_CHARS),
@@ -424,7 +469,8 @@ export function createEmbedder(options = {}) {
 			}
 			const currentWorker = worker
 			currentWorker.start()
-			if (!(await currentWorker.awaitReady(embedOptions.waitMs ?? DEFAULT_EMBED_WAIT_MS))) return null
+			if (!(await currentWorker.awaitReady(embedOptions.waitMs ?? DEFAULT_EMBED_WAIT_MS, signal))) return null
+			if (signal?.aborted) return null
 			const waitMs = embedOptions.waitMs
 			let timeoutMs = EMBED_REQUEST_TIMEOUT_MS
 			if (typeof embedOptions.requestTimeoutMs === 'number' && embedOptions.requestTimeoutMs > 0) {
@@ -434,7 +480,7 @@ export function createEmbedder(options = {}) {
 				timeoutMs = Math.max(floor, waitMs - (Date.now() - t0))
 			}
 			const payload = mode === 'query' ? { texts: list, mode: 'query' } : { texts: list }
-			const vectors = await currentWorker.request(payload, timeoutMs)
+			const vectors = await currentWorker.request(payload, timeoutMs, signal)
 			if (vectors === null || currentWorker !== worker) return null
 			if (mode === 'query' && list.length === 1 && vectors[0]) {
 				setCachedQuery(list[0], vectors[0])

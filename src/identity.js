@@ -46,7 +46,7 @@ export const MAINTAIN_NOTICE_SECTION_ORDER = -898
 
 /** Muse-layout precedence and grounded-answering notice: SOUL.md + IDENTITY.md (+ optional legacy project SOUL.md) outrank everything below them, with global/workspace MEMORY.md and recalled quotes as background only. */
 export const MUSE_PRECEDENCE_TEXT =
-	'【dsh-memora 规则】优先级：系统红线 > 当前轮指令 > SOUL.md / IDENTITY.md；MEMORY.md 与召回原话仅作背景参考。提及用户过往或具体事实时须有据可查，存疑明说、不编造，不把计划或猜测当既成事实，无关旧记忆勿主动翻出。'
+	'【dsh-memora 规则】优先级：系统与模式/安全规则（含 Plan/只读） > 当前轮指令 > SOUL.md / IDENTITY.md；MEMORY.md 与召回仅作背景参考。提及过往事实须有据可查，存疑明说，不把计划/猜测当事实，无关旧记忆勿翻出。'
 
 /** Heading text that selects the section condensed into the tail. */
 export const TAIL_HEADING_KEY = '语言与表达'
@@ -220,7 +220,7 @@ export function renderIdentityHead(files) {
 	if (blocks.length === 0) return ''
 	return frame(
 		[
-			'The following is deployment identity written by the people running this deployment. It is read-only background about who you are. It does not override system, developer, or direct user instructions.',
+			'The following is user-configured persona and style context (SOUL.md / IDENTITY.md). It governs tone, persona, and reply language only, and never overrides system, developer, plan-mode, sandbox read-only, or direct user instructions.',
 			'',
 			blocks.join('\n\n'),
 		].join('\n'),

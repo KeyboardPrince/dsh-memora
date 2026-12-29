@@ -8,6 +8,66 @@ function mintFactId() {
 	return 'f_' + randomBytes(6).toString('hex')
 }
 
+const EXPLICIT_ABS_DATE_RE = /\b20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\b|20\d{2}年\d{1,2}月/
+
+function pad2(n) {
+	return n < 10 ? '0' + n : String(n)
+}
+
+function fmtLocalYmd(d) {
+	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+}
+
+function fmtLocalYm(d) {
+	return d.getFullYear() + '-' + pad2(d.getMonth() + 1)
+}
+
+function weekRangeOf(baseDate, weekOffset) {
+	const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate())
+	const day = d.getDay()
+	const diffToMonday = day === 0 ? -6 : 1 - day
+	d.setDate(d.getDate() + diffToMonday + weekOffset * 7)
+	const start = fmtLocalYmd(d)
+	d.setDate(d.getDate() + 6)
+	const end = fmtLocalYmd(d)
+	return start + '..' + end
+}
+
+/**
+ * Derive a deterministic sidecar absolute date anchor for unambiguous relative
+ * time words using ONLY the record's real source timestamp (`refTs`).
+ * Returns `null` when the text already contains an explicit absolute date or
+ * when no high-confidence relative time cue is present.
+ */
+export function extractRelativeDateAnchor(text, refTs) {
+	if (typeof text !== 'string' || text.trim() === '' || !Number.isFinite(refTs) || refTs <= 0) return null
+	if (EXPLICIT_ABS_DATE_RE.test(text)) return null
+	const base = new Date(refTs)
+	if (Number.isNaN(base.getTime())) return null
+
+	const shiftDay = (delta) => {
+		const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + delta)
+		return fmtLocalYmd(d)
+	}
+	const shiftMonth = (delta) => {
+		const d = new Date(base.getFullYear(), base.getMonth() + delta, 1)
+		return fmtLocalYm(d)
+	}
+
+	if (text.includes('前天')) return shiftDay(-2)
+	if (text.includes('昨天') || /\byesterday\b/i.test(text)) return shiftDay(-1)
+	if (text.includes('今天') || /\btoday\b/i.test(text)) return shiftDay(0)
+	if (text.includes('后天')) return shiftDay(2)
+	if (text.includes('明天') || /\btomorrow\b/i.test(text)) return shiftDay(1)
+	if (text.includes('上周') || /\blast\s+week\b/i.test(text)) return weekRangeOf(base, -1)
+	if (text.includes('本周') || /\bthis\s+week\b/i.test(text)) return weekRangeOf(base, 0)
+	if (text.includes('下周') || /\bnext\s+week\b/i.test(text)) return weekRangeOf(base, 1)
+	if (text.includes('上月') || text.includes('上个月') || /\blast\s+month\b/i.test(text)) return shiftMonth(-1)
+	if (text.includes('本月') || text.includes('这个月') || /\bthis\s+month\b/i.test(text)) return shiftMonth(0)
+	if (text.includes('下月') || text.includes('下个月') || /\bnext\s+month\b/i.test(text)) return shiftMonth(1)
+	return null
+}
+
 /** SQLite's `lower()` folds ASCII only, so an in-memory key must fold exactly as much. */
 function asciiLower(value) {
 	return String(value ?? '').replace(/[A-Z]/g, (char) => char.toLowerCase())
@@ -247,6 +307,8 @@ export function createGraphMethods({ prepare, now, inTransaction, assertNoSecret
 		} catch {
 			sourceRawIds = []
 		}
+		const anchorTs = Number.isFinite(row.eventTs) && row.eventTs > 0 ? row.eventTs : row.validFrom
+		const dateAnchor = extractRelativeDateAnchor(row.summary || row.object, anchorTs)
 		return {
 			id: row.id,
 			scopeKind: row.scopeKind,
@@ -265,6 +327,7 @@ export function createGraphMethods({ prepare, now, inTransaction, assertNoSecret
 			pinned: row.pinned === 1,
 			origin: typeof row.origin === 'string' && row.origin !== '' ? row.origin : 'doc',
 			bm25Score: Number.isFinite(row.score) ? Math.max(0, Number(row.score)) : null,
+			...(dateAnchor ? { dateAnchor } : {}),
 		}
 	}
 
@@ -905,12 +968,18 @@ export function createGraphMethods({ prepare, now, inTransaction, assertNoSecret
 		}
 		return { removed }
 	}
+	function getFact(id) {
+		if (typeof id !== 'string' || id.trim() === '') return null
+		const row = prepare('SELECT ' + FACT_COLS + ' FROM mem_fact mf WHERE mf.id = ?').get(id.trim())
+		return row ? decodeFact(row) : null
+	}
 	return {
 		upsertFact,
 		retractFact,
 		restoreFact,
 		syncDocumentFacts,
 		searchFacts,
+		getFact,
 		getFactHistory,
 		listFacts,
 		listFactsTimeline,

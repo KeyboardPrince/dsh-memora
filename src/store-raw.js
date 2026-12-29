@@ -166,6 +166,7 @@ export function computeCodeDrift(digest, currentWorkingBlobs) {
 	return { drifted: changedFiles.length > 0, changedFiles }
 }
 export const EMBED_FULL_REBUILD_META_KEY = 'embed_full_rebuild'
+const VEC_EPOCH_META_KEY = 'vec_epoch'
 const ECHO_WATERMARK_KEY = 'echo_checked_rowid_v2'
 const FTS_SEG_WATERMARK_KEY = 'fts_seg_v1_rowid'
 const TOPIC_HEAT_META_KEY = 'topic_heat_v1'
@@ -375,9 +376,13 @@ export function createRawMethods({
 	likePattern,
 	cachePath = null,
 }) {
+	function bumpVecEpoch() {
+		setMetaInt(VEC_EPOCH_META_KEY, getMetaInt(VEC_EPOCH_META_KEY) + 1)
+	}
+
 	const vecIndex = createFlatVectorIndex(db, {
 		cachePath,
-		getFingerprint: () => getMetaValue(EMBED_MODEL_FINGERPRINT_KEY) ?? '',
+		getFingerprint: () => `${getMetaValue(EMBED_MODEL_FINGERPRINT_KEY) ?? ''}:${getMetaInt(VEC_EPOCH_META_KEY)}`,
 	})
 	const graphMethods = createGraphMethods({
 		db,
@@ -402,6 +407,10 @@ export function createRawMethods({
 	let auxLoaded = false
 	const auxMap = new Map()
 	const auxKey = (refType, refId) => refType + '\0' + refId
+	let cachedInactiveFactsRev = null
+	let cachedInactiveFactsSet = null
+	let cachedInactiveDigestsRev = null
+	let cachedInactiveDigestsSet = null
 
 	function loadAuxIfNeeded() {
 		if (auxLoaded) return
@@ -621,39 +630,70 @@ export function createRawMethods({
 		return { raws: rows.length, chunks }
 	}
 
-	/** Query `mem_fact.source_raw_ids` for citations of the given raw IDs. */
+	/** Query `mem_fact.source_raw_ids` (and optionally active `tool_digest.source_raw_ids`) for citations of the given raw IDs. */
 	function citationsForRawIds(ids, options = {}) {
 		const map = new Map()
 		const clean = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
 		if (clean.length === 0) return map
 		const activeOnly = options.activeOnly !== false
+		const factOnly = options.factOnly === true
 		const rows = prepare(
-			'SELECT j.value AS rawId, mf.summary AS summary' +
+			'SELECT j.value AS rawId, mf.id AS factId, mf.summary AS summary, mf.subject AS subject, mf.predicate AS predicate, mf.scope_kind AS scopeKind, mf.scope_key AS scopeKey' +
 				' FROM mem_fact mf,' +
 				" json_each(CASE WHEN json_valid(mf.source_raw_ids) AND json_type(mf.source_raw_ids) = 'array' THEN mf.source_raw_ids ELSE '[]' END) j" +
 				" WHERE mf.source_raw_ids IS NOT NULL AND mf.source_raw_ids != '' AND mf.source_raw_ids != '[]'" +
 				(activeOnly ? ' AND mf.valid_to IS NULL' : '') +
 				' AND j.value IN (SELECT value FROM json_each(?))',
 		).all(JSON.stringify(clean))
-		const digestRows = activeOnly
-			? prepare(
-					'SELECT j.value AS rawId, td.summary AS summary' +
-						' FROM tool_digest td,' +
-						" json_each(CASE WHEN json_valid(td.source_raw_ids) AND json_type(td.source_raw_ids) = 'array' THEN td.source_raw_ids ELSE '[]' END) j" +
-						' WHERE td.deleted_at IS NULL AND td.retired_at IS NULL' +
-						" AND td.source_raw_ids IS NOT NULL AND td.source_raw_ids != '' AND td.source_raw_ids != '[]'" +
-						' AND j.value IN (SELECT value FROM json_each(?))',
-				).all(JSON.stringify(clean))
-			: []
-		for (const row of rows.concat(digestRows)) {
+		const seenFactIds = new Map()
+		for (const row of rows) {
 			let entry = map.get(row.rawId)
 			if (entry === undefined) {
-				entry = { count: 0, citingTexts: [] }
+				entry = { count: 0, citingTexts: [], citingFacts: [] }
 				map.set(row.rawId, entry)
 			}
 			entry.count += 1
 			if (typeof row.summary === 'string' && row.summary !== '') {
 				entry.citingTexts.push(row.summary)
+			}
+			if (typeof row.factId === 'string' && row.factId !== '') {
+				let seen = seenFactIds.get(row.rawId)
+				if (seen === undefined) {
+					seen = new Set()
+					seenFactIds.set(row.rawId, seen)
+				}
+				if (!seen.has(row.factId)) {
+					seen.add(row.factId)
+					entry.citingFacts.push({
+						id: row.factId,
+						summary: row.summary ?? '',
+						subject: row.subject ?? '',
+						predicate: row.predicate ?? '',
+						scopeKind: row.scopeKind ?? '',
+						scopeKey: row.scopeKey ?? '',
+					})
+				}
+			}
+		}
+		if (!factOnly && activeOnly) {
+			const digestRows = prepare(
+				'SELECT j.value AS rawId, td.summary AS summary' +
+					' FROM tool_digest td,' +
+					" json_each(CASE WHEN json_valid(td.source_raw_ids) AND json_type(td.source_raw_ids) = 'array' THEN td.source_raw_ids ELSE '[]' END) j" +
+					' WHERE td.deleted_at IS NULL AND td.retired_at IS NULL' +
+					" AND td.source_raw_ids IS NOT NULL AND td.source_raw_ids != '' AND td.source_raw_ids != '[]'" +
+					' AND j.value IN (SELECT value FROM json_each(?))',
+			).all(JSON.stringify(clean))
+			for (const row of digestRows) {
+				let entry = map.get(row.rawId)
+				if (entry === undefined) {
+					entry = { count: 0, citingTexts: [], citingFacts: [] }
+					map.set(row.rawId, entry)
+				}
+				entry.count += 1
+				if (typeof row.summary === 'string' && row.summary !== '') {
+					entry.citingTexts.push(row.summary)
+				}
 			}
 		}
 		return map
@@ -981,6 +1021,44 @@ export function createRawMethods({
 		return false
 	}
 
+	function restoreRawsBatch(options = {}) {
+		const restoreAll = options?.all === true
+		const cleanIds = Array.isArray(options?.ids)
+			? [...new Set(options.ids.filter((id) => typeof id === 'string' && id !== ''))]
+			: []
+		if (!restoreAll && cleanIds.length === 0) return { restored: 0, ids: [] }
+		let restoredRows = []
+		inTransaction(() => {
+			if (restoreAll) {
+				restoredRows = prepare(
+					'UPDATE raw SET deleted_at = NULL WHERE deleted_at IS NOT NULL RETURNING id, text',
+				).all()
+			} else {
+				restoredRows = prepare(
+					'UPDATE raw SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?)) RETURNING id, text',
+				).all(JSON.stringify(cleanIds))
+			}
+		})
+		if (restoredRows.length === 0) return { restored: 0, ids: [] }
+		const restoredIds = restoredRows.map((row) => row.id)
+		const jsonIds = JSON.stringify(restoredIds)
+		const embeddedRows = prepare(
+			'SELECT id FROM raw WHERE id IN (SELECT value FROM json_each(?)) AND (embedding IS NOT NULL OR EXISTS (SELECT 1 FROM raw_chunk rc WHERE rc.raw_id = raw.id AND rc.embedding IS NOT NULL))',
+		).all(jsonIds)
+		for (const row of embeddedRows) vecIndex.restore(row.id)
+		const longRows = restoredRows.filter((row) => typeof row.text === 'string' && row.text.length > CHUNK_TRIGGER_CHARS)
+		if (longRows.length > 0) {
+			const hasChunkRows = prepare(
+				'SELECT DISTINCT raw_id AS rawId FROM raw_chunk WHERE raw_id IN (SELECT value FROM json_each(?))',
+			).all(JSON.stringify(longRows.map((row) => row.id)))
+			const withChunk = new Set(hasChunkRows.map((row) => row.rawId))
+			for (const row of longRows) {
+				if (!withChunk.has(row.id)) syncChunksForRaw(row.id, row.text)
+			}
+		}
+		return { restored: restoredRows.length, ids: restoredIds }
+	}
+
 	/** Soft-delete (or with \`hard: true\`, purge) a batch of long AI raw rows and remove their chunk rows and vector-index slots. */
 	function unloadRawsForSlim(ids, options = {}) {
 		const list = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
@@ -1035,20 +1113,83 @@ export function createRawMethods({
 	function purgeDeletedRawsDetailed(options = {}) {
 		const at = Number.isFinite(options.now) ? options.now : now()
 		const purgeAll = options.all === true
+		const dryRun = options.dryRun === true
 		const includeCited = options.includeCited === true
 		const detachDigestRefs = options.detachDigestRefs === true
+		const hasIds = Array.isArray(options.ids)
+		const cleanIds = hasIds
+			? [...new Set(options.ids.filter((id) => typeof id === 'string' && id !== ''))]
+			: []
 		const cutoff = Number.isFinite(options.olderThanMs) ? at - options.olderThanMs : null
 		const maxKeep = Number.isFinite(options.maxKeep) && options.maxKeep >= 0 ? options.maxKeep : null
-		const deleted = prepare('SELECT rowid, id, deleted_at FROM raw WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC')
-			.all()
-		if (deleted.length === 0) return { removed: 0, skippedCited: 0, detachedDigests: 0 }
+		if (hasIds && cleanIds.length === 0) {
+			return dryRun
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+		}
+		const deleted = hasIds
+			? prepare(
+					'SELECT rowid, id, deleted_at FROM raw WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY deleted_at DESC, rowid DESC',
+				).all(JSON.stringify(cleanIds))
+			: prepare('SELECT rowid, id, deleted_at FROM raw WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, rowid DESC')
+				.all()
+		if (deleted.length === 0) {
+			return dryRun
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+		}
 
-		const candidateIds = deleted.map((row) => row.id)
-		let doomedIds = []
+		const hasTimeOrCapFilter = cutoff !== null || maxKeep !== null
+		const eligible = []
+		deleted.forEach((row, index) => {
+			const matchAllIds = hasIds && !hasTimeOrCapFilter
+			const expired = purgeAll || matchAllIds || (cutoff !== null && Number.isFinite(row.deleted_at) && row.deleted_at <= cutoff)
+			const overCap = maxKeep !== null && index >= maxKeep
+			if (expired || overCap) eligible.push(row)
+		})
+		if (eligible.length === 0) {
+			return dryRun
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+		}
+
+		const eligibleIds = eligible.map((row) => row.id)
+		const citedSet = new Set()
+		if (!includeCited) {
+			const citations = detachDigestRefs
+				? citationsForRawIds(eligibleIds, { activeOnly: true, factOnly: true })
+				: citationsForRawIds(eligibleIds, { activeOnly: true })
+			for (const [rawId, info] of citations) {
+				if (info.count > 0) citedSet.add(rawId)
+			}
+		}
+
+		const doomed = []
+		let skippedCited = 0
+		for (const row of eligible) {
+			if (citedSet.has(row.id)) {
+				skippedCited += 1
+			} else {
+				doomed.push(row)
+			}
+		}
+		if (dryRun) {
+			return {
+				total: eligible.length,
+				purgeable: doomed.length,
+				citedCount: skippedCited,
+				removed: 0,
+				skippedCited,
+				detachedDigests: 0,
+				dryRun: true,
+			}
+		}
+
+		const doomedIds = doomed.map((entry) => entry.id)
 		const result = inTransaction(() => {
 			let detachedDigests = 0
-			if (detachDigestRefs) {
-				const detachSet = new Set(candidateIds)
+			if (detachDigestRefs && doomedIds.length > 0) {
+				const detachSet = new Set(doomedIds)
 				const activeDigests = prepare(
 					"SELECT id, source_raw_ids AS sourceRawIds FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL AND source_raw_ids IS NOT NULL AND source_raw_ids != '' AND source_raw_ids != '[]'",
 				).all()
@@ -1068,26 +1209,6 @@ export function createRawMethods({
 				}
 			}
 
-			const citedSet = new Set()
-			if (!includeCited) {
-				const citations = citationsForRawIds(candidateIds, { activeOnly: true })
-				for (const [rawId, info] of citations) {
-					if (info.count > 0) citedSet.add(rawId)
-				}
-			}
-
-			const doomed = []
-			let skippedCited = 0
-			deleted.forEach((row, index) => {
-				const expired = purgeAll || (cutoff !== null && Number.isFinite(row.deleted_at) && row.deleted_at <= cutoff)
-				const overCap = maxKeep !== null && index >= maxKeep
-				const eligible = expired || overCap
-				if (citedSet.has(row.id)) {
-					if (eligible) skippedCited += 1
-					return
-				}
-				if (eligible) doomed.push(row)
-			})
 			let removed = 0
 			if (doomed.length > 0) {
 				const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
@@ -1103,10 +1224,9 @@ export function createRawMethods({
 					}
 				}
 				if (removedRowids.length > 0) segDel.run(JSON.stringify(removedRowids))
-				doomedIds = doomed.map((entry) => entry.id)
 			}
 			if (detachedDigests > 0) bumpDigestRevision()
-			return { removed, skippedCited, detachedDigests }
+			return { removed, skippedCited, detachedDigests, total: eligible.length }
 		})
 		if (doomedIds.length > 0) vecIndex.markDeletedMany(doomedIds)
 		return result
@@ -1713,9 +1833,12 @@ export function createRawMethods({
 		if (bytes === null) throw new TypeError('setRawEmbedding needs a non-empty vector')
 		const changed =
 			prepare('UPDATE raw SET embedding = ? WHERE id = ? AND ' + LIVE_FILTER).run(bytes, id).changes > 0
-		if (changed && vecIndex.stats().loaded) {
-			const meta = prepare('SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role FROM raw WHERE id = ?').get(id)
-			if (meta) vecIndex.upsert(meta, vector)
+		if (changed) {
+			bumpVecEpoch()
+			if (vecIndex.stats().loaded) {
+				const meta = prepare('SELECT id, ts, scope_kind AS scopeKind, scope_key AS scopeKey, role FROM raw WHERE id = ?').get(id)
+				if (meta) vecIndex.upsert(meta, vector)
+			}
 		}
 		return changed
 	}
@@ -1739,6 +1862,7 @@ export function createRawMethods({
 					}
 				}
 			}
+			if (written > 0) bumpVecEpoch()
 		})
 		return written
 	}
@@ -2024,6 +2148,7 @@ export function createRawMethods({
 					}
 				}
 			}
+			if (written > 0) bumpVecEpoch()
 		})
 		return written
 	}
@@ -2083,9 +2208,64 @@ export function createRawMethods({
 
 	function deleteAuxEmbedding(refType, refId) {
 		if (typeof refType !== 'string' || refType === '' || typeof refId !== 'string' || refId === '') return false
-		const changes = prepare('DELETE FROM aux_vec WHERE ref_type = ? AND ref_id = ?').run(refType, refId).changes
+		let changes = prepare('DELETE FROM aux_vec WHERE ref_type = ? AND ref_id = ?').run(refType, refId).changes
 		if (auxLoaded) auxMap.delete(auxKey(refType, refId))
+		if (refType === 'topic' && !refId.includes('#')) {
+			const prefix = refId + '#'
+			const childChanges = prepare('DELETE FROM aux_vec WHERE ref_type = ? AND substr(ref_id, 1, length(?)) = ?').run(
+				refType,
+				prefix,
+				prefix,
+			).changes
+			changes += childChanges
+			if (auxLoaded && childChanges > 0) {
+				const mapPrefix = auxKey(refType, prefix)
+				for (const key of [...auxMap.keys()]) {
+					if (key.startsWith(mapPrefix)) auxMap.delete(key)
+				}
+			}
+		}
 		return changes > 0
+	}
+
+	/**
+	 * Remove orphan `topic` rows from `aux_vec` whose `ref_id` is no longer in `validRefIds`.
+	 * When `options.scopes` is provided (array of `{ scopeKind, scopeKey }`), only rows
+	 * belonging to those scanned scopes are eligible for pruning so unreadable/unscanned
+	 * workspaces are never wiped.
+	 */
+	function pruneTopicAuxEmbeddings(validRefIds, options = {}) {
+		if (!(validRefIds instanceof Set)) return 0
+		let allowedScopeKeys = null
+		if (Array.isArray(options?.scopes)) {
+			allowedScopeKeys = new Set()
+			for (const s of options.scopes) {
+				if (!s || typeof s.scopeKind !== 'string' || typeof s.scopeKey !== 'string') continue
+				allowedScopeKeys.add(s.scopeKind + '\0' + s.scopeKey)
+			}
+			if (allowedScopeKeys.size === 0) return 0
+		}
+		const existing = prepare("SELECT ref_id AS refId, scope_kind AS scopeKind, scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic'").all()
+		const toDelete = []
+		for (const row of existing) {
+			if (typeof row?.refId !== 'string') continue
+			if (allowedScopeKeys !== null && !allowedScopeKeys.has((row.scopeKind ?? '') + '\0' + (row.scopeKey ?? ''))) {
+				continue
+			}
+			if (!validRefIds.has(row.refId)) {
+				toDelete.push(row.refId)
+			}
+		}
+		if (toDelete.length === 0) return 0
+		const del = prepare("DELETE FROM aux_vec WHERE ref_type = 'topic' AND ref_id = ?")
+		let removed = 0
+		inTransaction(() => {
+			for (const refId of toDelete) {
+				removed += Number(del.run(refId).changes ?? 0)
+				if (auxLoaded) auxMap.delete(auxKey('topic', refId))
+			}
+		})
+		return removed
 	}
 
 	function getAuxEmbeddingMeta(refType, refId) {
@@ -2159,17 +2339,27 @@ export function createRawMethods({
 						.map((row) => row.id),
 				)
 			} else if (!includeHistory) {
-				inactiveFacts = new Set(prepare('SELECT id FROM mem_fact WHERE valid_to IS NOT NULL').all().map((row) => row.id))
+				const rev = graphMethods.getFactRevision()
+				if (cachedInactiveFactsRev !== rev || cachedInactiveFactsSet === null) {
+					cachedInactiveFactsSet = new Set(prepare('SELECT id FROM mem_fact WHERE valid_to IS NOT NULL').all().map((row) => row.id))
+					cachedInactiveFactsRev = rev
+				}
+				inactiveFacts = cachedInactiveFactsSet
 			}
 		}
-		const inactiveDigests =
-			refTypeSet === null || refTypeSet.has('digest')
-				? new Set(
-						prepare('SELECT id FROM tool_digest WHERE deleted_at IS NOT NULL OR retired_at IS NOT NULL')
-							.all()
-							.map((row) => row.id),
-					)
-				: null
+		let inactiveDigests = null
+		if (refTypeSet === null || refTypeSet.has('digest')) {
+			const rev = getDigestRevision()
+			if (cachedInactiveDigestsRev !== rev || cachedInactiveDigestsSet === null) {
+				cachedInactiveDigestsSet = new Set(
+					prepare('SELECT id FROM tool_digest WHERE deleted_at IS NOT NULL OR retired_at IS NOT NULL')
+						.all()
+						.map((row) => row.id),
+				)
+				cachedInactiveDigestsRev = rev
+			}
+			inactiveDigests = cachedInactiveDigestsSet
+		}
 		let count = 0
 		let sum = 0
 		let sumSq = 0
@@ -2523,6 +2713,18 @@ export function createRawMethods({
 			return [...activeRows, ...supRows]
 		}
 		return andHits
+	}
+
+	function listSessionToolDigests(sessionId, options = {}) {
+		if (typeof sessionId !== 'string' || sessionId === '') return []
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 50) : 12
+		return prepare(
+			'SELECT ' +
+				DIGEST_COLS +
+				' FROM tool_digest WHERE session_id = ? AND deleted_at IS NULL AND retired_at IS NULL ORDER BY ts DESC, seq DESC, rowid DESC LIMIT ?',
+		)
+			.all(sessionId, limit)
+			.map(decodeDigestRow)
 	}
 
 	function listToolDigests(options = {}) {
@@ -2880,6 +3082,30 @@ export function createRawMethods({
 					tier,
 					byCmd: chosen.raw.cmd ?? null,
 					reason,
+				}
+				if (state === 'fixed') {
+					const errCauseRaw =
+						(Array.isArray(oldMeta.errors) && typeof oldMeta.errors[0] === 'string' ? oldMeta.errors[0] : '') ||
+						(old.summary ?? '')
+					const errClip = Array.from(String(errCauseRaw).replace(/\s+/g, ' ').trim()).slice(0, 80).join('')
+					const fixCmdRaw = typeof chosen.raw.cmd === 'string' ? chosen.raw.cmd.replace(/\s+/g, ' ').trim() : ''
+					const fixCmd = fixCmdRaw !== '' ? Array.from(fixCmdRaw).slice(0, 100).join('') : null
+					const fixFiles = newFiles.filter((f) => typeof f === 'string' && f !== '').slice(0, 3)
+					if (errClip !== '' && (fixCmd || fixFiles.length > 0)) {
+						const pair = { error: errClip, fixCmd, files: fixFiles }
+						const appendPair = (targetMeta) => {
+							const list = Array.isArray(targetMeta.fixPairs) ? targetMeta.fixPairs.slice() : []
+							const key = errClip.toLowerCase() + '\0' + (fixCmd ?? '').toLowerCase()
+							const exists = list.some(
+								(p) =>
+									String(p?.error ?? '').toLowerCase() + '\0' + String(p?.fixCmd ?? '').toLowerCase() === key,
+							)
+							if (!exists && list.length < 4) list.push(pair)
+							if (list.length > 0) targetMeta.fixPairs = list
+						}
+						appendPair(oldMeta)
+						appendPair(newMeta)
+					}
 				}
 				// Strict invariant: ONLY state === 'fixed' transitions status column to 'fixed'.
 				writeDigestMeta(old.id, oldMeta, state === 'fixed' ? 'fixed' : null)
@@ -3475,6 +3701,7 @@ export function createRawMethods({
 				chunksCleared += Number(clearChunks.run(row.id).changes ?? 0)
 				matched.push(row.id)
 			}
+			if (matched.length > 0) bumpVecEpoch()
 			return matched
 		})
 		if (ids.length > 0) vecIndex.markDeletedMany(ids)
@@ -3494,8 +3721,10 @@ export function createRawMethods({
 		softDeleteExpiredRaws,
 		unloadRawsForSlim,
 		restoreRaw,
+		restoreRawsBatch,
 		retireRaw,
 		unretireRaw,
+		citationsForRawIds,
 		countRawCitations,
 		resolveRawExcerpts,
 		purgeDeletedRawsDetailed,
@@ -3528,6 +3757,7 @@ export function createRawMethods({
 		listRawChunks,
 		upsertAuxEmbedding,
 		deleteAuxEmbedding,
+		pruneTopicAuxEmbeddings,
 		getAuxEmbeddingMeta,
 		pruneStaleAuxEmbeddings,
 		searchAuxByVector,
@@ -3548,6 +3778,7 @@ export function createRawMethods({
 		recomputeEpisodesForSession,
 		markSupersededDigests,
 		searchToolDigests,
+		listSessionToolDigests,
 		listToolDigests,
 		listToolDigestPage,
 		getDigestRevision,

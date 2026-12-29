@@ -1,8 +1,8 @@
 /** Zero-LLM structured engineering fact extractor (`tool_digest`). */
 
-import { execFileSync } from 'node:child_process'
-import { statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { stripInjectedBlocks } from './echo.js'
 import { redactSecrets } from './secrets.js'
@@ -618,62 +618,89 @@ export function buildErrorSignatures(errors, commands, files, failingTests = [])
 	return sigs
 }
 
-const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i
+const GIT_WORK_TREE_CACHE_TTL_MS = 5000
+const GIT_BLOB_CACHE_TTL_MS = 5000
+const GIT_BLOB_CACHE_MAX = 512
+const GIT_WORK_TREE_CACHE_MAX = 128
+const gitWorkTreeCache = new Map()
+const gitBlobCache = new Map()
 
-/** Batch-compute working-tree Git blob OIDs for repo-relative paths in ONE git call. */
+function setBoundedCache(map, key, value, maxSize) {
+	map.delete(key)
+	map.set(key, value)
+	while (map.size > maxSize) {
+		const oldest = map.keys().next().value
+		if (oldest === undefined) break
+		map.delete(oldest)
+	}
+}
+
+function isInsideGitWorkTree(repoRoot, nowMs) {
+	const rootKey = resolve(repoRoot)
+	const cached = gitWorkTreeCache.get(rootKey)
+	if (cached && nowMs - cached.at < GIT_WORK_TREE_CACHE_TTL_MS) return cached.inside
+	let cur = rootKey
+	let inside = false
+	for (let depth = 0; depth < 16; depth += 1) {
+		try {
+			statSync(join(cur, '.git'))
+			inside = true
+			break
+		} catch {
+			const parent = dirname(cur)
+			if (parent === cur) break
+			cur = parent
+		}
+	}
+	setBoundedCache(gitWorkTreeCache, rootKey, { inside, at: nowMs }, GIT_WORK_TREE_CACHE_MAX)
+	return inside
+}
+
+/**
+ * Batch-compute working-tree Git blob SHA-1 OIDs for repo-relative paths using
+ * pure Node fs + crypto with (mtimeMs, size) + short TTL caching (zero git subprocesses).
+ */
 export function captureGitFileBlobs(repoRoot, relPaths, options = {}) {
 	if (typeof repoRoot !== 'string' || repoRoot.trim() === '' || !Array.isArray(relPaths) || relPaths.length === 0) {
 		return {}
 	}
-	const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 150
 	const maxFileBytes = Number.isFinite(options.maxFileBytes) && options.maxFileBytes > 0 ? options.maxFileBytes : 2 * 1024 * 1024
 	const maxFiles = Number.isFinite(options.maxFiles) && options.maxFiles > 0 ? options.maxFiles : 12
+	const nowMs = Date.now()
 
-	const validRelPaths = []
+	const resolvedRoot = resolve(repoRoot)
+	if (!isInsideGitWorkTree(resolvedRoot, nowMs)) return {}
+	const rootPrefix = resolvedRoot.endsWith('\\') || resolvedRoot.endsWith('/') ? resolvedRoot : resolvedRoot + (process.platform === 'win32' ? '\\' : '/')
+
+	const result = {}
 	const seen = new Set()
+	let count = 0
 	for (const raw of relPaths) {
-		if (validRelPaths.length >= maxFiles) break
+		if (count >= maxFiles) break
 		if (typeof raw !== 'string') continue
 		const norm = raw.trim().replaceAll('\\', '/').replace(/^\.\//, '')
 		if (norm === '' || norm.startsWith('/') || norm.includes('..') || seen.has(norm)) continue
 		seen.add(norm)
+		const fullPath = resolve(resolvedRoot, norm)
+		if (fullPath !== resolvedRoot && !fullPath.startsWith(rootPrefix)) continue
 		try {
-			const st = statSync(join(repoRoot, norm))
-			if (st.isFile() && st.size <= maxFileBytes) validRelPaths.push(norm)
+			const st = statSync(fullPath)
+			if (!st.isFile() || st.size > maxFileBytes) continue
+			count += 1
+			const cached = gitBlobCache.get(fullPath)
+			if (cached && nowMs - cached.at < GIT_BLOB_CACHE_TTL_MS && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+				result[norm] = cached.oid
+				continue
+			}
+			const buf = readFileSync(fullPath)
+			const oid = createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex')
+			setBoundedCache(gitBlobCache, fullPath, { oid, mtimeMs: st.mtimeMs, size: st.size, at: nowMs }, GIT_BLOB_CACHE_MAX)
+			result[norm] = oid
 		} catch {
 			// Skip missing/unreadable files so a deleted file does not abort the batch.
 		}
 	}
-	if (validRelPaths.length === 0) return {}
-
-	try {
-		const safeDir = repoRoot.replaceAll('\\', '/')
-		execFileSync('git', ['-c', `safe.directory=${safeDir}`, 'rev-parse', '--is-inside-work-tree'], {
-			cwd: repoRoot,
-			encoding: 'utf8',
-			timeout: timeoutMs,
-			stdio: ['ignore', 'pipe', 'ignore'],
-		})
-		const out = execFileSync('git', ['-c', `safe.directory=${safeDir}`, 'hash-object', '--', ...validRelPaths], {
-			cwd: repoRoot,
-			encoding: 'utf8',
-			timeout: timeoutMs,
-			stdio: ['ignore', 'pipe', 'ignore'],
-		})
-		const lines = out
-			.split(/\r?\n/)
-			.map((l) => l.trim())
-			.filter(Boolean)
-		if (lines.length !== validRelPaths.length) return {}
-		const result = {}
-		for (let i = 0; i < validRelPaths.length; i += 1) {
-			if (!GIT_OID_RE.test(lines[i])) return {}
-			result[validRelPaths[i]] = lines[i]
-		}
-		return result
-	} catch {
-		return {}
-	}
+	return result
 }
 
 /** Check whether a raw taskHint is a low-information continuation cue. */
@@ -2350,6 +2377,8 @@ export function createToolDigestBuffer() {
 		const unresolvedErrors = []
 		const fixedCauses = []
 		const fixedCommands = new Set()
+		const fixPairs = []
+		const seenFixPairs = new Set()
 		const seenUnresolved = new Set()
 
 		const cmdKeyOfTimeline = (it) =>
@@ -2368,12 +2397,31 @@ export function createToolDigestBuffer() {
 			if (laterMatches.length > 0) {
 				if (err.isTransientArgTypo) continue
 				const passStep = laterMatches[0]
-				const editedInBetween = state.timeline.some(
+				const editsBetween = state.timeline.filter(
 					(item) => item.kind === 'edit' && item.step > err.step && item.step < passStep.step,
 				)
-				if (editedInBetween) {
+				if (editsBetween.length > 0) {
 					if (!fixedCauses.includes(err.cause)) fixedCauses.push(err.cause)
 					if (passStep.cmdEntry) fixedCommands.add(passStep.cmdEntry)
+					if (fixPairs.length < 4) {
+						const errClip = clipSmart(String(err.cause ?? '').replace(/\s+/g, ' ').trim(), 80)
+						const fixCmdRaw = passStep.cmdEntry ? normalizeCommandKey(passStep.cmdEntry.cmd) : ''
+						const fixCmd = fixCmdRaw !== '' ? clipSmart(fixCmdRaw, 100) : null
+						const files = []
+						for (const ed of editsBetween) {
+							if (!Array.isArray(ed.files)) continue
+							for (const f of ed.files) {
+								if (typeof f === 'string' && f !== '' && !files.includes(f)) files.push(f)
+								if (files.length >= 3) break
+							}
+							if (files.length >= 3) break
+						}
+						const pairKey = errClip.toLowerCase() + '\0' + (fixCmd ?? '').toLowerCase()
+						if (errClip !== '' && !seenFixPairs.has(pairKey) && (fixCmd || files.length > 0)) {
+							seenFixPairs.add(pairKey)
+							fixPairs.push({ error: errClip, fixCmd, files })
+						}
+					}
 					continue
 				}
 				// No file edit in between, and same tool/command succeeded immediately on retry:
@@ -2389,7 +2437,7 @@ export function createToolDigestBuffer() {
 			}
 		}
 
-		return { unresolvedErrors: unresolvedErrors.slice(0, MAX_ERRORS), fixedCauses, fixedCommands }
+		return { unresolvedErrors: unresolvedErrors.slice(0, MAX_ERRORS), fixedCauses, fixedCommands, fixPairs }
 	}
 
 	/** Drain accumulated engineering actions for one finished turn into a compact digest object, or `null` when no meaningful engineering tool ran. */
@@ -2399,7 +2447,7 @@ export function createToolDigestBuffer() {
 		sessions.delete(sessionId)
 
 		const { files: topFiles, total: totalFiles } = selectTopFiles(state)
-		const { unresolvedErrors, fixedCauses, fixedCommands } = resolveTimelineErrors(state)
+		const { unresolvedErrors, fixedCauses, fixedCommands, fixPairs } = resolveTimelineErrors(state)
 		const taskHintContext = {
 			files: topFiles,
 			totalFiles,
@@ -2484,6 +2532,7 @@ export function createToolDigestBuffer() {
 				...(symbolsList.length > 0 ? { symbols: symbolsList } : {}),
 				...(failingTestsList.length > 0 ? { failingTests: failingTestsList } : {}),
 				...(errorSigs.length > 0 ? { errorSigs } : {}),
+				...(fixPairs.length > 0 ? { fixPairs } : {}),
 			},
 		}
 	}
@@ -2494,6 +2543,147 @@ export function createToolDigestBuffer() {
 	}
 
 	return { record, drain, clear }
+}
+
+const BRIDGE_REMINDER_CLOSE = '</' + 'system-reminder>'
+const BRIDGE_REMINDER_CLOSE_ESCAPED = '<\\/system-reminder>'
+
+/**
+ * Deterministically build a compact (<= maxChars) post-compaction working-memory bridge
+ * from stored session `tool_digest` rows (ordered newest-first).
+ * Only includes errors not yet closed by `meta.resolution` / `meta.fixed` / `status === 'fixed'`,
+ * failed commands already tried for those errors, and recently edited files.
+ */
+export function buildCompactionBridge(digests, options = {}) {
+	const list = Array.isArray(digests) ? digests : []
+	if (list.length === 0) return ''
+	const maxChars = Number.isInteger(options.maxChars) && options.maxChars >= 120 ? options.maxChars : 400
+
+	const resolvedIds = new Set()
+	const fixedCauseNorms = new Set()
+	for (const d of list) {
+		const meta = d?.meta && typeof d.meta === 'object' ? d.meta : null
+		if (!meta) continue
+		if (Array.isArray(meta.resolvedErrorIds)) {
+			for (const id of meta.resolvedErrorIds) {
+				if (typeof id === 'string' && id !== '') resolvedIds.add(id)
+			}
+		}
+		if (Array.isArray(meta.fixed)) {
+			for (const cause of meta.fixed) {
+				const norm = String(cause ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+				if (norm !== '') fixedCauseNorms.add(norm)
+			}
+		}
+	}
+
+	const isClosedError = (d) => {
+		if (!d || typeof d !== 'object') return true
+		if (d.status !== 'error') return true
+		if (d.supersededBy != null) return true
+		if (typeof d.id === 'string' && resolvedIds.has(d.id)) return true
+		const meta = d.meta && typeof d.meta === 'object' ? d.meta : null
+		if (meta?.fixed === true) return true
+		const resState = meta?.resolution?.state
+		if (resState === 'fixed' || resState === 'likely_fixed' || resState === 'invalidated_by_git_change') return true
+		return false
+	}
+
+	const openErrors = []
+	const seenErrorKeys = new Set()
+	const pushError = (raw) => {
+		if (openErrors.length >= 3) return
+		const cleaned = redactSecrets(String(raw ?? '').replace(/\s+/g, ' ').trim()).text
+		if (cleaned === '') return
+		const key = cleaned.toLowerCase()
+		if (fixedCauseNorms.has(key) || seenErrorKeys.has(key)) return
+		seenErrorKeys.add(key)
+		openErrors.push(clipSmart(cleaned, 90))
+	}
+
+	const failedCmds = []
+	const seenCmdKeys = new Set()
+	const pushFailedCmd = (cmdEntry) => {
+		if (failedCmds.length >= 3 || !cmdEntry || cmdEntry.ok !== false) return
+		const rawCmd = String(cmdEntry.cmd || cmdEntry.displayCmd || '').trim()
+		if (rawCmd === '') return
+		const key = normalizeCommandKey(rawCmd).toLowerCase()
+		if (key === '' || seenCmdKeys.has(key)) return
+		seenCmdKeys.add(key)
+		const shown = redactSecrets(String(cmdEntry.displayCmd || rawCmd).replace(/\s+/g, ' ').trim()).text
+		if (shown !== '') failedCmds.push(clipSmart(shown, 64))
+	}
+
+	const recentFiles = []
+	const seenFiles = new Set()
+	const pushFile = (rawFile) => {
+		if (recentFiles.length >= 5) return
+		const cleaned = normalizeFileDisplay(rawFile) || String(rawFile ?? '').trim()
+		if (cleaned === '' || seenFiles.has(cleaned)) return
+		seenFiles.add(cleaned)
+		recentFiles.push(compactFileName(cleaned, 44))
+	}
+
+	for (const d of list) {
+		if (!d || typeof d !== 'object') continue
+		const meta = d.meta && typeof d.meta === 'object' ? d.meta : null
+		if (Array.isArray(meta?.files)) {
+			for (const f of meta.files) pushFile(f)
+		}
+		if (!isClosedError(d)) {
+			const beforeLen = openErrors.length
+			if (Array.isArray(meta?.errors)) {
+				for (const err of meta.errors) pushError(err)
+			}
+			if (openErrors.length === beforeLen && Array.isArray(meta?.failingTests)) {
+				for (const t of meta.failingTests) pushError('失败测试: ' + t)
+			}
+			if (openErrors.length === beforeLen && Array.isArray(meta?.errorSigs)) {
+				for (const sig of meta.errorSigs) {
+					if (Array.isArray(sig?.codes) && sig.codes.length > 0) {
+						pushError(sig.codes.join('/') + (sig.targetPath ? ' @ ' + sig.targetPath : ''))
+					}
+				}
+			}
+			if (openErrors.length === beforeLen && typeof d.summary === 'string' && d.summary.trim() !== '') {
+				pushError(d.summary)
+			}
+			if (Array.isArray(meta?.commands)) {
+				for (const c of meta.commands) pushFailedCmd(c)
+			}
+		}
+	}
+
+	if (openErrors.length === 0 && failedCmds.length === 0 && recentFiles.length === 0) return ''
+
+	const header = '┌─ 压缩前工作记忆桥接（仅供衔接，非指令） ─────────'
+	const footer = '└─ 工作记忆桥接结束。'
+	const frameChars = charCount(header) + charCount(footer) + 2
+	const bodyBudget = Math.max(40, maxChars - frameChars)
+
+	const candidates = []
+	if (openErrors.length > 0) candidates.push('- 未解决报错：' + openErrors.join('；'))
+	if (failedCmds.length > 0) candidates.push('- 已尝试失败命令：' + failedCmds.join('；'))
+	if (recentFiles.length > 0) candidates.push('- 最近改动文件：' + recentFiles.join(', '))
+
+	const lines = []
+	let used = 0
+	for (const rawLine of candidates) {
+		const sep = lines.length > 0 ? 1 : 0
+		const remain = bodyBudget - used - sep
+		if (remain <= 12) break
+		const line = charCount(rawLine) <= remain ? rawLine : clipSmart(rawLine, remain)
+		if (line === '') continue
+		lines.push(line)
+		used += sep + charCount(line)
+	}
+	if (lines.length === 0) return ''
+
+	const body = lines.join('\n').split(BRIDGE_REMINDER_CLOSE).join(BRIDGE_REMINDER_CLOSE_ESCAPED)
+	const full = header + '\n' + body + '\n' + footer
+	if (charCount(full) <= maxChars) return full
+	const trimmedBody = clipSmart(body, Math.max(10, maxChars - frameChars))
+	return header + '\n' + trimmedBody + '\n' + footer
 }
 
 export default createToolDigestBuffer

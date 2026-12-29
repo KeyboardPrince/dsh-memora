@@ -109,7 +109,8 @@ export function parseRawSearchQuery(query) {
 	}
 
 	const hasCodeOrSymbol = positiveTerms.some((term) => CODE_OR_SYMBOL_TERM_RE.test(term))
-	const hasExactSyntax = quotedPhrases.length > 0 || excludedTerms.length > 0 || hasCodeOrSymbol
+	const hasExplicitExactSyntax = quotedPhrases.length > 0 || excludedTerms.length > 0
+	const hasExactSyntax = hasExplicitExactSyntax || hasCodeOrSymbol
 	const positiveQuery = [...quotedPhrases, ...positiveTerms].join(' ')
 
 	return {
@@ -119,6 +120,7 @@ export function parseRawSearchQuery(query) {
 		positiveTerms,
 		excludedTerms,
 		positiveQuery,
+		hasExplicitExactSyntax,
 		hasExactSyntax,
 	}
 }
@@ -347,7 +349,10 @@ export function searchRaws(store, options = {}) {
 			return out
 		})
 
-		return { rows, effectiveMode: 'exact', autoRoutedExact, parsedQuery: parsed }
+		if (rows.length > 0 || explicitExact || parsed.hasExplicitExactSyntax) {
+			return { rows, effectiveMode: 'exact', autoRoutedExact, parsedQuery: parsed }
+		}
+		// Auto-routed code/symbol query had zero exact hits: fall through to hybrid so vector + RRF can recover paraphrased terms.
 	}
 
 	// --- HYBRID MODE ---

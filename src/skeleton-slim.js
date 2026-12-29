@@ -57,34 +57,63 @@ export function slimExpiredAiRaws(store, options = {}) {
 	let shortKept = 0
 	const candidates = []
 
-	let statement
-	try {
-		statement = db.prepare(
-			'SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
-		)
-	} catch {
-		statement = db.prepare('SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
-	}
-	for (const row of statement.iterate()) {
-		liveTotal += 1
-		if (row.role !== 'assistant') {
-			keptUser += 1
-			continue
+	if (dryRun) {
+		let statement
+		try {
+			statement = db.prepare(
+				'SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL',
+			)
+		} catch {
+			statement = db.prepare('SELECT id, role, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL')
 		}
-		if (cited.has(row.id)) {
-			keptCited += 1
-			continue
+		for (const row of statement.iterate()) {
+			liveTotal += 1
+			if (row.role !== 'assistant') {
+				keptUser += 1
+				continue
+			}
+			if (cited.has(row.id)) {
+				keptCited += 1
+				continue
+			}
+			const expired = Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS
+			if (!expired) {
+				keptFresh += 1
+				continue
+			}
+			if (!(Number(row.textLength) >= minChars)) {
+				shortKept += 1
+				continue
+			}
+			candidates.push(row.id)
 		}
-		const expired = Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS
-		if (!expired) {
-			keptFresh += 1
-			continue
+	} else {
+		// Push role and expiry cutoff into SQL so large DBs use indexes instead of scanning every live row in JS.
+		const cutoff = nowMs - days * DAY_MS
+		let statement
+		try {
+			statement = db.prepare(
+				"SELECT id, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL AND role = 'assistant' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?)",
+			)
+		} catch {
+			statement = db.prepare(
+				"SELECT id, ts, last_used_at AS lastUsedAt, length(text) AS textLength FROM raw WHERE deleted_at IS NULL AND role = 'assistant' AND ts IS NOT NULL AND ts <= ? AND (last_used_at IS NULL OR last_used_at <= ?)",
+			)
 		}
-		if (!(Number(row.textLength) >= minChars)) {
-			shortKept += 1
-			continue
+		for (const row of statement.iterate(cutoff, cutoff)) {
+			if (cited.has(row.id)) {
+				keptCited += 1
+				continue
+			}
+			if (!(Number.isFinite(row.ts) && nowMs - effectiveActivityTs(row.ts, row.lastUsedAt) >= days * DAY_MS)) {
+				continue
+			}
+			if (!(Number(row.textLength) >= minChars)) {
+				shortKept += 1
+				continue
+			}
+			candidates.push(row.id)
 		}
-		candidates.push(row.id)
 	}
 
 	const counts = {

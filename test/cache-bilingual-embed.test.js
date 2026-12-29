@@ -661,10 +661,12 @@ test('duplicate identical search short-circuits within 30s, limit clamps to [1,8
 			assert.equal(first.ok, true)
 			assert.equal(first.rows.length, 6)
 
-			// Identical call in same session within 30s returns duplicate: true
+			// Identical call in same session within 30s returns full cached result with cached: true (PTC-safe)
 			const second = await searchDef.execute({ query: '棋局复盘' }, { agent: { session: { id: 's-dup-1' } } })
 			assert.equal(second.ok, true)
-			assert.equal(second.duplicate, true)
+			assert.equal(second.cached, true)
+			assert.equal(second.rows.length, 6)
+			assert.equal(second.hits, first.hits)
 
 			// Passing limit > 8 gently clamps to 8 (and changes signature so it runs)
 			const clamped = await searchDef.execute({ query: '棋局复盘', limit: 20 }, { agent: { session: { id: 's-dup-1' } } })
@@ -895,10 +897,11 @@ test('P2-04: days:7 duplicate search short-circuits and as_of filters fact histo
 
 			const r1 = await searchDef.execute({ query: 'DUP_DAYS', days: 7 }, { agent: { session: { id: 's-d7-c' } } })
 			assert.equal(r1.ok, true)
-			assert.equal(r1.duplicate, undefined)
+			assert.equal(r1.cached, undefined)
 			const r2 = await searchDef.execute({ query: 'DUP_DAYS', days: 7 }, { agent: { session: { id: 's-d7-c' } } })
 			assert.equal(r2.ok, true)
-			assert.equal(r2.duplicate, true)
+			assert.equal(r2.cached, true)
+			assert.equal(r2.rows.length, r1.rows.length)
 
 			// as_of + include_history filters future versions from f.history
 			const t1 = 1_700_000_000_000
