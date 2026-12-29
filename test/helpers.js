@@ -198,7 +198,7 @@ export const localeEn = JSON.parse(readFileSync(fileURLToPath(new URL('../locale
 /** The panel operations the client speaks. */
 export const PANEL_OPS = [
   'muse-save', 'muse-delete', 'topic-save', 'topic-delete', 'consolidate', 'fact-upsert',
-  'fact-pin', 'set-enabled', 'set-proactive-recall', 'set-raw-slim', 'set-raw-keep-days', 'set-trash-days',
+  'fact-pin', 'set-enabled', 'set-proactive-recall', 'set-proactive-rerank', 'set-raw-slim', 'set-raw-keep-days', 'set-trash-days',
   'forget-raw', 'restore-raw', 'undo-forget', 'cleanup-raws', 'purge-trash', 'export-markdown',
   'export-json', 'export-backup', 'export-archive', 'import-json', 'import-archive', 'set-auto-consolidate', 'set-auto-record',
   'quick-note', 'revert-activity',
@@ -632,6 +632,7 @@ export function postAnswer(body) {
     case 'set-auto-consolidate': return { ok: true, settings: Object.assign({}, settings, { autoConsolidate: body.autoConsolidate, idleMaintenance: body.autoConsolidate }) }
     case 'set-session-mode': return { ok: true, sessionId: body.sessionId, mode: body.mode }
     case 'set-proactive-recall': return { ok: true, settings: Object.assign({}, settings, { proactiveRecall: body.proactiveRecall }) }
+    case 'set-proactive-rerank': return { ok: true, settings: Object.assign({}, settings, { proactiveRerankEnabled: body.proactiveRerankEnabled }) }
     case 'set-recall-preset': return { ok: true, settings: Object.assign({}, settings, { recallPreset: body.recallPreset }) }
     case 'mute-recall-ref': return { ok: true, ref: body.ref, settings: Object.assign({}, settings, { recallMutedRefs: settings.recallMutedRefs.concat([body.ref]) }) }
     case 'clear-recall-mutes': return { ok: true, settings: Object.assign({}, settings, { recallMutedRefs: [] }) }
@@ -639,12 +640,18 @@ export function postAnswer(body) {
     case 'set-raw-keep-days': return { ok: true, settings: Object.assign({}, settings, { rawKeepDays: body.rawKeepDays }), cleaned: { counts: { softDeleted: 2 } } }
     case 'set-trash-days': return { ok: true, settings: Object.assign({}, settings, { trashDays: body.trashDays }), purged: 0 }
     case 'forget-raw': return { ok: true, handle: 'undo-1', undo: { handle: 'undo-1' }, raw: rawPage() }
-    case 'restore-raw': return { ok: true, raw: rawPage() }
+    case 'restore-raw': return { ok: true, restored: body.all ? 1 : (Array.isArray(body.ids) ? body.ids.length : 1), raw: rawPage() }
     case 'undo-forget': return { ok: true, undo: { at: NOW, memoryId: null, restored: { memory: false, raws: ['r1'] }, already: { memory: false, raws: [] }, failed: [], complete: true } }
     case 'cleanup-raws':
       if (body.dryRun === true) return { ok: true, dryRun: true, days: 30, rawsCleaned: 1, digestsCleaned: 0, expiredRemoved: 2, total: 3 }
       return { ok: true, removed: 3, noiseRemoved: 1, expiredRemoved: 2, rawsCleaned: 1, digestsCleaned: 0, raw: rawPage() }
-    case 'purge-trash': return { ok: true, purged: 2, raw: trashPage() }
+    case 'purge-trash':
+      if (body && body.dryRun === true) {
+        const ids = Array.isArray(body.ids) ? body.ids : null
+        const total = ids ? ids.length : 1
+        return { ok: true, dryRun: true, total, purgeable: total, citedCount: 0, trashDays: settings.trashDays, settingsBroken: false }
+      }
+      return { ok: true, purged: 1, skippedCited: 0, detachedDigests: 0, raw: trashPage() }
     case 'export-markdown': return { ok: true, filename: 'dsh-mind-export.md', markdown: '# 备份\n' }
     case 'export-json': return { ok: true, filename: 'dsh-mind-export.json', export: { raws: [] } }
     case 'import-json': return { ok: true, imported: { identity: true, soul: true, globalMemory: true, workspaces: 1 }, muse: fullState().muse }

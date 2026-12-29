@@ -181,12 +181,8 @@ test('viewing the recycle bin opens a clean trash view without an auto-open clip
   assert.equal(byClass(session.tree, 'soul-raws-status-tabs'), undefined, 'the status menu stays closed on navigation')
   const statusButton = byClass(session.tree, 'soul-raws-status-toggle')
   assert.ok(textOf(statusButton).includes(t('mind_raw_filter_trash')), 'the active filter names the recycle bin')
-  const policy = byClass(session.tree, 'soul-raws-trash-policy')
-  assert.ok(policy, 'the recycle bin edits its own retention window inline')
-  assert.ok(textOf(policy).includes(t('trash_keep_label')), 'the retention row keeps its full label')
-  const policyInput = findAll(policy, (n) => n.type === 'input' && n.props.type === 'number')[0]
-  assert.ok(policyInput, 'the retention row exposes a day input')
-  assert.equal(findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'number').length, 1, 'retention is edited only here, not on the settings page')
+  assert.equal(byClass(session.tree, 'soul-raws-trash-policy'), undefined, 'the recycle bin no longer shows inline retention policy')
+  assert.equal(findAll(session.tree, (n) => n.type === 'input' && n.props.type === 'number').length, 0, 'retention is edited in Settings, not in the recycle bin')
   assert.ok(byClass(session.tree, 'raw-days-trigger'), 'time filter stays in place in recycle bin')
   assert.ok(byClass(session.tree, 'digest-scope-trigger'), 'project filter stays in place in recycle bin')
   const activePrimaryTabs = findAll(byClass(session.tree, 'soul-raws-tabs'), (n) => n.type === 'button' && n.props.role === 'tab' && n.props['aria-selected'] === 'true')
@@ -194,11 +190,6 @@ test('viewing the recycle bin opens a clean trash view without an auto-open clip
   const search = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-raw-search')[0]
   assert.equal(search.props.placeholder, t('raw_search_placeholder_trash'))
   assert.equal(toHtml(session.tree).split(t('raw_deleted_empty')).length - 1, 1, 'the empty trash message is not duplicated')
-  policyInput.props.onChange({ target: { value: '60' } })
-  session.tree = await rerender(session)
-  click(findAll(session.tree, (node) => node.type === 'button' && textOf(node) === t('save'))[0])
-  session.tree = await rerender(session)
-  assert.equal(session.calls.find((call) => call.body && call.body.op === 'set-trash-days').body.trashDays, 60, 'saving posts the shared retention setting')
 
   click(statusButton)
   session.tree = await rerender(session)
@@ -578,17 +569,22 @@ test('the recycle bin restores one quote and empties only after its own confirma
   assert.ok(session.calls.some((call) => call.body === null && call.url.indexOf('status=deleted') >= 0), 'the bin reads deleted quotes')
   assert.match(toHtml(session.tree), /已经删掉的一句话/)
 
-  click(byText(session.tree, t('raw_restore')))
+  click(byText(byClass(session.tree, 'soul-raws-reader-head'), t('raw_restore')))
   session.tree = await rerender(session)
   const restore = session.calls.find((call) => call.body && call.body.op === 'restore-raw')
   assert.equal(restore.body.id, 'r3')
 
-  click(byText(session.tree, t('purge_trash')))
-  session.tree = await session.mini.render(session.plugin.panel, session.props)
-  assert.equal(opsOf(session.calls).indexOf('purge-trash') < 0, true, 'emptying the bin needs its confirmation')
-  click(byText(session.tree, t('trash_clear_btn')))
+  click(byClass(session.tree, 'soul-raws-top-action'))
   session.tree = await rerender(session)
-  assert.ok(opsOf(session.calls).indexOf('purge-trash') >= 0)
+  const dryRunCalls = session.calls.filter((call) => call.body && call.body.op === 'purge-trash' && call.body.dryRun === true)
+  const execCalls = session.calls.filter((call) => call.body && call.body.op === 'purge-trash' && call.body.dryRun !== true)
+  assert.equal(dryRunCalls.length, 1, 'clicking purge opens modal via dryRun first')
+  assert.equal(execCalls.length, 0, 'nothing is purged before modal confirmation')
+  const modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal, 'shared TrashActionModal opens')
+  click(findAll(modal, (node) => node.type === 'button' && String((node.props && node.props.className) || '').indexOf('danger') >= 0)[0])
+  session.tree = await rerender(session)
+  assert.equal(session.calls.filter((call) => call.body && call.body.op === 'purge-trash' && call.body.dryRun !== true).length, 1, 'confirming executes purge-trash')
 })
 
 test('quote cleanup asks first, then posts cleanup-raws and explains restore availability', async () => {
@@ -647,7 +643,7 @@ test('the settings page writes each live control and exports Markdown, JSON and 
   }
 
   const switches = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')
-  assert.equal(switches.length, 6, 'memory, auto-record, proactive recall, auto-consolidation, quote slimming, and auto Deep Dream')
+  assert.equal(switches.length, 7, 'memory, auto-record, proactive recall, proactive reranker, auto-consolidation, quote slimming, and auto Deep Dream')
   function settingSwitch(label) {
     return findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch' && node.props['aria-label'] === t(label))[0]
   }
@@ -675,8 +671,15 @@ test('the settings page writes each live control and exports Markdown, JSON and 
   await rerender(session)
   assert.equal(session.calls.find((call) => call.body && call.body.op === 'set-ai-slim-days').body.aiSlimDays, 14)
 
-  assert.equal(findAll(session.tree, (node) => node.type === 'input' && node.props.type === 'number').length, 1, 'only the AI slimming input is left in advanced settings')
-  assert.equal(session.calls.some((call) => call.body && call.body.op === 'set-trash-days'), false, 'recycle bin retention is edited in the recycle bin instead')
+  const numInputs = findAll(session.tree, (node) => node.type === 'input' && node.props.type === 'number')
+  assert.equal(numInputs.length, 2, 'AI slimming and recycle bin retention inputs are both in advanced settings')
+  const trashInput = numInputs[1]
+  trashInput.props.onChange({ target: { value: '60' } })
+  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  const savesAfter = findAll(session.tree, (node) => node.type === 'button' && textOf(node) === t('save'))
+  click(savesAfter[1])
+  await rerender(session)
+  assert.equal(session.calls.find((call) => call.body && call.body.op === 'set-trash-days').body.trashDays, 60, 'saving recycle bin retention posts set-trash-days')
 
   const exportButtons = findAll(session.tree, (node) => node.type === 'button' && textOf(node) === t('mind_export_btn'))
   assert.equal(exportButtons.length, 2, 'Markdown and JSON')
@@ -799,7 +802,7 @@ test('a corrupt settings file leaves every switch read-only and says why', async
   click(byText(session.tree, t('mind_set_advanced_title')))
   session.tree = await session.mini.render(session.plugin.panel, session.props)
   const switches = findAll(session.tree, (node) => node.type === 'button' && node.props.role === 'switch')
-  assert.equal(switches.length, 6)
+  assert.equal(switches.length, 7)
   for (const control of switches) assert.equal(control.props.disabled, true, 'a corrupt file cannot be written through')
   assert.match(toHtml(session.tree), /soul-errbox/)
   // Pressing a read-only switch anyway must not reach the route either.
@@ -1050,7 +1053,7 @@ test('L1 topic shards load on demand, navigate via internal links, create and de
   )
 })
 
-test('the topic rows read as sub-items: bare topic name, no hash and no .md suffix, path on hover', async () => {
+test('the topic rows read as compact single-row sub-items: bare topic name, no hash and no .md suffix, path on hover', async () => {
   const session = await mount()
   const carets = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
   for (const caret of carets) click(caret)
@@ -1060,7 +1063,7 @@ test('the topic rows read as sub-items: bare topic name, no hash and no .md suff
   for (const row of rows) {
     assert.equal(textOf(row).indexOf('#') < 0, true, 'no hash prefix')
     assert.equal(textOf(row).indexOf('.md') < 0, true, 'no .md suffix')
-    assert.match(textOf(row), /专题分片/, 'meta row still says 专题分片')
+    assert.equal(textOf(row).indexOf('专题分片') < 0, true, 'no redundant 专题分片 subtitle on compact topic row')
     assert.match(String(row.props.title), /\.md$/, 'the full path sits on the title attribute')
   }
 })
@@ -1497,15 +1500,15 @@ test('emptying the recycle bin from the settings page asks first, like the quote
   session.tree = await rerender(session)
 
   click(byText(session.tree, t('purge_trash')))
-  session.tree = await session.mini.render(session.plugin.panel, session.props)
+  session.tree = await rerender(session)
   const dialog = byClass(session.tree, 'soul-modal')
   assert.ok(dialog, 'a confirmation dialog opens before anything is purged')
-  assert.match(textOf(dialog), new RegExp(t('trash_confirm_text')))
-  assert.equal(opsOf(session.calls).indexOf('purge-trash') < 0, true, 'nothing is purged before the confirmation')
+  assert.ok(textOf(dialog).includes(t('trash_modal_title_all')), 'uses the shared TrashActionModal')
+  assert.equal(session.calls.filter((call) => call.body && call.body.op === 'purge-trash' && call.body.dryRun !== true).length, 0, 'nothing is purged before the confirmation')
 
   click(findAll(dialog, (node) => node.type === 'button' && node.props.className === 'soul-btn right danger')[0])
   session.tree = await rerender(session)
-  assert.ok(opsOf(session.calls).indexOf('purge-trash') >= 0, 'the confirmation empties the bin')
+  assert.equal(session.calls.filter((call) => call.body && call.body.op === 'purge-trash' && call.body.dryRun !== true).length, 1, 'the confirmation empties the bin')
 })
 
 test('consolidating from the command palette while the timeline tab is open re-reads the fact list', async () => {
@@ -2710,6 +2713,136 @@ test('sidebar explains a proactive recall and can mute that item from future rec
   assert.equal(text.includes('数据库偏好'), false, 'the muted item disappears immediately')
 })
 
+test('P2-4 sidebar recall reason shows rerank and deduplicated section title with safe keyword fallback', async () => {
+  const longSection = '超长小节标题用于验证前端二十四字截断边界不溢出'.repeat(2)
+  const recalled = [
+    {
+      ref: 'topic:global:ops', kind: 'topic', id: 'global:ops', line: '[专题:ops > 构建约定] 使用 pnpm',
+      summary: '[专题:ops > 构建约定] 使用 pnpm', ts: NOW, scopeKind: 'person', retired: false,
+      reasonKind: 'hybrid', reasonTerms: ['pnpm'], rerankConfirmed: true, sectionTitle: '构建约定',
+    },
+    {
+      ref: 'fact:f-sec', kind: 'fact', id: 'f-sec', line: '独立事实正文',
+      summary: '独立事实正文', ts: NOW, scopeKind: 'project', retired: false,
+      reasonKind: 'rerank', reasonTerms: [], rerankConfirmed: false, sectionTitle: '  ' + longSection + '  ',
+    },
+    {
+      ref: 'fact:f-kw', kind: 'fact', id: 'f-kw', line: '只有关键词通道但词表为空',
+      summary: '只有关键词通道但词表为空', ts: NOW, scopeKind: 'project', retired: false,
+      reasonKind: 'keyword', reasonTerms: ['', 123], rerankConfirmed: false, sectionTitle: '',
+    },
+  ]
+  const session = await mountSidebar({
+    get: () => Object.assign(fullState(), { sessionId: 's-p2-attr', sessionMode: 'normal', recalled }),
+    post: postAnswer,
+  })
+  const t = session.props.t
+  const text = textOf(session.tree)
+  assert.ok(text.includes(t('mind_insp_recall_reason_hybrid')), 'shows base hybrid channel')
+  assert.ok(text.includes(t('mind_insp_recall_reason_rerank_confirmed')), 'shows rerank confirmation')
+  assert.equal(text.includes(t('mind_insp_recall_reason_section', { 0: '构建约定' })), false, 'skips section title already present in main text')
+  assert.ok(text.includes(t('mind_insp_recall_reason_rerank')), 'shows cross-language rerank channel')
+  const expectedSection = Array.from(longSection).slice(0, 24).join('') + '…'
+  assert.ok(text.includes(t('mind_insp_recall_reason_section', { 0: expectedSection })), 'truncates long section title to 24 code points')
+  assert.ok(text.includes(t('mind_raw_match_keyword')), 'falls back to generic keyword label when reasonTerms is empty')
+  assert.equal(text.includes(t('mind_insp_recall_reason_keyword', { 0: '' })), false, 'never renders an empty keyword suffix')
+})
+
+async function mountDigestDetail(row) {
+  const session = await mount({
+    get: (url) => {
+      if (url.indexOf('view=digest-detail') >= 0) return { ok: true, id: row.id, row, turnRaws: [] }
+      if (url.indexOf('view=digests') >= 0) return { ok: true, rows: [row], total: 1, hasMore: false, revision: 'r1', detail: { id: row.id, row, turnRaws: [] } }
+      if (url.indexOf('raws=1') >= 0) return rawPage()
+      return fullState()
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_digests')))
+  session.tree = await rerender(session)
+  await flush()
+  session.tree = await rerender(session)
+  return session
+}
+
+test('digest detail shows codeDrifted warn badge with changed-file title while list rows stay clean', async () => {
+  const base = { id: 'd_drift', ts: NOW - 1000, summary: '调整缓存实现', entities: [], scopeKind: 'project', scopeKey: 'ws-1', status: 'ok', meta: { files: ['src/a.js'] } }
+  const drifted = Object.assign({}, base, { codeDrifted: true, changedFiles: ['src/a.js', 'lib/sub/b.js', 'src/c.js', 'src/d.js'] })
+  const session = await mountDigestDetail(drifted)
+  const t = session.props.t
+  const article = byClass(session.tree, 'soul-raws-article')
+  assert.ok(article, 'reader article renders')
+  const warnBadges = findAll(article, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf('warn') >= 0 && n.props.className.indexOf('soul-digest-badge') >= 0)
+  assert.equal(warnBadges.length, 1, 'exactly one drift badge in detail badges')
+  assert.equal(textOf(warnBadges[0]), t('mind_digest_badge_code_drifted'))
+  assert.equal(warnBadges[0].props.title, t('mind_digest_code_' + 'drifted_title', { 0: 'a.js, b.js, c.js' }))
+  const listItem = findAll(session.tree, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf('soul-digest-item') >= 0)[0]
+  assert.ok(listItem, 'left list row renders')
+  assert.equal(textOf(listItem).includes(t('mind_digest_badge_code_drifted')), false, 'left 128px list row does not show drift pill')
+  assert.equal(findAll(listItem, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('soul-digest-badge') >= 0 && n.props.className.split(/\s+/).indexOf('warn') >= 0).length, 0)
+
+  for (const value of [false, null, undefined]) {
+    const cleanRow = Object.assign({}, base, { codeDrifted: value })
+    const cleanSession = await mountDigestDetail(cleanRow)
+    const cleanArticle = byClass(cleanSession.tree, 'soul-raws-article')
+    assert.equal(textOf(cleanArticle).includes(t('mind_digest_badge_code_drifted')), false, 'codeDrifted=' + String(value) + ' renders no drift badge')
+  }
+})
+
+test('digest detail renders compact fixPairs, hides duplicate fixed red errors, and degrades safely', async () => {
+  const longErr = 'Error: ' + '😀'.repeat(45) + ' tail'
+  const longCmd = 'npm run verify -- ' + 'x'.repeat(70)
+  const row = {
+    id: 'd_fix', ts: NOW - 1000, summary: '修复了单测报错', entities: [], scopeKind: 'project', scopeKey: 'ws-1', status: 'fixed',
+    meta: {
+      errors: ['Error: stale unresolved copy that is already fixed'],
+      fixPairs: [
+        { error: longErr, fixCmd: longCmd, files: ['src/deep/alpha.js', 'lib/beta.js', 'src/gamma.js'] },
+        { error: 'Build failed', fixCmd: null, files: ['src/patch.js'] },
+        { error: 'Third error', fixCmd: 'pnpm test', files: [] },
+        { error: 'Fourth should be capped', fixCmd: 'pnpm test 4', files: [] },
+        null,
+        { error: '   ', fixCmd: 'npm test', files: [] },
+        { error: 'only error without fix', fixCmd: '', files: [] },
+      ],
+    },
+  }
+  const session = await mountDigestDetail(row)
+  const t = session.props.t
+  const article = byClass(session.tree, 'soul-raws-article')
+  const text = textOf(article)
+  assert.ok(text.includes(t('mind_digest_fix_pairs_title')), 'fix pairs section renders')
+  assert.equal(text.includes(t('mind_digest_errors_title')), false, 'status=fixed with fixPairs hides contradictory red errors section')
+  assert.equal(findAll(article, (n) => typeof n.props.className === 'string' && n.props.className.indexOf('soul-digest-err-box') >= 0).length, 0)
+
+  const sections = findAll(article, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf('soul-digest-section') >= 0)
+  const fixSection = sections.find((s) => textOf(s).includes(t('mind_digest_fix_pairs_title')))
+  assert.ok(fixSection)
+  const fixRows = findAll(fixSection, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).indexOf('soul-digest-cmd-row') >= 0)
+  assert.equal(fixRows.length, 3, 'caps at 3 fix pairs and drops invalid entries')
+  assert.equal(findAll(fixSection, (n) => n.props.className === 'soul-digest-cmd-ok' && textOf(n) === '✓').length, 3, 'reuses green check mark class')
+
+  const firstLabel = findAll(fixRows[0], (n) => n.type === 'span' && n.props.title)[0]
+  assert.ok(firstLabel, 'first pair has title with full details')
+  const expectedErrShort = Array.from(longErr.replace(/\s+/g, ' ').trim()).slice(0, 40).join('') + '…'
+  const expectedCmdShort = Array.from(longCmd.replace(/\s+/g, ' ').trim()).slice(0, 60).join('') + '…'
+  assert.equal(textOf(firstLabel), expectedErrShort + ' → ' + expectedCmdShort + ' (alpha.js、beta.js)')
+  assert.ok(firstLabel.props.title.includes(longErr), 'full untruncated error stays in title')
+  assert.ok(firstLabel.props.title.includes(longCmd), 'full untruncated command stays in title')
+  assert.ok(firstLabel.props.title.includes('src/gamma.js'), 'full file list stays in title')
+  assert.ok(textOf(fixRows[1]).includes(t('mind_digest_fix_pair_files', { 0: 'patch.js' })), 'null fixCmd falls back to modified files wording')
+
+  for (const badMeta of [{}, { fixPairs: null }, { fixPairs: 'oops' }, { fixPairs: [null, { error: '' }, { error: 'err only' }] }]) {
+    const legacy = Object.assign({}, row, { status: 'error', meta: Object.assign({ errors: ['Still broken'] }, badMeta) })
+    const legacySession = await mountDigestDetail(legacy)
+    const legacyArticle = byClass(legacySession.tree, 'soul-raws-article')
+    assert.equal(textOf(legacyArticle).includes(t('mind_digest_fix_pairs_title')), false, 'invalid/absent fixPairs silently renders nothing')
+    assert.equal(textOf(legacyArticle).includes('Still broken'), true, 'unresolved errors still show when status is not fixed')
+  }
+})
+
 test('phase3 quotes: retired group, retire/unretire ops and promote-raw modal targets', async () => {
   const t = tOf({ i18n: { zh: localeZh.messages } })
   const retiredRow = rawRow({ id: 'r9', text: '旧句子已经过时', retiredAt: NOW - 5000 })
@@ -3208,7 +3341,7 @@ test('phase3 settings: four blocks, merged auto-maintenance, AI slim days, healt
   assert.ok(text.indexOf(t('mind_set_health_search_ready')) >= 0)
   assert.ok(text.indexOf(t('mind_set_tools_ok', { 0: 5, 1: 5 })) >= 0)
   const switches = findAll(session.tree, (n) => n.type === 'button' && n.props.role === 'switch')
-  assert.equal(switches.length, 6)
+  assert.equal(switches.length, 7)
   assert.equal(switches.find((n) => n.props['aria-label'] === t('mind_set_idle_label')), undefined, 'the duplicate idle-maintenance switch is gone')
   const autoRecordSwitch = switches.find((n) => n.props['aria-label'] === t('mind_set_auto_record_label'))
   assert.ok(autoRecordSwitch)
@@ -3563,7 +3696,7 @@ test('audit UI layout: raw search head is three flat rows (search + compact acti
   const trashTopRow = byClass(session.tree, 'soul-raws-top-row')
   const purge = findAll(trashTopRow, (n) => n.type === 'button' && clsOf(n).indexOf('soul-raws-top-action') >= 0)[0]
   assert.ok(purge, 'purge button takes the top-row action slot in trash status')
-  assert.ok(textOf(purge).indexOf(t('purge_trash')) >= 0)
+  assert.ok(textOf(purge).indexOf(t('purge_trash_all_count', { 0: 1 })) >= 0 || textOf(purge).indexOf(t('purge_trash')) >= 0)
   assert.ok(clsOf(purge).indexOf('danger') >= 0, 'purge keeps its dangerous styling')
   const trashSubbar = byClass(session.tree, 'soul-raws-subbar')
   assert.ok(trashSubbar)
@@ -4396,4 +4529,387 @@ test('raw context panel renders Markdown, current-quote anchor divider, and long
   const ctxPanelAfter = byClass(session.tree, 'soul-raws-context-panel')
   assert.equal(byClass(ctxPanelAfter, 'soul-raws-context-fade'), undefined, 'expanding removes clamp fade')
   assert.equal(byClass(ctxPanelAfter, 'soul-raws-context-more').props['aria-expanded'], 'true')
+})
+
+test('DocTreeNav collapses >6 global topics with a toggle button and pins hidden active topic into top 6', async () => {
+  const manyTopics = Array.from({ length: 8 }, (_, i) => ({
+    topic: '专题' + (i + 1),
+    path: '/tmp/mind/topics/专题' + (i + 1) + '.md',
+    updatedAt: Date.now() - i * 1000,
+    content: '> 适用范围：测试\n- 内容 ' + (i + 1),
+  }))
+  const session = await mount({
+    get: () => {
+      const base = fullState()
+      base.muse.globalTopics = manyTopics
+      return base
+    },
+  })
+  const carets = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-ws-caret') >= 0)
+  click(carets[0])
+  session.tree = await rerender(session)
+  const topicRows = () => findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item topic') >= 0)
+  assert.equal(topicRows().length, 6, 'collapses >6 topics to 6 visible rows')
+  const moreBtn = byClass(session.tree, 'soul-wb-topic-more')
+  assert.ok(moreBtn, 'renders expand-more button')
+  assert.equal(moreBtn.props['aria-expanded'], 'false')
+  assert.match(textOf(moreBtn), /2/)
+
+  click(moreBtn)
+  session.tree = await rerender(session)
+  assert.equal(topicRows().length, 8, 'clicking more expands all 8 topics')
+  assert.equal(byClass(session.tree, 'soul-wb-topic-more').props['aria-expanded'], 'true')
+})
+
+test('right sidebar doc preview shows recent line diff and locks reverted item instead of jumping to an older edit', async () => {
+  let state = fullState()
+  state.muse.activity = [
+    {
+      id: 201,
+      ts: Date.now() - 5000,
+      actor: 'model',
+      kind: 'doc_write',
+      title: '拆出硬件驱动分片',
+      subtitle: '整篇覆写',
+      target: 'global-memory',
+      reverted: false,
+      detail: {
+        mode: 'text',
+        file: 'MEMORY.md',
+        existedBefore: true,
+        addedLines: ['- 详见专题「本机硬件与驱动」'],
+        removedLines: ['- 七彩虹驱动包 1565 个文件明细'],
+        addedCount: 1,
+        removedCount: 1,
+        prevCharCount: 1400,
+        charCount: 832,
+        prevText: '# 全体记忆\n- 七彩虹驱动包 1565 个文件明细\n',
+        postHash: 'abc123',
+      },
+    },
+    {
+      id: 200,
+      ts: Date.now() - 60000,
+      actor: 'user',
+      kind: 'doc_write',
+      title: '更早的修改',
+      subtitle: '整篇覆写',
+      target: 'global-memory',
+      reverted: false,
+      detail: {
+        mode: 'text',
+        file: 'MEMORY.md',
+        existedBefore: true,
+        addedLines: ['- 旧条目'],
+        removedLines: [],
+        addedCount: 1,
+        removedCount: 0,
+        prevCharCount: 100,
+        charCount: 120,
+      },
+    },
+  ]
+  const session = await mountSidebar({
+    get: () => state,
+    post: (body) => {
+      if (body && body.op === 'revert-activity' && body.id === 201) {
+        state = JSON.parse(JSON.stringify(state))
+        state.muse.activity[0].reverted = true
+        return { ok: true, muse: state.muse }
+      }
+      return { ok: true }
+    },
+  })
+  const rerenderSidebar = () => session.mini.render(session.plugin.rightTab, session.props)
+
+  const memBtn = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-insp-doc-main') >= 0)
+    .find((n) => textOf(n).includes('MEMORY.md'))
+  assert.ok(memBtn, 'global MEMORY.md row exists')
+  click(memBtn)
+  session.tree = await rerenderSidebar()
+
+  const changeBox = byClass(session.tree, 'soul-insp-change-box')
+  assert.ok(changeBox, 'recent change box renders inside expanded doc preview')
+  assert.match(textOf(changeBox), /拆出硬件驱动分片/)
+  assert.match(textOf(changeBox), /\+ - 详见专题「本机硬件与驱动」/)
+  assert.match(textOf(changeBox), /- - 七彩虹驱动包 1565 个文件明细/)
+
+  const revBtn = byClass(changeBox, 'soul-insp-act-revert')
+  assert.ok(revBtn, 'text rewrite with prevText+postHash exposes revert button')
+  click(revBtn)
+  await flush()
+  session.tree = await rerenderSidebar()
+
+  const afterBox = byClass(session.tree, 'soul-insp-change-box')
+  assert.ok(afterBox, 'reverted change box stays pinned')
+  assert.match(String(afterBox.props.className), /reverted/, 'locked in reverted state instead of jumping to #200')
+  assert.match(textOf(afterBox), /拆出硬件驱动分片/)
+})
+
+test('DocEditorPane shows TOC from 2 headings without verbose label and collapses >6 headings with toggle', async () => {
+  const twoHeadingsSoul = '# 核心原则\n\n## 行为边界\n- 边界\n\n## 语言与表达\n- 简体中文\n'
+  const eightHeadingsGlobal = '# 全体记忆\n\n' + Array.from({ length: 8 }, (_, i) => '## 章节' + (i + 1) + '\n- 内容 ' + (i + 1)).join('\n\n')
+  const session = await mount({
+    get: () => {
+      const base = fullState()
+      base.muse.soul.content = twoHeadingsSoul
+      base.muse.globalMemory.content = eightHeadingsGlobal
+      return base
+    },
+  })
+
+  // Switch to SOUL.md (2 headings -> TOC renders, no verbose label text)
+  const soulBtn = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0)
+    .find((n) => textOf(n).includes('SOUL.md'))
+  assert.ok(soulBtn)
+  click(soulBtn)
+  session.tree = await rerender(session)
+  const soulToc = byClass(session.tree, 'soul-toc-bar')
+  assert.ok(soulToc, 'SOUL.md with 2 ## headings shows TOC bar')
+  assert.equal(textOf(soulToc).includes('章节目录'), false, 'no verbose 章节目录 text label')
+  assert.equal(findAll(soulToc, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-toc-btn') >= 0).length, 2)
+
+  // Switch to MEMORY.md (8 headings -> collapses to 6 + toggle)
+  const memBtn = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0)
+    .find((n) => textOf(n).includes('MEMORY.md'))
+  assert.ok(memBtn)
+  click(memBtn)
+  session.tree = await rerender(session)
+  const memToc = byClass(session.tree, 'soul-toc-bar')
+  assert.ok(memToc)
+  const tocBtns = () => findAll(byClass(session.tree, 'soul-toc-bar'), (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className === 'soul-toc-btn')
+  assert.equal(tocBtns().length, 6, 'collapses 8 headings to 6 buttons')
+  const moreToggle = byClass(memToc, 'more')
+  assert.ok(moreToggle, 'renders +N more toggle')
+  assert.equal(moreToggle.props['aria-expanded'], 'false')
+  click(moreToggle)
+  session.tree = await rerender(session)
+  assert.equal(tocBtns().length, 8, 'expands all 8 headings on click')
+
+  // Switching away to SOUL.md and back to MEMORY.md resets tocExpanded to collapsed (6)
+  const soulBtn2 = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0)
+    .find((n) => textOf(n).includes('SOUL.md'))
+  click(soulBtn2)
+  session.tree = await rerender(session)
+  const memBtn2 = findAll(session.tree, (n) => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.indexOf('soul-wb-nav-item') >= 0)
+    .find((n) => textOf(n).includes('MEMORY.md'))
+  click(memBtn2)
+  session.tree = await rerender(session)
+  assert.equal(tocBtns().length, 6, 'resets TOC collapse state when switching documents')
+})
+
+test('DigestsView syncs live counts via onCountsChange without ReferenceError on load and delete', async () => {
+  const session = await mount({
+    get: (url) => {
+      if (url.includes('view=digests')) {
+        return {
+          ok: true,
+          rows: [{ id: 'dg-1', ts: Date.now() - 1000, scopeKind: 'person', scopeKey: 'default', taskHint: '修复计数', summary: '修改 client.js', entities: ['client.js'], meta: { files: ['client.js'] } }],
+          total: 1,
+          counts: { user: 10, all: 20, digests: 5, digestsRetired: 2, retired: 0, deleted: 0 },
+          hasMore: false,
+        }
+      }
+      return fullState()
+    },
+    post: (body) => {
+      if (body && body.op === 'digest-delete') return { ok: true, deleted: true }
+      return { ok: true }
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  await flush()
+  session.tree = await rerender(session)
+
+  click(byText(session.tree, t('mind_raw_filter_digests'), (node) => node.type === 'button'))
+  await flush()
+  session.tree = await rerender(session)
+
+  const digestTabBtn = byText(session.tree, t('mind_raw_filter_digests'), (node) => node.type === 'button')
+  assert.ok(digestTabBtn)
+  assert.match(textOf(digestTabBtn), /5/, 'engineering digests tab renders live count from view=digests')
+  assert.ok(byClass(session.tree, 'soul-digest-item'), 'digest row renders without crashing')
+})
+
+test('TrashActionModal handles partial cited, all cited disabled gate, force checkbox, and settingsBroken policy', async () => {
+  let dryRunReply = { ok: true, dryRun: true, total: 3, purgeable: 1, citedCount: 2, trashDays: null, settingsBroken: true }
+  const session = await mount({
+    post: (body) => {
+      if (body && body.op === 'purge-trash' && body.dryRun === true) return dryRunReply
+      if (body && body.op === 'purge-trash') return { ok: true, purged: body.includeCited ? dryRunReply.total : dryRunReply.purgeable, skippedCited: body.includeCited ? 0 : dryRunReply.citedCount }
+      return { ok: true }
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_settings'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_set_advanced_title')))
+  session.tree = await rerender(session)
+
+  // Partial cited + settingsBroken
+  click(byText(session.tree, t('purge_trash')))
+  session.tree = await rerender(session)
+  let modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal)
+  assert.ok(textOf(modal).includes(t('trash_modal_policy_broken')), 'settingsBroken policy note shown')
+  let okBtn = findAll(modal, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('danger') >= 0)[0]
+  assert.equal(okBtn.props.disabled, false)
+  assert.equal(textOf(okBtn), t('trash_modal_confirm_partial', { 0: 1 }))
+  let checkbox = findAll(modal, (n) => n.type === 'input' && n.props.type === 'checkbox')[0]
+  checkbox.props.onChange({ target: { checked: true } })
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  okBtn = findAll(modal, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('danger') >= 0)[0]
+  assert.equal(textOf(okBtn), t('trash_modal_confirm_force_all', { 0: 3 }))
+  click(byText(modal, t('cancel')))
+  session.tree = await rerender(session)
+
+  // All cited: confirm disabled until checked
+  dryRunReply = { ok: true, dryRun: true, total: 2, purgeable: 0, citedCount: 2, trashDays: 0, settingsBroken: false }
+  click(byText(session.tree, t('purge_trash')))
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  assert.ok(textOf(modal).includes(t('trash_modal_policy_forever')))
+  assert.ok(textOf(modal).includes(t('trash_modal_all_cited_hint')))
+  okBtn = findAll(modal, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('danger') >= 0)[0]
+  assert.equal(okBtn.props.disabled, true, 'confirm button disabled when all items are cited and force is unchecked')
+  checkbox = findAll(modal, (n) => n.type === 'input' && n.props.type === 'checkbox')[0]
+  checkbox.props.onChange({ target: { checked: true } })
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  okBtn = findAll(modal, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('danger') >= 0)[0]
+  assert.equal(okBtn.props.disabled, false)
+  assert.equal(textOf(okBtn), t('trash_modal_confirm_force_only', { 0: 2 }))
+  click(okBtn)
+  session.tree = await rerender(session)
+  const lastPurge = session.calls.filter((c) => c.body && c.body.op === 'purge-trash' && !c.body.dryRun).pop()
+  assert.equal(lastPurge.body.includeCited, true)
+
+  // Empty trash directly toasts without modal
+  dryRunReply = { ok: true, dryRun: true, total: 0, purgeable: 0, citedCount: 0, trashDays: 30, settingsBroken: false }
+  click(byText(session.tree, t('purge_trash')))
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-modal'), undefined, 'empty bin shows toast directly')
+  assert.ok(textOf(session.tree).includes(t('raw_deleted_empty')))
+})
+
+test('recycle bin toolbar supports multi-select, batch restore/delete, single cited purge, restore-all, and timeline jump', async () => {
+  const trashRows = [
+    { id: 't1', role: 'user', ts: Date.now() - 1000, deletedAt: Date.now() - 500, scopeKind: 'person', scopeKey: 'default', text: '被引用回收站原话', snippet: '被引用回收站原话', factRefCount: 2 },
+    { id: 't2', role: 'user', ts: Date.now() - 2000, deletedAt: Date.now() - 400, scopeKind: 'person', scopeKey: 'default', text: '普通回收站原话', snippet: '普通回收站原话', factRefCount: 0 },
+  ]
+  const session = await mount({
+    get: (url) => {
+      if (url.includes('status=deleted')) {
+        return {
+          ok: true,
+          rows: trashRows,
+          raws: trashRows,
+          total: 2,
+          hasMore: false,
+          counts: { user: 2, all: 2, retired: 0, deleted: 2 },
+          detail: Object.assign({}, trashRows[0], {
+            factRefCount: 2,
+            citedFacts: [{ id: 'f-jump', summary: '部署目标为生产环境', subject: 'Deploy', predicate: 'target', scopeKind: 'person', scopeKey: 'default' }],
+          }),
+        }
+      }
+      if (url.includes('view=raw-detail')) {
+        const id = url.includes('id=t2') ? 't2' : 't1'
+        const row = trashRows.find((r) => r.id === id)
+        return {
+          ok: true,
+          row: Object.assign({}, row, id === 't1'
+            ? { factRefCount: 2, citedFacts: [{ id: 'f-jump', summary: '部署目标为生产环境', subject: 'Deploy', predicate: 'target', scopeKind: 'person', scopeKey: 'default' }] }
+            : { factRefCount: 0, citedFacts: [] }),
+        }
+      }
+      if (url.includes('view=timeline')) {
+        return { ok: true, rows: [], total: 0, counts: { active: 0, superseded: 0, all: 0 }, months: [], hasMore: false }
+      }
+      return fullState()
+    },
+    post: (body) => {
+      if (body && body.op === 'purge-trash' && body.dryRun === true) {
+        const ids = Array.isArray(body.ids) ? body.ids : ['t1', 't2']
+        const citedCount = ids.includes('t1') ? 1 : 0
+        return { ok: true, dryRun: true, total: ids.length, purgeable: ids.length - citedCount, citedCount, trashDays: 30, settingsBroken: false }
+      }
+      if (body && body.op === 'purge-trash') return { ok: true, purged: 1, skippedCited: 0 }
+      if (body && body.op === 'restore-raw') return { ok: true, restored: body.all ? 2 : (Array.isArray(body.ids) ? body.ids.length : 1) }
+      return { ok: true }
+    },
+  })
+  const t = session.props.t
+  click(byText(session.tree, t('muse_tab_raws'), (node) => node.props.role === 'tab'))
+  session.tree = await rerender(session)
+  click(byClass(session.tree, 'soul-raws-status-toggle'))
+  session.tree = await rerender(session)
+  click(byText(session.tree, t('mind_raw_filter_trash'), (node) => node.props.role === 'option'))
+  session.tree = await rerender(session)
+
+  // Cited tag in left list & cited link in right detail
+  assert.ok(byClass(session.tree, 'soul-raws-cited-tag'), 'left list shows subtle cited tag')
+  assert.ok(byClass(session.tree, 'soul-raws-cited-link'), 'right detail shows clickable cited fact link')
+
+  // Single purge button on cited row confirms directly with includeCited=true
+  const readerHead = byClass(session.tree, 'soul-raws-reader-head')
+  const singlePurgeBtn = findAll(readerHead, (n) => n.type === 'button' && textOf(n) === t('trash_purge_selected_btn'))[0]
+  assert.ok(singlePurgeBtn)
+  click(singlePurgeBtn)
+  session.tree = await rerender(session)
+  let modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal)
+  assert.ok(textOf(modal).includes(t('trash_modal_confirm_single_cited')))
+  click(byText(modal, t('trash_modal_confirm_single_cited')))
+  session.tree = await rerender(session)
+  const singleCall = session.calls.filter((c) => c.body && c.body.op === 'purge-trash' && !c.body.dryRun).pop()
+  assert.deepEqual(singleCall.body.ids, ['t1'])
+  assert.equal(singleCall.body.includeCited, true)
+
+  // Enter multi-select mode
+  const bar = byClass(session.tree, 'soul-raws-trash-bar')
+  assert.ok(bar)
+  click(byText(bar, t('trash_select_btn')))
+  session.tree = await rerender(session)
+  assert.ok(byClass(session.tree, 'soul-raws-trash-sel-count'), 'select count X/Y shown')
+
+  // Click first row toggles checkbox
+  const rowBtns = findAll(session.tree, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('soul-raws-item') >= 0)
+  assert.equal(rowBtns[0].props.role, 'checkbox')
+  click(rowBtns[0])
+  session.tree = await rerender(session)
+  assert.equal(textOf(byClass(session.tree, 'soul-raws-trash-sel-count')), '1/2')
+
+  // Select all selects only loaded rows
+  click(byText(byClass(session.tree, 'soul-raws-trash-bar'), t('trash_select_all')))
+  session.tree = await rerender(session)
+  assert.equal(textOf(byClass(session.tree, 'soul-raws-trash-sel-count')), '2/2')
+
+  // Typing in search immediately exits select mode
+  const search = findAll(session.tree, (node) => node.type === 'input' && node.props.id === 'soul-raw-search')[0]
+  search.props.onChange({ target: { value: '普通' } })
+  session.tree = await rerender(session)
+  assert.equal(byClass(session.tree, 'soul-raws-trash-sel-count'), undefined, 'changing search clears multi-select mode')
+  search.props.onChange({ target: { value: '' } })
+  session.tree = await rerender(session)
+
+  // Restore all confirmation modal
+  click(byText(byClass(session.tree, 'soul-raws-trash-bar'), t('trash_restore_all_btn')))
+  session.tree = await rerender(session)
+  modal = byClass(session.tree, 'soul-modal')
+  assert.ok(modal)
+  assert.ok(textOf(modal).includes(t('trash_modal_title_restore_all')))
+  click(findAll(modal, (n) => n.type === 'button' && String((n.props && n.props.className) || '').indexOf('primary') >= 0)[0])
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body && c.body.op === 'restore-raw' && c.body.all === true))
+
+  // Click cited fact link navigates to timeline with focusId
+  const citedLink = byClass(session.tree, 'soul-raws-cited-link')
+  assert.ok(citedLink)
+  click(citedLink)
+  session.tree = await rerender(session)
+  assert.ok(session.calls.some((c) => c.body === null && c.url.includes('view=timeline') && c.url.includes('focusId=f-jump')), 'jumping from cited fact passes focusId to timeline')
 })

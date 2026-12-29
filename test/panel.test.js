@@ -2214,3 +2214,52 @@ test('view=digests supports since/until date range filtering (paged and non-page
 		env.cleanup()
 	}
 })
+
+test('muse-save records line diff and prevText/postHash; revert-activity restores full-text rewrite with 409 conflict guard and ledger sync', async () => {
+	const env = makeEnv()
+	try {
+		const initial = '# 全体记忆\n\n## 关于你\n- 语言：中文\n- 编辑器：VSCode\n'
+		const firstSave = await env.post({ op: 'muse-save', file: 'global-memory', content: initial })
+		assert.equal(firstSave.status, 200)
+
+		const updated = '# 全体记忆\n\n## 关于你\n- 语言：中文\n- 编辑器：Cursor\n- 主题：深色\n'
+		const secondSave = await env.post({ op: 'muse-save', file: 'global-memory', content: updated })
+		assert.equal(secondSave.status, 200)
+
+		const state = await env.get('view=inspector')
+		assert.equal(state.status, 200)
+		const act = state.body.muse.activity.find((a) => a.target === 'global-memory' && a.detail?.mode === 'text')
+		assert.ok(act, 'text write activity recorded')
+		assert.equal(act.detail.existedBefore, true)
+		assert.equal(act.detail.addedCount, 2)
+		assert.equal(act.detail.removedCount, 1)
+		assert.ok(act.detail.addedLines.some((l) => l.includes('Cursor')))
+		assert.ok(act.detail.removedLines.some((l) => l.includes('VSCode')))
+		assert.equal(act.detail.prevText, undefined, '32KB prevText is stripped from wire inspector payload')
+		assert.equal(act.detail.canRevertText, true, 'wire inspector payload carries boolean canRevertText')
+		assert.equal(typeof act.detail.postHash, 'string')
+
+		// Revert succeeds when file hash matches postHash, and syncs mem_fact back to VSCode
+		const reverted = await env.post({ op: 'revert-activity', id: act.id })
+		assert.equal(reverted.status, 200)
+		assert.equal(reverted.body.ok, true)
+		assert.match(reverted.body.muse.globalMemory.content, /VSCode/)
+		assert.doesNotMatch(reverted.body.muse.globalMemory.content, /Cursor/)
+		const activeFacts = env.store.db.prepare('SELECT object FROM mem_fact WHERE valid_to IS NULL').all().map((r) => r.object)
+		assert.ok(activeFacts.some((o) => o.includes('VSCode')), 'fact ledger synced back on text revert')
+		assert.ok(!activeFacts.some((o) => o.includes('Cursor')), 'reverted fact removed from active ledger')
+
+		// Conflict guard: if file moved on after a text write, revert returns 409
+		const thirdSave = await env.post({ op: 'muse-save', file: 'global-memory', content: updated })
+		assert.equal(thirdSave.status, 200)
+		const state2 = await env.get('view=inspector')
+		const act3 = state2.body.muse.activity[0]
+		const fourthSave = await env.post({ op: 'muse-save', file: 'global-memory', content: updated + '- 新增：额外项\n' })
+		assert.equal(fourthSave.status, 200)
+		const conflict = await env.post({ op: 'revert-activity', id: act3.id })
+		assert.equal(conflict.status, 409)
+		assert.equal(conflict.body.code, 'conflict')
+	} finally {
+		env.cleanup()
+	}
+})

@@ -61,6 +61,8 @@ import {
 	writePanelSettings,
 } from './panel-settings.js'
 import {
+	buildTextWriteDiff,
+	hashDocumentText,
 	museGlobalMemoryTool,
 	museWorkspaceMemoryTool,
 	recordDocWrite,
@@ -139,6 +141,12 @@ function vectorStateOf(embeddingStatus) {
 		}
 		if (typeof status?.profileKey === 'string') out.profileKey = status.profileKey
 		if (typeof status?.modelId === 'string') out.modelId = status.modelId
+		if (status?.rerank && typeof status.rerank === 'object') {
+			out.rerank = {
+				state: typeof status.rerank.state === 'string' ? status.rerank.state : 'idle',
+				cached: status.rerank.cached === true,
+			}
+		}
 		return out
 	} catch {
 		return { state: EMBED_CLOSED, ready: false }
@@ -149,7 +157,21 @@ function readRecentActivity(store) {
 	if (!store || typeof store.listActivity !== 'function') return []
 	try {
 		const rows = store.listActivity({ limit: 30 })
-		return Array.isArray(rows) ? rows : []
+		if (!Array.isArray(rows)) return []
+		return rows.map((row) => {
+			if (!row || typeof row !== 'object' || !row.detail || typeof row.detail !== 'object') return row
+			if (!('prevText' in row.detail)) return row
+			const { prevText, ...restDetail } = row.detail
+			const canRevertText =
+				typeof prevText === 'string' &&
+				prevText.trim() !== '' &&
+				typeof restDetail.postHash === 'string' &&
+				restDetail.postHash !== ''
+			return {
+				...row,
+				detail: canRevertText ? { ...restDetail, canRevertText: true } : restDetail,
+			}
+		})
 	} catch {
 		return []
 	}
@@ -203,7 +225,7 @@ function pathForTarget(home, target) {
 	return ''
 }
 
-const HEALTH_CACHE_TTL_MS = 15_000
+const HEALTH_CACHE_TTL_MS = 300_000
 
 function normalizeFactValue(value) {
 	return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -740,9 +762,25 @@ function rawCountsOf(store) {
 		.get()
 	const deletedCount = Number(row?.deletedCount ?? 0)
 	const retiredCount = Number(row?.retiredCount ?? 0)
+	let digestsCount = 0
+	let digestsRetiredCount = 0
+	try {
+		const dRow = store.db
+			.prepare(
+				`SELECT
+					SUM(CASE WHEN deleted_at IS NULL AND retired_at IS NULL THEN 1 ELSE 0 END) AS activeCount,
+					SUM(CASE WHEN deleted_at IS NULL AND retired_at IS NOT NULL THEN 1 ELSE 0 END) AS retiredCount
+				FROM tool_digest`,
+			)
+			.get()
+		digestsCount = Number(dRow?.activeCount ?? 0)
+		digestsRetiredCount = Number(dRow?.retiredCount ?? 0)
+	} catch {}
 	return {
 		user: Number(row?.userCount ?? 0),
 		all: Number(row?.allCount ?? 0),
+		digests: digestsCount,
+		digestsRetired: digestsRetiredCount,
 		retired: retiredCount,
 		deleted: deletedCount,
 		trash: deletedCount,
@@ -827,6 +865,13 @@ function rawPageOf(store, params) {
 		id: id || undefined,
 	})
 	const rows = page.rows.map(rawRowOf)
+	if (status === 'deleted' && rows.length > 0 && typeof store.citationsForRawIds === 'function') {
+		const cites = store.citationsForRawIds(rows.map((r) => r.id), { activeOnly: true, factOnly: true })
+		for (const row of rows) {
+			const info = cites.get(row.id)
+			row.factRefCount = info ? (Array.isArray(info.citingFacts) && info.citingFacts.length > 0 ? info.citingFacts.length : info.count) : 0
+		}
+	}
 
 	return {
 		rows,
@@ -1017,6 +1062,13 @@ async function pagedRawPage(store, params, embedQuery, getMinSimilarity) {
 			if (queryText !== '' && !compactRow.matchKind) compactRow.matchKind = 'keyword'
 			return compactRow
 		})
+		if (status === 'deleted' && compactRows.length > 0 && typeof store.citationsForRawIds === 'function') {
+			const cites = store.citationsForRawIds(compactRows.map((r) => r.id), { activeOnly: true, factOnly: true })
+			for (const row of compactRows) {
+				const info = cites.get(row.id)
+				row.factRefCount = info ? (Array.isArray(info.citingFacts) && info.citingFacts.length > 0 ? info.citingFacts.length : info.count) : 0
+			}
+		}
 		let detail = null
 		let touchDetailId = ''
 		if (includeDetail && compactRows.length > 0) {
@@ -1033,6 +1085,11 @@ async function pagedRawPage(store, params, embedQuery, getMinSimilarity) {
 						typeof store.countRawCitations === 'function'
 							? Number(store.countRawCitations(target.id, { activeOnly: true }) ?? 0)
 							: 0
+					if (typeof store.citationsForRawIds === 'function') {
+						const factCite = store.citationsForRawIds([target.id], { activeOnly: true, factOnly: true }).get(target.id)
+						detail.factRefCount = factCite ? (Array.isArray(factCite.citingFacts) && factCite.citingFacts.length > 0 ? factCite.citingFacts.length : factCite.count) : 0
+						detail.citedFacts = factCite && Array.isArray(factCite.citingFacts) ? factCite.citingFacts.slice(0, 3) : []
+					}
 				}
 			}
 		}
@@ -1100,7 +1157,36 @@ function digestListRowOf(row, terms, userText = null) {
 	}
 }
 
-async function pagedDigestPage(store, params) {
+function annotateDigestDrift(rows, project) {
+	const list = Array.isArray(rows) ? rows : []
+	const projectRoot = project && typeof project.root === 'string' && project.root !== '' ? project.root : null
+	const projectKey = project && typeof project.key === 'string' && project.key !== '' ? project.key : null
+	const belongsToProject = (row) => Boolean(projectRoot && projectKey && row && row.scopeKey === projectKey)
+	const driftPaths = new Set()
+	if (projectRoot) {
+		for (const row of list) {
+			if (!belongsToProject(row)) continue
+			const blobs = row.meta?.fileBlobs
+			if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
+				for (const p of Object.keys(blobs)) driftPaths.add(p)
+			}
+		}
+	}
+	const paths = [...driftPaths]
+	const currentWorkingBlobs =
+		projectRoot && paths.length > 0 ? captureGitFileBlobs(projectRoot, paths, { maxFiles: Math.max(12, paths.length) }) : {}
+	return list.map((row) => {
+		if (!belongsToProject(row)) return { ...row, codeDrifted: null }
+		const drift = computeCodeDrift(row, currentWorkingBlobs)
+		return {
+			...row,
+			codeDrifted: drift.drifted,
+			...(drift.drifted === true && drift.changedFiles.length > 0 ? { changedFiles: drift.changedFiles.slice(0, 3) } : {}),
+		}
+	})
+}
+
+async function pagedDigestPage(store, params, project = null) {
 	const query = (params.get('q') ?? '').trim()
 	const limitRaw = Number.parseInt(params.get('limit') ?? '', 10)
 	const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : RAW_PAGE_SIZE
@@ -1161,7 +1247,7 @@ async function pagedDigestPage(store, params) {
 			offset,
 			cursor,
 		})
-		const rows = page.rows.map((row) => digestListRowOf(row, terms))
+		const rows = annotateDigestDrift(page.rows.map((row) => digestListRowOf(row, terms)), project)
 		let detail = null
 		if (includeDetail && (rows.length > 0 || detailId !== '')) {
 			const exact = detailId !== '' && typeof store.getToolDigest === 'function' ? store.getToolDigest(detailId) : null
@@ -1173,7 +1259,7 @@ async function pagedDigestPage(store, params) {
 				const userRaw = turnRawList.find((r) => r && r.role === 'user' && typeof r.text === 'string' && r.text.trim() !== '')
 				detail = {
 					id: full.id,
-					row: digestListRowOf(full, terms, userRaw ? userRaw.text : null),
+				row: annotateDigestDrift([digestListRowOf(full, terms, userRaw ? userRaw.text : null)], project)[0],
 					turnRaws: turnRawList.map(rawRowOf),
 				}
 			}
@@ -1661,6 +1747,11 @@ export function createPanelHandler(options = {}) {
 				const terms = q.trim() === '' ? [] : extractSearchTerms(q, { dropStopWords: true })
 				const detail = rawRowOf(row, terms, { compact: false })
 				if (detail.scopeKind === SCOPE_PROJECT) detail.workspaceName = buildWorkspaceNameResolver(home, project)(detail.scopeKind, detail.scopeKey)
+				if (typeof store.citationsForRawIds === 'function') {
+					const factCite = store.citationsForRawIds([row.id], { activeOnly: true, factOnly: true }).get(row.id)
+					detail.factRefCount = factCite ? (Array.isArray(factCite.citingFacts) && factCite.citingFacts.length > 0 ? factCite.citingFacts.length : factCite.count) : 0
+					detail.citedFacts = factCite && Array.isArray(factCite.citingFacts) ? factCite.citingFacts.slice(0, 3) : []
+				}
 				return json({ ok: true, row: detail })
 			}
 			if (view === 'health') {
@@ -1871,6 +1962,7 @@ export function createPanelHandler(options = {}) {
 				const onlyChanged = params.get('onlyChanged') === '1' || params.get('onlyChanged') === 'true'
 				const includeDetail = params.get('includeDetail') === '1' || params.get('includeDetail') === 'true'
 				const detailId = (params.get('detailId') ?? '').trim()
+				const focusId = (params.get('focusId') ?? '').trim()
 				const work = () => {
 					const revision = databaseRevision(store)
 					if (cursor !== null && expectedRevision !== '' && expectedRevision !== revision) {
@@ -1904,9 +1996,25 @@ export function createPanelHandler(options = {}) {
 						...row,
 						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
 					}))
+					let focused = null
+					if (focusId !== '') {
+						focused = rows.find((row) => row.id === focusId) || null
+						if (!focused && typeof store.getFact === 'function') {
+							const loaded = store.getFact(focusId)
+							if (loaded) {
+								focused = {
+									...loaded,
+									workspaceName: resolveWsName(loaded.scopeKind, loaded.scopeKey),
+								}
+								if (offset === 0 && cursor === null) {
+									rows.unshift(focused)
+								}
+							}
+						}
+					}
 					let detail = null
-					if (includeDetail && rows.length > 0) {
-						const target = (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
+					if (includeDetail && (rows.length > 0 || focused)) {
+						const target = focused || (detailId !== '' && rows.find((row) => row.id === detailId)) || rows[0]
 						detail = factDetailOf(store, target)
 					}
 					return {
@@ -1982,7 +2090,7 @@ export function createPanelHandler(options = {}) {
 				return json({
 					ok: true,
 					id,
-					row: digestListRowOf(digest, [], userRaw ? userRaw.text : null),
+					row: annotateDigestDrift([digestListRowOf(digest, [], userRaw ? userRaw.text : null)], projectFromCwd(cwd))[0],
 					turnRaws: safeTurnRaws.map(rawRowOf),
 				})
 			}
@@ -1991,7 +2099,7 @@ export function createPanelHandler(options = {}) {
 				const resolvedHome = home ?? resolveSoulHome()
 				const project = projectFromCwd(cwd)
 				if (params.get('paged') === '1') {
-					const page = await pagedDigestPage(store, params)
+					const page = await pagedDigestPage(store, params, project)
 					if (page.invalidScope) {
 						return json({ ok: false, code: 'invalid_scope', error: '无效的工作区标识' }, 400)
 					}
@@ -2090,21 +2198,10 @@ export function createPanelHandler(options = {}) {
 					limit,
 					offset,
 				})
-				const driftPaths = new Set()
-				for (const row of page.rows) {
-					const blobs = row.meta?.fileBlobs
-					if (blobs && typeof blobs === 'object' && !Array.isArray(blobs)) {
-						for (const p of Object.keys(blobs)) driftPaths.add(p)
-					}
-				}
-				const projectRoot = project?.root ?? null
-				const currentWorkingBlobs =
-					projectRoot && driftPaths.size > 0 ? captureGitFileBlobs(projectRoot, [...driftPaths]) : {}
-				const rows = page.rows.map((row, index) => {
-					const drift = computeCodeDrift(row, currentWorkingBlobs)
+				const annotated = annotateDigestDrift(page.rows, project)
+				const rows = annotated.map((row, index) => {
 					const out = {
 						...row,
-						codeDrifted: drift.drifted,
 						workspaceName: resolveWsName(row.scopeKind, row.scopeKey),
 					}
 					if (index === 0 && typeof store.getDigestTurnRaws === 'function') {
@@ -2117,6 +2214,7 @@ export function createPanelHandler(options = {}) {
 					ok: true,
 					rows,
 					total: page.total,
+					counts: rawCountsOf(store),
 					limit,
 					offset,
 					hasMore: offset + rows.length < page.total,
@@ -2207,6 +2305,7 @@ export function createPanelHandler(options = {}) {
 				scopeKey,
 				charCount: charCountOf(saved.content),
 				prevCharCount: charCountOf(before.content),
+				...buildTextWriteDiff(before.content, saved.content, before.exists),
 			})
 			if (file === 'soul' || file === 'soul.md' || file === 'identity' || file === 'identity.md') {
 				resetIdentityCache()
@@ -2228,6 +2327,12 @@ export function createPanelHandler(options = {}) {
 					},
 					'项目 MEMORY.md 已更新',
 				)
+			}
+			invalidateHealthCache()
+			if (typeof onResumeIndex === 'function') {
+				try {
+					onResumeIndex()
+				} catch {}
 			}
 			return json({ ok: true, muse: readMuseView(home, project, store) })
 		},
@@ -2284,6 +2389,7 @@ export function createPanelHandler(options = {}) {
 				scopeKey: loc.scopeKey ?? scopeKey,
 				charCount: charCountOf(saved.content),
 				prevCharCount: charCountOf(before.content),
+				...buildTextWriteDiff(before.content, saved.content, before.exists),
 			})
 			syncScopeFactsAndNotify(
 				store,
@@ -2294,6 +2400,12 @@ export function createPanelHandler(options = {}) {
 				},
 				'专题 ' + loc.topic + '.md 已更新',
 			)
+			invalidateHealthCache()
+			if (typeof onResumeIndex === 'function') {
+				try {
+					onResumeIndex()
+				} catch {}
+			}
 			return json({
 				ok: true,
 				topic: {
@@ -2346,6 +2458,7 @@ export function createPanelHandler(options = {}) {
 		'set-enabled': boolSettingOp('enabled', (s) => ({ enabled: s.enabled })),
 		'set-auto-record': boolSettingOp('autoRecord', (s) => ({ autoRecord: s.autoRecord })),
 		'set-proactive-recall': boolSettingOp('proactiveRecall'),
+		'set-proactive-rerank': boolSettingOp('proactiveRerankEnabled'),
 		'set-recall-preset': ({ body }) => {
 			if (!RECALL_PRESET_VALUES.includes(body.recallPreset)) {
 				return json({ ok: false, error: '无效的召回风格' }, 400)
@@ -2623,11 +2736,26 @@ export function createPanelHandler(options = {}) {
 			})
 		},
 		'restore-raw': ({ body, store }) => {
+			const restoreAll = body?.all === true
+			const ids = Array.isArray(body?.ids)
+				? body.ids.filter((x) => typeof x === 'string' && x.trim() !== '')
+				: []
+			if (restoreAll || ids.length > 0) {
+				if (typeof store.restoreRawsBatch === 'function') {
+					const res = store.restoreRawsBatch({ all: restoreAll, ids: restoreAll ? undefined : ids })
+					return json({ ok: true, restored: res.restored, raw: rawPageOf(store, new URLSearchParams()) })
+				}
+				let restored = 0
+				for (const itemId of ids) {
+					if (store.restoreRaw(itemId)) restored += 1
+				}
+				return json({ ok: true, restored, raw: rawPageOf(store, new URLSearchParams()) })
+			}
 			const id = typeof body.id === 'string' ? body.id : ''
 			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
 			const ok = store.restoreRaw(id)
 			if (!ok) return json({ ok: false, error: '无法恢复该条原话' }, 404)
-			return json({ ok: true, raw: rawPageOf(store, new URLSearchParams()) })
+			return json({ ok: true, restored: 1, raw: rawPageOf(store, new URLSearchParams()) })
 		},
 		'undo-forget': ({ body, store }) => {
 			const handle = typeof body.handle === 'string' ? body.handle : ''
@@ -2729,7 +2857,49 @@ export function createPanelHandler(options = {}) {
 			})
 		},
 		'purge-trash': ({ body, store }) => {
-			const res = store.purgeDeletedRawsDetailed({ all: true, detachDigestRefs: body?.detachDigestRefs !== false })
+			const dryRun = body?.dryRun === true
+			const includeCited = body?.includeCited === true
+			const detachDigestRefs = body?.detachDigestRefs !== false
+			const rawIds = Array.isArray(body?.ids)
+				? body.ids.filter((x) => typeof x === 'string' && x.trim() !== '')
+				: null
+			const hasIds = Array.isArray(body?.ids) && rawIds.length > 0
+			let trashDays = 30
+			let settingsBroken = false
+			try {
+				const s = readPanelSettings(home)
+				trashDays = Number.isInteger(s?.trashDays) && s.trashDays >= 0 ? s.trashDays : 30
+			} catch {
+				trashDays = null
+				settingsBroken = true
+			}
+			const res = store.purgeDeletedRawsDetailed({
+				all: !hasIds,
+				ids: hasIds ? rawIds : undefined,
+				includeCited,
+				detachDigestRefs,
+				dryRun,
+			})
+			if (dryRun) {
+				const citedCount = Number(res.citedCount ?? res.skippedCited ?? 0)
+				let citingFactCount = citedCount
+				if (hasIds && rawIds.length === 1 && citedCount > 0 && typeof store.citationsForRawIds === 'function') {
+					const info = store.citationsForRawIds(rawIds, { activeOnly: true, factOnly: true }).get(rawIds[0])
+					if (info) {
+						citingFactCount = Array.isArray(info.citingFacts) && info.citingFacts.length > 0 ? info.citingFacts.length : info.count
+					}
+				}
+				return json({
+					ok: true,
+					dryRun: true,
+					total: Number(res.total ?? 0),
+					purgeable: Number(res.purgeable ?? 0),
+					citedCount,
+					citingFactCount,
+					trashDays,
+					settingsBroken,
+				})
+			}
 			return json({
 				ok: true,
 				purged: res.removed,
@@ -3132,7 +3302,13 @@ export function createPanelHandler(options = {}) {
 				})
 			}
 			const mode = entry.kind === 'quick_note' ? 'append' : detail.mode
-			if (mode !== 'replace' && mode !== 'append' && mode !== 'upsert') {
+			const canRevertText =
+				mode === 'text' &&
+				typeof detail.prevText === 'string' &&
+				detail.prevText.trim() !== '' &&
+				typeof detail.postHash === 'string' &&
+				detail.postHash !== ''
+			if (mode !== 'replace' && mode !== 'append' && mode !== 'upsert' && !canRevertText) {
 				return json({ ok: false, error: '这条动态不支持撤回' }, 400)
 			}
 			const resolvedHome = home ?? resolveSoulHome()
@@ -3141,19 +3317,27 @@ export function createPanelHandler(options = {}) {
 			const current = readMuseFile(targetPath)
 			if (!current.exists) return json({ ok: false, error: '目标文档已不存在，没有撤回' }, 400)
 
-			const isReplace = mode === 'replace' || (mode === 'upsert' && typeof detail.oldText === 'string' && detail.oldText !== '')
-			const needle = isReplace ? detail.newText : detail.appendText
-			if (typeof needle !== 'string' || (isReplace ? needle === '' || typeof detail.oldText !== 'string' : needle.trim() === '')) {
-				return fail(isReplace ? '这条动态缺少可定位的改动内容，无法安全撤回' : '这条动态缺少可定位的追加内容，无法安全撤回')
+			let next = ''
+			if (canRevertText) {
+				if (hashDocumentText(current.content) !== detail.postHash) {
+					return json({ ok: false, code: 'conflict', error: '文档之后被改过，内容已变化，无法安全撤回' }, 409)
+				}
+				next = detail.prevText
+			} else {
+				const isReplace = mode === 'replace' || (mode === 'upsert' && typeof detail.oldText === 'string' && detail.oldText !== '')
+				const needle = isReplace ? detail.newText : detail.appendText
+				if (typeof needle !== 'string' || (isReplace ? needle === '' || typeof detail.oldText !== 'string' : needle.trim() === '')) {
+					return fail(isReplace ? '这条动态缺少可定位的改动内容，无法安全撤回' : '这条动态缺少可定位的追加内容，无法安全撤回')
+				}
+				const first = current.content.indexOf(needle)
+				if (first < 0) return fail(isReplace ? '文档之后被改过，找不到当时写入的内容，没有撤回' : '文档之后被改过，找不到当时追加的内容，没有撤回')
+				if (current.content.indexOf(needle, first + needle.length) >= 0) {
+					return fail('同样的内容在文档里出现了多处，无法确定撤回哪一处')
+				}
+				next = isReplace
+					? current.content.slice(0, first) + detail.oldText + current.content.slice(first + needle.length)
+					: (current.content.slice(0, first) + current.content.slice(first + needle.length)).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n'
 			}
-			const first = current.content.indexOf(needle)
-			if (first < 0) return fail(isReplace ? '文档之后被改过，找不到当时写入的内容，没有撤回' : '文档之后被改过，找不到当时追加的内容，没有撤回')
-			if (current.content.indexOf(needle, first + needle.length) >= 0) {
-				return fail('同样的内容在文档里出现了多处，无法确定撤回哪一处')
-			}
-			const next = isReplace
-				? current.content.slice(0, first) + detail.oldText + current.content.slice(first + needle.length)
-				: (current.content.slice(0, first) + current.content.slice(first + needle.length)).replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n'
 			if (next.trim() === '') return json({ ok: false, error: '撤回后整篇文档会变成空的，已拒绝' }, 400)
 
 			const saved = writeMuseFile(targetPath, next)
@@ -3162,6 +3346,27 @@ export function createPanelHandler(options = {}) {
 			if (entry.target === 'identity' || entry.target === 'soul') {
 				resetIdentityCache()
 				if (typeof onIdentitySaved === 'function') onIdentitySaved()
+			} else if (entry.target === 'global-memory' || entry.target.startsWith('topic:global:')) {
+				syncScopeFactsAndNotify(
+					store,
+					{ home: resolvedHome, scopeKind: SCOPE_PERSON, scopeKey: PERSON_SCOPE_KEY },
+					'已撤回全体记忆修改',
+				)
+			} else if (entry.target.startsWith('ws:') || entry.target.startsWith('topic:ws:')) {
+				const wsKey = entry.target.startsWith('ws:')
+					? entry.target.slice(3)
+					: entry.target.slice(9).split(':')[0]
+				if (wsKey) {
+					syncScopeFactsAndNotify(
+						store,
+						{ home: resolvedHome, scopeKind: SCOPE_PROJECT, scopeKey: wsKey },
+						'已撤回项目记忆修改',
+					)
+				}
+			}
+			invalidateHealthCache()
+			if (typeof onResumeIndex === 'function') {
+				try { onResumeIndex() } catch {}
 			}
 			return json({ ok: true, muse: readMuseView(home, project, store) })
 		},
