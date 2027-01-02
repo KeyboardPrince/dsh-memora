@@ -22,7 +22,6 @@ import { readPanelSettings, resetPanelSettingsCache, writePanelSettings } from '
 import { createPanelHandler } from '../src/panel.js'
 import { MEMORY_DELTA_SECTION, createStandingSnapshotCache } from '../src/session-cache.js'
 import { openStore } from '../src/store.js'
-import { CHUNK_READ_TEXT_SQL } from '../src/store-raw.js'
 import { buildSegmentedQuery, extractSearchTerms, tokenizeForIndex } from '../src/tokenize.js'
 
 function withTempHome(fn) {
@@ -786,21 +785,28 @@ test('P1-01 & P1-04 & P2-02: assemble->preStep delivers delta once, identical pr
 	})
 })
 
-test('P1-02: CHUNK_READ_TEXT_SQL reads distinct offset slices when rc.text is NULL', async () => {
+test('P1-02: listStagingChunkTargets reads distinct offset slices when rc.text is NULL', async () => {
 	await withTempHome(async (home) => {
 		const store = openStore(join(home, 'mind', 'mind.db'))
 		try {
 			const head = '开头段落'.repeat(60)
 			const mid = '中间段落'.repeat(60)
 			const tail = '尾部唯一标记TAIL_MARKER_999'
-			store.insertRaw({ text: head + mid + tail, role: 'user', sessionId: 's-chunk', seq: 1, ts: 1000 })
-			const rows = store.db
-				.prepare('SELECT rc.text AS rawText, ' + CHUNK_READ_TEXT_SQL + ' AS sliceText FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id ORDER BY rc.rowid ASC')
-				.all()
-			assert.ok(rows.length >= 2)
-			assert.equal(rows[0].rawText, null)
-			assert.notEqual(rows[0].sliceText, rows[rows.length - 1].sliceText)
-			assert.match(rows[rows.length - 1].sliceText, /TAIL_MARKER_999/)
+			const fullText = head + mid + tail
+			store.insertRaw({ text: fullText, role: 'user', sessionId: 's-chunk', seq: 1, ts: 1000 })
+			const rawChunks = store.listRawChunks(store.listStagingRawTargets()[0].id)
+			const targets = store.listStagingChunkTargets()
+			const byId = new Map(targets.map((row) => [row.id, row]))
+			const ordered = rawChunks.map((chunk) => byId.get(chunk.id)).filter(Boolean)
+			assert.ok(ordered.length >= 2)
+			assert.equal(new Set(targets.map((row) => row.id)).size, targets.length)
+			assert.equal(targets.length, ordered.length)
+			assert.notEqual(ordered[0].text, ordered[ordered.length - 1].text)
+			assert.match(ordered[ordered.length - 1].text, /TAIL_MARKER_999/)
+			for (const row of ordered) {
+				assert.ok(row.text.length > 0 && fullText.includes(row.text))
+			}
+			assert.ok(fullText.indexOf(ordered[0].text) < fullText.indexOf(ordered[ordered.length - 1].text))
 		} finally {
 			store.close()
 		}

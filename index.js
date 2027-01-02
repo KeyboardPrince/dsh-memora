@@ -1,7 +1,7 @@
 /** dsh-memora — host entry. */
 
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -24,9 +24,7 @@ import {
 	EMBED_MODEL_ENV,
 	EMBED_READY,
 	EMBED_TEXT_NORMALIZATION_VERSION,
-	buildModelFingerprint,
 	normalizeEmbedModelPreset,
-	resolveEmbedProfile,
 } from './src/embed-protocol.js'
 import {
 	createModelToolRegistrations,
@@ -51,12 +49,9 @@ import {
 } from './src/identity.js'
 import { createSessionBuffer, isInheritedForkEvent, isSubagentSession } from './src/ingest.js'
 import {
-	buildTopicAuxChunks,
 	ensureMuseFiles,
 	getStandingSourceStamp,
 	listTopicEntries,
-	listTopicMemories,
-	listWorkspaceTopicScopes,
 	readMuseFile,
 	renderMuseMemoryStanding,
 	resolveMusePaths,
@@ -96,7 +91,8 @@ import {
 } from './src/session-cache.js'
 import { SecretRefusedError, openStore } from './src/store.js'
 import { buildCompactionBridge, captureGitFileBlobs, createToolDigestBuffer } from './src/tool-digest.js'
-import { determineEpisodeAssignment, CHUNK_READ_TEXT_SQL } from './src/store-raw.js'
+import { determineEpisodeAssignment } from './src/store-raw.js'
+import { createVectorLifecycle } from './src/vector-lifecycle.js'
 
 const defineTool = await resolveDefineTool()
 
@@ -124,82 +120,7 @@ export const COMPACTION_EVENT_TYPES = new Set([
 export const EMBED_BACKFILL_LIMIT = 200
 export const EMBED_BACKFILL_SLICE = 32
 
-/** Backfill `aux_vec` embeddings for all `mem_fact` rows (active and historical). */
-export async function backfillFactAuxEmbeddings({
-	db,
-	store,
-	embedPassage,
-	pageSize = 200,
-	sliceSize = EMBED_BACKFILL_SLICE,
-	shouldContinue = null,
-} = {}) {
-	if (!db || !store || typeof embedPassage !== 'function' || typeof store.upsertAuxEmbedding !== 'function') {
-		return 0
-	}
-	const hashText = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
-	const limit = Math.max(1, Number.isInteger(pageSize) ? pageSize : 200)
-	const batch = Math.max(1, Number.isInteger(sliceSize) ? sliceSize : EMBED_BACKFILL_SLICE)
-	let indexed = 0
-	let cursor = 0
-	for (;;) {
-		if (typeof shouldContinue === 'function' && !shouldContinue()) break
-		let rows = []
-		try {
-			rows = db
-				.prepare(
-					`SELECT f.rowid AS _rowid, f.id, f.scope_kind AS scopeKind, f.scope_key AS scopeKey, f.summary, f.event_ts AS ts
-					FROM mem_fact f
-					WHERE f.rowid > ?
-					ORDER BY f.rowid ASC LIMIT ?`,
-				)
-				.all(cursor, limit)
-		} catch {
-			break
-		}
-		if (rows.length === 0) break
-		cursor = Number(rows[rows.length - 1]._rowid)
-		const pending = []
-		for (const f of rows) {
-			if (!f?.id || !f?.summary) continue
-			const textHash = hashText(f.summary)
-			const meta = typeof store.getAuxEmbeddingMeta === 'function' ? store.getAuxEmbeddingMeta('fact', f.id) : null
-			if (meta && meta.textHash === textHash) continue
-			pending.push({
-				refId: f.id,
-				scopeKind: f.scopeKind ?? SCOPE_PERSON,
-				scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY,
-				text: f.summary,
-				textHash,
-				ts: f.ts,
-			})
-		}
-		for (let i = 0; i < pending.length; i += batch) {
-			if (typeof shouldContinue === 'function' && !shouldContinue()) break
-			const slice = pending.slice(i, i + batch)
-			const vectors = await embedPassage(slice.map((item) => item.text)).catch(() => null)
-			if (!Array.isArray(vectors)) break
-			for (let j = 0; j < slice.length; j += 1) {
-				if (!vectors[j]) continue
-				try {
-					store.upsertAuxEmbedding({
-						refType: 'fact',
-						refId: slice[j].refId,
-						scopeKind: slice[j].scopeKind,
-						scopeKey: slice[j].scopeKey,
-						textHash: slice[j].textHash,
-						embedding: vectors[j],
-						ts: slice[j].ts,
-					})
-					indexed += 1
-				} catch {
-					// Ignore individual aux upsert failure.
-				}
-			}
-		}
-		if (rows.length < limit) break
-	}
-	return indexed
-}
+
 
 export { Config }
 
@@ -241,23 +162,10 @@ export function apply(ctx, config = {}) {
 	let accepting = true
 	let store = null
 	let museInitialized = false
-	let embedBackfillRunning = false
-	let embedBackfillPending = false
-	let modelFingerprintChecked = false
-	let stagingFailureCount = 0
-	const STAGING_MAX_FAILURES = 5
-	const rebuildState = {
-		rebuilding: false,
-		targetModel: null,
-		targetProfileKey: null,
-		targetFp: null,
-		doneCount: 0,
-		totalCount: 0,
-	}
+	let vectorModule = null
 	const dreamModelCache = createDreamModelCache(() => resolveLlm(ctx), { ttlMs: 60_000, timeoutMs: 3_000 })
 	const dreamInFlightByScope = new Map()
 
-	const sha1Hash = (text) => createHash('sha1').update(String(text ?? '')).digest('hex').slice(0, 16)
 	const safePanelSettings = () => {
 		try {
 			return readPanelSettingsCached()
@@ -361,21 +269,28 @@ export function apply(ctx, config = {}) {
 		onReady: () => {
 			if (!accepting) return
 			if (!memoryEnabled()) {
-				if (rebuildState.rebuilding) resetRebuildState()
+				vectorModule?.resetProgress()
 				return
 			}
 			if (!existsSync(resolveSoulDbPath())) return
 			try {
 				getStore()
-				scheduleEmbedBackfill()
+				vectorModule?.schedule()
 			} catch {
 				// Best-effort startup backfill resume.
 			}
 		},
 		onUnavailable: (message) => {
-			if (rebuildState.rebuilding) resetRebuildState()
+			vectorModule?.resetProgress()
 			logSafely(ctx.logger, 'warn', 'dsh-memora: 向量路未启用：' + message)
 		},
+	})
+
+	vectorModule = createVectorLifecycle({
+		getStore: () => store,
+		embedder,
+		logger: ctx.logger,
+		resolveHome: () => resolveSoulHome(),
 	})
 
 	const reranker = createReranker({
@@ -395,7 +310,7 @@ export function apply(ctx, config = {}) {
 	// proactive recall path. Returns null while `vec_staging` is rebuilding
 	// so search smoothly degrades to pure FTS5.
 	const embedQuery = async (text, opts = {}) => {
-		if (rebuildState.rebuilding || opts?.signal?.aborted) return null
+		if (vectorModule.isRebuilding() || opts?.signal?.aborted) return null
 		try {
 			const vectors = await embedder.embed([text], {
 				waitMs: 500,
@@ -412,7 +327,7 @@ export function apply(ctx, config = {}) {
 	// Returns [] while `vec_staging` is rebuilding so same-dimension model upgrades
 	// never mix vectors from two different embedding spaces; never throws.
 	const embedPassages = async (texts) => {
-		if (rebuildState.rebuilding) return []
+		if (vectorModule.isRebuilding()) return []
 		if (!Array.isArray(texts) || texts.length === 0) return []
 		try {
 			const vectors = await embedder.embed(texts, { waitMs: 1500, mode: 'passage' })
@@ -435,6 +350,7 @@ export function apply(ctx, config = {}) {
 	ctx.effect(() => {
 		return () => {
 			accepting = false
+			vectorModule.dispose()
 			for (const controller of dreamInFlightByScope.values()) {
 				try { controller.abort('plugin_unloaded') } catch {}
 			}
@@ -524,12 +440,12 @@ export function apply(ctx, config = {}) {
 		if (store !== null) return store
 		const opened = openStore(resolveSoulDbPath())
 		store = opened
-		modelFingerprintChecked = false
+		vectorModule.resetModelCheck()
 		ctx.effect(() => {
 			return () => {
 				if (store === opened) {
 					store = null
-					modelFingerprintChecked = false
+					vectorModule.resetModelCheck()
 				}
 				try {
 					opened.close()
@@ -540,554 +456,12 @@ export function apply(ctx, config = {}) {
 		}, 'dsh-soul: memory store')
 		runStoreHousekeeping(opened)
 		if (embedder.status().state === EMBED_READY) {
-			scheduleEmbedBackfill()
+			vectorModule.schedule()
 		}
 		return opened
 	}
 
-	const resetRebuildState = () => {
-		rebuildState.rebuilding = false
-		rebuildState.targetModel = null
-		rebuildState.targetProfileKey = null
-		rebuildState.targetFp = null
-		rebuildState.doneCount = 0
-		rebuildState.totalCount = 0
-	}
 
-	const countStagingTotalTargets = (opened) => {
-		let total = 0
-		try {
-			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL AND text IS NOT NULL').get()?.n ?? 0)
-		} catch {}
-		try {
-			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0').get()?.n ?? 0)
-		} catch {}
-		try {
-			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM mem_fact').get()?.n ?? 0)
-		} catch {}
-		try {
-			total += Number(opened.db.prepare('SELECT COUNT(*) AS n FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL').get()?.n ?? 0)
-		} catch {}
-		try {
-			const home = resolveSoulHome()
-			total += listTopicMemories(home).length
-			for (const ws of listWorkspaceTopicScopes(home)) {
-				total += listTopicMemories(home, { scopeKey: ws.scopeKey }).length
-			}
-		} catch {}
-		return total
-	}
-
-	const runStagingMigration = async (opened, targetFp, profile) => {
-		if (!accepting || opened === null) return
-		const previousTarget = opened.getEmbedTargetFingerprint?.()
-		if (previousTarget && previousTarget !== targetFp) {
-			try { opened.clearVecStaging?.() } catch {}
-		}
-		opened.setEmbedTargetFingerprint?.(targetFp)
-
-		const totalCount = countStagingTotalTargets(opened)
-		rebuildState.rebuilding = true
-		rebuildState.targetModel = profile.modelId
-		rebuildState.targetProfileKey = profile.key
-		rebuildState.targetFp = targetFp
-		rebuildState.totalCount = totalCount
-		rebuildState.doneCount = opened.countVecStaging?.() ?? 0
-
-		const stagedRaws = opened.listStagedIds?.('raw') ?? new Set()
-		const stagedChunks = opened.listStagedIds?.('chunk') ?? new Set()
-		const stagedFacts = opened.listStagedIds?.('fact') ?? new Set()
-		const stagedDigests = opened.listStagedIds?.('digest') ?? new Set()
-		const stagedTopics = opened.listStagedIds?.('topic') ?? new Set()
-
-		const flushStagingSlice = async (items, kind) => {
-			for (let i = 0; i < items.length; i += EMBED_BACKFILL_SLICE) {
-				if (!accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
-				const slice = items.slice(i, i + EMBED_BACKFILL_SLICE)
-				const vectors = await embedder.embed(slice.map((it) => it.text), { mode: 'passage' }).catch(() => null)
-				if (!Array.isArray(vectors) || !accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
-				const batch = []
-				for (let j = 0; j < slice.length; j += 1) {
-					const vec = vectors[j]
-					if ((!ArrayBuffer.isView(vec) && !Array.isArray(vec)) || vec.length === 0) return false
-					batch.push({
-						kind,
-						refId: slice[j].refId,
-						scopeKind: slice[j].scopeKind ?? null,
-						scopeKey: slice[j].scopeKey ?? null,
-						textHash: slice[j].textHash ?? null,
-						vector: vec,
-						ts: slice[j].ts ?? null,
-					})
-				}
-				if (batch.length > 0) {
-					rebuildState.doneCount += opened.upsertVecStagingBatch(batch)
-				}
-			}
-			return true
-		}
-
-		// 1. Live raws
-		const rawRows = []
-		try {
-			for (const r of opened.db.prepare('SELECT id, text, ts, scope_kind AS scopeKind, scope_key AS scopeKey FROM raw WHERE deleted_at IS NULL AND retired_at IS NULL AND text IS NOT NULL ORDER BY rowid ASC').all()) {
-				if (!r?.id || !r?.text || stagedRaws.has(r.id)) continue
-				rawRows.push({ refId: r.id, text: r.text, ts: r.ts, scopeKind: r.scopeKind, scopeKey: r.scopeKey })
-			}
-		} catch {}
-		if (!(await flushStagingSlice(rawRows, 'raw'))) return false
-
-		// 2. Embeddable chunks
-		const chunkRows = []
-		try {
-			for (const c of opened.db.prepare('SELECT rc.id, ' + CHUNK_READ_TEXT_SQL + ' AS text, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.deleted_at IS NULL AND r.retired_at IS NULL AND rc.skip_embed = 0 ORDER BY rc.rowid ASC').all()) {
-				if (!c?.id || !c?.text || stagedChunks.has(c.id)) continue
-				chunkRows.push({ refId: c.id, text: c.text, ts: c.ts, scopeKind: c.scopeKind, scopeKey: c.scopeKey })
-			}
-		} catch {}
-		if (!(await flushStagingSlice(chunkRows, 'chunk'))) return false
-
-		// 3. Facts
-		const factRows = []
-		try {
-			for (const f of opened.db.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts FROM mem_fact ORDER BY rowid ASC').all()) {
-				if (!f?.id || !f?.summary || stagedFacts.has(f.id)) continue
-				factRows.push({ refId: f.id, scopeKind: f.scopeKind ?? SCOPE_PERSON, scopeKey: f.scopeKey ?? PERSON_SCOPE_KEY, text: f.summary, textHash: sha1Hash(f.summary), ts: f.ts })
-			}
-		} catch {}
-		if (!(await flushStagingSlice(factRows, 'fact'))) return false
-
-		// 4. Digests
-		const digestRows = []
-		try {
-			for (const d of opened.db.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL ORDER BY rowid ASC').all()) {
-				if (!d?.id || !d?.summary || stagedDigests.has(d.id)) continue
-				const text = [d.taskHint, d.summary].filter(Boolean).join(' · ')
-				digestRows.push({ refId: d.id, scopeKind: d.scopeKind ?? SCOPE_PERSON, scopeKey: d.scopeKey ?? PERSON_SCOPE_KEY, text, textHash: sha1Hash(text), ts: d.ts })
-			}
-		} catch {}
-		if (!(await flushStagingSlice(digestRows, 'digest'))) return false
-
-		// 5. Topics (whole-topic for short notes, `##` section chunks with heading prefixes for long notes)
-		const topicRows = []
-		try {
-			const home = resolveSoulHome()
-			const scan = (topics, scopeKind, scopeKey) => {
-				for (const t of topics) {
-					const chunks = buildTopicAuxChunks({
-						topic: t.topic,
-						content: t.content,
-						scopeKind,
-						scopeKey,
-						updatedAt: t.updatedAt,
-					})
-					for (const chunk of chunks) {
-						if (stagedTopics.has(chunk.refId)) continue
-						topicRows.push({
-							refId: chunk.refId,
-							scopeKind,
-							scopeKey,
-							text: chunk.embedText,
-							textHash: sha1Hash(chunk.hashSource),
-							ts: chunk.ts,
-						})
-					}
-				}
-			}
-			scan(listTopicMemories(home), SCOPE_PERSON, PERSON_SCOPE_KEY)
-			for (const ws of listWorkspaceTopicScopes(home)) {
-				scan(listTopicMemories(home, { scopeKey: ws.scopeKey }), SCOPE_PROJECT, ws.scopeKey)
-			}
-		} catch {}
-		if (!(await flushStagingSlice(topicRows, 'topic'))) return false
-
-		// Commit atomically in one transaction and invalidate all caches.
-		if (!accepting || store !== opened || rebuildState.targetFp !== targetFp) return false
-		opened.commitVecStaging(targetFp)
-		resetRebuildState()
-		stagingFailureCount = 0
-		modelFingerprintChecked = true
-		return true
-	}
-
-	const checkModelFingerprint = async (opened) => {
-		if (modelFingerprintChecked || !accepting || opened === null) return
-		if (typeof opened.getModelFingerprint !== 'function' || typeof opened.setModelFingerprint !== 'function') {
-			modelFingerprintChecked = true
-			return
-		}
-		const probe = await embedder.embed(['dsh-memora'], { mode: 'passage' }).catch(() => null)
-		if (!Array.isArray(probe) || !probe[0] || !probe[0].length) return
-		const profile = embedder.profile()
-		const currentFp = buildModelFingerprint(profile, probe[0].length)
-		const storedFp = opened.getModelFingerprint()
-		if (!storedFp) {
-			opened.setModelFingerprint(currentFp)
-			resetRebuildState()
-			stagingFailureCount = 0
-			modelFingerprintChecked = true
-			return
-		}
-		if (storedFp !== currentFp) {
-			// Check if we can smoothly migrate via vec_staging
-			if (typeof opened.commitVecStaging === 'function' && typeof opened.upsertVecStagingBatch === 'function') {
-				logSafely(
-					ctx.logger,
-					'warn',
-					'dsh-memora: 向量模型指纹变更（' + storedFp + ' -> ' + currentFp + '），正在后台写入 vec_staging 平滑重建',
-				)
-				try {
-					const ok = await runStagingMigration(opened, currentFp, profile)
-					if (!ok) {
-						if (rebuildState.targetFp === currentFp) resetRebuildState()
-						stagingFailureCount += 1
-						if (stagingFailureCount >= STAGING_MAX_FAILURES) {
-							try { opened.setEmbedTargetFingerprint?.('') } catch {}
-							modelFingerprintChecked = true
-						}
-					}
-				} catch (error) {
-					if (rebuildState.targetFp === currentFp) resetRebuildState()
-					stagingFailureCount += 1
-					if (stagingFailureCount >= STAGING_MAX_FAILURES) {
-						try { opened.setEmbedTargetFingerprint?.('') } catch {}
-						modelFingerprintChecked = true
-					}
-					logSafely(ctx.logger, 'warn', 'dsh-memora: vec_staging 平滑迁移失败：' + errorForWarning(error))
-				}
-				return
-			}
-			// Fallback for lightweight mocks without vec_staging
-			logSafely(
-				ctx.logger,
-				'warn',
-				'dsh-memora: 向量模型指纹变更（' + storedFp + ' -> ' + currentFp + '），正在重建向量索引',
-			)
-			try {
-				opened.withTransaction?.(() => {
-					opened.db.exec('UPDATE raw SET embedding = NULL; UPDATE raw_chunk SET embedding = NULL; DELETE FROM aux_vec')
-					opened.setFullEmbedRebuildPending?.(true)
-				})
-				opened.setModelFingerprint(currentFp)
-				resetRebuildState()
-				stagingFailureCount = 0
-				modelFingerprintChecked = true
-			} catch (error) {
-				if (rebuildState.rebuilding) resetRebuildState()
-				logSafely(ctx.logger, 'warn', 'dsh-memora: 重置旧向量失败：' + errorForWarning(error))
-			}
-			return
-		}
-		resetRebuildState()
-		stagingFailureCount = 0
-		modelFingerprintChecked = true
-	}
-
-	const pruneOrphanTopicAuxVectors = (opened, home = resolveSoulHome()) => {
-		if (!accepting || opened === null || typeof opened.pruneTopicAuxEmbeddings !== 'function') {
-			return 0
-		}
-		const validTopicRefIds = new Set()
-		const scannedScopes = []
-		const scanTopicScope = (scopeKind, scopeKey) => {
-			try {
-				const topics =
-					scopeKind === SCOPE_PERSON
-						? listTopicMemories(home)
-						: listTopicMemories(home, { scopeKey })
-				for (const t of topics) {
-					const chunks = buildTopicAuxChunks({
-						topic: t.topic,
-						content: t.content,
-						scopeKind,
-						scopeKey,
-						updatedAt: t.updatedAt,
-					})
-					for (const chunk of chunks) validTopicRefIds.add(chunk.refId)
-				}
-				scannedScopes.push({ scopeKind, scopeKey })
-			} catch {
-				// Skip unreadable scope so its existing topic vectors are never wiped.
-			}
-		}
-		scanTopicScope(SCOPE_PERSON, PERSON_SCOPE_KEY)
-		const projectScopeKeys = new Set()
-		try {
-			for (const ws of listWorkspaceTopicScopes(home)) {
-				if (typeof ws?.scopeKey === 'string' && ws.scopeKey !== '') projectScopeKeys.add(ws.scopeKey)
-			}
-		} catch {
-			// Continue with scope keys discovered from aux_vec.
-		}
-		try {
-			const auxScopes = opened.db
-				.prepare("SELECT DISTINCT scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic' AND scope_kind = ?")
-				.all(SCOPE_PROJECT)
-			for (const row of auxScopes) {
-				if (typeof row?.scopeKey === 'string' && row.scopeKey !== '') projectScopeKeys.add(row.scopeKey)
-			}
-		} catch {
-			// Best-effort discovery of scopes whose last topic file was deleted externally.
-		}
-		for (const scopeKey of projectScopeKeys) {
-			scanTopicScope(SCOPE_PROJECT, scopeKey)
-		}
-		if (scannedScopes.length === 0) return 0
-		try {
-			return opened.pruneTopicAuxEmbeddings(validTopicRefIds, { scopes: scannedScopes })
-		} catch {
-			return 0
-		}
-	}
-
-	const syncAuxEmbeddings = async (opened) => {
-		if (
-			!accepting ||
-			opened === null ||
-			typeof opened.upsertAuxEmbedding !== 'function' ||
-			typeof opened.getAuxEmbeddingMeta !== 'function'
-		) {
-			return 0
-		}
-		const enqueueAux = (pending, refType, refId, scopeKind, scopeKey, text, ts, hashSource = text) => {
-			const textHash = sha1Hash(hashSource)
-			const meta = opened.getAuxEmbeddingMeta(refType, refId)
-			if (meta && meta.textHash === textHash) return
-			pending.push({ refType, refId, scopeKind, scopeKey, text, textHash, ts })
-		}
-		const flushPending = async (pending) => {
-			let indexed = 0
-			for (let i = 0; i < pending.length; i += EMBED_BACKFILL_SLICE) {
-				if (!accepting || store !== opened) break
-				const slice = pending.slice(i, i + EMBED_BACKFILL_SLICE)
-				const vectors = await embedder.embed(slice.map((item) => item.text), { mode: 'passage' }).catch(() => null)
-				if (!Array.isArray(vectors) || store !== opened) break
-				for (let j = 0; j < slice.length; j += 1) {
-					if (!vectors[j] || store !== opened) continue
-					try {
-						opened.upsertAuxEmbedding({
-							refType: slice[j].refType,
-							refId: slice[j].refId,
-							scopeKind: slice[j].scopeKind,
-							scopeKey: slice[j].scopeKey,
-							textHash: slice[j].textHash,
-							embedding: vectors[j],
-							ts: slice[j].ts,
-						})
-						indexed += 1
-					} catch {
-						// Ignore individual aux upsert failure.
-					}
-				}
-			}
-			return indexed
-		}
-		const pageSize = Math.max(200, EMBED_BACKFILL_LIMIT * 4)
-		let indexed = await backfillFactAuxEmbeddings({
-			db: opened.db,
-			store: opened,
-			embedPassage: (texts) => embedder.embed(texts, { mode: 'passage' }).catch(() => null),
-			pageSize,
-			sliceSize: EMBED_BACKFILL_SLICE,
-			shouldContinue: () => accepting && store === opened,
-		})
-		let cursor = 0
-		for (;;) {
-			let rows = []
-			try {
-				rows = opened.db
-					.prepare(
-						`SELECT d.rowid AS _rowid, d.id, d.scope_kind AS scopeKind, d.scope_key AS scopeKey, d.summary,
-							d.task_hint AS taskHint, d.ts
-						FROM tool_digest d
-						WHERE d.deleted_at IS NULL AND d.retired_at IS NULL AND d.rowid > ?
-						ORDER BY d.rowid ASC LIMIT ?`,
-					)
-					.all(cursor, pageSize)
-			} catch {
-				break
-			}
-			if (rows.length === 0) break
-			cursor = Number(rows[rows.length - 1]._rowid)
-			const pending = []
-			for (const d of rows) {
-				if (d?.id && d?.summary) enqueueAux(pending, 'digest', d.id, d.scopeKind ?? SCOPE_PERSON, d.scopeKey ?? PERSON_SCOPE_KEY, [d.taskHint, d.summary].filter(Boolean).join(' · '), d.ts)
-			}
-			indexed += await flushPending(pending)
-			if (rows.length < pageSize) break
-		}
-		const topicPending = []
-		const validTopicRefIds = new Set()
-		const scannedTopicScopes = []
-		try {
-			const home = resolveSoulHome()
-			const scanTopics = (scopeKind, scopeKey) => {
-				try {
-					const topics =
-						scopeKind === SCOPE_PERSON
-							? listTopicMemories(home)
-							: listTopicMemories(home, { scopeKey })
-					for (const t of topics) {
-						const chunks = buildTopicAuxChunks({
-							topic: t.topic,
-							content: t.content,
-							scopeKind,
-							scopeKey,
-							updatedAt: t.updatedAt,
-						})
-						for (const chunk of chunks) {
-							validTopicRefIds.add(chunk.refId)
-							enqueueAux(
-								topicPending,
-								'topic',
-								chunk.refId,
-								scopeKind,
-								scopeKey,
-								chunk.embedText,
-								chunk.ts,
-								chunk.hashSource,
-							)
-						}
-					}
-					scannedTopicScopes.push({ scopeKind, scopeKey })
-				} catch {
-					// Skip unreadable scope so its existing topic vectors are never wiped.
-				}
-			}
-			scanTopics(SCOPE_PERSON, PERSON_SCOPE_KEY)
-			const projectScopeKeys = new Set()
-			try {
-				for (const ws of listWorkspaceTopicScopes(home)) {
-					if (typeof ws?.scopeKey === 'string' && ws.scopeKey !== '') projectScopeKeys.add(ws.scopeKey)
-				}
-			} catch {
-				// Best-effort workspace scope listing.
-			}
-			try {
-				const auxScopes = opened.db
-					.prepare("SELECT DISTINCT scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic' AND scope_kind = ?")
-					.all(SCOPE_PROJECT)
-				for (const row of auxScopes) {
-					if (typeof row?.scopeKey === 'string' && row.scopeKey !== '') projectScopeKeys.add(row.scopeKey)
-				}
-			} catch {
-				// Best-effort discovery of scopes whose last topic file was deleted externally.
-			}
-			for (const scopeKey of projectScopeKeys) {
-				scanTopics(SCOPE_PROJECT, scopeKey)
-			}
-		} catch {
-			// Best-effort topic scan.
-		}
-		indexed += await flushPending(topicPending)
-		if (scannedTopicScopes.length > 0 && accepting && store === opened && typeof opened.pruneTopicAuxEmbeddings === 'function') {
-			try {
-				opened.pruneTopicAuxEmbeddings(validTopicRefIds, { scopes: scannedTopicScopes })
-			} catch {
-				// Best-effort orphan topic section vector cleanup.
-			}
-		}
-		return indexed
-	}
-
-	const scheduleEmbedBackfill = () => {
-		if (!accepting) return
-		if (embedBackfillRunning) {
-			embedBackfillPending = true
-			return
-		}
-		embedBackfillRunning = true
-		void (
-			(async () => {
-				try {
-					do {
-						embedBackfillPending = false
-						const opened = store
-						if (!accepting || opened === null) break
-						await checkModelFingerprint(opened)
-						if (!accepting || store !== opened || rebuildState.rebuilding) break
-						let embeddedThisPass = 0
-						let hitLimit = false
-						let hadBackfillFailure = false
-
-						const backfillRows = async (rows, writeBatch, resetOnAbort) => {
-							if (rows.length >= EMBED_BACKFILL_LIMIT) hitLimit = true
-							for (let i = 0; i < rows.length; i += EMBED_BACKFILL_SLICE) {
-								if (!accepting || store !== opened) {
-									hadBackfillFailure = true
-									break
-								}
-								const slice = rows.slice(i, i + EMBED_BACKFILL_SLICE)
-								const vectors = await embedder.embed(slice.map((row) => row.text), { mode: 'passage' })
-								if (!Array.isArray(vectors)) {
-									hadBackfillFailure = true
-									if (resetOnAbort) embeddedThisPass = 0
-									break
-								}
-								const pairs = []
-								for (let j = 0; j < slice.length; j += 1) {
-									if (vectors[j]) pairs.push({ id: slice[j].id, vector: vectors[j] })
-									else hadBackfillFailure = true
-								}
-								if (pairs.length > 0 && store === opened) {
-									try {
-										embeddedThisPass += writeBatch(pairs)
-									} catch {
-										hadBackfillFailure = true
-									}
-								}
-							}
-						}
-
-						const fullRebuild = opened.isFullEmbedRebuildPending?.() === true
-						const backfillOpts = {
-							limit: EMBED_BACKFILL_LIMIT,
-							coldDays: 0,
-						}
-
-						await backfillRows(
-							opened.listRawWithoutEmbedding(backfillOpts),
-							(pairs) => opened.setRawEmbeddingsBatch(pairs),
-							true,
-						)
-						if (accepting && store === opened && typeof opened.listRawChunksWithoutEmbedding === 'function') {
-							await backfillRows(
-								opened.listRawChunksWithoutEmbedding(backfillOpts),
-								(pairs) => opened.setRawChunkEmbeddingsBatch(pairs),
-								false,
-							)
-						}
-
-						if (accepting && store === opened) {
-							await syncAuxEmbeddings(opened)
-						}
-
-						// Continue draining if there may be more rows/chunks past EMBED_BACKFILL_LIMIT.
-						if (hitLimit && embeddedThisPass > 0 && accepting && store === opened) {
-							embedBackfillPending = true
-						} else if (fullRebuild && !hitLimit && !hadBackfillFailure && accepting && store === opened) {
-							try {
-								const remainingRaw = opened.listRawWithoutEmbedding({ limit: 1, coldDays: 0 }).length
-								const remainingChunks =
-									typeof opened.listRawChunksWithoutEmbedding === 'function'
-										? opened.listRawChunksWithoutEmbedding({ limit: 1, coldDays: 0 }).length
-										: 0
-								if (remainingRaw === 0 && remainingChunks === 0) {
-									opened.setFullEmbedRebuildPending?.(false)
-								}
-							} catch {
-								// Best-effort clear of rebuild flag.
-							}
-						}
-					} while (embedBackfillPending && accepting)
-				} catch (error) {
-					logSafely(ctx.logger, 'warn', 'dsh-memora: embedding backfill failed: ' + errorForWarning(error))
-				} finally {
-					embedBackfillRunning = false
-				}
-			})()
-		)
-	}
 
 	// Idle silent maintenance: after a few quiet minutes, sync derived ledgers and
 	// indexes once per idle window. Runs derived upkeep and, when autoConsolidate is enabled, snapshot-backed low-risk consolidation.
@@ -1111,10 +485,10 @@ export function apply(ctx, config = {}) {
 					autoConsolidate: autoMaintenanceEnabled(),
 					budgetConfig,
 					onResumeIndex: () => {
-						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
+						if (embedder.status().state === EMBED_READY) vectorModule.schedule()
 					},
 				})
-				pruneOrphanTopicAuxVectors(opened, resolveSoulHome())
+				vectorModule.pruneOrphanTopics()
 			} catch (error) {
 				logSafely(ctx.logger, 'warn', 'dsh-memora: idle maintenance failed: ' + errorForWarning(error))
 			}
@@ -1593,7 +967,7 @@ export function apply(ctx, config = {}) {
 		for (const { error } of batchResult.failed) {
 			logSafely(ctx.logger, 'warn', 'dsh-memora: 写原话失败：' + errorForWarning(error))
 		}
-		if (batchResult.inserted.length > 0) scheduleEmbedBackfill()
+		if (batchResult.inserted.length > 0) vectorModule.schedule()
 		return batchResult.inserted
 	}
 
@@ -1637,7 +1011,7 @@ export function apply(ctx, config = {}) {
 			const windowVectors = new Array(windows.length).fill(null)
 			const recallDeadlineAt = Date.now() + effectiveRecallBudgetMs()
 			const remainingRecallMs = () => Math.max(0, recallDeadlineAt - Date.now())
-			if (opened !== null && !rebuildState.rebuilding && embedder.status().state === EMBED_READY && windows.length > 0) {
+			if (opened !== null && !vectorModule.isRebuilding() && embedder.status().state === EMBED_READY && windows.length > 0) {
 				if (windows.length <= 1) {
 					const embedWait = Math.min(remainingRecallMs(), 120)
 					const vecs = embedWait > 0 ? await embedder.embed(windows, { waitMs: embedWait, mode: 'query' }).catch(() => null) : null
@@ -1665,7 +1039,7 @@ export function apply(ctx, config = {}) {
 			const useRerank =
 				proactiveRerankEnabled() &&
 				opened !== null &&
-				!rebuildState.rebuilding &&
+				!vectorModule.isRebuilding() &&
 				embedder.status().state === EMBED_READY &&
 				reranker.status().state !== RERANK_UNAVAILABLE
 			const profile = recallProfile(recallPreset)
@@ -2211,7 +1585,7 @@ export function apply(ctx, config = {}) {
 								}
 							}
 						}
-						if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
+						if (embedder.status().state === EMBED_READY) vectorModule.schedule()
 					} catch (error) {
 						logSafely(ctx.logger, 'warn', 'dsh-memora: 写工程摘要失败：' + errorForWarning(error))
 					}
@@ -2274,7 +1648,7 @@ export function apply(ctx, config = {}) {
 		if (auxBackfillTimer !== null) return
 		auxBackfillTimer = setTimeout(() => {
 			auxBackfillTimer = null
-			if (accepting) scheduleEmbedBackfill()
+			if (accepting) vectorModule.schedule()
 		}, 2000)
 		if (typeof auxBackfillTimer.unref === 'function') auxBackfillTimer.unref()
 	}
@@ -2446,7 +1820,7 @@ export function apply(ctx, config = {}) {
 							closeStore: () => {
 								const current = store
 								store = null
-								modelFingerprintChecked = false
+								vectorModule.resetModelCheck()
 								if (current !== null) {
 									try {
 										current.close()
@@ -2458,7 +1832,7 @@ export function apply(ctx, config = {}) {
 							reopenStore: () => {
 								if (!accepting) return
 								store = null
-								modelFingerprintChecked = false
+								vectorModule.resetModelCheck()
 								try {
 									getStore()
 								} catch (error) {
@@ -2470,7 +1844,7 @@ export function apply(ctx, config = {}) {
 							embedPassages,
 							getMinSimilarity: currentMinSimilarity,
 							onResumeIndex: () => {
-								if (embedder.status().state === EMBED_READY) scheduleEmbedBackfill()
+								if (embedder.status().state === EMBED_READY) vectorModule.schedule()
 							},
 							getSessionRecall,
 							getSessionMode,
@@ -2480,10 +1854,7 @@ export function apply(ctx, config = {}) {
 								embedder.warm()
 								return {
 									...embedder.status(),
-									rebuilding: rebuildState.rebuilding,
-									targetModel: rebuildState.targetModel,
-									doneCount: rebuildState.doneCount,
-									totalCount: rebuildState.totalCount,
+									...vectorModule.status(),
 									rerank: reranker.status(),
 								}
 							},

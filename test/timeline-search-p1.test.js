@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { backfillFactAuxEmbeddings } from '../index.js'
+import { createVectorLifecycle } from '../src/vector-lifecycle.js'
 import { createModelToolRegistrations, parseTimeBound } from '../src/host-tools.js'
 import { PANEL_ROUTE, createPanelHandler } from '../src/panel.js'
 import { PERSON_SCOPE_KEY, SCOPE_PERSON, SCOPE_PROJECT, scopeForRoot } from '../src/scope.js'
@@ -234,9 +234,13 @@ test('aux_vec lifecycle retains historical fact vectors across pruneStaleAuxEmbe
 	})
 })
 
-test('exported backfillFactAuxEmbeddings rebuilds both active and historical fact aux_vec rows after wipe', async () => {
+test('vector lifecycle runOnce rebuilds both active and historical fact aux_vec rows after wipe', async () => {
 	const nowMs = Date.UTC(2026, 11, 22, 12, 0, 0)
-	await withTempHarness(nowMs, { projectRoot: '/repo/alpha' }, async ({ store, projectScope }) => {
+	const dir = mkdtempSync(join(tmpdir(), 'dsh-memora-fact-aux-'))
+	const home = join(dir, 'home')
+	const store = openStore(join(dir, 'test.sqlite'), { now: () => nowMs })
+	try {
+		const projectScope = scopeForRoot('/repo/alpha')
 		const factA = store.upsertFact({
 			scopeKind: projectScope.kind,
 			scopeKey: projectScope.key,
@@ -257,18 +261,32 @@ test('exported backfillFactAuxEmbeddings rebuilds both active and historical fac
 			eventTs: nowMs - 5 * DAY_MS,
 			validFrom: nowMs - 5 * DAY_MS,
 		})
-		store.db.prepare('DELETE FROM aux_vec').run()
+		store.upsertAuxEmbedding({ refType: 'fact', refId: factA.id, scopeKind: projectScope.kind, scopeKey: projectScope.key, embedding: basisVec(1), ts: nowMs })
+		store.upsertAuxEmbedding({ refType: 'fact', refId: factB.id, scopeKind: projectScope.kind, scopeKey: projectScope.key, embedding: basisVec(2), ts: nowMs })
+		store.deleteAuxEmbedding('fact', factA.id)
+		store.deleteAuxEmbedding('fact', factB.id)
+		assert.equal(store.getAuxEmbeddingMeta('fact', factA.id), null)
+		assert.equal(store.getAuxEmbeddingMeta('fact', factB.id), null)
 
-		const count = await backfillFactAuxEmbeddings({
-			db: store.db,
-			store,
-			embedPassage: async (texts) => texts.map((_, idx) => basisVec(idx)),
-			pageSize: 10,
+		const lifecycle = createVectorLifecycle({
+			getStore: () => store,
+			embedder: {
+				embed: async (texts) => texts.map((_, idx) => basisVec(idx)),
+				status: () => ({ state: 'ready' }),
+				profile: () => ({ modelId: 'fake-fact-aux', key: 'test' }),
+			},
+			resolveHome: () => home,
 		})
-		assert.equal(count, 2)
-		assert.ok(store.getAuxEmbeddingMeta('fact', factA.id) !== null)
-		assert.ok(store.getAuxEmbeddingMeta('fact', factB.id) !== null)
-	})
+		await lifecycle.runOnce()
+
+		const metaA = store.getAuxEmbeddingMeta('fact', factA.id)
+		const metaB = store.getAuxEmbeddingMeta('fact', factB.id)
+		assert.ok(metaA !== null && typeof metaA.textHash === 'string' && metaA.textHash.length > 0)
+		assert.ok(metaB !== null && typeof metaB.textHash === 'string' && metaB.textHash.length > 0)
+	} finally {
+		store.close()
+		rmSync(dir, { recursive: true, force: true })
+	}
 })
 
 test('as_of and include_history support pure-semantic recall, scope-qualified history chains, maxTs context fence, and time-range validation', async () => {

@@ -175,7 +175,7 @@ const TOPIC_HEAT_WINDOW_MS = 7 * 86_400_000
 const TOPIC_HEAT_MAX_KEYS = 200
 const TOPIC_HEAT_MAX_PER_KEY = 200
 const EXCERPT_MAX_CHARS = 380
-export const CHUNK_READ_TEXT_SQL =
+const CHUNK_READ_TEXT_SQL =
 	'COALESCE(rc.text, substr(r.text, rc.char_start + 1, rc.char_end - rc.char_start))'
 
 function clipExcerpt(text, maxChars = EXCERPT_MAX_CHARS) {
@@ -2153,6 +2153,49 @@ export function createRawMethods({
 		return written
 	}
 
+	function listStagingRawTargets() {
+		return prepare(
+			'SELECT id, text, ts, scope_kind AS scopeKind, scope_key AS scopeKey FROM raw WHERE ' +
+				LIVE_FILTER + ' AND text IS NOT NULL ORDER BY rowid ASC',
+		).all()
+	}
+
+	function listStagingChunkTargets() {
+		return prepare(
+			'SELECT rc.id AS id, ' + CHUNK_READ_TEXT_SQL + ' AS text, r.ts AS ts, r.scope_kind AS scopeKind, r.scope_key AS scopeKey' +
+				' FROM raw_chunk rc JOIN raw r ON r.id = rc.raw_id WHERE r.' + LIVE_FILTER +
+				' AND rc.skip_embed = 0 ORDER BY rc.rowid ASC',
+		).all()
+	}
+
+	function listFactAuxRows(options = {}) {
+		const afterRowid = Number.isFinite(options.afterRowid) ? options.afterRowid : 0
+		const sql =
+			'SELECT rowid AS rowid, id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, event_ts AS ts' +
+			' FROM mem_fact WHERE rowid > ? ORDER BY rowid ASC'
+		if (Number.isFinite(options.limit) && options.limit > 0) {
+			return prepare(sql + ' LIMIT ?').all(afterRowid, Math.floor(options.limit))
+		}
+		return prepare(sql).all(afterRowid)
+	}
+
+	function listAuxDigestRows(options = {}) {
+		const afterRowid = Number.isFinite(options.afterRowid) ? options.afterRowid : 0
+		const sql =
+			'SELECT rowid AS rowid, id, scope_kind AS scopeKind, scope_key AS scopeKey, summary, task_hint AS taskHint, ts' +
+			' FROM tool_digest WHERE deleted_at IS NULL AND retired_at IS NULL AND rowid > ? ORDER BY rowid ASC'
+		if (Number.isFinite(options.limit) && options.limit > 0) {
+			return prepare(sql + ' LIMIT ?').all(afterRowid, Math.floor(options.limit))
+		}
+		return prepare(sql).all(afterRowid)
+	}
+
+	function listAuxTopicScopeKeys() {
+		return prepare("SELECT DISTINCT scope_key AS scopeKey FROM aux_vec WHERE ref_type = 'topic' AND scope_kind = ?")
+			.all(SCOPE_PROJECT)
+			.map((row) => row.scopeKey)
+	}
+
 	function listRawChunks(rawId) {
 		if (typeof rawId !== 'string' || rawId === '') return []
 		return prepare(
@@ -3755,6 +3798,11 @@ export function createRawMethods({
 		listRawChunksWithoutEmbedding,
 		setRawChunkEmbeddingsBatch,
 		listRawChunks,
+		listStagingRawTargets,
+		listStagingChunkTargets,
+		listFactAuxRows,
+		listAuxDigestRows,
+		listAuxTopicScopeKeys,
 		upsertAuxEmbedding,
 		deleteAuxEmbedding,
 		pruneTopicAuxEmbeddings,
