@@ -18,7 +18,7 @@
  *
  * Usage:
  *   node scripts/training/synth-ce-dataset.mjs --limit 5 --out %TEMP%\ce_sample.jsonl
- *   node scripts/training/synth-ce-dataset.mjs --limit 160 --concurrency 6 --out D:\ce_train.jsonl
+ *   node scripts/training/synth-ce-dataset.mjs --model workbuddy-ai/deepseek-v4.1-flash --limit 160 --variant-start 2 --variants 2 --concurrency 6 --out D:\ce_train.jsonl
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -150,13 +150,14 @@ Return ONLY valid JSON with this exact schema (no markdown explanation):
 }`
 }
 
-async function callLLM({ url, model, apiKey, prompt, retries = 3 }) {
+async function callLLM({ url, model, apiKey, prompt, retries = 4 }) {
 	const endpoint = `${url.replace(/\/+$/, '')}/chat/completions`
 	let lastErr = null
 	for (let attempt = 1; attempt <= retries; attempt += 1) {
 		try {
 			const res = await fetch(endpoint, {
 				method: 'POST',
+				signal: AbortSignal.timeout(180000),
 				headers: {
 					'Content-Type': 'application/json',
 					...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -181,7 +182,7 @@ async function callLLM({ url, model, apiKey, prompt, retries = 3 }) {
 			return parsed
 		} catch (err) {
 			lastErr = err
-			await new Promise((r) => setTimeout(r, 800 * attempt))
+			await new Promise((r) => setTimeout(r, 1200 * attempt))
 		}
 	}
 	throw lastErr
@@ -241,6 +242,20 @@ async function runDedupe(rawPath, cleanPath, threshold = 0.72) {
 	for (const c of v2.hardNegatives || []) blacklistTexts.push(c.prompt)
 	for (const f of v2.corpus?.facts || []) blacklistTexts.push(`${f.subject} · ${f.predicate}：${f.object}`)
 
+	// Unified 466-case holdout (superset of gate + expansion + xl) must stay unseen too.
+	const unified = JSON.parse(readFileSync(new URL('../../test/fixtures/proactive-unified-bench.json', import.meta.url), 'utf8'))
+	for (const list of [unified.positives, unified.hardNegatives, unified.genericControls, unified.cognitiveTraps]) {
+		for (const c of list || []) if (c.prompt) blacklistTexts.push(c.prompt)
+	}
+	for (const f of unified.corpus?.facts || []) blacklistTexts.push(`${f.subject} · ${f.predicate}：${f.object}`)
+	for (const t of unified.corpus?.topics || []) {
+		blacklistTexts.push(`${t.topic} · ${t.content}`)
+		for (const line of String(t.content || '').split(/\r?\n/)) {
+			const cleanLine = line.replace(/^[#*\-\s]+/, '').trim()
+			if (cleanLine.length >= 6) blacklistTexts.push(`${t.topic} · ${cleanLine}`)
+		}
+	}
+
 	const emb = await createEvalEmbedder({ requireRealModel: true })
 	const blVecs = []
 	for (const txt of blacklistTexts) {
@@ -297,6 +312,7 @@ async function main() {
 	const apiKey = flagValue(argv, '--api-key') || DEFAULT_KEY
 	const limit = Number(flagValue(argv, '--limit') || DOMAINS.length)
 	const variants = Math.max(1, Number(flagValue(argv, '--variants') || 1))
+	const variantStart = Math.max(0, Number(flagValue(argv, '--variant-start') || 0))
 	const concurrency = Math.max(1, Number(flagValue(argv, '--concurrency') || 4))
 	const outPath = resolve(flagValue(argv, '--out') || join(tmpdir(), 'memora_ce_synth_raw.jsonl'))
 	const cleanPath = resolve(flagValue(argv, '--clean-out') || outPath.replace(/\.jsonl$/i, '.clean.jsonl'))
@@ -320,7 +336,8 @@ async function main() {
 
 		const tasks = []
 		const selected = DOMAINS.slice(0, Math.min(limit, DOMAINS.length))
-		for (let v = 0; v < variants; v += 1) {
+		for (let vi = 0; vi < variants; vi += 1) {
+			const v = variantStart + vi
 			for (const [domainName, lang] of selected) {
 				if (!doneKeys.has(`${domainName}::${v}`)) {
 					tasks.push({ domainName, lang, variantIdx: v })

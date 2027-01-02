@@ -114,8 +114,20 @@ def load_clean_synth_groups(path: Path, teacher_map: dict):
     return groups, dropped_extreme
 
 
-def build_pruned_l12_ce():
-    v3_tok = AutoTokenizer.from_pretrained(V3_TOKENIZER_REPO)
+def build_pruned_l12_ce(tokenizer_dir=None, init_checkpoint=None):
+    v3_tok = AutoTokenizer.from_pretrained(tokenizer_dir or V3_TOKENIZER_REPO)
+    if init_checkpoint:
+        # Warm-start: build the pruned 12L student directly from a local export config,
+        # avoiding any base-model download; weights come from --init-checkpoint.
+        pruned_cfg = AutoConfig.from_pretrained(tokenizer_dir or V3_TOKENIZER_REPO)
+        pruned_cfg.vocab_size = len(v3_tok)
+        pruned_cfg.num_labels = 1
+        pruned_cfg.id2label = {0: "LABEL_0"}
+        pruned_cfg.label2id = {"LABEL_0": 0}
+        pruned_cfg._attn_implementation = "eager"
+        student = AutoModelForSequenceClassification.from_config(pruned_cfg)
+        print(f"Built local student config from {tokenizer_dir} for warm start")
+        return student, pruned_cfg, v3_tok
     base_tok = AutoTokenizer.from_pretrained(BASE_CE_MODEL)
     base_model = AutoModelForSequenceClassification.from_pretrained(BASE_CE_MODEL, dtype=torch.float32)
 
@@ -153,6 +165,8 @@ def build_pruned_l12_ce():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--synth", required=True)
+    parser.add_argument("--tokenizer-dir", default="")
+    parser.add_argument("--init-checkpoint", default="")
     parser.add_argument("--teacher-cache", default="")
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--export-dir", required=True)
@@ -192,7 +206,11 @@ def main():
         f"| val={len(val_groups)} groups (allNeg={sum(1 for g in val_groups if g.get('all_negative'))})"
     )
 
-    student, stu_cfg, v3_tok = build_pruned_l12_ce()
+    student, stu_cfg, v3_tok = build_pruned_l12_ce(args.tokenizer_dir, args.init_checkpoint)
+    if args.init_checkpoint:
+        init_sd = torch.load(args.init_checkpoint, map_location="cpu", weights_only=True)
+        missing, unexpected = student.load_state_dict(init_sd, strict=False)
+        print(f"Warm-start from {args.init_checkpoint} (missing={len(missing)}, unexpected={len(unexpected)})")
     # Freeze word_embeddings to protect pretrained bilingual alignment
     student.roberta.embeddings.word_embeddings.weight.requires_grad = False
     student = student.cuda()
