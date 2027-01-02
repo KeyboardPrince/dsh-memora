@@ -16,6 +16,7 @@ import {
 	focusExcerptOneLine,
 	formatRecallInjection,
 	hasConflictingTechEntity,
+	hasUnmatchedConfigKey,
 	isFactAlreadyStatedInPrompt,
 	shouldProactiveRecall,
 } from '../src/proactive.js'
@@ -637,6 +638,16 @@ describe('Task 6: numeric redundancy suppression and competitor entity guards', 
 		assert.equal(hasConflictingTechEntity('RabbitMQ 死信队列保留时间怎么配？', 'Kafka order topic retention 7 days'), true)
 		assert.equal(hasConflictingTechEntity('What eviction policy is configured on our Redis session nodes?', 'Redis eviction policy volatile-lru'), false)
 		assert.equal(hasConflictingTechEntity('How does Nginx keep idle upstream connections alive?', 'Nginx upstream keepalive 65s'), false)
+	})
+
+	it('hasUnmatchedConfigKey drops candidates that never mention the explicit config key named in the prompt', () => {
+		assert.equal(hasUnmatchedConfigKey('Nginx 的 client_body_timeout 超时时间配了多少秒？', 'Nginx upload body limit 25MB via client_max_body_size'), true)
+		assert.equal(hasUnmatchedConfigKey('Nginx 的 client_body_timeout 超时时间配了多少秒？', 'Nginx client_body_timeout 60s'), false)
+		assert.equal(hasUnmatchedConfigKey('Kafka max.message.bytes 配了多少？', 'Kafka consumer poll batch 250 records'), true)
+		assert.equal(hasUnmatchedConfigKey('Kafka max.message.bytes 配了多少？', 'Kafka max.message.bytes=1048576'), false)
+		// Natural hyphenated prose and method calls are not config keys.
+		assert.equal(hasUnmatchedConfigKey('How many days of WAL for Postgres point-in-time recovery?', 'WAL archive retention 14 days'), false)
+		assert.equal(hasUnmatchedConfigKey('I call client.charge(req) in the wrapper', 'gRPC billing service deadline 3s'), false)
 	})
 
 	it('buildProactiveRecall applies both guards end-to-end on stored facts', () => {

@@ -10,11 +10,12 @@ export const RERANK_UNAVAILABLE = 'unavailable'
 
 /** Default bilingual micro Cross-Encoder (12L x 384d, 35k vocab, 35.8 MB QUInt8, calibrated to 0.50). */
 export const DEFAULT_RERANK_MODEL_ID = 'asuka812378/bilingual-reranker-small-zh-en-v1'
+
 export const DEFAULT_RERANK_DTYPE = 'q8'
 export const DEFAULT_RERANK_MAX_LEN = 192
 export const DEFAULT_RERANK_THREADS = 4
 export const DEFAULT_RERANK_IDLE_MS = 30 * 60 * 1000
-export const DEFAULT_RERANK_WARM_WAIT_MS = 120
+export const DEFAULT_RERANK_WARM_WAIT_MS = 450
 export const DEFAULT_RERANK_COLD_WAIT_MS = 1200
 
 /** Environment variable names shared between host supervisor and worker process. */
@@ -33,32 +34,41 @@ export function rerankProfileForPreset(preset) {
 		return {
 			preset: p,
 			keepTh: 0.25,
-			strongLexKeepTh: 0.08,
+			strongLexKeepTh: 0.16,
 			rescueTh: 0.65,
 			rescueMultiRatio: 0.88,
 			minAuxSim: 0.42,
-			maxPairs: 8,
+			maxPairs: 16,
+			peerKeepRatio: 0.65,
+			topGapAbstain: 0.08,
 		}
 	}
 	if (p === 'active') {
 		return {
 			preset: p,
 			keepTh: 0.12,
-			strongLexKeepTh: 0.05,
+			strongLexKeepTh: 0.08,
 			rescueTh: 0.40,
 			rescueMultiRatio: 0.82,
 			minAuxSim: 0.40,
-			maxPairs: 8,
+			maxPairs: 24,
+			peerKeepRatio: 0.65,
+			topGapAbstain: 0.08,
 		}
 	}
 	return {
 		preset: p,
-		keepTh: 0.18,
-		strongLexKeepTh: 0.06,
+		keepTh: 0.50,
+		strongLexKeepTh: 0.12,
 		rescueTh: 0.50,
 		rescueMultiRatio: 0.85,
 		minAuxSim: 0.42,
-		maxPairs: 8,
+		maxPairs: 24,
+		peerKeepRatio: 0.65,
+		topGapAbstain: 0.08,
+		// Pure-semantic wide rescues with weak vector similarity need near-certain CE confidence.
+		pureSemanticMinSim: 0.54,
+		pureSemanticCeil: 0.95,
 	}
 }
 

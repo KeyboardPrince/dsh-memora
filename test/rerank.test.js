@@ -9,6 +9,7 @@ import {
 	adjudicateProactiveWithRerank,
 	collectWideRerankCandidates,
 	formatCandidateForRerank,
+	hasConflictingSubjectEntity,
 } from '../src/proactive.js'
 import { createReranker } from '../src/rerank.js'
 import {
@@ -29,7 +30,13 @@ describe('rerank protocol & dual-channel adjudication', () => {
 		const a = rerankProfileForPreset('active')
 		assert.ok(r.rescueTh > b.rescueTh && b.rescueTh > a.rescueTh)
 		assert.equal(b.rescueTh, 0.5)
-		assert.equal(b.keepTh, 0.18)
+		assert.equal(b.keepTh, 0.5)
+		assert.ok(r.strongLexKeepTh > b.strongLexKeepTh && b.strongLexKeepTh > a.strongLexKeepTh)
+		assert.equal(b.strongLexKeepTh, 0.12)
+		assert.equal(b.peerKeepRatio, 0.65)
+		assert.equal(b.topGapAbstain, 0.08)
+		assert.equal(b.pureSemanticMinSim, 0.54)
+		assert.equal(b.pureSemanticCeil, 0.95)
 
 		const stripped = stripTopicMarkdownForRerank('## 锁库排查\n- `busy_timeout`：**5000ms**\n- synchronous：NORMAL')
 		assert.ok(!stripped.includes('##'))
@@ -68,14 +75,122 @@ describe('rerank protocol & dual-channel adjudication', () => {
 		})
 		assert.deepEqual(res1.map((x) => x.ref), ['fact:xl'])
 
-		// Case 2: Strong lexical base hit (sh=2) exempted even at ceProb=0.09 (>= strongLexKeepTh 0.06)
+		// Case 2: Strong lexical base hit (sh=2) exempted at ceProb=0.13 (>= strongLexKeepTh 0.12)
 		const res2 = adjudicateProactiveWithRerank({
+			baseItems: [baseStrongLex],
+			wideCandidates: [],
+			ceProbsByRef: new Map([['fact:lex', 0.13]]),
+			recallPreset: 'balanced',
+		})
+		assert.deepEqual(res2.map((x) => x.ref), ['fact:lex'])
+
+		// Case 3: Weak CE below the raised strong-lexical floor is no longer exempted
+		const res3 = adjudicateProactiveWithRerank({
 			baseItems: [baseStrongLex],
 			wideCandidates: [],
 			ceProbsByRef: new Map([['fact:lex', 0.09]]),
 			recallPreset: 'balanced',
 		})
-		assert.deepEqual(res2.map((x) => x.ref), ['fact:lex'])
+		assert.deepEqual(res3, [])
+	})
+
+	it('adjudicateProactiveWithRerank drops low-relative peers and abstains on near-tie uncertain top scores', () => {
+		// Same-slot competing peers (same subject and predicate); cross-intent non-competition is tested separately.
+		const mk = (ref, specificHits, finalScore) => ({ ref, kind: 'fact', subjectText: 'SharedService', predicateText: 'timeout', fieldText: 'SharedService timeout', line: '[事实] SharedService · timeout：' + ref, specificHits, finalScore })
+		// Top 0.84, peer 0.60 retained (>= 0.84*0.65=0.546), weak peer 0.50 dropped.
+		const kept = adjudicateProactiveWithRerank({
+			baseItems: [mk('fact:top', 2, 0.8), mk('fact:ok', 1, 0.55), mk('fact:low', 1, 0.5)],
+			wideCandidates: [],
+			ceProbsByRef: new Map([
+				['fact:top', 0.84],
+				['fact:ok', 0.6],
+				['fact:low', 0.5],
+			]),
+			recallPreset: 'balanced',
+		})
+		assert.deepEqual(kept.map((x) => x.ref), ['fact:top', 'fact:ok'])
+
+		// Near-tie top scores below decisive confidence (0.55 vs 0.52) abstain entirely.
+		const abstained = adjudicateProactiveWithRerank({
+			baseItems: [mk('fact:a', 1, 0.6), mk('fact:b', 1, 0.6)],
+			wideCandidates: [],
+			ceProbsByRef: new Map([
+				['fact:a', 0.55],
+				['fact:b', 0.52],
+			]),
+			recallPreset: 'balanced',
+		})
+		assert.deepEqual(abstained, [])
+
+		// Near-tie but decisively high top scores stay retained.
+		const confident = adjudicateProactiveWithRerank({
+			baseItems: [mk('fact:a', 1, 0.6), mk('fact:b', 1, 0.6)],
+			wideCandidates: [],
+			ceProbsByRef: new Map([
+				['fact:a', 0.93],
+				['fact:b', 0.9],
+			]),
+			recallPreset: 'balanced',
+		})
+		assert.deepEqual(confident.map((x) => x.ref), ['fact:a', 'fact:b'])
+	})
+
+	it('adjudicateProactiveWithRerank drops candidates whose subject entity conflicts with the prompt entity', () => {
+		// Direct guard checks: different named entities conflict; shared, absent, or Chinese-only entities pass.
+		assert.equal(hasConflictingSubjectEntity('这个 CSS 布局在手机上错位了', '移动端 SDK · 最低版本：4.2.0'), true)
+		assert.equal(hasConflictingSubjectEntity('Stripe webhook worker 的并发消费线程数配了几个？', 'Redis · max client connections：capped at 10000 concurrent sockets'), true)
+		assert.equal(hasConflictingSubjectEntity('Stripe webhook worker 的并发消费线程数配了几个？', 'Stripe webhook worker · concurrency：8 threads'), false)
+		assert.equal(hasConflictingSubjectEntity('Stripe webhook worker 的并发消费线程数配了几个？', '移动端 SDK · 最低版本：4.2.0'), true)
+		assert.equal(hasConflictingSubjectEntity('请给这段代码补充中文注释', 'code-comment-style ## 注释约定 对外 SDK 文档用英文编写'), false)
+		assert.equal(hasConflictingSubjectEntity('After how many minutes does an unacknowledged P0 alert escalate?', 'oncall-runbook On-Call Escalation - Primary responder acknowledges P1 pager alerts'), true)
+
+		// Adjudicator drops a conflicting base item even above keepTh, and a conflicting wide rescue above rescueTh.
+		const conflictBase = {
+			ref: 'fact:base-conflict',
+			kind: 'fact',
+			line: '[事实 1] Redis · max client connections：capped at 10000 concurrent sockets',
+			bestWindow: 'Stripe webhook worker 的并发消费线程数配了几个？',
+			specificHits: 1,
+			finalScore: 0.9,
+		}
+		assert.deepEqual(
+			adjudicateProactiveWithRerank({ baseItems: [conflictBase], wideCandidates: [], ceProbsByRef: new Map([['fact:base-conflict', 0.85]]), recallPreset: 'balanced' }),
+			[],
+		)
+		const conflictWide = {
+			ref: 'fact:wide-conflict',
+			kind: 'fact',
+			line: '[事实 2] Redis · max client connections：capped at 10000 concurrent sockets',
+			bestWindow: 'Stripe webhook worker 的并发消费线程数配了几个？',
+			specificHits: 0,
+			vectorSim: 0.56,
+		}
+		assert.deepEqual(
+			adjudicateProactiveWithRerank({ baseItems: [], wideCandidates: [conflictWide], ceProbsByRef: new Map([['fact:wide-conflict', 0.68]]), recallPreset: 'balanced' }),
+			[],
+		)
+
+		// Matching entity or missing bestWindow stays on the normal CE path.
+		const matching = { ...conflictWide, ref: 'fact:match', line: '[事实 3] Stripe webhook worker · concurrency：8 threads' }
+		const keptMatch = adjudicateProactiveWithRerank({ baseItems: [], wideCandidates: [matching], ceProbsByRef: new Map([['fact:match', 0.68]]), recallPreset: 'balanced' })
+		assert.deepEqual(keptMatch.map((x) => x.ref), ['fact:match'])
+		const noWindow = { ...conflictBase, ref: 'fact:no-window', bestWindow: undefined }
+		const keptNoWindow = adjudicateProactiveWithRerank({ baseItems: [noWindow], wideCandidates: [], ceProbsByRef: new Map([['fact:no-window', 0.85]]), recallPreset: 'balanced' })
+		assert.deepEqual(keptNoWindow.map((x) => x.ref), ['fact:no-window'])
+	})
+
+	it('adjudicateProactiveWithRerank requires near-certain CE for weak pure-semantic wide rescues', () => {
+		const wide = { ref: 'fact:semantic', kind: 'fact', line: '[事实 1] Redis · max client connections：10000', specificHits: 0, vectorSim: 0.50 }
+		const run = (prob, patch = {}) => adjudicateProactiveWithRerank({
+			baseItems: [],
+			wideCandidates: [{ ...wide, ...patch }],
+			ceProbsByRef: new Map([['fact:semantic', prob]]),
+			recallPreset: 'balanced',
+		})
+		assert.deepEqual(run(0.70), [], 'weak vector similarity + non-decisive CE is dropped')
+		assert.deepEqual(run(0.96).map((x) => x.ref), ['fact:semantic'], 'near-certain CE still rescues')
+		assert.deepEqual(run(0.70, { vectorSim: 0.56 }).map((x) => x.ref), ['fact:semantic'], 'adequate vector similarity keeps rescue')
+		assert.deepEqual(run(0.70, { specificHits: 1 }).map((x) => x.ref), ['fact:semantic'], 'lexical evidence bypasses the pure-semantic guard')
 	})
 
 	it('collectWideRerankCandidates applies Phase 1 guards and formats clean rerankDoc', () => {

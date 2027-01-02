@@ -19,7 +19,7 @@ import { createDreamModelCache, resolveLlm } from './src/dream-models.js'
 import { stripInjectedBlocks } from './src/echo.js'
 import { createEmbedder } from './src/embed.js'
 import { createReranker } from './src/rerank.js'
-import { RERANK_UNAVAILABLE, rerankProfileForPreset } from './src/rerank-protocol.js'
+import { DEFAULT_RERANK_COLD_WAIT_MS, DEFAULT_RERANK_WARM_WAIT_MS, RERANK_UNAVAILABLE } from './src/rerank-protocol.js'
 import {
 	EMBED_MODEL_ENV,
 	EMBED_READY,
@@ -66,23 +66,22 @@ import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
 import { isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
+	packProactiveItems,
 	RECALL_SECTION,
 	RECALL_SECTION_ORDER,
 	DEFAULT_RECALL_BUDGET_MS,
 	adjudicateProactiveWithRerank,
-	buildProactiveRecall,
+	aggregateRerankPairProbs,
 	buildRecallQueryWindows,
 	buildStandingFactKeys,
 	cleanPromptText,
-	collectWideRerankCandidates,
-	deduplicateSemanticItems,
 	embedRecallQueryWindows,
-	extractRecallQuery,
-	formatCandidateForRerank,
 	formatObsoleteNotice,
 	formatRecallInjection,
+
 	shouldProactiveRecall,
 } from './src/proactive.js'
+import { collectRerankCandidatesForTurn } from './src/rerank-pipeline.js'
 import { recallProfile } from './src/recall-presets.js'
 import { recordProactiveDelivery } from './src/recall-observability.js'
 import { normalizeRawKeepDays } from './src/raw-keep.js'
@@ -383,6 +382,14 @@ export function apply(ctx, config = {}) {
 		workerPath: process.env.SOUL_RERANK_WORKER || undefined,
 		logger: ctx.logger,
 	})
+
+	let lastRerankWarnAt = 0
+	const warnRerankIssue = (message) => {
+		const now = Date.now()
+		if (now - lastRerankWarnAt < 60_000) return
+		lastRerankWarnAt = now
+		logSafely(ctx.logger, 'warn', message)
+	}
 
 	// One timeout-guarded query embedder for both the model tools and the
 	// proactive recall path. Returns null while `vec_staging` is rebuilding
@@ -1626,19 +1633,21 @@ export function apply(ctx, config = {}) {
 			const opened = existsSync(resolveSoulDbPath()) ? getStore() : null
 			// Long prompts are searched window by window so an ask buried in the
 			const windows = buildRecallQueryWindows(prompt)
-			const sharedKeywordQuery = windows.length > 1 ? extractRecallQuery(prompt) : ''
 			const keywordCache = windows.length > 1 ? new Map() : null
 			const windowVectors = new Array(windows.length).fill(null)
+			const recallDeadlineAt = Date.now() + effectiveRecallBudgetMs()
+			const remainingRecallMs = () => Math.max(0, recallDeadlineAt - Date.now())
 			if (opened !== null && !rebuildState.rebuilding && embedder.status().state === EMBED_READY && windows.length > 0) {
 				if (windows.length <= 1) {
-					const vecs = await embedder.embed(windows, { waitMs: 120, mode: 'query' }).catch(() => null)
+					const embedWait = Math.min(remainingRecallMs(), 120)
+					const vecs = embedWait > 0 ? await embedder.embed(windows, { waitMs: embedWait, mode: 'query' }).catch(() => null) : null
 					if (Array.isArray(vecs)) windowVectors[0] = vecs[0] ?? null
 				} else {
 					// Spend a bounded share of the turn on embeddings. Head/tail, a
 					const embedded = await embedRecallQueryWindows(
 						windows,
 						(texts, options) => embedder.embed(texts, options),
-						{ budgetMs: effectiveRecallBudgetMs() },
+						{ budgetMs: remainingRecallMs() },
 					)
 					for (let i = 0; i < windows.length; i += 1) windowVectors[i] = embedded.vectors[i] ?? null
 				}
@@ -1653,167 +1662,61 @@ export function apply(ctx, config = {}) {
 				...deliveredDeltaFacts,
 			]
 			const standingFactKeys = buildStandingFactKeys(snap.standing, allVisibleDeltaFacts, snap.docState)
-			const wideByRef = new Map()
 			const useRerank =
 				proactiveRerankEnabled() &&
 				opened !== null &&
 				!rebuildState.rebuilding &&
 				embedder.status().state === EMBED_READY &&
 				reranker.status().state !== RERANK_UNAVAILABLE
-			const mergeWide = (list) => {
-				for (const c of list) {
-					const prev = wideByRef.get(c.ref)
-					if (!prev || (c.vectorSim ?? 0) > (prev.vectorSim ?? 0)) wideByRef.set(c.ref, c)
-				}
-			}
+			const profile = recallProfile(recallPreset)
+			const { baseItems, wideCandidates, pairEntries } = await collectRerankCandidatesForTurn({
+				store: opened,
+				home,
+				prompt,
+				windows,
+				windowVectors,
+				scope,
+				standingFactKeys,
+				recallPreset,
+				mutedRefs,
+				buffer,
+				sessionId,
+				turnId,
+				keywordCache,
+				...(useRerank ? { embedBatch: (texts, opts) => embedder.embed(texts, opts), budgetMs: remainingRecallMs() } : {}),
+			})
 
-			let baseItems = []
-			if (windows.length <= 1) {
-				const w0 = windows[0] ?? prompt
-				const recalled = buildProactiveRecall({
-					store: opened,
-					home,
-					prompt,
-					scope,
-					queryVector: windowVectors[0] ?? null,
-					preExtractedQuery: extractRecallQuery(w0),
-					standingFactKeys,
-					buffer,
-					sessionId,
-					turnId,
-					markRefs: false,
-					recallPreset,
-					mutedRefs,
-				})
-				baseItems = recalled.items.map((it) => ({ ...it, bestWindow: cleanPromptText(w0) || w0 }))
-				if (useRerank && windowVectors[0]) {
-					mergeWide(
-						collectWideRerankCandidates({
-							store: opened,
-							home,
-							prompt,
-							gateText: w0,
-							scope,
-							queryVector: windowVectors[0],
-							standingFactKeys,
-							buffer,
-							sessionId,
-							turnId,
-							recallPreset,
-							mutedRefs,
-							limit: 5,
-						}),
-					)
-				}
-			} else {
-				const byRef = new Map()
-				for (let i = 0; i < windows.length; i += 1) {
-					if (i > 0 && i % 8 === 0) await new Promise((resolve) => setImmediate(resolve))
-					const hasWindowVector = windowVectors[i] !== null && windowVectors[i] !== undefined
-					const windowQuery = extractRecallQuery(windows[i])
-					const keywordQuery = windowQuery
-					const recalled = buildProactiveRecall({
-						store: opened,
-						home,
-						prompt,
-						gateText: windows[i],
-						scope,
-						queryVector: windowVectors[i] ?? null,
-						preExtractedQuery: windowQuery,
-						keywordQuery,
-						keywordCache,
-						standingFactKeys,
-						buffer,
-						sessionId,
-						turnId,
-						markRefs: false,
-						recallPreset,
-						mutedRefs,
-					})
-					const cleanedW = cleanPromptText(windows[i]) || windows[i]
-					for (const item of recalled.items) {
-						const key = item.ref ?? item.kind + ':' + (item.id ?? item.line)
-						const prev = byRef.get(key)
-						if (prev === undefined || (item.finalScore ?? 0) > (prev.finalScore ?? 0)) {
-							byRef.set(key, { ...item, bestWindow: cleanedW })
-						}
-					}
-					if (useRerank && hasWindowVector) {
-						mergeWide(
-							collectWideRerankCandidates({
-								store: opened,
-								home,
-								prompt,
-								gateText: windows[i],
-								scope,
-								queryVector: windowVectors[i],
-								standingFactKeys,
-								buffer,
-								sessionId,
-								turnId,
-								recallPreset,
-								mutedRefs,
-								limit: 4,
-							}),
-						)
-					}
-				}
-				baseItems = deduplicateSemanticItems([...byRef.values()])
-					.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0) || (b.ts ?? 0) - (a.ts ?? 0))
-					.slice(0, recallProfile(recallPreset).maxClues)
-			}
-
-			items = baseItems
-			if (useRerank && (baseItems.length > 0 || wideByRef.size > 0)) {
-				const rProf = rerankProfileForPreset(recallPreset)
-				const pairEntries = []
-				const seenPairRef = new Set()
-				for (const it of baseItems) {
-					if (!it.ref || seenPairRef.has(it.ref)) continue
-					seenPairRef.add(it.ref)
-					pairEntries.push({
-						ref: it.ref,
-						query: it.bestWindow || cleanPromptText(windows[0] ?? prompt),
-						doc: formatCandidateForRerank(it),
-					})
-				}
-				const sortedWide = [...wideByRef.values()].sort((a, b) => (b.vectorSim ?? 0) - (a.vectorSim ?? 0))
-				for (const c of sortedWide) {
-					if (pairEntries.length >= rProf.maxPairs) break
-					if (!c.ref || seenPairRef.has(c.ref)) continue
-					seenPairRef.add(c.ref)
-					pairEntries.push({
-						ref: c.ref,
-						query: c.bestWindow || cleanPromptText(windows[0] ?? prompt),
-						doc: formatCandidateForRerank(c),
-					})
-				}
-				if (pairEntries.length > 0) {
-					const rStat = reranker.status()
-					// When weights are not cached locally yet, kick off background download via warmup()
-					// and skip waiting on this turn so first-time download never stalls the user's message.
-					if (rStat.state !== 'ready' && !rStat.cached) {
-						reranker.warmup()
-					} else {
-						const waitMs = Math.min(effectiveRecallBudgetMs(), rStat.state === 'ready' ? 120 : 1200)
-						const probs = await reranker
+			items = packProactiveItems(baseItems, { maxClues: profile.maxClues, maxChars: profile.maxChars })
+			if (useRerank && pairEntries.length > 0) {
+				const rStat = reranker.status()
+				// When weights are not cached locally yet, kick off background download via warmup()
+				// and skip waiting on this turn so first-time download never stalls the user's message.
+				if (rStat.state !== 'ready' && !rStat.cached) {
+					reranker.warmup()
+				} else {
+					const waitMs = Math.min(remainingRecallMs(), rStat.state === 'ready' ? DEFAULT_RERANK_WARM_WAIT_MS : DEFAULT_RERANK_COLD_WAIT_MS)
+					const probs = waitMs > 0
+						? await reranker
 							.scorePairs(
 								pairEntries.map((p) => ({ query: p.query, doc: p.doc })),
 								{ waitMs },
 							)
 							.catch(() => null)
-						if (Array.isArray(probs) && probs.length === pairEntries.length) {
-							const ceProbsByRef = new Map()
-							for (let i = 0; i < pairEntries.length; i += 1) {
-								ceProbsByRef.set(pairEntries[i].ref, probs[i])
-							}
-							items = adjudicateProactiveWithRerank({
-								baseItems,
-								wideCandidates: sortedWide,
-								ceProbsByRef,
-								recallPreset,
-							})
-						}
+						: null
+					if (Array.isArray(probs) && probs.length === pairEntries.length) {
+						const ceProbsByRef = aggregateRerankPairProbs(pairEntries, probs)
+						items = adjudicateProactiveWithRerank({
+							baseItems,
+							wideCandidates,
+							ceProbsByRef,
+							pairEntries,
+							pairProbs: probs,
+							recallPreset,
+							prompt,
+						})
+					} else {
+						items = []
+						warnRerankIssue('dsh-memora: 主精排超时或失败，本轮不注入未验证候选（模型 ' + String(rStat.modelId) + '）')
 					}
 				}
 			}
