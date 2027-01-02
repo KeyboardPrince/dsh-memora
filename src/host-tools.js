@@ -1494,7 +1494,7 @@ export function createModelToolRegistrations(deps) {
 										)
 										const file = loc ? readMuseFile(loc.path) : null
 										if (file && file.exists) {
-											const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex)
+											const sec = resolveTopicSectionContent(file.content, parsed.sectionIndex, parsed.windowIndex ?? null)
 											notes.push({
 												scope: parsed.scope,
 												...(parsed.scopeKey ? { scopeKey: parsed.scopeKey } : {}),

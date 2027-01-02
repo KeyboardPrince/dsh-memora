@@ -15,6 +15,7 @@ import {
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveTopicSectionContent,
+	splitTopicBodyWindows,
 	writeMuseFile,
 } from '../src/muse-files.js'
 import { syncMuseScopeFacts } from '../src/muse-tools.js'
@@ -638,12 +639,31 @@ test('P1-3: long topic ## section chunking, heading prefix, matched-section disp
 		scopeKind: SCOPE_PROJECT,
 		scopeKey: 'proj12345678',
 	})
-	assert.equal(longChunks.length, 3, '3 real ## sections (fenced ## ignored)')
-	assert.equal(longChunks[0].refId, 'ws:proj12345678:ops-runbook#s0')
-	assert.equal(longChunks[1].refId, 'ws:proj12345678:ops-runbook#s1')
-	assert.equal(longChunks[2].refId, 'ws:proj12345678:ops-runbook#s2')
-	assert.match(longChunks[2].embedText, /^\[专题:ops-runbook > 灾备切换 \| 项目\]/)
-	assert.match(longChunks[2].embedText, /dr-failover --verify-quorum/)
+	const bySection = (idx) => longChunks.filter((c) => c.sectionIndex === idx)
+	const sec0Chunks = bySection(0)
+	const sec1Chunks = bySection(1)
+	const sec2Chunks = bySection(2)
+	assert.ok(sec0Chunks.length > 1, 'oversized 常规发布 section splits into focused windows')
+	assert.ok(sec1Chunks.length > 1, 'oversized 监控告警 section splits into focused windows')
+	assert.equal(sec2Chunks.length, 1, 'short 灾备切换 section stays a single window')
+	assert.ok(sec0Chunks.every((c) => /^ws:proj12345678:ops-runbook#s0w\d+$/.test(c.refId)))
+	assert.equal(sec2Chunks[0].refId, 'ws:proj12345678:ops-runbook#s2')
+	assert.equal(longChunks.filter((c) => c.heading === '代码块里的假标题不应切分').length, 0, 'fenced ## is not a section')
+	assert.match(sec2Chunks[0].embedText, /^\[专题:ops-runbook > 灾备切换 \| 项目\]/)
+	assert.match(sec2Chunks[0].embedText, /dr-failover --verify-quorum/)
+	for (const c of sec0Chunks) {
+		assert.ok(c.windowIndex >= 0 && c.windowCount === sec0Chunks.length)
+		const windowBody = c.embedText.slice(c.embedText.indexOf('\n') + 1)
+		assert.ok(Array.from(windowBody).length <= 100, 'window body stays within TOPIC_WINDOW_MAX_CHARS')
+		assert.ok(windowBody.length > 0)
+	}
+	assert.ok(sec0Chunks.some((c) => c.embedText.includes('发布步骤详述')))
+	assert.ok(sec0Chunks.some((c) => c.embedText.includes('代码块里的假标题不应切分')))
+	const win0Parsed = parseTopicAuxRef(sec0Chunks[0].refId)
+	assert.equal(win0Parsed.sectionIndex, 0)
+	assert.equal(win0Parsed.windowIndex, 0)
+	assert.match(resolveTopicSectionContent(longTopicContent, 0, 0).body, /发布步骤详述/)
+	assert.equal(resolveTopicSectionContent(longTopicContent, 0, 0).body.includes('监控告警'), false)
 
 	// parseTopicAuxRef & resolveTopicSectionContent backward compatibility
 	assert.deepEqual(parseTopicAuxRef('global:deploy'), {
@@ -676,19 +696,16 @@ test('P1-3: long topic ## section chunking, heading prefix, matched-section disp
 			content: longTopicContent,
 			scopeKind: SCOPE_PERSON,
 		})
-		// Section 2 matches query vector [0, 0, 1, 0]; Section 1 partially matches [0, 0.7, 0.7, 0]; Section 0 orthogonal [1, 0, 0, 0]
-		const vecs = [
-			[1, 0, 0, 0],
-			[0, 0.7, 0.7, 0],
-			[0, 0, 1, 0],
-		]
+		// The 灾备切换 section window matches query vector [0, 0, 1, 0]; sibling sections are orthogonal or partial.
 		for (let i = 0; i < globalChunks.length; i += 1) {
+			const chunk = globalChunks[i]
+			const embedding = chunk.heading === '灾备切换' ? [0, 0, 1, 0] : [1, 0, 0, 0]
 			store.upsertAuxEmbedding({
 				refType: 'topic',
-				refId: globalChunks[i].refId,
+				refId: chunk.refId,
 				scopeKind: SCOPE_PERSON,
 				scopeKey: 'person',
-				embedding: vecs[i],
+				embedding,
 				ts: Date.now(),
 			})
 		}
@@ -740,16 +757,17 @@ test('P1-3: long topic ## section chunking, heading prefix, matched-section disp
 		assert.equal(searchRes.notes[0].text.includes('常规发布'), false)
 
 		// Orphan cleanup: pruneTopicAuxEmbeddings drops removed section #s2
-		const pruned = store.pruneTopicAuxEmbeddings(new Set(['global:ops-runbook#s0', 'global:ops-runbook#s1']))
+		const allRefIds = globalChunks.map((c) => c.refId)
+		const keptRefIds = new Set(allRefIds.filter((id) => id !== 'global:ops-runbook#s2'))
+		const pruned = store.pruneTopicAuxEmbeddings(keptRefIds)
 		assert.equal(pruned, 1)
 		assert.equal(store.getAuxEmbeddingMeta('topic', 'global:ops-runbook#s2'), null)
-		assert.ok(store.getAuxEmbeddingMeta('topic', 'global:ops-runbook#s1'))
+		assert.ok(store.getAuxEmbeddingMeta('topic', keptRefIds.values().next().value))
 
-		// Base topic deleteAuxEmbedding cascades to all #s* section children
+		// Base topic deleteAuxEmbedding cascades to all section/window children
 		const deleted = store.deleteAuxEmbedding('topic', 'global:ops-runbook')
 		assert.equal(deleted, true)
-		assert.equal(store.getAuxEmbeddingMeta('topic', 'global:ops-runbook#s0'), null)
-		assert.equal(store.getAuxEmbeddingMeta('topic', 'global:ops-runbook#s1'), null)
+		for (const id of allRefIds) assert.equal(store.getAuxEmbeddingMeta('topic', id), null)
 	} finally {
 		store.close()
 	}
@@ -809,4 +827,35 @@ test('noteWriteOutput.render handles all 5 branches cleanly and mind_memory_sear
 	} finally {
 		disposeAll()
 	}
+})
+
+test('topic windows split bullets with overlap and stay within the body budget', () => {
+	const body = [
+		'- 第一条规则：值班排班表每周五发布并覆盖下周整周安排。',
+		'- 第二条规则：主班连续值守不超过五天，夜班后休息至少二十四小时。',
+		'- 第三条规则：换班必须提前十二小时提交并由双方主管审批。',
+	].join('\n')
+	const wins = splitTopicBodyWindows(body, 65)
+	assert.equal(wins.length, 2)
+	for (const w of wins) assert.ok(Array.from(w.body).length <= 65)
+	assert.equal(wins[0].body.includes('第一条规则'), true)
+	assert.equal(wins[wins.length - 1].body.includes('第三条规则'), true)
+	const hasOverlap = wins.slice(0, -1).some((w, i) => {
+		const prevLines = w.body.split('\n')
+		const nextLines = wins[i + 1].body.split('\n')
+		return prevLines.length > 1 && prevLines[prevLines.length - 1] === nextLines[0]
+	})
+	assert.equal(hasOverlap, true, 'boundary unit is shared with the next window')
+})
+
+test('buildTopicAuxChunks keeps an empty-body H2 section as one chunk with heading prefix', () => {
+	const chunks = buildTopicAuxChunks({
+		topic: 'oncall-notes',
+		content: '## 值班安排\n值班排班表每周五发布并覆盖下周整周安排。\n## 待补充\n',
+		scopeKind: SCOPE_PERSON,
+	})
+	const emptyChunks = chunks.filter((c) => c.heading === '待补充')
+	assert.equal(emptyChunks.length, 1)
+	assert.equal(emptyChunks[0].windowIndex, undefined)
+	assert.ok(emptyChunks[0].embedText.includes('[专题:oncall-notes > 待补充'))
 })

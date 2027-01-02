@@ -1854,8 +1854,8 @@ export function deleteTopicMemory(home, target = {}) {
 	return { ok: true, deleted: true, topic: loc.topic, path: loc.path }
 }
 
-/** Minimum effective length before a multi-`##` topic splits into section-level `aux_vec` chunks. */
-export const TOPIC_SECTION_CHUNK_MIN_CHARS = 900
+/** Maximum body length for one focused topic sub-chunk window (bullets/paragraphs grouped with overlap). */
+export const TOPIC_WINDOW_MAX_CHARS = 100
 
 const TOPIC_H2_RE = /^##\s+(.+)$/
 const TOPIC_SCOPE_QUOTE_RE = /^>\s*适用范围[：:]/
@@ -1915,17 +1915,144 @@ export function splitTopicH2Sections(content) {
 				body,
 				fullText: '## ' + sec.heading + '\n' + body,
 			})
+		} else {
+			// Keep empty-body H2 headings so section chunk indices stay aligned and headings are still represented.
+			out.push({
+				heading: sec.heading,
+				body: '',
+				fullText: '## ' + sec.heading,
+			})
 		}
 	}
 	return out
 }
 
+const TOPIC_LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])\s+/
+const TOPIC_HEADING_LINE_RE = /^#{1,6}\s+/
+
+function topicCharLen(text) {
+	return Array.from(String(text ?? '')).length
+}
+
+/** Split a section body into atomic units: bullets, paragraphs, headings and fenced blocks. */
+function splitTopicBodyUnits(body) {
+	const raw = String(body ?? '')
+	if (raw.trim() === '') return []
+	const lines = raw.split(/\r?\n/)
+	const units = []
+	let current = []
+	let fence = null
+	const flush = () => {
+		const text = current.join('\n').trim()
+		if (text !== '') units.push(text)
+		current = []
+	}
+	for (const line of lines) {
+		if (fence !== null) {
+			current.push(line)
+			if (isFenceClose(line, fence)) fence = null
+			continue
+		}
+		const open = matchFenceOpen(line)
+		if (open !== null) {
+			flush()
+			fence = open
+			current.push(line)
+			continue
+		}
+		const trimmed = line.trim()
+		if (trimmed === '') {
+			flush()
+			continue
+		}
+		if (TOPIC_LIST_ITEM_RE.test(trimmed)) {
+			flush()
+			current.push(trimmed)
+			continue
+		}
+		if (TOPIC_HEADING_LINE_RE.test(trimmed)) {
+			flush()
+			current.push(trimmed)
+			continue
+		}
+		if (current.length > 0 && /^#{1,6}\s+/.test(current[0].trim()) && current.length === 1) {
+			current.push(trimmed)
+			continue
+		}
+		current.push(trimmed)
+	}
+	flush()
+	return units
+}
+
+/** Slice one oversized atomic unit into overlapping windows without breaking fenced blocks when possible. */
+function splitLongTopicUnit(unit, maxChars) {
+	const chars = Array.from(unit)
+	if (chars.length <= maxChars) return [unit]
+	const overlap = Math.max(8, Math.min(20, Math.floor(maxChars / 4)))
+	const out = []
+	let start = 0
+	while (start < chars.length) {
+		let end = Math.min(chars.length, start + maxChars)
+		if (end < chars.length) {
+			const minBoundary = start + Math.max(1, Math.floor(maxChars * 0.6))
+			for (let i = end; i > minBoundary; i -= 1) {
+				if (/[\s，。；;,.、！？!?]/.test(chars[i - 1])) {
+					end = i
+					break
+				}
+			}
+		}
+		const slice = chars.slice(start, end).join('').trim()
+		if (slice !== '') out.push(slice)
+		if (end >= chars.length) break
+		start = Math.max(start + 1, end - overlap)
+		while (start < end && /\s/.test(chars[start])) start += 1
+	}
+	return out
+}
+
+/**
+ * Split a topic section body into focused, optionally overlapping windows capped at `maxChars`.
+ * Bullets stay whole when they fit; long units are sliced at punctuation/whitespace boundaries.
+ */
+export function splitTopicBodyWindows(body, maxChars = TOPIC_WINDOW_MAX_CHARS) {
+	const max = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : TOPIC_WINDOW_MAX_CHARS
+	const units = splitTopicBodyUnits(body).flatMap((unit) => splitLongTopicUnit(unit, max))
+	if (units.length === 0) return []
+	const windows = []
+	let current = []
+	let currentLen = 0
+	for (const unit of units) {
+		const unitLen = topicCharLen(unit)
+		if (current.length > 0 && currentLen + 1 + unitLen > max) {
+			windows.push({ body: current.join('\n') })
+			const last = current[current.length - 1]
+			if (current.length >= 2 && topicCharLen(last) + 1 + unitLen <= max) {
+				current = [last]
+				currentLen = topicCharLen(last)
+			} else {
+				current = []
+				currentLen = 0
+			}
+		}
+		if (current.length === 0) {
+			current = [unit]
+			currentLen = unitLen
+		} else {
+			current.push(unit)
+			currentLen += 1 + unitLen
+		}
+	}
+	if (current.length > 0) windows.push({ body: current.join('\n') })
+	return windows
+}
+
 /**
  * Build deterministic `aux_vec` chunk descriptors for one topic Markdown file.
- * Short topics (or topics with < 2 substantive `##` sections) stay a single whole-topic entry
- * keeping the original `global:<topic>` / `ws:<scopeKey>:<topic>` ref_id.
- * Longer multi-`##` topics split into `<baseRefId>#s<idx>` chunks with deterministic
- * `[专题:<slug> > <H2> | <scope>]` heading prefixes.
+ * Topics with h2Count < 2 AND no section exceeding one window stay whole-topic baseRefId
+ * (`global:<topic>` / `ws:<scopeKey>:<topic>`); otherwise per-section chunks `<baseRefId>#s<idx>`,
+ * with oversized sections split into overlapping `<baseRefId>#s<idx>w<window>` windows.
  */
 export function buildTopicAuxChunks({ topic, content, scopeKind = 'person', scopeKey = '', updatedAt = Date.now() } = {}) {
 	const slug = typeof topic === 'string' ? topic.trim() : ''
@@ -1937,8 +2064,13 @@ export function buildTopicAuxChunks({ topic, content, scopeKind = 'person', scop
 	const ts = Number.isFinite(updatedAt) ? updatedAt : Date.now()
 	const sections = splitTopicH2Sections(fullContent)
 	const h2Count = sections.filter((s) => s.heading !== '').length
+	const sectionWindows = sections.map((sec) => ({
+		sec,
+		windows: splitTopicBodyWindows(sec.body, TOPIC_WINDOW_MAX_CHARS),
+	}))
+	const multiWindow = sectionWindows.some((entry) => entry.windows.length > 1)
 
-	if (effectiveCharCount(fullContent) <= TOPIC_SECTION_CHUNK_MIN_CHARS || h2Count < 2) {
+	if (h2Count < 2 && !multiWindow) {
 		const prefix = '[专题:' + slug + ' | ' + scopeLabel + ']'
 		const embedText = prefix + '\n' + fullContent.slice(0, 1200)
 		return [
@@ -1954,22 +2086,30 @@ export function buildTopicAuxChunks({ topic, content, scopeKind = 'person', scop
 		]
 	}
 
-	return sections.map((sec, idx) => {
-		const refId = baseRefId + '#s' + idx
+	const out = []
+	sectionWindows.forEach(({ sec, windows }, idx) => {
+		const effectiveWindows = windows.length > 0 ? windows : [{ body: '' }]
+		const splitSection = effectiveWindows.length > 1
 		const prefix = sec.heading
 			? '[专题:' + slug + ' > ' + sec.heading + ' | ' + scopeLabel + ']'
 			: '[专题:' + slug + ' | ' + scopeLabel + ']'
-		const embedText = prefix + '\n' + sec.body.slice(0, 1100)
-		return {
-			refId,
-			baseRefId,
-			sectionIndex: idx,
-			heading: sec.heading,
-			embedText,
-			hashSource: refId + '\0' + prefix + '\n' + sec.body,
-			ts,
-		}
+		effectiveWindows.forEach((win, wIdx) => {
+			const refId = splitSection ? baseRefId + '#s' + idx + 'w' + wIdx : baseRefId + '#s' + idx
+			const bodyText = windows.length === 0 ? '' : (splitSection ? win.body : sec.body)
+			const embedText = prefix + '\n' + bodyText.slice(0, 1100)
+			out.push({
+				refId,
+				baseRefId,
+				sectionIndex: idx,
+				...(splitSection ? { windowIndex: wIdx, windowCount: windows.length } : {}),
+				heading: sec.heading,
+				embedText,
+				hashSource: refId + '\0' + prefix + '\n' + bodyText,
+				ts,
+			})
+		})
 	})
+	return out
 }
 
 /**
@@ -1980,16 +2120,19 @@ export function parseTopicAuxRef(refId) {
 	if (typeof refId !== 'string' || refId === '') return null
 	let clean = refId.startsWith('topic:') ? refId.slice(6) : refId
 	let sectionIndex = null
-	const secMatch = /#s(\d+)$/.exec(clean)
+	let windowIndex = null
+	const secMatch = /#s(\d+)(?:w(\d+))?$/.exec(clean)
 	if (secMatch) {
 		sectionIndex = Number.parseInt(secMatch[1], 10)
+		if (secMatch[2] !== undefined) windowIndex = Number.parseInt(secMatch[2], 10)
 		clean = clean.slice(0, secMatch.index)
 	}
+	const windowProp = windowIndex === null ? {} : { windowIndex }
 	if (clean === '') return null
 	if (clean.startsWith('global:')) {
 		const topic = clean.slice(7)
 		if (topic === '') return null
-		return { scope: 'global', scopeKey: '', topic, baseRefId: 'global:' + topic, sectionIndex }
+		return { scope: 'global', scopeKey: '', topic, baseRefId: 'global:' + topic, sectionIndex, ...windowProp }
 	}
 	if (clean.startsWith('ws:')) {
 		const rest = clean.slice(3)
@@ -1997,7 +2140,7 @@ export function parseTopicAuxRef(refId) {
 		if (sep > 0 && sep + 1 < rest.length) {
 			const scopeKey = rest.slice(0, sep)
 			const topic = rest.slice(sep + 1)
-			return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex }
+			return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex, ...windowProp }
 		}
 		return null
 	}
@@ -2005,18 +2148,31 @@ export function parseTopicAuxRef(refId) {
 	if (colon > 0 && colon + 1 < clean.length) {
 		const scopeKey = clean.slice(0, colon)
 		const topic = clean.slice(colon + 1)
-		return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex }
+		return { scope: 'workspace', scopeKey, topic, baseRefId: 'ws:' + scopeKey + ':' + topic, sectionIndex, ...windowProp }
 	}
-	return { scope: 'global', scopeKey: '', topic: clean, baseRefId: 'global:' + clean, sectionIndex }
+	return { scope: 'global', scopeKey: '', topic: clean, baseRefId: 'global:' + clean, sectionIndex, ...windowProp }
 }
 
 /** Resolve the matched `##` section body for a parsed topic ref, falling back cleanly to full content. */
-export function resolveTopicSectionContent(content, sectionIndex) {
+export function resolveTopicSectionContent(content, sectionIndex, windowIndex = null) {
 	const raw = String(content ?? '')
 	if (Number.isInteger(sectionIndex) && sectionIndex >= 0) {
 		const sections = splitTopicH2Sections(raw)
 		if (sectionIndex < sections.length) {
 			const sec = sections[sectionIndex]
+			if (Number.isInteger(windowIndex) && windowIndex >= 0) {
+				const windows = splitTopicBodyWindows(sec.body, TOPIC_WINDOW_MAX_CHARS)
+				if (windowIndex < windows.length) {
+					const body = windows[windowIndex].body
+					return {
+						heading: sec.heading,
+						body,
+						fullText: sec.heading !== '' ? '## ' + sec.heading + '\n' + body : body,
+						isSection: true,
+						windowIndex,
+					}
+				}
+			}
 			return { heading: sec.heading, body: sec.body, fullText: sec.fullText, isSection: true }
 		}
 	}
