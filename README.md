@@ -111,7 +111,7 @@ dsh plugin --profile <你的 profile 名> add ./dsh-memora
 
 > 装完后 DSH 会自动把包名加入该 profile 的 `dsh.profile.bundles`。若未开启 HMR，在「插件」页点击刷新、重启 DSH 或硬刷新页面（`Cmd/Ctrl+Shift+R`）即可生效。
 >
-> **关于本地语义搜索与二阶段精排（可选依赖）**：安装 `@huggingface/transformers` 后会自动启用本地 `asuka812378/bilingual-e5-small-zh-en-v3`（35.5 MB 双塔初筛向量模型）与 `asuka812378/bilingual-reranker-small-zh-en-v1`（35.8 MB 本地二阶段中英跨语精排裁判，空闲 30 分钟自动回收内存，可在设置页独立开关）；未安装或未下载完成时自动无感降级为基础门控与 SQLite FTS5 关键词检索。
+> **关于本地语义搜索与二阶段精排（可选依赖）**：安装 `@huggingface/transformers` 后会自动启用本地 `asuka812378/bilingual-e5-small-zh-en-v3`（35.5 MB 双塔初筛向量模型）与 `asuka812378/bilingual-reranker-small-zh-en-v1`（35.8 MB 本地二阶段中英跨语精排裁判，空闲 30 分钟自动回收内存，可在设置页独立开关）；未安装或未下载完成时自动无感降级为基础门控与 SQLite FTS5 关键词检索。主动召回的向量检索与二阶段精排共享同一个 `SOUL_RECALL_BUDGET_MS`（默认 1500ms）总时间预算；主精排超时或失败时本轮直接弃权，不注入未验证的候选。
 
 ---
 
@@ -158,7 +158,7 @@ dsh plugin --profile <你的 profile 名> add ./dsh-memora
 
 ### 2. 短 / 中 / 长场景：底库检索效果对比（1.0.8 `v1` vs 1.0.9 / 1.1.0 `v3`）
 
-通过 `node scripts/eval-public-bench.mjs --scale short|medium|long` 在公开盲测集 **LongMemEval**（多会话长对话记忆）与 **CoSQA**（自然语言代码检索）上对比旧版 `bilingual-e5-small-zh-en`（v1，38 MB）与 `1.0.9 / 1.1.0` 默认的 `bilingual-e5-small-zh-en-v3`（v3，35.53 MB；`1.1.0` 延续 `v3` 底库检索能力，二阶段精排专用于主动召回见第 3 节）：
+通过 `node scripts/eval-public-bench.mjs --scale short|medium|long` 在公开盲测集 **LongMemEval**（多会话长对话记忆）、**CoSQA**（自然语言代码检索）以及 **LoCoMo**（默认 `--suite all` 已包含；证据轮次检索，CC BY-NC 4.0，运行时从官方仓库下载、不随包分发）上对比旧版 `bilingual-e5-small-zh-en`（v1，38 MB）与 `1.0.9 / 1.1.0` 默认的 `bilingual-e5-small-zh-en-v3`（v3，35.53 MB；`1.1.0` 延续 `v3` 底库检索能力，二阶段精排专用于主动召回见第 3 节）：
 
 | 场景规模 | 基准集 | 模型版本 | Hyb R@1 | Hyb R@3 | Hyb R@5 | Hyb MRR | Vec R@5 | Vec MRR | 延迟 (ms/条) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -175,6 +175,8 @@ dsh plugin --profile <你的 profile 名> add ./dsh-memora
 | | CoSQA | v1 (1.0.8) | — | 74.6% | 82.8% | 0.629 | 84.2% | 0.652 | 31.1 |
 | | | **v3 (1.0.9)** | — | **76.8%** | **85.2%** | **0.637** | **88.0%** | **0.694** | **30.7** |
 
+- **LoCoMo 证据检索（默认 `--suite all` 已包含，可用 `--suite locomo` 单跑）**：单跑命令为 `node scripts/eval-public-bench.mjs --suite locomo --scale short`，叠加 CE 精排需显式加 `--rerank`（与下方基线数字对应的复现命令是 `node scripts/eval-public-bench.mjs --suite locomo --scale short --rerank`）。脚本按官方证据轮次评测：每段对话独立建库，报告 Hybrid / CE / 纯向量的证据命中率 Hit@1/3/5（即 JSON 中的 `recallAt1/3/5`，前 K 条至少命中 1 条证据的题占比）、MRR 以及平均证据召回比例 Coverage@5（`evidenceCoverageAt5`）；`--locomo-conv <n>` 限制对话数、`--limit <n>` 限制查询数，`--offline` 使用已缓存数据集。该套件只测检索指标，不含端到端 LLM 答案准确率或对抗题拒答评判。`1.1.0` 默认模型在 `short`（第 1 和第 10 段共 2 段对话 / 40 题，含 8 道 category 5 对抗题 / 987 轮）的基线：Hybrid Hit@1/3/5 = 30.0% / 42.5% / 47.5%（MRR 0.374，Coverage@5 41.3%），加 `--rerank` 后 CE 的 Hit@1/3/5 = 40.0% / 52.5% / 57.5%（MRR 0.467，Coverage@5 48.1%），纯向量 R@5 = 42.5%；完整报告见 `docs/locomo-short-baseline.json`。
+
 - **实模型精度门禁（`npm run verify:recall-precision`）**：43 题三档预设（克制/平衡/积极）`positiveRecallAt3 = 100.0%`、`slotPrecision = 93.8%`、`hardNegFP / genericFP / leak = 0.0%`；18 题跨语/改写独立集工具检索 `R@3 = 100.0%`，主动召回率由 v1 的 `33.3%` 提升至 **`41.7%`（+8.4%）** 且误触保持 **`0.0%`**。
 
 ### 3. 200 题严苛主动召回盲测对比（1.0.9 双塔门控 vs 1.1.0 + 本地 35.8 MB 精排）
@@ -190,6 +192,28 @@ dsh plugin --profile <你的 profile 名> add ./dsh-memora
 | **50 高强度硬负 · 误插率** | 50.0% (25/50) | 12.0% (6/50) | **6.0% (3/50)** | **-44.0%** |
 | **100 题删目标 LOTO · 误插率** | 13.0% | 13.0% | **11.0% (11/100)** | **-2.0%** |
 | **WrongSlot / Episodic Leak** | 2 / 0 | 2 / 0 | **1 / 0** | 更干净 |
+
+### 4. 统一本地长记忆题库（daily + crosslingual + stress，550 题）
+
+通过 `npm run eval:unified`（等价于 `node scripts/eval-proactive-bench.mjs --fixture test/fixtures/proactive-unified-bench.json --require-real-model --rerank`）在统一题库上评测（候选收集与打分对组装与生产 `index.js` 共用多窗口路径）：共 550 道不同题（300 正例 / 250 负例，负例含 150 硬负、50 泛化对照、50 认知陷阱），覆盖日常、跨语与压力三条赛道；300 道正例另做删目标 LOTO 测试。语料为 166 条事实 + 24 个专题 + 7 条原话 + 6 条工程摘要 + 6 个常驻事实键。题库可用 `npm run build:unified-fixture` 确定性重建（扩充脚本在 `scripts/unified-expansion.mjs` 与 `scripts/unified-expansion-v2.mjs`）；当前默认配置（35.8 MB 主精排单模型）的完整报告保存在 `docs/proactive-unified-baseline.json`。
+
+| 指标（`preset=balanced`，v3 + 35.8 MB 主精排单模型） | 当前实测（样本内基线，括号内约 95% CI） |
+| :--- | :---: |
+| 微平均精确率 / 召回率 / F1 | **92.6%（239 TP / 19 FP，全 550 题槽位口径）/ 79.7%（239/300，CI 74.8–83.8）/ 0.857** |
+| 正例完全命中（Case Coverage） | **79.7%（239/300）** |
+| 负例错误插入率（至少注入 1 条） | **1.6%（4/250）** |
+| 硬负误插 | 2.0%（3/150；其中 2 题命中 forbidden 标签） |
+| 泛化对照 / 认知陷阱 / 残片泄露 | 0/50、1/50（forbidden=1）、0 |
+| 删目标 LOTO 误插 | 11.7%（35/300，CI 8.5–15.8） |
+| 正例召回：日常 / 跨语 / 压力赛道 | 89.4%（93/104）/ 64.5%（60/93）/ 83.5%（86/103） |
+
+- **相对 v1.1.0 的封存盲测合并对比（960 题同卷配对）**：将 r1–r5 五套封存盲测（共 960 题：540 正例 / 420 负例，全部编写于 v1.1.0 发布之后）合并重算，在隔离临时库中用默认模型同卷配对运行 v1.1.0 与本次整理时主链快照（5000 次聚类 bootstrap，seed 20270102）。注入槽位精确率 **60.90% → 81.96%**（Δ **+21.06pp**，95% CI [+17.69, +24.32]），槽位召回 **70.79% → 78.28%**（Δ +7.49pp，CI [+3.13, +11.82]），F1 **0.6547 → 0.8008**（Δ +0.1461，CI [+0.1156, +0.1759]），负例误插率 **61.43% → 29.29%**（Δ −32.14pp，CI [−37.38, −27.14]；四项配对 CI 均不跨 0）。后续评审修复的哈希变化另见提交历史，封存运行原始归档未改写。合并统计与逐卷分解归档在 `docs/proactive-pooled-v110-vs-current.json`。
+- **样本内基线与多轮盲测证据边界**：这 550 题在开发中被用于规则与结构迭代，300 个正例对应 163 个目标标签。第一轮独立盲测（192 题、12 个虚构品牌、SHA-256 预登记后只跑一次）曾证明 570.7 MB 二级重排模型相对主模型无稳定收益（配对 ΔF1 = −0.0028，CI 跨 0），二级模型已从代码与配置中彻底移除，主精排超时改为直接弃权；当时优化前旧结构在主模型下盲测槽位召回为 56.1%。随后针对多意图互挤与长专题短板做了纯结构优化：多子问题 CE 打分并对每候选取最大概率（`aggregateRerankPairProbs`）、打分池与 `maxClues` 输出预算解耦（`maxPairs` 行预算 24）、专题多小节以独立 `rerankKey` 打分、`topGapAbstain` 在互斥簇内生效、`peerKeepRatio`/`rescueMultiRatio` 挡弱候选，热精排等待预算 450ms 并受 1500ms 总预算封顶。在此基础上，当前多子问题链路进一步做到：按干净子问题向量补充宽召回（门控与 Phase-1 硬护栏仍按完整原窗口判断）、打分计划按候选最匹配子问题分桶轮转（`maxPairs` 仍为 24 行）、多 query 时按子问题分组独立裁决（`peerKeepRatio`/`rescueMultiRatio` 在各子问题组内生效，数值前提与实体护栏仍按完整题干判断；单 query 保持原全局池路径），并在最终输出前抑制与已选 fact 同品牌同槽位同主值的重复专题摘要（`suppressFactCoveredTopics`）。开发集按目标标签分 5 组交叉验证（`npm run eval:dev-cv`，`docs/proactive-structural-cv.json`）在 550 单意图上 `full_pkg12` F1 0.8654 vs `legacy` 0.8597（F1 配对 CI 跨 0；槽位召回点差 +1.66pp，CI [+0.34, +3.24]），在开发集拼接的 150 道双意图题上 `full_pkg12` 相对 `legacy` 槽位召回 31.7%→76.7%（开发合成数据，非盲测证明）。
+- **二轮全新独立盲测确认（预注册一次性跑分）**：另请 3 个全新子代理用 12 个新虚构品牌编写 192 道新题（对 908 道旧题最大 3-gram Jaccard 0.297，冻结 SHA-256 `320904a9…0074c8` 并预登记代码哈希后只跑一次、跑后代码哈希不变），在同一盲测集上配对比较：新结构槽位召回 **79.1%** vs 优化前旧结构 **56.9%**（配对 ΔR **+22.2pp**，95% 聚类 CI [+15.2, +29.2]），F1 **0.832** vs **0.685**（配对 ΔF1 **+0.147**，95% CI [+0.094, +0.201]），多意图全中率 **75.0%** vs **19.4%**，长专题代码召回 **91.7%** vs **45.8%**，正例槽位精确率 **87.7%** vs **86.1%**。**未解决项同样实测存在**：这套更难负例集上两组负例误插率均为 **48.8%**（认知陷阱两组均 16/18 误插、泛化对照新结构 7/24 vs 旧 6/24），“第三方/假设+一般”正则敏感内部提问两组召回均仍为 **50%**（本轮刻意未改正则）。完整预注册、逐题原始数据与边界说明见 `docs/blind-recall-structural-r2-summary.md` 和 `docs/blind-recall-structural-r2-report.json`；第一轮盲测历史归档在 `docs/blind-recall-summary.md`。注：`legacy_struct` / `legacy` 对照臂使用 `scripts/lib/legacy-rerank-baseline.mjs` 的旧候选配对与裁决流程并采用当前 `rerankProfileForPreset` 阈值，并非字节级冻结的 v1.1.0 tag 二进制；56.1%（第一轮）与 56.9%（第二轮）属于不同基线臂。
+- **三轮独立盲测：假设门控收窄 + 错误预设数值护栏（预注册一次性跑分）**：针对二轮留下的两块短板，先只做开发集迭代（独立 128 题目标开发集 + 550 题基线完全不退化：P 92.58% / R 79.0% / F1 0.853 不变），再由 3 个全新子代理用 12 个新虚构品牌编写 192 道新盲测（对 1061 道旧题最大 3-gram Jaccard 0.246、无 ≥0.4 对），冻结 SHA-256 `dc477347…06f` 与代码哈希后**只跑一次**、跑后哈希不变。本轮对比同结构、仅关闭这两个新护栏的 `prev_prod`（`legacyHypotheticalGate=true` + `disableValueConfirmationGuard=true`）：槽位召回 **62.66% vs 44.30%**（配对 ΔR **+18.36pp**，CI [+13.25, +23.57]），F1 **0.6387 vs 0.5323**（ΔF1 **+0.1064**，CI [+0.0713, +0.1446]），正例全中 **65.74% vs 38.89%**；总体负例误插 **19.05%（16/84）vs 39.29%（33/84）**（Δ **−20.24pp**，CI [−28.57, −11.90]）。分项上，旧门控全拦的 36 道 `regex_sensitive_internal` 召回 **80.56% vs 0%**（新门控只拦 1/36），泛化/外部假设对照误插仍为 **0/18**；错误数值确认陷阱任意误插 **25.0%（6/24）vs 87.5%（21/24）**、forbidden 命中 **4/24 vs 19/24**，未配置数值陷阱 forbidden 命中 **0/18 vs 2/18**。**边界**：错误预设陷阱尚未清零（剩余多为非 forbidden 近邻槽被 CE 带出）、硬负误插不变（8/24），`regex_sensitive_internal` 子集精确率 61.7%、这套 2–3 目标多意图召回 43.02%（与 `prev_prod` 持平，未回调阈值）；普通正确值确认句仍受既有 `isFactAlreadyStatedInPrompt` 前置过滤，不在本轮改动范围。完整归档见 `docs/blind-recall-guards-r3-summary.md` 与 `docs/blind-recall-guards-r3-report.json`。
+- **四轮全新独立盲测：子问题宽检索/分组裁决 + 同槽专题去重（预注册一次性跑分）**：第三轮留下“3 目标多意图召回仅 21.4%”与“内部题多吐手册专题导致子集 P 仅 61.7%”两块短板。开发集漏斗尸检发现主因并非 24 行预算不够，而是第一阶段把候选砍到平均每题仅 5.03 个进精排（非精排 `marginRatio`/`maxClues` 截断 + 窗口 wide limit 5），且全局 `peerKeepRatio` 把 CE 0.60 的第 2、3 个目标当陪跑杀掉。据此完成上述四项结构改动后，由 3 个全新子代理用 12 个新虚构品牌编写 192 道新盲测（144 事实 + 16 长专题；对 1373 道旧题最大 3-gram Jaccard 0.318、0 对 ≥0.4），冻结题库 SHA-256（`dbd5fbac…88d`）与 8 个代码文件哈希并预登记 5 条判据后**只跑一次**（退出码 0，跑后与测试后哈希均不变）。主对照 `prev_prod` 精确还原第三轮已确认生产（`prevProdProfile="pre-round4-struct"`）：槽位召回 **80.00% vs 53.33%**（配对 Δ **+26.67pp**，CI [+17.65, +33.09]）、精确率 **79.56% vs 57.83%**（Δ **+21.73pp**，CI [+12.40, +27.60]）、F1 **0.7978 vs 0.5549**（Δ **+0.2429**，CI [+0.1575, +0.2953]），负例误插 **15.48%（13/84）vs 17.86%（15/84）**（Δ −2.38pp [−5.95, 0]，未增加）。**预注册 5 项判据 5/5 全过**：多意图子集 R **76.67% vs 38.33%**（全中 **62.5% vs 12.5%**，3 目标槽位 R **70.83% vs 30.56%**）；单参数值题 P **75.86% vs 44.68%**（R 91.67% vs 87.50%）；跨语子集 R 持平（77.78%）、P **70.0% vs 53.85%**；手册专题题 R **88.89% vs 83.33%** 未误伤。第三轮护栏无回退：错误数值确认误插 **2/24 vs 2/24**、泛化对照 **0/18 vs 0/18**。**未解决边界**：普通硬负误插仍高（10/24 vs 12/24，占残余负例误插大头），跨语 CE 低分漏召本身未改善，多意图仍未达满分（全中 62.5%）；所有 r1～r4 盲测集均已封存。完整归档见 `docs/blind-recall-structural-r4-summary.md` 与 `docs/blind-recall-structural-r4-report.json`。
+- **五轮全新独立盲测：规范子问题统一 + 求确认豁免 + 增强数值/单位前提护栏（预注册一次性跑分，5 项判据过 4 项）**：针对第四轮遗留的“确认句被旧前置过滤误杀”和错误值/未配置确认陷阱，先在开发集验证（求确认专项开发集召回 0%→97.78% 且三门槛全过；负例对照仅在紧邻语气词确认句上豁免以避开排障背景句），并完成全篇统一规范子问题列表（消除滑动窗口碎片造成的假分组与背景句“几个”误判为子问题）、仅多分组内的宽候选豁免（单意图宽规则不动）及接口/别名/单位过滤修复（`maxPairs` 仍为 24）。由 3 个全新子代理用 12 个新虚构品牌编写 192 道新盲测（144 事实 + 15 长专题；对 1565 道旧题最大 3-gram Jaccard 0.216、0 对 ≥0.4），冻结题库 SHA-256（`85d6275c…5bfb`）与 8 个代码哈希并预登记 5 条判据后**只跑一次**（退出码 0，跑后与测试后哈希及 r1～r4 封存哈希全不变）。主对照 `prev_prod` 精确还原第四轮生产（`prevProdProfile="pre-round5-struct"`，其在 550 开发集复现 P 93.25% / R 78.33% / F1 0.8514 与原基线逐位一致）：槽位召回 **79.01% vs 66.05%**（配对 Δ **+12.96pp**，CI [+8.40, +17.49]）、精确率 **87.67% vs 77.54%**（Δ **+10.13pp**，CI [+4.29, +15.61]）、F1 **0.8312 vs 0.7133**（Δ **+0.1179**，CI [+0.0852, +0.1539]），负例误插率从 **51.19%（43/84）降至 27.38%（23/84）**（Δ **−23.81pp**，CI [−33.33, −14.29]）。**预注册 5 项判据过 4 项（4/5）**：求确认正例召回 **100% vs 14.29%**（P 95.45%）、长背景单参数召回 **96.30% vs 85.19%**、手册专题召回 **100% vs 100%** 不误伤、错误值确认任意误插 **1/24 vs 12/24**（forbidden **0/24 vs 12/24**）、未配置值确认任意误插 **0/18 vs 10/18**（forbidden **0/18 vs 8/18**）全部达标。**未通过的 1 项如实记录**：本套干净分句 `multi_intent` 召回两组完全持平（**64.44% vs 64.44%**，Δ=0，k2 均 75.0%、k3 均 57.4%），未达显著正增益门槛。其余边界：近邻硬负误插两组相同（19/24，forbidden 16/24）、跨语 R 持平（91.67%）；另曾离线对比 3 个更大体积多语精排候选模型（未改默认模型），因延迟超限或正负分数重叠致跨集误插失控而保留当前 34 MB 单模型。r1～r5 五套盲测集现均已封存。完整归档见 `docs/blind-recall-round5-summary.md`、`docs/blind-recall-round5-preregister.json` 与 `docs/blind-recall-round5-report.json`。
+- **门禁说明**：`npm run eval:unified` 只输出报告；`npm run eval:unified:gate` 调用 `src/proactive-gate.js` 并在失败时返回非零退出码（`--json` 模式同样写入 `report.gate`）。代码始终执行的失败项（默认上限 0）：残片泄露 `episodicLeak > 0`、泛化对照误插 `genericControlsFP > 0`、认知陷阱 forbidden 命中 `cognitiveTrapsForbidden > 0`。默认门槛：正例召回 `minRecall`（非 rerank 默认 0.50，rerank 默认 0.78；非 unified 报告按案例命中比 `proactiveHit/total` 比较，unified 报告在 `report.unified.micro.recall` 为有限数值时改用槽位微平均召回比较）、硬负误插 `hardNegFP ≤ 10%`（rerank 模式，否则 ≤18%）、跨语召回 ≥60%（rerank 模式，跨语桶为空即总数为 0 时也判失败；非 rerank 默认不强制跨语门槛）、LOTO 误插 ≤12%（rerank 模式，否则 ≤18%，除非传 `--skip-loto`）。额外参数覆盖项：`--min-recall` / `--min-precision` / `--min-f1`（召回在 unified 报告取槽位微平均，precision/F1 在 unified.micro 上检查；显式传 `--min-precision` 或 `--min-f1` 但报告缺 unified.micro 时以 `unifiedMicro=missing` 失败关闭）、`--max-cognitive-trap-fp 0`（要求认知陷阱**任意**误插率为 0，严于只查 forbidden）、`--max-hard-neg-forbidden 0`（硬负 forbidden 命中为 0）；`npm run eval:unified:gate` 即固定传入这组严格参数（0.85/0.95/0.89/0/0）。**当前这套 unified 严格门禁仍未通过**，保留该命令用于检验后续改进。旧的 200 题 `npm run verify:proactive-bench` 门禁保持独立且仍可通过。
 
 ---
 
@@ -212,8 +236,11 @@ npm run eval          # 或 node scripts/eval-memory.mjs
 # 强制真实默认向量模型精度门禁（modelSpec + ONNX SHA-256 校验，含跨语/释义独立子集）
 npm run verify:recall-precision
 
-# 200 题严苛主动召回与本地精排盲测门禁 / 工程摘要门禁
+# 200 题严苛主动召回盲测门禁 / 550 题统一题库报告 / 550 题严格目标门禁 / 工程摘要门禁
+# 注：eval:unified:gate 为严格目标门禁，当前尚未通过（退出码非 0）
 npm run verify:proactive-bench
+npm run eval:unified
+npm run eval:unified:gate
 npm run verify:tool-digest
 
 # 完整发版前校验（lint + 单测 + 真实模型精度门禁）
