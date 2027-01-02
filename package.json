@@ -53,10 +53,14 @@
     "eval:public-bench": "node scripts/eval-public-bench.mjs",
     "eval:proactive-bench": "node scripts/eval-proactive-bench.mjs --require-real-model",
     "verify:proactive-bench": "node scripts/eval-proactive-bench.mjs --require-real-model --rerank --gate",
+    "build:unified-fixture": "node scripts/build-unified-fixture.mjs",
+    "eval:unified": "node scripts/eval-proactive-bench.mjs --fixture test/fixtures/proactive-unified-bench.json --require-real-model --rerank",
+    "eval:unified:gate": "node scripts/eval-proactive-bench.mjs --fixture test/fixtures/proactive-unified-bench.json --require-real-model --rerank --gate --min-recall 0.85 --min-precision 0.95 --min-f1 0.89 --max-cognitive-trap-fp 0 --max-hard-neg-forbidden 0",
     "eval:kv-cache": "node scripts/eval-kv-cache.mjs",
     "verify:tool-digest": "node scripts/eval-tool-digest.mjs",
     "sync-locale": "node scripts/sync-locale.mjs",
-    "verify:release": "npm run lint && npm test && npm run verify:recall-precision"
+    "verify:release": "npm run lint && npm test && npm run verify:recall-precision",
+    "eval:dev-cv": "node scripts/eval-dev-grouped-cv.mjs"
   },
   "dsh": {
     "bundle": {

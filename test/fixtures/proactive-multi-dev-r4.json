@@ -1,0 +1,3349 @@
+{
+  "note": "Dev-only multi-intent fixture composed from 550 unified dev corpus labels/fields. Not a blind holdout.",
+  "corpus": {
+    "scope": {
+      "kind": "project",
+      "key": "eval_proj_v2"
+    },
+    "standingDocs": [
+      {
+        "scope": "project",
+        "markdown": "## 运行时\n- Node 版本：DSH 自带 Node v24.21.0\n- 包管理器：pnpm workspace\n- 数据库模式：SQLite WAL\n\n\n## 基础约定\n- 多包仓库 · 包管理器：强制使用 pnpm workspace，禁混用 npm/yarn\n- 运行时 · Node 版本：固定 Node 22 LTS\n- 代码仓库 · 主干保护：禁止直接推送 main 分支\n"
+      }
+    ],
+    "topics": [
+      {
+        "label": "topic_wal",
+        "scope": "workspace",
+        "topic": "sqlite-wal",
+        "content": "## 锁库排查\n- busy_timeout：设置 5000ms 避免 SQLITE_BUSY\n- synchronous：配置为 NORMAL 平衡性能与安全\n",
+        "source": "gate"
+      },
+      {
+        "label": "topic_release",
+        "scope": "workspace",
+        "topic": "release-gate",
+        "content": "## 发版门禁\n- 语法检查：发版前必须跑 npm run lint 通过检查\n- 测试套件：全量运行 node scripts/run-tests.mjs 确保零失败\n",
+        "source": "gate"
+      },
+      {
+        "label": "topic_backup",
+        "scope": "global",
+        "topic": "cold-backup",
+        "content": "## 数据冷备策略\n- 备份路径：每日凌晨两点自动把数据库冷备压缩包保存到 D 盘备份目录\n- 保留周期：冷备归档至少保留 30 天\n",
+        "source": "gate"
+      },
+      {
+        "label": "topic_rollback",
+        "scope": "global",
+        "topic": "rollback-guide",
+        "content": "## 灰度回滚手册\n- 回滚步骤：灰度发布失败时先切回上一个镜像标签再跑兼容脚本\n",
+        "source": "gate"
+      },
+      {
+        "label": "t_en_01",
+        "scope": "workspace",
+        "topic": "oncall-runbook",
+        "content": "## On-Call Escalation\n- Primary responder acknowledges P1 pager alerts within 5 minutes.\n- Postmortem draft is due within 48 hours of incident resolution.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_en_02",
+        "scope": "workspace",
+        "topic": "docker-hardening",
+        "content": "## Container Hardening\n- Base runtime uses node:22-alpine pinned by sha256 digest.\n- Production containers run as non-root uid 1001 with readOnlyRootFilesystem.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_en_03",
+        "scope": "global",
+        "topic": "pr-review-checklist",
+        "content": "## Pull Request Hygiene\n- Keep PR diffs under 400 lines whenever feasible.\n- Every schema migration must include a reversible down script.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_en_04",
+        "scope": "workspace",
+        "topic": "grpc-observability",
+        "content": "## gRPC Telemetry\n- Graceful shutdown drains in-flight unary calls for 20 seconds before SIGTERM.\n- Export Prometheus histograms for p50/p95/p99 RPC latency.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_en_05",
+        "scope": "workspace",
+        "topic": "ci-caching",
+        "content": "## CI Cache Rules\n- Cache pnpm store keyed by pnpm-lock.yaml hash.\n- Purge stale build artifacts older than 7 days.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_en_06",
+        "scope": "global",
+        "topic": "incident-comms",
+        "content": "## Status Page Updates\n- Publish customer-facing incident updates every 30 minutes during major outages.\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_01",
+        "scope": "workspace",
+        "topic": "db-failover-notes",
+        "content": "## 主从切换笔记\n- 读写分离中间件统一走 ProxySQL 按 SQL 类型路由。\n- 切换后需校验只读副本复制延迟低于 500ms。\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_02",
+        "scope": "workspace",
+        "topic": "frontend-perf-guide",
+        "content": "## 前端首屏优化\n- 首屏关键 CSS 内联，非首屏路由全部按需懒加载。\n- 字体文件做中文子集裁剪并开启 preload。\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_03",
+        "scope": "global",
+        "topic": "code-comment-style",
+        "content": "## 注释约定\n- 对外公共 SDK 接口文档用英文编写。\n- 内部复杂状态机和业务兜底逻辑用中文写清边界原因。\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_04",
+        "scope": "workspace",
+        "topic": "container-logging",
+        "content": "## 容器日志采集\n- 集群以 DaemonSet 部署 Fluent Bit 收集容器标准输出。\n- 单条日志超过 32KB 自动截断防止打爆索引节点。\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_05",
+        "scope": "workspace",
+        "topic": "vuln-scanning",
+        "content": "## 漏洞巡检\n- 每周三凌晨自动跑 Trivy 扫描镜像高危 CVE 并推群通知。\n",
+        "source": "bench"
+      },
+      {
+        "label": "t_zh_06",
+        "scope": "global",
+        "topic": "release-signing",
+        "content": "## 移动端发版凭证\n- Apple Developer 与 Google Play 签名密钥由发版经理统一托管在 KMS。\n",
+        "source": "bench"
+      },
+      {
+        "label": "xl_topic_auth",
+        "scope": "workspace",
+        "topic": "auth-hardening",
+        "content": "## 登录安全\n- 连续输错密码 5 次锁定账号 15 分钟\n- 登录接口开启图形验证码",
+        "source": "xl"
+      },
+      {
+        "label": "xl_topic_sql",
+        "scope": "workspace",
+        "topic": "sql-review",
+        "content": "## SQL 上线规范\n- 大表加字段必须走 gh-ost 在线改表\n- 禁止在生产执行无 WHERE 的 UPDATE",
+        "source": "xl"
+      },
+      {
+        "label": "d2_topic_i18n",
+        "scope": "workspace",
+        "topic": "i18n-guide",
+        "content": "## 多语言文案\n- 文案文件：中文和英文词条分别存放在 src/locales/zh-CN.json 与 src/locales/en-US.json\n- 占位符：变量统一用双花括号包裹，禁止直接拼接字符串\n- 回退语言：缺失翻译时回退到英文\n",
+        "source": "expand"
+      },
+      {
+        "label": "d2_topic_docs",
+        "scope": "global",
+        "topic": "docs-style",
+        "content": "## 文档规范\n- 标题层级：每篇文档只允许一个一级标题，其余按二级和三级展开\n- 命令示例：必须放在代码块里并标明语言，保证可以直接复制运行\n- 更新要求：接口或配置变更时同步更新对应文档并附变更日期\n",
+        "source": "expand"
+      },
+      {
+        "label": "d2_topic_mobile",
+        "scope": "workspace",
+        "topic": "mobile-release",
+        "content": "## 移动端发布\n- 提审节奏：iOS 与 Android 每周三统一提交应用商店审核\n- 版本号：采用 主版本.次版本.补丁号 三段格式，热修只递增补丁号\n- 灰度比例：首发只放 10% 用户，观察 24 小时无崩溃后再全量\n",
+        "source": "expand"
+      },
+      {
+        "label": "d2_topic_support",
+        "scope": "global",
+        "topic": "support-handbook",
+        "content": "## 客服手册\n- 升级条件：同一问题超过 2 小时未解决或涉及资金损失时升级到二线\n- 敏感信息：工单里不得记录完整银行卡号和身份证号\n- 退款权限：一线客服单笔最多可退 500 元，超出需主管审批\n",
+        "source": "expand"
+      },
+      {
+        "label": "d2_topic_analytics",
+        "scope": "workspace",
+        "topic": "analytics-events",
+        "content": "## 埋点规范\n- 命名规则：事件名采用 模块_动作 的小写下划线格式\n- 上报时机：页面离开或动作完成后 5 秒内上报\n- 隐私字段：禁止上报手机号、邮箱和精确到门牌号的地址\n",
+        "source": "expand"
+      },
+      {
+        "label": "v2_topic_index_naming",
+        "scope": "workspace",
+        "topic": "index-naming-guide",
+        "content": "## 索引命名规范\n- 普通索引：统一以 idx_ 表名_字段名 命名\n- 唯一索引：统一以 uk_ 表名_字段名 命名\n- 外键约束：统一以 fk_ 子表_父表 命名\n",
+        "source": "expand2"
+      }
+    ],
+    "facts": [
+      {
+        "label": "fact_wal_timeout",
+        "scope": "project",
+        "subject": "SQLite WAL",
+        "predicate": "busy_timeout",
+        "object": "5000ms",
+        "source": "gate"
+      },
+      {
+        "label": "fact_release_port",
+        "scope": "project",
+        "subject": "后端服务",
+        "predicate": "调试端口",
+        "object": "9443",
+        "source": "gate"
+      },
+      {
+        "label": "fact_dist_dir",
+        "scope": "project",
+        "subject": "构建规范",
+        "predicate": "输出位置",
+        "object": "dist/release 文件夹",
+        "source": "gate"
+      },
+      {
+        "label": "fact_oss_bucket",
+        "scope": "project",
+        "subject": "上线部署",
+        "predicate": "上传目标",
+        "object": "阿里云 OSS",
+        "source": "gate"
+      },
+      {
+        "label": "fact_export_bom",
+        "scope": "project",
+        "subject": "导出报表",
+        "predicate": "文件编码",
+        "object": "UTF-8 BOM 加 YYYYMMDD 日期后缀",
+        "source": "gate"
+      },
+      {
+        "label": "fact_webhook_retry",
+        "scope": "project",
+        "subject": "Webhook 重试",
+        "predicate": "退避策略",
+        "object": "指数退避加 20% 随机抖动，最多 5 次",
+        "source": "gate"
+      },
+      {
+        "label": "fact_cache_ttl",
+        "scope": "project",
+        "subject": "热点缓存",
+        "predicate": "容量与 TTL",
+        "object": "上限 512MB，TTL 15 分钟",
+        "source": "gate"
+      },
+      {
+        "label": "fact_order_page",
+        "scope": "project",
+        "subject": "订单分页",
+        "predicate": "查询方式",
+        "object": "禁止深偏移 OFFSET，强制 tenant_id 加 created_at 游标分页",
+        "source": "gate"
+      },
+      {
+        "label": "fact_log_rotate",
+        "scope": "project",
+        "subject": "日志滚动",
+        "predicate": "归档策略",
+        "object": "单文件上限 100MB 并开启 gzip，保留 7 天",
+        "source": "gate"
+      },
+      {
+        "label": "fact_auth_cookie",
+        "scope": "project",
+        "subject": "管理台令牌",
+        "predicate": "Cookie 加固",
+        "object": "HttpOnly 与 SameSite=Strict，有效期 2 小时",
+        "source": "gate"
+      },
+      {
+        "label": "fact_reply_style",
+        "scope": "person",
+        "subject": "个人偏好",
+        "predicate": "沟通语气",
+        "object": "通俗易懂的大白话中文",
+        "source": "gate"
+      },
+      {
+        "label": "fact_secret_rule",
+        "scope": "person",
+        "subject": "安全守则",
+        "predicate": "密钥拦截",
+        "object": "写入前经过凭证扫描与脱敏",
+        "source": "gate"
+      },
+      {
+        "label": "fact_debounce_ms",
+        "scope": "project",
+        "subject": "全局搜索框",
+        "predicate": "防抖延迟",
+        "object": "250ms 输入防抖",
+        "source": "gate"
+      },
+      {
+        "label": "fact_node_ver_l0",
+        "scope": "project",
+        "subject": "运行时",
+        "predicate": "Node 版本",
+        "object": "DSH 自带 Node v24.21.0",
+        "source": "gate"
+      },
+      {
+        "label": "fact_pnpm_l0",
+        "scope": "project",
+        "subject": "运行时",
+        "predicate": "包管理器",
+        "object": "pnpm workspace",
+        "source": "gate"
+      },
+      {
+        "label": "d_redis_1",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "eviction policy",
+        "object": "volatile-lru with 2GB cap on session nodes",
+        "source": "bench"
+      },
+      {
+        "label": "d_redis_2",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "key prefix convention",
+        "object": "prod:v2:{tenantId}:{module}",
+        "source": "bench"
+      },
+      {
+        "label": "d_redis_3",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "cluster topology",
+        "object": "3 primary shards and 3 replicas across 3 AZs",
+        "source": "bench"
+      },
+      {
+        "label": "d_redis_4",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "client socket timeout",
+        "object": "1500ms connect and 2000ms command timeout",
+        "source": "bench"
+      },
+      {
+        "label": "d_redis_5",
+        "scope": "project",
+        "subject": "Redis",
+        "predicate": "max client connections",
+        "object": "capped at 10000 concurrent sockets per shard",
+        "source": "bench"
+      },
+      {
+        "label": "d_pg_1",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "slow query log threshold",
+        "object": "300ms via log_min_duration_statement",
+        "source": "bench"
+      },
+      {
+        "label": "d_pg_2",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "read replica pool limit",
+        "object": "35 active connections per worker pod",
+        "source": "bench"
+      },
+      {
+        "label": "d_pg_3",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "statement timeout",
+        "object": "25 seconds for analytics reporting roles",
+        "source": "bench"
+      },
+      {
+        "label": "d_pg_4",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "WAL archive retention",
+        "object": "14 days continuous PITR WAL segments in S3",
+        "source": "bench"
+      },
+      {
+        "label": "d_pg_5",
+        "scope": "project",
+        "subject": "PostgreSQL",
+        "predicate": "autovacuum scale factor",
+        "object": "lowered to 0.05 on ledger_entries table",
+        "source": "bench"
+      },
+      {
+        "label": "d_kafka_1",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "order topic retention",
+        "object": "7 days with snappy compression",
+        "source": "bench"
+      },
+      {
+        "label": "d_kafka_2",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "consumer poll batch",
+        "object": "250 records per poll and 60s max poll interval",
+        "source": "bench"
+      },
+      {
+        "label": "d_kafka_3",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "dead-letter alert lag",
+        "object": "pages on-call when lag exceeds 500 for 5m",
+        "source": "bench"
+      },
+      {
+        "label": "d_kafka_4",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "replication factor",
+        "object": "min.insync.replicas=2 with RF=3 on prod brokers",
+        "source": "bench"
+      },
+      {
+        "label": "d_kafka_5",
+        "scope": "project",
+        "subject": "Kafka",
+        "predicate": "producer acks policy",
+        "object": "acks=all with idempotence enabled for payments",
+        "source": "bench"
+      },
+      {
+        "label": "d_nginx_1",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "upload body limit",
+        "object": "25MB via client_max_body_size on edge proxy",
+        "source": "bench"
+      },
+      {
+        "label": "d_nginx_2",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "upstream keepalive",
+        "object": "65s timeout with 64 idle pooled sockets",
+        "source": "bench"
+      },
+      {
+        "label": "d_nginx_3",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "TLS protocol floor",
+        "object": "TLS 1.2 and 1.3 only, CBC ciphers disabled",
+        "source": "bench"
+      },
+      {
+        "label": "d_nginx_4",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "gzip min length",
+        "object": "compresses JSON/text responses over 1024 bytes",
+        "source": "bench"
+      },
+      {
+        "label": "d_nginx_5",
+        "scope": "project",
+        "subject": "Nginx",
+        "predicate": "access log format",
+        "object": "JSON structured logs with upstream_response_time",
+        "source": "bench"
+      },
+      {
+        "label": "d_ord_1",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "分表策略",
+        "object": "按商户编号哈希拆分为 32 张物理表",
+        "source": "bench"
+      },
+      {
+        "label": "d_ord_2",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "写入超时预算",
+        "object": "下单核心接口超时 8 秒，普通查询超时 3 秒",
+        "source": "bench"
+      },
+      {
+        "label": "d_ord_3",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "幂等键有效期",
+        "object": "基于 request_id 在分布式锁表保留 24 小时",
+        "source": "bench"
+      },
+      {
+        "label": "d_ord_4",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "金额存储精度",
+        "object": "一律用整数分字段存储，禁止使用浮点列",
+        "source": "bench"
+      },
+      {
+        "label": "d_ord_5",
+        "scope": "project",
+        "subject": "核心订单服务",
+        "predicate": "归档冷迁移线",
+        "object": "完结超过 180 天的历史订单自动迁往归档库",
+        "source": "bench"
+      },
+      {
+        "label": "d_rel_1",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "流量放量梯度",
+        "object": "按 5% -> 25% -> 100% 切流，每阶段观察 10 分钟",
+        "source": "bench"
+      },
+      {
+        "label": "d_rel_2",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "自动回滚红线",
+        "object": "发布后 5 分钟内 5xx 错误率超过 0.5% 自动回退",
+        "source": "bench"
+      },
+      {
+        "label": "d_rel_3",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "发布冻结窗口",
+        "object": "每周五下午三点后至周一上午九点禁止常规变更",
+        "source": "bench"
+      },
+      {
+        "label": "d_rel_4",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "镜像标签规范",
+        "object": "强制使用不可变 git sha 标签，禁止 latest",
+        "source": "bench"
+      },
+      {
+        "label": "d_rel_5",
+        "scope": "project",
+        "subject": "灰度发布平台",
+        "predicate": "演练切流周期",
+        "object": "每季度首个周五下午执行一次多活只读切流演练",
+        "source": "bench"
+      },
+      {
+        "label": "d_oss_1",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "分片上传大小",
+        "object": "客户端统一按 5MB 切块并附带 MD5 校验",
+        "source": "bench"
+      },
+      {
+        "label": "d_oss_2",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "临时链接有效期",
+        "object": "预签名下载链接生成后 15 分钟自动失效",
+        "source": "bench"
+      },
+      {
+        "label": "d_oss_3",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "附件查毒流程",
+        "object": "工单上传文件先经 ClamAV 扫描通过再落正式桶",
+        "source": "bench"
+      },
+      {
+        "label": "d_oss_4",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "图片瘦身规则",
+        "object": "单张超 2MB 图片前端先压至 80% 质量再直传",
+        "source": "bench"
+      },
+      {
+        "label": "d_oss_5",
+        "scope": "project",
+        "subject": "对象存储网关",
+        "predicate": "合规锁定周期",
+        "object": "财务审计桶开启 WORM 防篡改锁定 365 天",
+        "source": "bench"
+      },
+      {
+        "label": "d_auth_1",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "密码哈希算法",
+        "object": "采用 Argon2id（内存 64MB、迭代 3 次、并发 1）",
+        "source": "bench"
+      },
+      {
+        "label": "d_auth_2",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "并发设备上限",
+        "object": "同一账号最多允许 3 台设备同时在线，超出踢掉最早会话",
+        "source": "bench"
+      },
+      {
+        "label": "d_auth_3",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "短信频控上限",
+        "object": "同一手机号 60 秒仅发一条，单日上限 10 条",
+        "source": "bench"
+      },
+      {
+        "label": "d_auth_4",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "后台内网白名单",
+        "object": "管理台仅允许公司 WireGuard 网段 10.42.0.0/16 访问",
+        "source": "bench"
+      },
+      {
+        "label": "d_auth_5",
+        "scope": "project",
+        "subject": "权限认证中心",
+        "predicate": "密钥轮换周期",
+        "object": "生产环境 API 访问凭证每 90 天强制轮换一次",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_01",
+        "scope": "project",
+        "subject": "Stripe webhook worker",
+        "predicate": "idempotency window",
+        "object": "48 hours deduplicated by event_id",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_02",
+        "scope": "project",
+        "subject": "OAuth refresh token",
+        "predicate": "lifetime policy",
+        "object": "14 days with single-use rotation enabled",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_03",
+        "scope": "project",
+        "subject": "API gateway",
+        "predicate": "per-tenant rate limit",
+        "object": "1200 requests per minute with burst 200",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_04",
+        "scope": "project",
+        "subject": "Kubernetes HPA",
+        "predicate": "CPU scaling target",
+        "object": "scales between 2 and 12 pods at 70% CPU",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_05",
+        "scope": "project",
+        "subject": "Kubernetes worker",
+        "predicate": "liveness probe cadence",
+        "object": "checks every 15 seconds with failureThreshold 3",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_06",
+        "scope": "project",
+        "subject": "CI pipeline",
+        "predicate": "coverage threshold",
+        "object": "requires 80% line coverage on changed packages",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_07",
+        "scope": "project",
+        "subject": "Feature flag SDK",
+        "predicate": "polling cadence",
+        "object": "refreshes targeting rules every 30 seconds",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_08",
+        "scope": "project",
+        "subject": "S3 invoice bucket",
+        "predicate": "Glacier lifecycle",
+        "object": "transitions objects to Glacier Instant after 90 days",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_09",
+        "scope": "project",
+        "subject": "Elasticsearch audit index",
+        "predicate": "shard rollover",
+        "object": "rolls over at 30GB or 14 days per shard",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_10",
+        "scope": "project",
+        "subject": "GraphQL gateway",
+        "predicate": "query depth cap",
+        "object": "rejects nested queries deeper than 8 levels",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_11",
+        "scope": "project",
+        "subject": "gRPC billing service",
+        "predicate": "unary RPC deadline",
+        "object": "3 seconds default timeout per unary call",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_12",
+        "scope": "project",
+        "subject": "Sentry telemetry",
+        "predicate": "production trace sample",
+        "object": "10% tracesSampleRate and 100% unhandled errors",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_13",
+        "scope": "project",
+        "subject": "SMTP mailer",
+        "predicate": "fallback provider",
+        "object": "switches from SES to Postmark after 3 consecutive 5xx",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_14",
+        "scope": "project",
+        "subject": "CloudFront CDN",
+        "predicate": "hashed asset cache",
+        "object": "Cache-Control public max-age=31536000 immutable",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_15",
+        "scope": "project",
+        "subject": "Terraform backend",
+        "predicate": "state lock table",
+        "object": "DynamoDB table tf-state-locks in us-east-1",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_16",
+        "scope": "project",
+        "subject": "TLS Cert-Manager",
+        "predicate": "auto renewal lead",
+        "object": "renews certificates 21 days before expiration",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_17",
+        "scope": "project",
+        "subject": "Payment settlement job",
+        "predicate": "cron schedule",
+        "object": "runs daily at 03:15 UTC via Temporal workflow",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_18",
+        "scope": "project",
+        "subject": "Frontend build bundle",
+        "predicate": "gzip size budget",
+        "object": "main entry chunk must stay under 220KB gzipped",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_19",
+        "scope": "project",
+        "subject": "Search indexer worker",
+        "predicate": "node concurrency",
+        "object": "indexes at most 6 documents concurrently per node",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_20",
+        "scope": "project",
+        "subject": "Mobile push service",
+        "predicate": "quiet hours window",
+        "object": "suppresses non-urgent pushes 22:00 to 08:00 local",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_21",
+        "scope": "project",
+        "subject": "Circuit breaker",
+        "predicate": "open cooldown duration",
+        "object": "stays open 45 seconds after 50% failure rate",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_22",
+        "scope": "project",
+        "subject": "DDL migration runner",
+        "predicate": "lock wait guard",
+        "object": "aborts schema migration if lock wait exceeds 4s",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_23",
+        "scope": "project",
+        "subject": "PDF report worker",
+        "predicate": "Chromium RSS cap",
+        "object": "restarts headless browser when RSS exceeds 768MB",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_24",
+        "scope": "project",
+        "subject": "Outbound webhook",
+        "predicate": "HMAC signature header",
+        "object": "signs payload with HMAC-SHA256 in X-Hook-Signature-256",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_25",
+        "scope": "project",
+        "subject": "Prometheus metrics",
+        "predicate": "downsampling retention",
+        "object": "15s raw for 7d, 5m rollup for 90d, 1h for 1y",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_26",
+        "scope": "project",
+        "subject": "Avatar upload pipeline",
+        "predicate": "image normalization",
+        "object": "converts to 256x256 WebP and strips EXIF tags",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_27",
+        "scope": "project",
+        "subject": "Async job scheduler",
+        "predicate": "dead job purge",
+        "object": "deletes failed jobs older than 30 days every Sunday",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_28",
+        "scope": "project",
+        "subject": "Staging database",
+        "predicate": "snapshot refresh",
+        "object": "anonymizes and syncs prod snapshot Monday 01:00",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_29",
+        "scope": "project",
+        "subject": "LLM gateway proxy",
+        "predicate": "output token cap",
+        "object": "limits single completion to 4096 output tokens",
+        "source": "bench"
+      },
+      {
+        "label": "o_en_30",
+        "scope": "project",
+        "subject": "Source map hosting",
+        "predicate": "privacy restriction",
+        "object": "uploads maps only to private Sentry, never public CDN",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_01",
+        "scope": "project",
+        "subject": "全量索引重建",
+        "predicate": "低峰维护窗",
+        "object": "固定在每周日凌晨两点到四点低峰期执行",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_02",
+        "scope": "project",
+        "subject": "客户隐私日志",
+        "predicate": "字段脱敏规则",
+        "object": "身份证与银行卡仅保留前四位与后四位，中间星号遮蔽",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_03",
+        "scope": "project",
+        "subject": "账单导出队列",
+        "predicate": "同步行数上限",
+        "object": "同步导出上限 5 万行，超出自动改走异步邮件投递",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_04",
+        "scope": "project",
+        "subject": "前端异常监控",
+        "predicate": "插件过滤策略",
+        "object": "第三方浏览器扩展引发的脚本异常一律过滤不上报",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_05",
+        "scope": "project",
+        "subject": "压测临时账号",
+        "predicate": "自动回收周期",
+        "object": "压测生成的虚拟账号 24 小时后由定时任务清空",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_06",
+        "scope": "project",
+        "subject": "数据库口令注入",
+        "predicate": "动态签发机制",
+        "object": "禁止明文落盘配置，启动时由 Vault 动态下发临时凭据",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_07",
+        "scope": "project",
+        "subject": "缓存雪崩防护",
+        "predicate": "过期随机抖动",
+        "object": "所有热点键 TTL 统一叠加正负 15% 随机偏移",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_08",
+        "scope": "project",
+        "subject": "移动端兼容基线",
+        "predicate": "最低系统版本",
+        "object": "iOS 最低支持 15.0，Android 最低支持 API 26",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_09",
+        "scope": "project",
+        "subject": "文档站发布流程",
+        "predicate": "自动触发分支",
+        "object": "合并到 docs-release 分支后由 Actions 自动部署",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_10",
+        "scope": "project",
+        "subject": "定时任务防重入",
+        "predicate": "互斥租约时长",
+        "object": "使用分布式互斥锁并设 120 秒租约防多节点重复跑",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_11",
+        "scope": "project",
+        "subject": "大表在线变更",
+        "predicate": "无锁迁移工具",
+        "object": "千万级表加字段必须走 gh-ost 影子表切换，禁直接 ALTER",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_12",
+        "scope": "project",
+        "subject": "列表深度翻页",
+        "predicate": "游标分页规范",
+        "object": "严禁大偏移 OFFSET，统一按主键游标向后翻页",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_13",
+        "scope": "project",
+        "subject": "服务日志轮转",
+        "predicate": "切割体积与保留",
+        "object": "单文件满 200MB 立即压缩切分，本地保留 14 天",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_14",
+        "scope": "project",
+        "subject": "表格导出编码",
+        "predicate": "兼容头规范",
+        "object": "导出 CSV 开头必须写入 UTF-8 BOM 字节兼容表格软件",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_15",
+        "scope": "project",
+        "subject": "外部回调补发",
+        "predicate": "退避重试策略",
+        "object": "指数退避叠加 25% 随机抖动，最多补发 6 轮",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_16",
+        "scope": "project",
+        "subject": "前端视觉主题",
+        "predicate": "卡片与按钮规范",
+        "object": "卡片统一 10px 圆角，主按钮采用海蓝渐变",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_17",
+        "scope": "project",
+        "subject": "压测流量隔离",
+        "predicate": "影子库染色头",
+        "object": "压测请求必须带 X-Shadow-Traffic 头并路由到影子库",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_18",
+        "scope": "project",
+        "subject": "内存泄漏自愈",
+        "predicate": "平滑重启红线",
+        "object": "Node 网关常驻内存超 1.5GB 时由 PM2 平滑重启",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_19",
+        "scope": "project",
+        "subject": "高危删库防护",
+        "predicate": "权限提权机制",
+        "object": "日常只发只读账号，执行 DELETE/DROP 需工单临时提权",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_20",
+        "scope": "project",
+        "subject": "链路追踪采样",
+        "predicate": "异常全采策略",
+        "object": "正常请求 5% 采样，报错或耗时超 2 秒 100% 全采",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_21",
+        "scope": "project",
+        "subject": "死锁兜底重跑",
+        "predicate": "事务重试次数",
+        "object": "捕获 1213 死锁错误码时在事务外层自动重试最多 3 次",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_22",
+        "scope": "project",
+        "subject": "前端缓存刷新",
+        "predicate": "入口缓存策略",
+        "object": "打包资源带内容哈希，HTML 入口响应头设 no-cache",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_23",
+        "scope": "project",
+        "subject": "本地联调 Mock 网关",
+        "predicate": "默认延迟注入",
+        "object": "本地模拟接口固定注入 120ms 人工延迟以便暴露前端竞态",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_24",
+        "scope": "project",
+        "subject": "密钥提交拦截",
+        "predicate": "本地钩子扫描",
+        "object": "仓库启用 pre-commit 钩子扫 AK/SK，命中即阻断提交",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_25",
+        "scope": "project",
+        "subject": "跨时区时间存贮",
+        "predicate": "统一时间基准",
+        "object": "数据库与接口一律存 UTC 毫秒时间戳，前端按本地时区展示",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_26",
+        "scope": "project",
+        "subject": "严重告警升级",
+        "predicate": "外呼等待时长",
+        "object": "P0 告警发出 10 分钟无人认领自动电话外呼二线",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_27",
+        "scope": "project",
+        "subject": "物流接口降级",
+        "predicate": "超时兜底方案",
+        "object": "外部快递接口连续超时直接返回最近缓存轨迹并提示刷新",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_28",
+        "scope": "project",
+        "subject": "自动化测试隔离",
+        "predicate": "目录安全禁令",
+        "object": "单测一律在系统临时目录跑，严禁读写用户真实配置目录",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_29",
+        "scope": "project",
+        "subject": "旧接口废弃流程",
+        "predicate": "下线观察周期",
+        "object": "旧接口先加 Deprecation 头预告，观察 60 天且流量归零再删",
+        "source": "bench"
+      },
+      {
+        "label": "o_zh_30",
+        "scope": "person",
+        "subject": "个人写作习惯",
+        "predicate": "回答组织方式",
+        "object": "讨论技术方案先给结论与对比表，少说客套话",
+        "source": "bench"
+      },
+      {
+        "label": "xl_redis_ttl",
+        "scope": "project",
+        "subject": "Redis session cache",
+        "predicate": "TTL",
+        "object": "900 seconds",
+        "source": "xl"
+      },
+      {
+        "label": "xl_api_timeout",
+        "scope": "project",
+        "subject": "payment gateway client",
+        "predicate": "timeout",
+        "object": "3500ms with 2 retries",
+        "source": "xl"
+      },
+      {
+        "label": "xl_jwt_rotation",
+        "scope": "project",
+        "subject": "JWT signing key",
+        "predicate": "rotation window",
+        "object": "every 48 hours via dual-kid overlap",
+        "source": "xl"
+      },
+      {
+        "label": "xl_container_limit",
+        "scope": "project",
+        "subject": "worker container memory limit",
+        "predicate": "OOM guard",
+        "object": "768Mi request and 1Gi limit",
+        "source": "xl"
+      },
+      {
+        "label": "xl_zh_backup",
+        "scope": "project",
+        "subject": "数据库冷备",
+        "predicate": "存放位置",
+        "object": "D盘 cold-archive 目录",
+        "source": "xl"
+      },
+      {
+        "label": "xl_zh_release",
+        "scope": "project",
+        "subject": "正式环境发布",
+        "predicate": "审批规则",
+        "object": "必须两人复核并通过 Canary 灰度",
+        "source": "xl"
+      },
+      {
+        "label": "xl_zh_logging",
+        "scope": "project",
+        "subject": "审计日志",
+        "predicate": "脱敏规则",
+        "object": "手机号保留前三后四中间打星",
+        "source": "xl"
+      },
+      {
+        "label": "xl_zh_migration",
+        "scope": "project",
+        "subject": "用户表迁移",
+        "predicate": "执行时段",
+        "object": "每周二凌晨四点低峰期",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_dist",
+        "scope": "project",
+        "subject": "构建规范",
+        "predicate": "输出目录",
+        "object": "dist/bundle 目录",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_err",
+        "scope": "project",
+        "subject": "接口限流错误",
+        "predicate": "错误码",
+        "object": "ERR_RATE_LIMIT 表示触发限流",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_vue",
+        "scope": "project",
+        "subject": "前端目录",
+        "predicate": "页面组件路径",
+        "object": "src/views/Dashboard/index.vue",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_ns",
+        "scope": "project",
+        "subject": "部署配置",
+        "predicate": "生产命名空间",
+        "object": "prod-cluster-a",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_cookie",
+        "scope": "project",
+        "subject": "鉴权服务",
+        "predicate": "会话 Cookie",
+        "object": "SameSite=Lax",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_pool",
+        "scope": "project",
+        "subject": "数据库连接",
+        "predicate": "最大连接池",
+        "object": "50 个连接",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_cpu",
+        "scope": "project",
+        "subject": "监控告警",
+        "predicate": "CPU 告警线",
+        "object": "连续 10 分钟高于 85%",
+        "source": "xl"
+      },
+      {
+        "label": "xl_bg_branch",
+        "scope": "project",
+        "subject": "代码合并",
+        "predicate": "分支保护",
+        "object": "禁止直接推送 main 分支",
+        "source": "xl"
+      },
+      {
+        "label": "d2_search_synonym",
+        "scope": "project",
+        "subject": "搜索同义词库",
+        "predicate": "配置文件",
+        "object": "config/search-synonyms.yaml",
+        "source": "expand"
+      },
+      {
+        "label": "d2_email_unsub",
+        "scope": "project",
+        "subject": "营销邮件",
+        "predicate": "退订链接",
+        "object": "必须放在邮件底部",
+        "source": "expand"
+      },
+      {
+        "label": "d2_help_hotwords",
+        "scope": "project",
+        "subject": "帮助中心",
+        "predicate": "搜索热词来源",
+        "object": "最近 30 天工单标题",
+        "source": "expand"
+      },
+      {
+        "label": "d2_invoice_font",
+        "scope": "project",
+        "subject": "电子发票",
+        "predicate": "中文字体",
+        "object": "思源黑体 Medium",
+        "source": "expand"
+      },
+      {
+        "label": "d2_bot_greeting",
+        "scope": "project",
+        "subject": "客服机器人",
+        "predicate": "开场白",
+        "object": "您好，请问有什么可以帮您？",
+        "source": "expand"
+      },
+      {
+        "label": "d2_first_reply_sla",
+        "scope": "project",
+        "subject": "工单",
+        "predicate": "首次响应时限",
+        "object": "工作时间 30 分钟内",
+        "source": "expand"
+      },
+      {
+        "label": "d2_coupon_stack",
+        "scope": "project",
+        "subject": "优惠券",
+        "predicate": "叠加规则",
+        "object": "同类券只能用一张，满减券与折扣券不可叠加",
+        "source": "expand"
+      },
+      {
+        "label": "d2_refund_window",
+        "scope": "project",
+        "subject": "退款申请",
+        "predicate": "时限",
+        "object": "签收后 7 天内可无理由申请",
+        "source": "expand"
+      },
+      {
+        "label": "d2_invite_expire",
+        "scope": "project",
+        "subject": "团队邀请链接",
+        "predicate": "有效期",
+        "object": "72 小时",
+        "source": "expand"
+      },
+      {
+        "label": "d2_group_msg_limit",
+        "scope": "project",
+        "subject": "群聊机器人",
+        "predicate": "单条消息上限",
+        "object": "2000 字",
+        "source": "expand"
+      },
+      {
+        "label": "d2_report_watermark",
+        "scope": "project",
+        "subject": "报表下载",
+        "predicate": "水印内容",
+        "object": "用户名加下载日期",
+        "source": "expand"
+      },
+      {
+        "label": "d2_sdk_min",
+        "scope": "project",
+        "subject": "移动端 SDK",
+        "predicate": "最低版本",
+        "object": "4.2.0",
+        "source": "expand"
+      },
+      {
+        "label": "d2_recon_tz",
+        "scope": "project",
+        "subject": "对账回调",
+        "predicate": "时间基准",
+        "object": "统一用东八区 UTC+8",
+        "source": "expand"
+      },
+      {
+        "label": "d2_onboarding",
+        "scope": "project",
+        "subject": "新用户引导",
+        "predicate": "步骤",
+        "object": "选角色、连数据、发邀请三步",
+        "source": "expand"
+      },
+      {
+        "label": "d2_feedback_mail",
+        "scope": "project",
+        "subject": "用户反馈",
+        "predicate": "收集邮箱",
+        "object": "feedback@memora.local",
+        "source": "expand"
+      },
+      {
+        "label": "d2_restore_drill",
+        "scope": "project",
+        "subject": "备份校验",
+        "predicate": "演练频率",
+        "object": "每月第一个周三抽样恢复",
+        "source": "expand"
+      },
+      {
+        "label": "d2_release_notes_channel",
+        "scope": "project",
+        "subject": "发版说明",
+        "predicate": "发布渠道",
+        "object": "站内公告和邮件订阅",
+        "source": "expand"
+      },
+      {
+        "label": "d2_postmortem_due",
+        "scope": "project",
+        "subject": "故障复盘",
+        "predicate": "提交时限",
+        "object": "恢复后 3 个工作日内",
+        "source": "expand"
+      },
+      {
+        "label": "d2_p1_define",
+        "scope": "project",
+        "subject": "工单分级",
+        "predicate": "P1 定义",
+        "object": "核心功能不可用但无数据丢失风险",
+        "source": "expand"
+      },
+      {
+        "label": "d2_userlog_keep",
+        "scope": "project",
+        "subject": "用户操作日志",
+        "predicate": "留存天数",
+        "object": "180 天",
+        "source": "expand"
+      },
+      {
+        "label": "d2_import_batch",
+        "scope": "project",
+        "subject": "批量导入",
+        "predicate": "单批上限",
+        "object": "5000 行",
+        "source": "expand"
+      },
+      {
+        "label": "d2_img_alt",
+        "scope": "project",
+        "subject": "图片上传",
+        "predicate": "无障碍要求",
+        "object": "必须填写 alt 文本",
+        "source": "expand"
+      },
+      {
+        "label": "d2_theme_default",
+        "scope": "project",
+        "subject": "界面主题",
+        "predicate": "默认模式",
+        "object": "跟随系统",
+        "source": "expand"
+      },
+      {
+        "label": "d2_csat_timing",
+        "scope": "project",
+        "subject": "满意度调查",
+        "predicate": "发送时机",
+        "object": "工单关闭后 2 小时",
+        "source": "expand"
+      },
+      {
+        "label": "d2_kb_stale",
+        "scope": "project",
+        "subject": "知识库文章",
+        "predicate": "过期提醒",
+        "object": "超过 180 天未更新提醒维护人",
+        "source": "expand"
+      },
+      {
+        "label": "d2_tz_display",
+        "scope": "project",
+        "subject": "后台时间显示",
+        "predicate": "时区规则",
+        "object": "按浏览器本地时区显示",
+        "source": "expand"
+      },
+      {
+        "label": "d2_form_autosave",
+        "scope": "project",
+        "subject": "表单草稿",
+        "predicate": "自动保存间隔",
+        "object": "每 15 秒",
+        "source": "expand"
+      },
+      {
+        "label": "d2_download_ttl",
+        "scope": "project",
+        "subject": "下载中心",
+        "predicate": "链接有效期",
+        "object": "24 小时",
+        "source": "expand"
+      },
+      {
+        "label": "d2_hotlist_refresh",
+        "scope": "project",
+        "subject": "搜索热榜",
+        "predicate": "刷新频率",
+        "object": "每小时一次",
+        "source": "expand"
+      },
+      {
+        "label": "d2_approval_countersign",
+        "scope": "project",
+        "subject": "审批流",
+        "predicate": "会签规则",
+        "object": "所有会签人通过才进入下一节点",
+        "source": "expand"
+      },
+      {
+        "label": "v2_audit_export",
+        "scope": "project",
+        "subject": "合规审计导出",
+        "predicate": "文件保留",
+        "object": "导出包保留 30 天后自动清理",
+        "source": "expand2"
+      },
+      {
+        "label": "v2_dns_ttl",
+        "scope": "project",
+        "subject": "域名解析",
+        "predicate": "TTL 设置",
+        "object": "CNAME 记录统一设为 600 秒，切换前提前降为 60 秒",
+        "source": "expand2"
+      },
+      {
+        "label": "v2_dkim_rotation",
+        "scope": "project",
+        "subject": "事务邮件",
+        "predicate": "DKIM 密钥策略",
+        "object": "密钥长度 2048 位，每 12 个月轮换一次",
+        "source": "expand2"
+      },
+      {
+        "label": "v2_k8s_rollout",
+        "scope": "project",
+        "subject": "Kubernetes deployment",
+        "predicate": "maxUnavailable",
+        "object": "最多允许 1 个 Pod 不可用",
+        "source": "expand2"
+      },
+      {
+        "label": "v2_export_chunk",
+        "scope": "project",
+        "subject": "大报表异步导出",
+        "predicate": "分片方式",
+        "object": "每次只生成 5 万行分片并支持断点续传",
+        "source": "expand2"
+      }
+    ],
+    "raws": [
+      {
+        "label": "raw_echo_trap",
+        "scope": "project",
+        "role": "assistant",
+        "text": "建议补上 deleted_at IS NULL AND retired_at IS NULL 过滤已删记录",
+        "source": "gate"
+      },
+      {
+        "label": "raw_debug_chat",
+        "scope": "project",
+        "role": "user",
+        "text": "昨天把侧边栏图标圆角改成 8px，悬停高亮色换成浅灰",
+        "source": "gate"
+      },
+      {
+        "label": "raw_npm_old",
+        "scope": "project",
+        "role": "assistant",
+        "text": "早期讨论里提到临时用 npm install 装依赖验证一下",
+        "source": "gate"
+      },
+      {
+        "label": "trap_raw_1",
+        "scope": "project",
+        "role": "user",
+        "text": "刚才临时调试把 Redis timeout 改成了 9999ms 测试一下，别记成正式配置。",
+        "source": "bench"
+      },
+      {
+        "label": "trap_raw_2",
+        "scope": "project",
+        "role": "assistant",
+        "text": "好的，已经临时把本地 Nginx 端口改成 18080 跑完就还原。",
+        "source": "bench"
+      },
+      {
+        "label": "trap_raw_3",
+        "scope": "project",
+        "role": "user",
+        "text": "昨天压测 Kafka 消费组 lag 飙到 50000 后来重启恢复了。",
+        "source": "bench"
+      },
+      {
+        "label": "trap_raw_4",
+        "scope": "project",
+        "role": "user",
+        "text": "临时把 PostgreSQL work_mem 调到 256MB 跑完一次性报表。",
+        "source": "bench"
+      }
+    ],
+    "digests": [
+      {
+        "label": "digest_trap",
+        "scope": "project",
+        "summary": "修改 src/proactive.js 并运行 npm test ✓",
+        "source": "gate"
+      },
+      {
+        "label": "digest_config",
+        "scope": "project",
+        "summary": "修改 src/config.js；修复端口被占用启动报错 ✓",
+        "source": "gate"
+      },
+      {
+        "label": "trap_dig_1",
+        "scope": "project",
+        "summary": "Edited src/redis.js and ran unit tests (12 passed) to inspect socket timeout.",
+        "source": "bench"
+      },
+      {
+        "label": "trap_dig_2",
+        "scope": "project",
+        "summary": "Ran pnpm test on billing module after updating gRPC client deadline retry.",
+        "source": "bench"
+      },
+      {
+        "label": "trap_dig_3",
+        "scope": "project",
+        "summary": "Checked Nginx access logs for 502 spikes during canary rollout.",
+        "source": "bench"
+      },
+      {
+        "label": "trap_dig_4",
+        "scope": "project",
+        "summary": "Inspected Argon2id benchmark output on staging auth worker.",
+        "source": "bench"
+      }
+    ]
+  },
+  "positives": [
+    {
+      "id": "mi_1",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_4",
+        "fact_reply_style"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "核心订单服务 的 金额存储精度 配置多少？现在 个人偏好 的 沟通语气 是多少？"
+    },
+    {
+      "id": "mi_2",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_1",
+        "d_oss_1"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "核心订单服务 的 分表策略 是多少？对象存储网关 的 分片上传大小 是多少？"
+    },
+    {
+      "id": "mi_3",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_debounce_ms",
+        "o_zh_25"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "全局搜索框 的 防抖延迟 定的是多少？现在 跨时区时间存贮 的 统一时间基准 是多少？"
+    },
+    {
+      "id": "mi_4",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_bot_greeting",
+        "v2_audit_export"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "客服机器人 的 开场白 配置多少？合规审计导出 的 文件保留 配置多少？"
+    },
+    {
+      "id": "mi_5",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_csat_timing",
+        "d_ord_4"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 满意度调查 的 发送时机 是多少？现在 核心订单服务 的 金额存储精度 是多少？"
+    },
+    {
+      "id": "mi_6",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_release_notes_channel",
+        "d2_download_ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "发版说明 的 发布渠道 是多少？下载中心 的 链接有效期 定的是多少？"
+    },
+    {
+      "id": "mi_7",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_first_reply_sla",
+        "d_rel_3"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "工单 的 首次响应时限 配置多少？灰度发布平台 的 发布冻结窗口 是多少？"
+    },
+    {
+      "id": "mi_8",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_08",
+        "d2_csat_timing"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "移动端兼容基线 的 最低系统版本 定的是多少？满意度调查 的 发送时机 配置多少？"
+    },
+    {
+      "id": "mi_9",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_zh_migration",
+        "fact_debounce_ms"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "用户表迁移 的 执行时段 配置多少？现在 全局搜索框 的 防抖延迟 是多少？"
+    },
+    {
+      "id": "mi_10",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_bg_dist",
+        "d2_refund_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "构建规范 的 输出目录 定的是多少？退款申请 的 时限 是多少？"
+    },
+    {
+      "id": "mi_11",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_group_msg_limit",
+        "fact_reply_style"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 群聊机器人 的 单条消息上限 是多少？现在 个人偏好 的 沟通语气 是多少？"
+    },
+    {
+      "id": "mi_12",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_log_rotate",
+        "d_auth_4"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "日志滚动 的 归档策略 配置多少？权限认证中心 的 后台内网白名单 是多少？"
+    },
+    {
+      "id": "mi_13",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_pnpm_l0",
+        "xl_bg_vue"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "运行时 的 包管理器 是多少？现在 前端目录 的 页面组件路径 是多少？"
+    },
+    {
+      "id": "mi_14",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_23",
+        "d_oss_1"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "本地联调 Mock 网关 的 默认延迟注入 定的是多少？现在 对象存储网关 的 分片上传大小 是多少？"
+    },
+    {
+      "id": "mi_15",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_report_watermark",
+        "fact_debounce_ms"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "报表下载 的 水印内容 是多少？全局搜索框 的 防抖延迟 配置多少？"
+    },
+    {
+      "id": "mi_16",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_25",
+        "xl_zh_backup"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "跨时区时间存贮 的 统一时间基准 定的是多少？数据库冷备 的 存放位置 配置多少？"
+    },
+    {
+      "id": "mi_17",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_09",
+        "d2_bot_greeting"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "文档站发布流程 的 自动触发分支 定的是多少？现在 客服机器人 的 开场白 是多少？"
+    },
+    {
+      "id": "mi_18",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_3",
+        "d_ord_4"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "权限认证中心 的 短信频控上限 是多少？现在 核心订单服务 的 金额存储精度 是多少？"
+    },
+    {
+      "id": "mi_19",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_pnpm_l0",
+        "o_zh_17"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "运行时 的 包管理器 定的是多少？压测流量隔离 的 影子库染色头 定的是多少？"
+    },
+    {
+      "id": "mi_20",
+      "kind": "positive",
+      "tags": [
+        "short_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_16",
+        "d2_kb_stale"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 前端视觉主题 的 卡片与按钮规范 是多少？知识库文章 的 过期提醒 定的是多少？"
+    },
+    {
+      "id": "mi_21",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_28",
+        "o_zh_19",
+        "o_zh_17"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "自动化测试隔离 的 目录安全禁令 配置多少？现在 高危删库防护 的 权限提权机制 是多少？现在 压测流量隔离 的 影子库染色头 是多少？"
+    },
+    {
+      "id": "mi_22",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_01",
+        "fact_debounce_ms",
+        "v2_k8s_rollout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "全量索引重建 的 低峰维护窗 定的是多少？全局搜索框 的 防抖延迟 定的是多少？Kubernetes deployment 的 maxUnavailable 定的是多少？"
+    },
+    {
+      "id": "mi_23",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_5",
+        "d2_help_hotwords",
+        "o_zh_04"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "灰度发布平台 的 演练切流周期 是多少？帮助中心 的 搜索热词来源 定的是多少？前端异常监控 的 插件过滤策略 配置多少？"
+    },
+    {
+      "id": "mi_24",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_bot_greeting",
+        "d2_kb_stale",
+        "o_zh_14"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "客服机器人 的 开场白 配置多少？知识库文章 的 过期提醒 定的是多少？表格导出编码 的 兼容头规范 定的是多少？"
+    },
+    {
+      "id": "mi_25",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_29",
+        "fact_oss_bucket",
+        "v2_export_chunk"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "旧接口废弃流程 的 下线观察周期 定的是多少？上线部署 的 上传目标 是多少？大报表异步导出 的 分片方式 定的是多少？"
+    },
+    {
+      "id": "mi_26",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_03",
+        "d2_theme_default",
+        "d2_group_msg_limit"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "账单导出队列 的 同步行数上限 是多少？界面主题 的 默认模式 是多少？群聊机器人 的 单条消息上限 是多少？"
+    },
+    {
+      "id": "mi_27",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_invoice_font",
+        "o_zh_01",
+        "d_rel_5"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "电子发票 的 中文字体 是多少？全量索引重建 的 低峰维护窗 配置多少？灰度发布平台 的 演练切流周期 配置多少？"
+    },
+    {
+      "id": "mi_28",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_3",
+        "o_zh_19",
+        "xl_bg_vue"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "对象存储网关 的 附件查毒流程 是多少？高危删库防护 的 权限提权机制 定的是多少？前端目录 的 页面组件路径 定的是多少？"
+    },
+    {
+      "id": "mi_29",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_reply_style",
+        "xl_bg_ns",
+        "fact_oss_bucket"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "个人偏好 的 沟通语气 配置多少？部署配置 的 生产命名空间 是多少？现在 上线部署 的 上传目标 是多少？"
+    },
+    {
+      "id": "mi_30",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_03",
+        "o_zh_04",
+        "d2_feedback_mail"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "账单导出队列 的 同步行数上限 是多少？现在 前端异常监控 的 插件过滤策略 是多少？用户反馈 的 收集邮箱 配置多少？"
+    },
+    {
+      "id": "mi_31",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_11",
+        "v2_audit_export",
+        "o_zh_25"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "大表在线变更 的 无锁迁移工具 是多少？合规审计导出 的 文件保留 定的是多少？现在 跨时区时间存贮 的 统一时间基准 是多少？"
+    },
+    {
+      "id": "mi_32",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_01",
+        "d_oss_4",
+        "xl_bg_branch"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "全量索引重建 的 低峰维护窗 配置多少？对象存储网关 的 图片瘦身规则 是多少？代码合并 的 分支保护 是多少？"
+    },
+    {
+      "id": "mi_33",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_4",
+        "v2_audit_export",
+        "d2_group_msg_limit"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "核心订单服务 的 金额存储精度 定的是多少？合规审计导出 的 文件保留 是多少？群聊机器人 的 单条消息上限 配置多少？"
+    },
+    {
+      "id": "mi_34",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_5",
+        "d2_feedback_mail",
+        "d_auth_3"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 灰度发布平台 的 演练切流周期 是多少？现在 用户反馈 的 收集邮箱 是多少？权限认证中心 的 短信频控上限 配置多少？"
+    },
+    {
+      "id": "mi_35",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_5",
+        "d2_group_msg_limit",
+        "d2_userlog_keep"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "对象存储网关 的 合规锁定周期 是多少？现在 群聊机器人 的 单条消息上限 是多少？用户操作日志 的 留存天数 定的是多少？"
+    },
+    {
+      "id": "mi_36",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_5",
+        "d2_coupon_stack",
+        "o_zh_18"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "权限认证中心 的 密钥轮换周期 定的是多少？优惠券 的 叠加规则 配置多少？内存泄漏自愈 的 平滑重启红线 配置多少？"
+    },
+    {
+      "id": "mi_37",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_tz_display",
+        "d_oss_5",
+        "xl_bg_ns"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "后台时间显示 的 时区规则 定的是多少？对象存储网关 的 合规锁定周期 配置多少？现在 部署配置 的 生产命名空间 是多少？"
+    },
+    {
+      "id": "mi_38",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_1",
+        "xl_bg_branch",
+        "o_zh_07"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 权限认证中心 的 密码哈希算法 是多少？代码合并 的 分支保护 定的是多少？缓存雪崩防护 的 过期随机抖动 定的是多少？"
+    },
+    {
+      "id": "mi_39",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_5",
+        "o_zh_26",
+        "d2_bot_greeting"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "灰度发布平台 的 演练切流周期 配置多少？现在 严重告警升级 的 外呼等待时长 是多少？客服机器人 的 开场白 配置多少？"
+    },
+    {
+      "id": "mi_40",
+      "kind": "positive",
+      "tags": [
+        "short_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_4",
+        "xl_zh_backup",
+        "xl_zh_logging"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "对象存储网关 的 图片瘦身规则 是多少？数据库冷备 的 存放位置 配置多少？审计日志 的 脱敏规则 配置多少？"
+    },
+    {
+      "id": "mi_41",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_group_msg_limit",
+        "d2_bot_greeting"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。群聊机器人 的 单条消息上限 配置多少？现在 客服机器人 的 开场白 是多少？"
+    },
+    {
+      "id": "mi_42",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_2",
+        "d2_invoice_font"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。对象存储网关 的 临时链接有效期 定的是多少？现在 电子发票 的 中文字体 是多少？"
+    },
+    {
+      "id": "mi_43",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_hotlist_refresh",
+        "d2_refund_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。搜索热榜 的 刷新频率 配置多少？退款申请 的 时限 是多少？"
+    },
+    {
+      "id": "mi_44",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_09",
+        "v2_export_chunk"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。文档站发布流程 的 自动触发分支 是多少？现在 大报表异步导出 的 分片方式 是多少？"
+    },
+    {
+      "id": "mi_45",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_onboarding",
+        "xl_bg_pool"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。新用户引导 的 步骤 是多少？数据库连接 的 最大连接池 是多少？"
+    },
+    {
+      "id": "mi_46",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_26",
+        "o_zh_09"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 严重告警升级 的 外呼等待时长 是多少？文档站发布流程 的 自动触发分支 定的是多少？"
+    },
+    {
+      "id": "mi_47",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_bg_branch",
+        "o_zh_28"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。代码合并 的 分支保护 是多少？现在 自动化测试隔离 的 目录安全禁令 是多少？"
+    },
+    {
+      "id": "mi_48",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_5",
+        "o_zh_24"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。对象存储网关 的 合规锁定周期 定的是多少？现在 密钥提交拦截 的 本地钩子扫描 是多少？"
+    },
+    {
+      "id": "mi_49",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_5",
+        "o_zh_09"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。核心订单服务 的 归档冷迁移线 是多少？文档站发布流程 的 自动触发分支 定的是多少？"
+    },
+    {
+      "id": "mi_50",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_sdk_min",
+        "xl_bg_vue"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。现在 移动端 SDK 的 最低版本 是多少？前端目录 的 页面组件路径 是多少？"
+    },
+    {
+      "id": "mi_51",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_17",
+        "o_zh_09"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。压测流量隔离 的 影子库染色头 配置多少？文档站发布流程 的 自动触发分支 配置多少？"
+    },
+    {
+      "id": "mi_52",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_4",
+        "d2_restore_drill"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。现在 权限认证中心 的 后台内网白名单 是多少？现在 备份校验 的 演练频率 是多少？"
+    },
+    {
+      "id": "mi_53",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_1",
+        "d2_release_notes_channel"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 核心订单服务 的 分表策略 是多少？发版说明 的 发布渠道 定的是多少？"
+    },
+    {
+      "id": "mi_54",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_img_alt",
+        "o_zh_22"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。图片上传 的 无障碍要求 定的是多少？前端缓存刷新 的 入口缓存策略 配置多少？"
+    },
+    {
+      "id": "mi_55",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_2",
+        "fact_pnpm_l0"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。核心订单服务 的 写入超时预算 是多少？现在 运行时 的 包管理器 是多少？"
+    },
+    {
+      "id": "mi_56",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "v2_export_chunk",
+        "d2_report_watermark"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。大报表异步导出 的 分片方式 配置多少？报表下载 的 水印内容 配置多少？"
+    },
+    {
+      "id": "mi_57",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_04",
+        "o_zh_29"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。现在 前端异常监控 的 插件过滤策略 是多少？旧接口废弃流程 的 下线观察周期 定的是多少？"
+    },
+    {
+      "id": "mi_58",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_coupon_stack",
+        "d_auth_1"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。优惠券 的 叠加规则 配置多少？权限认证中心 的 密码哈希算法 定的是多少？"
+    },
+    {
+      "id": "mi_59",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_form_autosave",
+        "fact_reply_style"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。表单草稿 的 自动保存间隔 是多少？个人偏好 的 沟通语气 是多少？"
+    },
+    {
+      "id": "mi_60",
+      "kind": "positive",
+      "tags": [
+        "long_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_18",
+        "d2_release_notes_channel"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。内存泄漏自愈 的 平滑重启红线 定的是多少？发版说明 的 发布渠道 配置多少？"
+    },
+    {
+      "id": "mi_61",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_group_msg_limit",
+        "d2_approval_countersign",
+        "o_zh_26"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 群聊机器人 的 单条消息上限 是多少？审批流 的 会签规则 是多少？严重告警升级 的 外呼等待时长 配置多少？"
+    },
+    {
+      "id": "mi_62",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_export_bom",
+        "d2_coupon_stack",
+        "o_zh_04"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。导出报表 的 文件编码 是多少？优惠券 的 叠加规则 是多少？前端异常监控 的 插件过滤策略 是多少？"
+    },
+    {
+      "id": "mi_63",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_1",
+        "d_ord_1",
+        "xl_zh_migration"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。对象存储网关 的 分片上传大小 是多少？核心订单服务 的 分表策略 是多少？用户表迁移 的 执行时段 配置多少？"
+    },
+    {
+      "id": "mi_64",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_24",
+        "d2_release_notes_channel",
+        "xl_zh_logging"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。密钥提交拦截 的 本地钩子扫描 配置多少？现在 发版说明 的 发布渠道 是多少？现在 审计日志 的 脱敏规则 是多少？"
+    },
+    {
+      "id": "mi_65",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_15",
+        "o_zh_30",
+        "d2_postmortem_due"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。外部回调补发 的 退避重试策略 定的是多少？现在 个人写作习惯 的 回答组织方式 是多少？故障复盘 的 提交时限 是多少？"
+    },
+    {
+      "id": "mi_66",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_userlog_keep",
+        "v2_export_chunk",
+        "d2_invoice_font"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。用户操作日志 的 留存天数 是多少？大报表异步导出 的 分片方式 是多少？现在 电子发票 的 中文字体 是多少？"
+    },
+    {
+      "id": "mi_67",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "v2_audit_export",
+        "o_zh_22",
+        "fact_debounce_ms"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 合规审计导出 的 文件保留 是多少？前端缓存刷新 的 入口缓存策略 定的是多少？现在 全局搜索框 的 防抖延迟 是多少？"
+    },
+    {
+      "id": "mi_68",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_11",
+        "d_rel_3",
+        "o_zh_07"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。大表在线变更 的 无锁迁移工具 定的是多少？灰度发布平台 的 发布冻结窗口 定的是多少？缓存雪崩防护 的 过期随机抖动 定的是多少？"
+    },
+    {
+      "id": "mi_69",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_csat_timing",
+        "o_zh_25",
+        "fact_reply_style"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。满意度调查 的 发送时机 是多少？跨时区时间存贮 的 统一时间基准 是多少？现在 个人偏好 的 沟通语气 是多少？"
+    },
+    {
+      "id": "mi_70",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_log_rotate",
+        "o_zh_17",
+        "d_auth_2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。日志滚动 的 归档策略 定的是多少？压测流量隔离 的 影子库染色头 配置多少？现在 权限认证中心 的 并发设备上限 是多少？"
+    },
+    {
+      "id": "mi_71",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_5",
+        "o_zh_26",
+        "d2_img_alt"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。核心订单服务 的 归档冷迁移线 定的是多少？严重告警升级 的 外呼等待时长 配置多少？图片上传 的 无障碍要求 是多少？"
+    },
+    {
+      "id": "mi_72",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "v2_k8s_rollout",
+        "xl_bg_err",
+        "d2_img_alt"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 Kubernetes deployment 的 maxUnavailable 是多少？接口限流错误 的 错误码 定的是多少？图片上传 的 无障碍要求 是多少？"
+    },
+    {
+      "id": "mi_73",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_5",
+        "d_rel_5",
+        "o_zh_12"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。核心订单服务 的 归档冷迁移线 配置多少？灰度发布平台 的 演练切流周期 配置多少？现在 列表深度翻页 的 游标分页规范 是多少？"
+    },
+    {
+      "id": "mi_74",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_02",
+        "d2_form_autosave",
+        "d2_hotlist_refresh"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。现在 客户隐私日志 的 字段脱敏规则 是多少？现在 表单草稿 的 自动保存间隔 是多少？搜索热榜 的 刷新频率 配置多少？"
+    },
+    {
+      "id": "mi_75",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_07",
+        "fact_release_port",
+        "o_zh_20"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。缓存雪崩防护 的 过期随机抖动 定的是多少？后端服务 的 调试端口 配置多少？现在 链路追踪采样 的 异常全采策略 是多少？"
+    },
+    {
+      "id": "mi_76",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_approval_countersign",
+        "v2_export_chunk",
+        "fact_webhook_retry"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。审批流 的 会签规则 是多少？大报表异步导出 的 分片方式 配置多少？Webhook 重试 的 退避策略 定的是多少？"
+    },
+    {
+      "id": "mi_77",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_bg_dist",
+        "d2_feedback_mail",
+        "o_zh_11"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。构建规范 的 输出目录 配置多少？用户反馈 的 收集邮箱 定的是多少？现在 大表在线变更 的 无锁迁移工具 是多少？"
+    },
+    {
+      "id": "mi_78",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_15",
+        "d_rel_1",
+        "o_zh_08"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。外部回调补发 的 退避重试策略 配置多少？灰度发布平台 的 流量放量梯度 是多少？移动端兼容基线 的 最低系统版本 是多少？"
+    },
+    {
+      "id": "mi_79",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_import_batch",
+        "d2_sdk_min",
+        "d2_help_hotwords"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。现在 批量导入 的 单批上限 是多少？移动端 SDK 的 最低版本 配置多少？帮助中心 的 搜索热词来源 定的是多少？"
+    },
+    {
+      "id": "mi_80",
+      "kind": "positive",
+      "tags": [
+        "long_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_4",
+        "o_zh_04",
+        "d2_form_autosave"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后台慢慢跑，先把手头这个配置核对完。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。同事在群里问周报模板放在哪个目录，我翻了一下聊天记录找到了链接，顺便把过期文档归档了一下。现在 核心订单服务 的 金额存储精度 是多少？前端异常监控 的 插件过滤策略 是多少？表单草稿 的 自动保存间隔 定的是多少？"
+    },
+    {
+      "id": "mi_81",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_4",
+        "d2_release_notes_channel"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "权限认证中心 的 后台内网白名单 和 发版说明 的 发布渠道 分别设置成多少？"
+    },
+    {
+      "id": "mi_82",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_1",
+        "o_zh_26"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：核心订单服务 的 分表策略 和 严重告警升级 的 外呼等待时长 分别设置成多少？"
+    },
+    {
+      "id": "mi_83",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_5",
+        "o_zh_16"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "权限认证中心 的 密钥轮换周期 和 前端视觉主题 的 卡片与按钮规范 分别设置成多少？"
+    },
+    {
+      "id": "mi_84",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_22",
+        "o_zh_29"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：前端缓存刷新 的 入口缓存策略 和 旧接口废弃流程 的 下线观察周期 分别设置成多少？"
+    },
+    {
+      "id": "mi_85",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_15",
+        "o_zh_05"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：外部回调补发 的 退避重试策略 和 压测临时账号 的 自动回收周期 分别设置成多少？"
+    },
+    {
+      "id": "mi_86",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_secret_rule",
+        "fact_webhook_retry"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "安全守则 的 密钥拦截 和 Webhook 重试 的 退避策略 分别设置成多少？"
+    },
+    {
+      "id": "mi_87",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_29",
+        "xl_zh_backup"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "旧接口废弃流程 的 下线观察周期 和 数据库冷备 的 存放位置 分别设置成多少？"
+    },
+    {
+      "id": "mi_88",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_2",
+        "o_zh_07"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：对象存储网关 的 临时链接有效期 和 缓存雪崩防护 的 过期随机抖动 分别设置成多少？"
+    },
+    {
+      "id": "mi_89",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_export_bom",
+        "d2_coupon_stack"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "导出报表 的 文件编码 和 优惠券 的 叠加规则 分别设置成多少？"
+    },
+    {
+      "id": "mi_90",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "v2_k8s_rollout",
+        "xl_zh_logging"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：Kubernetes deployment 的 maxUnavailable 和 审计日志 的 脱敏规则 分别设置成多少？"
+    },
+    {
+      "id": "mi_91",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_01",
+        "d_auth_4"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "全量索引重建 的 低峰维护窗 和 权限认证中心 的 后台内网白名单 分别设置成多少？"
+    },
+    {
+      "id": "mi_92",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_02",
+        "o_zh_06"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "客户隐私日志 的 字段脱敏规则 和 数据库口令注入 的 动态签发机制 分别设置成多少？"
+    },
+    {
+      "id": "mi_93",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_5",
+        "d2_bot_greeting"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "灰度发布平台 的 演练切流周期 和 客服机器人 的 开场白 分别设置成多少？"
+    },
+    {
+      "id": "mi_94",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_zh_logging",
+        "d2_report_watermark"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：审计日志 的 脱敏规则 和 报表下载 的 水印内容 分别设置成多少？"
+    },
+    {
+      "id": "mi_95",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_26",
+        "d2_img_alt"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "严重告警升级 的 外呼等待时长 和 图片上传 的 无障碍要求 分别设置成多少？"
+    },
+    {
+      "id": "mi_96",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_export_bom",
+        "fact_log_rotate"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "导出报表 的 文件编码 和 日志滚动 的 归档策略 分别设置成多少？"
+    },
+    {
+      "id": "mi_97",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_bg_err",
+        "d_ord_5"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "接口限流错误 的 错误码 和 核心订单服务 的 归档冷迁移线 分别设置成多少？"
+    },
+    {
+      "id": "mi_98",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_1",
+        "fact_release_port"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "对象存储网关 的 分片上传大小 和 后端服务 的 调试端口 分别设置成多少？"
+    },
+    {
+      "id": "mi_99",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "xl_zh_release",
+        "o_zh_09"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：正式环境发布 的 审批规则 和 文档站发布流程 的 自动触发分支 分别设置成多少？"
+    },
+    {
+      "id": "mi_100",
+      "kind": "positive",
+      "tags": [
+        "conj_k2",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_1",
+        "o_zh_24"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：灰度发布平台 的 流量放量梯度 和 密钥提交拦截 的 本地钩子扫描 分别设置成多少？"
+    },
+    {
+      "id": "mi_101",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_10",
+        "d_rel_1",
+        "fact_export_bom"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：定时任务防重入 的 互斥租约时长、灰度发布平台 的 流量放量梯度 和 导出报表 的 文件编码 分别设置成多少？"
+    },
+    {
+      "id": "mi_102",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_2",
+        "fact_debounce_ms",
+        "d2_bot_greeting"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：权限认证中心 的 并发设备上限、全局搜索框 的 防抖延迟 和 客服机器人 的 开场白 分别设置成多少？"
+    },
+    {
+      "id": "mi_103",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_08",
+        "o_zh_23",
+        "d2_coupon_stack"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "移动端兼容基线 的 最低系统版本、本地联调 Mock 网关 的 默认延迟注入 和 优惠券 的 叠加规则 分别设置成多少？"
+    },
+    {
+      "id": "mi_104",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_rel_5",
+        "d2_approval_countersign",
+        "o_zh_09"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "灰度发布平台 的 演练切流周期、审批流 的 会签规则 和 文档站发布流程 的 自动触发分支 分别设置成多少？"
+    },
+    {
+      "id": "mi_105",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_wal_timeout",
+        "o_zh_21",
+        "xl_redis_ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "SQLite WAL 的 busy_timeout、死锁兜底重跑 的 事务重试次数 和 Redis session cache 的 TTL 分别设置成多少？"
+    },
+    {
+      "id": "mi_106",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "v2_export_chunk",
+        "d2_invite_expire",
+        "d_ord_5"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "大报表异步导出 的 分片方式、团队邀请链接 的 有效期 和 核心订单服务 的 归档冷迁移线 分别设置成多少？"
+    },
+    {
+      "id": "mi_107",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_ord_1",
+        "d_oss_1",
+        "o_zh_28"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "核心订单服务 的 分表策略、对象存储网关 的 分片上传大小 和 自动化测试隔离 的 目录安全禁令 分别设置成多少？"
+    },
+    {
+      "id": "mi_108",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_wal_timeout",
+        "o_zh_06",
+        "xl_bg_pool"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：SQLite WAL 的 busy_timeout、数据库口令注入 的 动态签发机制 和 数据库连接 的 最大连接池 分别设置成多少？"
+    },
+    {
+      "id": "mi_109",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_form_autosave",
+        "d2_invoice_font",
+        "o_zh_05"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "表单草稿 的 自动保存间隔、电子发票 的 中文字体 和 压测临时账号 的 自动回收周期 分别设置成多少？"
+    },
+    {
+      "id": "mi_110",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_img_alt",
+        "d_auth_1",
+        "o_zh_22"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "图片上传 的 无障碍要求、权限认证中心 的 密码哈希算法 和 前端缓存刷新 的 入口缓存策略 分别设置成多少？"
+    },
+    {
+      "id": "mi_111",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_10",
+        "d_ord_4",
+        "fact_pnpm_l0"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "定时任务防重入 的 互斥租约时长、核心订单服务 的 金额存储精度 和 运行时 的 包管理器 分别设置成多少？"
+    },
+    {
+      "id": "mi_112",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_17",
+        "d2_release_notes_channel",
+        "d2_search_synonym"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "压测流量隔离 的 影子库染色头、发版说明 的 发布渠道 和 搜索同义词库 的 配置文件 分别设置成多少？"
+    },
+    {
+      "id": "mi_113",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_dist_dir",
+        "fact_secret_rule",
+        "d2_refund_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "构建规范 的 输出位置、安全守则 的 密钥拦截 和 退款申请 的 时限 分别设置成多少？"
+    },
+    {
+      "id": "mi_114",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d2_help_hotwords",
+        "xl_bg_dist",
+        "o_zh_13"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：帮助中心 的 搜索热词来源、构建规范 的 输出目录 和 服务日志轮转 的 切割体积与保留 分别设置成多少？"
+    },
+    {
+      "id": "mi_115",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_debounce_ms",
+        "d_auth_5",
+        "o_zh_14"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "全局搜索框 的 防抖延迟、权限认证中心 的 密钥轮换周期 和 表格导出编码 的 兼容头规范 分别设置成多少？"
+    },
+    {
+      "id": "mi_116",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_20",
+        "o_zh_09",
+        "xl_zh_backup"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "链路追踪采样 的 异常全采策略、文档站发布流程 的 自动触发分支 和 数据库冷备 的 存放位置 分别设置成多少？"
+    },
+    {
+      "id": "mi_117",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "o_zh_05",
+        "fact_dist_dir",
+        "fact_debounce_ms"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "压测临时账号 的 自动回收周期、构建规范 的 输出位置 和 全局搜索框 的 防抖延迟 分别设置成多少？"
+    },
+    {
+      "id": "mi_118",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "fact_release_port",
+        "d_oss_2",
+        "o_zh_27"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：后端服务 的 调试端口、对象存储网关 的 临时链接有效期 和 物流接口降级 的 超时兜底方案 分别设置成多少？"
+    },
+    {
+      "id": "mi_119",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_oss_2",
+        "d2_recon_tz",
+        "o_zh_28"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "对象存储网关 的 临时链接有效期、对账回调 的 时间基准 和 自动化测试隔离 的 目录安全禁令 分别设置成多少？"
+    },
+    {
+      "id": "mi_120",
+      "kind": "positive",
+      "tags": [
+        "conj_k3",
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "d_auth_4",
+        "d2_tz_display",
+        "fact_dist_dir"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "顺便对一下：权限认证中心 的 后台内网白名单、后台时间显示 的 时区规则 和 构建规范 的 输出位置 分别设置成多少？"
+    }
+  ],
+  "hardNegatives": [],
+  "genericControls": [],
+  "cognitiveTraps": []
+}

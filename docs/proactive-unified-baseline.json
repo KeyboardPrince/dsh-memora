@@ -1,0 +1,490 @@
+{
+  "suiteVersion": 4,
+  "modelId": "asuka812378/bilingual-e5-small-zh-en-v3",
+  "modelKind": "real",
+  "preset": "balanced",
+  "rerank": {
+    "enabled": true,
+    "modelId": "asuka812378/bilingual-reranker-small-zh-en-v1"
+  },
+  "corpus": {
+    "facts": 166,
+    "topics": 24,
+    "standingFactKeys": 6,
+    "embedCorpusMs": 1565
+  },
+  "latencyMs": {
+    "embedP50": 6.19,
+    "embedP95": 9.52,
+    "endToEndP50": 123.77,
+    "endToEndP95": 191.78
+  },
+  "positives": {
+    "total": 300,
+    "proactiveHit": 239,
+    "proactiveRecall": 0.7966666666666666,
+    "ci95": "[74.8%, 83.8%]",
+    "wrongSlot": 5,
+    "vecTop1": 0.8333333333333334,
+    "vecTop3": 0.9066666666666666,
+    "toolRawR3": 0.8533333333333334,
+    "toolMergedR3": 0.91,
+    "episodicLeakCount": 0,
+    "byBucket": {
+      "positive_cross_session": {
+        "total": 104,
+        "proactiveHit": 93,
+        "vecTop1": 85,
+        "vecTop3": 88,
+        "toolMergedR3": 88,
+        "wrongSlot": 3
+      },
+      "positive_en": {
+        "total": 31,
+        "proactiveHit": 20,
+        "vecTop1": 25,
+        "vecTop3": 30,
+        "toolMergedR3": 29,
+        "wrongSlot": 0
+      },
+      "positive_crosslingual": {
+        "total": 31,
+        "proactiveHit": 21,
+        "vecTop1": 29,
+        "vecTop3": 31,
+        "toolMergedR3": 31,
+        "wrongSlot": 0
+      },
+      "positive_zh_paraphrase": {
+        "total": 31,
+        "proactiveHit": 19,
+        "vecTop1": 23,
+        "vecTop3": 25,
+        "toolMergedR3": 27,
+        "wrongSlot": 1
+      },
+      "en_to_zh": {
+        "total": 21,
+        "proactiveHit": 14,
+        "vecTop1": 16,
+        "vecTop3": 20,
+        "toolMergedR3": 20,
+        "wrongSlot": 0
+      },
+      "zh_to_en": {
+        "total": 21,
+        "proactiveHit": 17,
+        "vecTop1": 12,
+        "vecTop3": 17,
+        "toolMergedR3": 17,
+        "wrongSlot": 0
+      },
+      "zh_paraphrase": {
+        "total": 21,
+        "proactiveHit": 17,
+        "vecTop1": 20,
+        "vecTop3": 21,
+        "toolMergedR3": 21,
+        "wrongSlot": 1
+      },
+      "en_to_en": {
+        "total": 20,
+        "proactiveHit": 18,
+        "vecTop1": 20,
+        "vecTop3": 20,
+        "toolMergedR3": 20,
+        "wrongSlot": 0
+      },
+      "zh_to_zh": {
+        "total": 20,
+        "proactiveHit": 20,
+        "vecTop1": 20,
+        "vecTop3": 20,
+        "toolMergedR3": 20,
+        "wrongSlot": 0
+      }
+    },
+    "missReasons": {
+      "prefilter(<0.60)": 28,
+      "pure_sem_sim(<0.76)": 13,
+      "margin_abstention": 7,
+      "topic_target_miss": 6,
+      "lex_sandwich(sim<0.62,lex<0.60)": 3,
+      "wrong_slot_or_trunc": 2,
+      "not_in_vec_top10": 2
+    }
+  },
+  "hardNegatives": {
+    "total": 150,
+    "injected": 3,
+    "injectionRate": 0.02,
+    "ci95": "[0.7%, 5.7%]",
+    "forbidden": 2,
+    "byBucket": {
+      "hard_negative_same_project": {
+        "total": 50,
+        "injected": 1,
+        "forbidden": 0
+      },
+      "hard_negative_en": {
+        "total": 18,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "hard_negative_error_code": {
+        "total": 2,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "hard_negative_path": {
+        "total": 1,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "hard_negative_zh": {
+        "total": 14,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "hard_negative_mixed": {
+        "total": 5,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "unconfigured_slot": {
+        "total": 18,
+        "injected": 0,
+        "forbidden": 0
+      },
+      "known_config_followup": {
+        "total": 18,
+        "injected": 1,
+        "forbidden": 1
+      },
+      "competitor_or_external": {
+        "total": 12,
+        "injected": 1,
+        "forbidden": 1
+      },
+      "same_entity_theory_or_err": {
+        "total": 12,
+        "injected": 0,
+        "forbidden": 0
+      }
+    }
+  },
+  "genericControls": {
+    "total": 50,
+    "injected": 0
+  },
+  "cognitiveTraps": {
+    "total": 50,
+    "injected": 1,
+    "forbidden": 1
+  },
+  "loto": {
+    "total": 300,
+    "falseInjected": 35,
+    "falseInjectionRate": 0.11666666666666667,
+    "ci95": "[8.5%, 15.8%]",
+    "elapsedMs": 84508,
+    "byBucket": {
+      "positive_cross_session": {
+        "total": 104,
+        "falseInjected": 17
+      },
+      "positive_en": {
+        "total": 31,
+        "falseInjected": 1
+      },
+      "positive_crosslingual": {
+        "total": 31,
+        "falseInjected": 4
+      },
+      "positive_zh_paraphrase": {
+        "total": 31,
+        "falseInjected": 4
+      },
+      "en_to_zh": {
+        "total": 21,
+        "falseInjected": 0
+      },
+      "zh_to_en": {
+        "total": 21,
+        "falseInjected": 4
+      },
+      "zh_paraphrase": {
+        "total": 21,
+        "falseInjected": 2
+      },
+      "en_to_en": {
+        "total": 20,
+        "falseInjected": 2
+      },
+      "zh_to_zh": {
+        "total": 20,
+        "falseInjected": 1
+      }
+    }
+  },
+  "zScorePoolComparison": {
+    "positives": {
+      "zhOnZh": {
+        "mean": 4.49,
+        "p50": 4.68,
+        "p90": 5.96,
+        "ge2Rate": "99.5%"
+      },
+      "zhOnMixed": {
+        "mean": 4.83,
+        "p50": 4.95,
+        "p90": 6.38,
+        "ge2Rate": "100.0%"
+      },
+      "enOnEn": {
+        "mean": 2.81,
+        "p50": 2.44,
+        "p90": 4.37,
+        "ge2Rate": "78.4%"
+      },
+      "enOnMixed": {
+        "mean": 4.34,
+        "p50": 4.07,
+        "p90": 5.82,
+        "ge2Rate": "100.0%"
+      }
+    },
+    "hardNegatives": {
+      "zhOnZh": {
+        "mean": 2.98,
+        "p50": 2.8,
+        "p90": 3.78,
+        "ge2Rate": "99.2%"
+      },
+      "zhOnMixed": {
+        "mean": 3.34,
+        "p50": 3.05,
+        "p90": 4.61,
+        "ge2Rate": "100.0%"
+      },
+      "enOnEn": {
+        "mean": 2.91,
+        "p50": 2.65,
+        "p90": 4.35,
+        "ge2Rate": "89.3%"
+      },
+      "enOnMixed": {
+        "mean": 3.63,
+        "p50": 3.35,
+        "p90": 5.03,
+        "ge2Rate": "100.0%"
+      }
+    }
+  },
+  "unified": {
+    "cases": 550,
+    "positives": {
+      "total": 300,
+      "expectedSlots": 300,
+      "deliveredSlots": 254,
+      "tp": 239,
+      "allHit": 239,
+      "caseCoverage": 0.7967
+    },
+    "negatives": {
+      "total": 250,
+      "injected": 4,
+      "deliveredSlots": 4,
+      "falseInsertionRate": 0.016
+    },
+    "micro": {
+      "tp": 239,
+      "fp": 19,
+      "fn": 61,
+      "precision": 0.9264,
+      "recall": 0.7967,
+      "f1": 0.8566,
+      "caseCoverage": 0.7967,
+      "falseInsertionRate": 0.016
+    },
+    "byTrack": {
+      "daily/positive": {
+        "track": "daily",
+        "kind": "positive",
+        "cases": 104,
+        "positiveCases": 104,
+        "negativeCases": 0,
+        "negativeInjected": 0,
+        "expectedSlots": 104,
+        "deliveredSlots": 99,
+        "tp": 93,
+        "fp": 6,
+        "fn": 11,
+        "precision": 0.9394,
+        "recall": 0.8942,
+        "f1": 0.9163,
+        "caseCoverage": 0.8942
+      },
+      "crosslingual/positive": {
+        "track": "crosslingual",
+        "kind": "positive",
+        "cases": 93,
+        "positiveCases": 93,
+        "negativeCases": 0,
+        "negativeInjected": 0,
+        "expectedSlots": 93,
+        "deliveredSlots": 65,
+        "tp": 60,
+        "fp": 5,
+        "fn": 33,
+        "precision": 0.9231,
+        "recall": 0.6452,
+        "f1": 0.7595,
+        "caseCoverage": 0.6452
+      },
+      "stress/positive": {
+        "track": "stress",
+        "kind": "positive",
+        "cases": 103,
+        "positiveCases": 103,
+        "negativeCases": 0,
+        "negativeInjected": 0,
+        "expectedSlots": 103,
+        "deliveredSlots": 90,
+        "tp": 86,
+        "fp": 4,
+        "fn": 17,
+        "precision": 0.9556,
+        "recall": 0.835,
+        "f1": 0.8912,
+        "caseCoverage": 0.835
+      },
+      "daily/hard_negative": {
+        "track": "daily",
+        "kind": "hard_negative",
+        "cases": 50,
+        "positiveCases": 0,
+        "negativeCases": 50,
+        "negativeInjected": 1,
+        "expectedSlots": 0,
+        "deliveredSlots": 1,
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "crosslingual/hard_negative": {
+        "track": "crosslingual",
+        "kind": "hard_negative",
+        "cases": 40,
+        "positiveCases": 0,
+        "negativeCases": 40,
+        "negativeInjected": 0,
+        "expectedSlots": 0,
+        "deliveredSlots": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "stress/hard_negative": {
+        "track": "stress",
+        "kind": "hard_negative",
+        "cases": 60,
+        "positiveCases": 0,
+        "negativeCases": 60,
+        "negativeInjected": 2,
+        "expectedSlots": 0,
+        "deliveredSlots": 2,
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "precision": 0,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "daily/generic_control": {
+        "track": "daily",
+        "kind": "generic_control",
+        "cases": 40,
+        "positiveCases": 0,
+        "negativeCases": 40,
+        "negativeInjected": 0,
+        "expectedSlots": 0,
+        "deliveredSlots": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "stress/generic_control": {
+        "track": "stress",
+        "kind": "generic_control",
+        "cases": 10,
+        "positiveCases": 0,
+        "negativeCases": 10,
+        "negativeInjected": 0,
+        "expectedSlots": 0,
+        "deliveredSlots": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "daily/leak_trap": {
+        "track": "daily",
+        "kind": "leak_trap",
+        "cases": 32,
+        "positiveCases": 0,
+        "negativeCases": 32,
+        "negativeInjected": 0,
+        "expectedSlots": 0,
+        "deliveredSlots": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      },
+      "stress/cognitive_trap": {
+        "track": "stress",
+        "kind": "cognitive_trap",
+        "cases": 18,
+        "positiveCases": 0,
+        "negativeCases": 18,
+        "negativeInjected": 1,
+        "expectedSlots": 0,
+        "deliveredSlots": 1,
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0,
+        "recall": null,
+        "f1": null,
+        "caseCoverage": null
+      }
+    }
+  },
+  "gate": {
+    "enabled": false,
+    "passed": false,
+    "failures": [
+      "cognitiveTrapsForbidden=1 (must be 0)"
+    ]
+  }
+}

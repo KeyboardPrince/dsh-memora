@@ -2,10 +2,13 @@
 /**
  * Public blind benchmark runner for dsh-memora (`eval-public-bench.mjs`).
  *
- * Benchmarks real-world retrieval, abstention, and code search on two public datasets:
+ * Benchmarks real-world retrieval, abstention, and code search on public datasets:
  *   1. LongMemEval (xiaowu0162/longmemeval-cleaned, MIT): long-term conversational memory
  *      with multi-session updates, temporal reasoning, and `_abs` abstention questions.
  *   2. CoSQA (Denis641/CosQa): real developer natural-language code search queries.
+ *   3. LoCoMo (snap-research/LoCoMo, CC BY-NC 4.0): very long-term conversational memory
+ *      with evidence turn ids, question categories, and adversarial questions. The dataset
+ *      is downloaded at runtime from the official repo and is not redistributed.
  *
  * Supports 3 scales (`--scale short|medium|long`), multi-model comparison (`--compare`),
  * and optional end-to-end QA + abstention judging via an OpenAI-compatible LLM endpoint
@@ -38,6 +41,11 @@ const LONGMEMEVAL_REPO = 'xiaowu0162/longmemeval-cleaned'
 const LONGMEMEVAL_REV = '98d7416c24c778c2fee6e6f3006e7a073259d48f'
 const COSQA_REPO = 'Denis641/CosQa'
 const COSQA_REV = 'main'
+const LOCOMO_REPO = 'snap-research/LoCoMo'
+const LOCOMO_REV = '3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376'
+const LOCOMO_FILE = 'data/locomo10.json'
+const LOCOMO_URL = `https://raw.githubusercontent.com/${LOCOMO_REPO}/${LOCOMO_REV}/${LOCOMO_FILE}`
+const DAY_MS = 86_400_000
 
 const DEFAULT_LLM_URL = 'http://127.0.0.1:3425/v1'
 const DEFAULT_LLM_MODEL = 'workbuddy-ai/deepseek-v4.1-flash'
@@ -51,6 +59,8 @@ const SCALE_PRESETS = {
 		lmeExtraDistractors: 25,
 		cosqaQueries: 50,
 		cosqaUseDevDistractors: false,
+ 		locomoConversations: 2,
+ 		locomoQueries: 40,
 	},
 	medium: {
 		lmeFile: 'longmemeval_oracle.json',
@@ -59,6 +69,8 @@ const SCALE_PRESETS = {
 		lmeExtraDistractors: 60,
 		cosqaQueries: 500,
 		cosqaUseDevDistractors: false,
+ 		locomoConversations: 5,
+ 		locomoQueries: 120,
 	},
 	long: {
 		lmeFile: 'longmemeval_oracle.json',
@@ -67,6 +79,8 @@ const SCALE_PRESETS = {
 		lmeExtraDistractors: 150,
 		cosqaQueries: 500,
 		cosqaUseDevDistractors: true,
+ 		locomoConversations: 10,
+ 		locomoQueries: 300,
 	},
 	xlong: {
 		lmeFile: 'longmemeval_s_cleaned.json',
@@ -75,6 +89,8 @@ const SCALE_PRESETS = {
 		lmeExtraDistractors: 0,
 		cosqaQueries: 500,
 		cosqaUseDevDistractors: true,
+ 		locomoConversations: 10,
+ 		locomoQueries: 800,
 	},
 }
 
@@ -94,8 +110,8 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 		throw new Error(`Invalid --scale "${scale}". Expected one of: short, medium, long, xlong.`)
 	}
 	const suite = (flagValue(argv, '--suite') || 'all').toLowerCase()
-	if (!['all', 'longmemeval', 'cosqa'].includes(suite)) {
-		throw new Error(`Invalid --suite "${suite}". Expected one of: all, longmemeval, cosqa.`)
+	if (!['all', 'longmemeval', 'cosqa', 'locomo'].includes(suite)) {
+		throw new Error(`Invalid --suite "${suite}". Expected one of: all, longmemeval, cosqa, locomo.`)
 	}
 	const compareRaw = flagValue(argv, '--compare')
 	const profileRaw = flagValue(argv, '--profile')
@@ -104,6 +120,8 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 		: [profileRaw || 'default']
 	const limitRaw = flagValue(argv, '--limit')
 	const limit = limitRaw !== undefined ? Math.max(1, Number(limitRaw) || 1) : null
+ 	const locomoConvRaw = flagValue(argv, '--locomo-conv')
+ 	const locomoConversations = locomoConvRaw !== undefined ? Math.max(1, Number(locomoConvRaw) || 1) : null
 	const judgeLimitRaw = flagValue(argv, '--judge-limit')
 	const judgeLimit = judgeLimitRaw !== undefined ? Math.max(1, Number(judgeLimitRaw) || 16) : 16
 	const rerankDir = flagValue(argv, '--rerank-dir') || null
@@ -114,6 +132,7 @@ function parseBenchArgs(argv = process.argv.slice(2)) {
 		suite,
 		models,
 		limit,
+ 		locomoConversations,
 		cacheDir: flagValue(argv, '--cache-dir'),
 		datasetCacheDir: flagValue(argv, '--dataset-cache'),
 		mirror: flagValue(argv, '--mirror') || process.env.SOUL_EMBED_MIRROR || DEFAULT_EVAL_MIRROR,
@@ -208,6 +227,26 @@ async function fetchJsonDataset({ cacheDir, filename, repo, rev, mirror, offline
 	const base = mirror.replace(/\/+$/, '')
 	const url = `${base}/datasets/${repo}/resolve/${rev}/${filename}`
 	console.log(`[dataset] Downloading ${repo}/${filename} from ${base} ...`)
+	const res = await fetch(url)
+	if (!res.ok) {
+		throw new Error(`Failed to download ${url}: HTTP ${res.status} ${res.statusText}`)
+	}
+	const buf = Buffer.from(await res.arrayBuffer())
+	writeFileSync(localPath, buf)
+	console.log(`[dataset] Cached ${filename} (${(buf.length / (1024 * 1024)).toFixed(2)} MiB) -> ${localPath}`)
+	return JSON.parse(buf.toString('utf8'))
+}
+
+async function fetchUrlJsonDataset({ cacheDir, filename, url, offline }) {
+	const safeName = `${LOCOMO_REPO.replace(/[^a-zA-Z0-9._-]/g, '_')}__${LOCOMO_REV.slice(0, 12)}__${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+	const localPath = join(cacheDir, safeName)
+	if (existsSync(localPath)) {
+		return JSON.parse(readFileSync(localPath, 'utf8'))
+	}
+	if (offline) {
+		throw new Error(`Dataset file ${filename} is not cached at ${localPath} (offline mode enabled).`)
+	}
+	console.log(`[dataset] Downloading ${LOCOMO_REPO}/${filename} from ${url} ...`)
 	const res = await fetch(url)
 	if (!res.ok) {
 		throw new Error(`Failed to download ${url}: HTTP ${res.status} ${res.statusText}`)
@@ -752,6 +791,285 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 	}
 }
 
+function parseLoCoMoDate(raw, fallbackMs) {
+	if (typeof raw !== 'string') return fallbackMs
+	const m = raw.match(/(\d{1,2}):(\d{2})\s*(am|pm)\s+on\s+(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/i)
+	if (!m) return fallbackMs
+	let hour = Number(m[1]) % 12
+	if (/pm/i.test(m[3])) hour += 12
+	const month = {
+		january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+		july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+	}[String(m[5]).toLowerCase()]
+	if (month === undefined) return fallbackMs
+	const ms = Date.UTC(Number(m[6]), month, Number(m[4]), hour, Number(m[2]))
+	return Number.isFinite(ms) ? ms : fallbackMs
+}
+
+function pickEvenly(items, count) {
+	if (count >= items.length) return items.slice()
+	if (count <= 1) return items.slice(0, 1)
+	const out = []
+	for (let i = 0; i < count; i += 1) {
+		const idx = Math.round((i * (items.length - 1)) / (count - 1))
+		if (!out.includes(items[idx])) out.push(items[idx])
+	}
+	return out
+}
+
+/** Deterministic category-balanced sampling over the selected LoCoMo conversations. */
+function sampleLoCoMo(dataset, { conversations, queries, limit }) {
+	const samples = pickEvenly(dataset, Math.max(1, Math.min(conversations, dataset.length)))
+	const totalAvailable = samples.reduce((sum, sample) => sum + (sample.qa || []).length, 0)
+	const target = Math.min(totalAvailable, limit !== null ? limit : queries)
+	// Bucket by conversation first, then category, and round-robin across both.
+	// This keeps every sampled conversation represented while balancing question types.
+	const byConversation = samples.map(() => new Map())
+	for (let si = 0; si < samples.length; si += 1) {
+		for (const qa of samples[si].qa || []) {
+			const category = Number(qa.category) || 0
+			if (!byConversation[si].has(category)) byConversation[si].set(category, [])
+			byConversation[si].get(category).push({ sample: samples[si], qa })
+		}
+	}
+	const selected = []
+	for (let round = 0; selected.length < target; round += 1) {
+		let added = false
+		for (let si = 0; si < samples.length && selected.length < target; si += 1) {
+			const categories = [...byConversation[si].keys()].sort((a, b) => a - b)
+			for (const category of categories) {
+				const arr = byConversation[si].get(category)
+				if (round < arr.length && selected.length < target) {
+					selected.push(arr[round])
+					added = true
+				}
+			}
+		}
+		if (!added) break
+	}
+	return { samples, entries: selected }
+}
+
+/**
+ * Evaluate LoCoMo retrieval: per-conversation store, evidence-turn recall@k.
+ * Category 5 questions are adversarial; they are still retrieval-scored by their evidence ids.
+ */
+async function evalLoCoMo({ embedder, reranker = null, rerankTopN = 10, dataset, preset, limit, conversationLimit }) {
+	const t0 = Date.now()
+	const sample = sampleLoCoMo(dataset, {
+		conversations: conversationLimit ?? preset.locomoConversations,
+		queries: preset.locomoQueries,
+		limit,
+	})
+	const bySample = new Map()
+	for (const entry of sample.entries) {
+		if (!bySample.has(entry.sample)) bySample.set(entry.sample, [])
+		bySample.get(entry.sample).push(entry.qa)
+	}
+	const scope = { kind: SCOPE_PROJECT, key: 'eval-locomo' }
+	const baseNow = Date.parse('2026-06-01T00:00:00Z')
+	const agg = {
+		hybrid: { r1: 0, r3: 0, r5: 0, mrr: 0, coverage: 0 },
+		rerank: { r1: 0, r3: 0, r5: 0, mrr: 0, coverage: 0 },
+		vector: { r1: 0, r3: 0, r5: 0, mrr: 0, coverage: 0 },
+		queries: 0,
+		evidenceQueries: 0,
+	}
+	const byCategory = new Map()
+	let totalIndexedTurns = 0
+	let totalEmbedMs = 0
+	let totalQueryMs = 0
+	let totalRerankMs = 0
+	let missingEvidenceIds = 0
+
+	for (const [sampleData, qas] of bySample) {
+		const dir = mkdtempSync(join(tmpdir(), 'dsh-memora-locomo-'))
+		const store = openStore(join(dir, 'locomo.sqlite'), { now: () => baseNow })
+		try {
+			const conversation = sampleData.conversation || {}
+			const speakerA = conversation.speaker_a
+			const sessionKeys = Object.keys(conversation)
+				.filter((key) => /^session_\d+$/.test(key))
+				.sort((a, b) => Number(a.slice(8)) - Number(b.slice(8)))
+			const turns = []
+			for (const key of sessionKeys) {
+				const session = conversation[key]
+				if (!Array.isArray(session) || session.length === 0) continue
+				const sessionNo = Number(key.slice(8))
+				const ts = parseLoCoMoDate(conversation[`session_${sessionNo}_date_time`], baseNow - (40 - sessionNo) * DAY_MS)
+				let seq = 1
+				for (const turn of session) {
+					const speaker = String(turn.speaker || '')
+					const parts = [speaker ? speaker + ':' : '', String(turn.text ?? '')]
+					if (turn.blip_caption) parts.push('[shares an image: ' + String(turn.blip_caption) + ']')
+					const text = truncateTurnText(parts.filter(Boolean).join(' '), 1200)
+					if (!text) continue
+					turns.push({
+						diaId: String(turn.dia_id || ''),
+						sessionId: 'S' + sessionNo,
+						role: speaker === speakerA ? 'user' : 'assistant',
+						text,
+						ts: ts + seq * 1000,
+						seq: seq++,
+					})
+				}
+			}
+			totalIndexedTurns += turns.length
+			const eStart = Date.now()
+			const vectors = await embedInBatches(embedder, turns.map((t) => t.text), 32)
+			totalEmbedMs += Date.now() - eStart
+			const diaToRaw = new Map()
+			const vecIndex = []
+			for (let i = 0; i < turns.length; i += 1) {
+				const turn = turns[i]
+				const id = store.insertRaw({
+					scopeKind: scope.kind,
+					scopeKey: scope.key,
+					role: turn.role,
+					text: turn.text,
+					sessionId: turn.sessionId,
+					seq: turn.seq,
+					ts: turn.ts,
+				})
+				store.setRawEmbedding(id, vectors[i])
+				if (turn.diaId) diaToRaw.set(turn.diaId, id)
+				vecIndex.push({ id, vec: vectors[i] })
+			}
+			const fetchLimit = reranker ? Math.max(5, rerankTopN) : 5
+			for (const qa of qas) {
+				const question = String(qa.question || '')
+				if (!question) continue
+				agg.queries += 1
+				const qStart = Date.now()
+				const qVec = await embedder.embedQuery(question)
+				const res = searchRaws(store, {
+					query: question,
+					mode: 'hybrid',
+					scope,
+					includePerson: false,
+					queryVector: qVec,
+					minSimilarity: embedder.minSimilarity,
+					limit: fetchLimit,
+					now: baseNow,
+				})
+				totalQueryMs += Date.now() - qStart
+				const allRows = Array.isArray(res?.rows) ? res.rows : []
+				const rows = allRows.slice(0, 5)
+				const evidenceList = Array.isArray(qa.evidence) ? qa.evidence : []
+				const evidenceIds = new Set(evidenceList.map((id) => diaToRaw.get(String(id))).filter(Boolean))
+				if (evidenceIds.size === 0) {
+					missingEvidenceIds += evidenceList.length
+					continue
+				}
+				agg.evidenceQueries += 1
+				const category = Number(qa.category) || 0
+				if (!byCategory.has(category)) {
+					byCategory.set(category, { count: 0, recallAt1: 0, recallAt3: 0, recallAt5: 0, coverageAt5: 0, mrr: 0 })
+				}
+				const cat = byCategory.get(category)
+				cat.count += 1
+
+				const hm = computeRankMetrics(rows.map((r) => r.id), evidenceIds)
+				const hCoverage = rows.filter((r) => evidenceIds.has(r.id)).length / evidenceIds.size
+				agg.hybrid.r1 += hm.r1
+				agg.hybrid.r3 += hm.r3
+				agg.hybrid.r5 += hm.r5
+				agg.hybrid.mrr += hm.mrr
+				agg.hybrid.coverage += hCoverage
+				cat.recallAt1 += hm.r1
+				cat.recallAt3 += hm.r3
+				cat.recallAt5 += hm.r5
+				cat.coverageAt5 += hCoverage
+				cat.mrr += hm.mrr
+
+				if (reranker && allRows.length > 0) {
+					const rStart = Date.now()
+					const probs = await reranker.scorePairs(allRows.map((r) => ({ query: question, doc: r.text || '' })))
+					totalRerankMs += Date.now() - rStart
+					const ranked = allRows
+						.map((r, idx) => ({ row: r, prob: probs[idx] ?? 0, idx }))
+						.sort((a, b) => (b.prob !== a.prob ? b.prob - a.prob : a.idx - b.idx))
+						.slice(0, 5)
+					const rm = computeRankMetrics(ranked.map((x) => x.row.id), evidenceIds)
+					const rCoverage = ranked.filter((x) => evidenceIds.has(x.row.id)).length / evidenceIds.size
+					agg.rerank.r1 += rm.r1
+					agg.rerank.r3 += rm.r3
+					agg.rerank.r5 += rm.r5
+					agg.rerank.mrr += rm.mrr
+					agg.rerank.coverage += rCoverage
+				}
+
+				const scored = vecIndex
+					.map((entry) => ({ id: entry.id, sim: cosine(qVec, entry.vec) }))
+					.sort((a, b) => b.sim - a.sim)
+					.slice(0, 5)
+				const vm = computeRankMetrics(scored.map((s) => s.id), evidenceIds)
+				const vCoverage = scored.filter((s) => evidenceIds.has(s.id)).length / evidenceIds.size
+				agg.vector.r1 += vm.r1
+				agg.vector.r3 += vm.r3
+				agg.vector.r5 += vm.r5
+				agg.vector.mrr += vm.mrr
+				agg.vector.coverage += vCoverage
+			}
+		} finally {
+			store.close()
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}
+
+	const evidenceQueries = agg.evidenceQueries
+	const categoryBreakdown = {}
+	for (const [category, v] of byCategory) {
+		categoryBreakdown['cat' + category] = {
+			count: v.count,
+			recallAt1: rate(v.recallAt1, v.count),
+			recallAt3: rate(v.recallAt3, v.count),
+			recallAt5: rate(v.recallAt5, v.count),
+			evidenceCoverageAt5: rate(v.coverageAt5, v.count),
+			mrrAt5: rate(v.mrr, v.count),
+		}
+	}
+	return {
+		suite: 'locomo',
+		dataset: 'locomo10',
+		conversations: bySample.size,
+		sampledConversations: sample.samples.length,
+		queries: agg.queries,
+		evidenceQueries,
+		missingEvidenceIds,
+		indexedTurns: totalIndexedTurns,
+		embedMsPerItem: totalIndexedTurns > 0 ? Number((totalEmbedMs / totalIndexedTurns).toFixed(2)) : 0,
+		queryMsAvg: agg.queries > 0 ? Number((totalQueryMs / agg.queries).toFixed(2)) : 0,
+		rerankMsAvg: reranker && evidenceQueries > 0 ? Number((totalRerankMs / evidenceQueries).toFixed(2)) : null,
+		elapsedMs: Date.now() - t0,
+		hybrid: {
+			recallAt1: rate(agg.hybrid.r1, evidenceQueries),
+			recallAt3: rate(agg.hybrid.r3, evidenceQueries),
+			recallAt5: rate(agg.hybrid.r5, evidenceQueries),
+			mrrAt5: rate(agg.hybrid.mrr, evidenceQueries),
+			evidenceCoverageAt5: rate(agg.hybrid.coverage, evidenceQueries),
+		},
+		rerank: reranker
+			? {
+				topN: rerankTopN,
+				recallAt1: rate(agg.rerank.r1, evidenceQueries),
+				recallAt3: rate(agg.rerank.r3, evidenceQueries),
+				recallAt5: rate(agg.rerank.r5, evidenceQueries),
+				mrrAt5: rate(agg.rerank.mrr, evidenceQueries),
+				evidenceCoverageAt5: rate(agg.rerank.coverage, evidenceQueries),
+			}
+			: null,
+		pureVector: {
+			recallAt1: rate(agg.vector.r1, evidenceQueries),
+			recallAt3: rate(agg.vector.r3, evidenceQueries),
+			recallAt5: rate(agg.vector.r5, evidenceQueries),
+			mrrAt5: rate(agg.vector.mrr, evidenceQueries),
+			evidenceCoverageAt5: rate(agg.vector.coverage, evidenceQueries),
+		},
+		byCategory: categoryBreakdown,
+	}
+}
+
 async function evalCoSQA({ embedder, reranker = null, rerankTopN = 10, testData, devData, preset, limit }) {
 	const t0 = Date.now()
 	const queryCount = Math.min(testData.length, limit !== null ? limit : preset.cosqaQueries)
@@ -933,15 +1251,16 @@ function printHelp() {
 
 Options:
   --scale short|medium|long|xlong Benchmark scale preset (default: short)
-  --suite all|longmemeval|cosqa Dataset suite to run (default: all)
+  --suite all|longmemeval|cosqa|locomo Dataset suite to run (default: all)
   --profile <id>                Single embedding profile/model (default: default)
   --compare <m1,m2,...>         Compare multiple local embedding models side by side
   --limit <n>                   Override max query count per suite
+  --locomo-conv <n>             Override max LoCoMo conversations (default from --scale)
   --cache-dir <path>            Isolated model cache directory (outside ~/.dsh)
   --dataset-cache <path>        Isolated dataset cache directory (outside ~/.dsh)
   --mirror <url>                Hugging Face mirror base URL (default: https://hf-mirror.com)
   --offline                     Fail instead of downloading missing models/datasets
-  --llm-judge                   Run LongMemEval end-to-end QA + abstention judge via OpenAI API
+  --llm-judge                   Run LongMemEval end-to-end QA + abstention judge via OpenAI API (LongMemEval only)
   --llm-url <url>               OpenAI-compatible base URL (default: http://127.0.0.1:3425/v1)
   --llm-model <id>              Judge/QA model id (default: workbuddy-ai/deepseek-v4.1-flash)
   --llm-key <key>               Bearer token for LLM endpoint (default: magpie)
@@ -969,6 +1288,7 @@ async function main() {
 	let lmeData = null
 	let cosqaTest = null
 	let cosqaDev = null
+ 	let locomoData = null
 
 	if (args.suite === 'all' || args.suite === 'longmemeval') {
 		lmeData = await fetchJsonDataset({
@@ -1000,6 +1320,14 @@ async function main() {
 			})
 		}
 	}
+ 	if (args.suite === 'all' || args.suite === 'locomo') {
+ 		locomoData = await fetchUrlJsonDataset({
+ 			cacheDir: datasetCacheDir,
+ 			filename: 'locomo10.json',
+ 			url: LOCOMO_URL,
+ 			offline: args.offline,
+ 		})
+ 	}
 
 	const llmConfig = { url: args.llmUrl, model: args.llmModel, apiKey: args.llmKey }
 	let reranker = null
@@ -1086,7 +1414,31 @@ async function main() {
 						console.log(
 							`  [CoSQA + CE top${cosqaRes.rerank.topN}] ` +
 								`R@1=${pct(cosqaRes.rerank.recallAt1)} R@3=${pct(cosqaRes.rerank.recallAt3)} R@5=${pct(cosqaRes.rerank.recallAt5)} MRR=${cosqaRes.rerank.mrrAt5.toFixed(3)} | ` +
-								`rerank=${cosqaRes.rerankMsAvg}ms/q`,
+							`rerank=${cosqaRes.rerankMsAvg}ms/q`,
+						)
+					}
+				}
+				if (locomoData) {
+					const locomoRes = await evalLoCoMo({
+						embedder,
+						reranker,
+						rerankTopN: args.rerankTopN,
+						dataset: locomoData,
+						preset,
+						limit: args.limit,
+						conversationLimit: args.locomoConversations,
+					})
+					suites.push(locomoRes)
+					console.log(
+						`  [LoCoMo] convs=${locomoRes.conversations} qa=${locomoRes.queries} evidence=${locomoRes.evidenceQueries} turns=${locomoRes.indexedTurns} | ` +
+							`Evidence R@1=${pct(locomoRes.hybrid.recallAt1)} R@3=${pct(locomoRes.hybrid.recallAt3)} R@5=${pct(locomoRes.hybrid.recallAt5)} MRR=${locomoRes.hybrid.mrrAt5.toFixed(3)} Coverage@5=${pct(locomoRes.hybrid.evidenceCoverageAt5)} | ` +
+							`Vec R@5=${pct(locomoRes.pureVector.recallAt5)}`,
+					)
+					if (locomoRes.rerank) {
+						console.log(
+							`  [LoCoMo + CE top${locomoRes.rerank.topN}] ` +
+								`R@1=${pct(locomoRes.rerank.recallAt1)} R@3=${pct(locomoRes.rerank.recallAt3)} R@5=${pct(locomoRes.rerank.recallAt5)} MRR=${locomoRes.rerank.mrrAt5.toFixed(3)} ` +
+								`Coverage@5=${pct(locomoRes.rerank.evidenceCoverageAt5)} | rerank=${locomoRes.rerankMsAvg}ms/q`,
 						)
 					}
 				}

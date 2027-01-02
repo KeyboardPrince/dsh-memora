@@ -1,0 +1,95 @@
+{
+  "generatedAt": "2026-12-31T15:34:45.509Z",
+  "scale": "short",
+  "suite": "locomo",
+  "results": [
+    {
+      "selector": "default",
+      "modelId": "asuka812378/bilingual-e5-small-zh-en-v3",
+      "dim": 384,
+      "pooling": "mean",
+      "minSimilarity": 0.48,
+      "reranker": "asuka812378/bilingual-reranker-small-zh-en-v1",
+      "suites": [
+        {
+          "suite": "locomo",
+          "dataset": "locomo10",
+          "conversations": 2,
+          "sampledConversations": 2,
+          "queries": 40,
+          "evidenceQueries": 40,
+          "missingEvidenceIds": 0,
+          "indexedTurns": 987,
+          "embedMsPerItem": 11.73,
+          "queryMsAvg": 14.07,
+          "rerankMsAvg": 223.4,
+          "elapsedMs": 21683,
+          "hybrid": {
+            "recallAt1": 0.3,
+            "recallAt3": 0.425,
+            "recallAt5": 0.475,
+            "mrrAt5": 0.3737,
+            "evidenceCoverageAt5": 0.4125
+          },
+          "rerank": {
+            "topN": 10,
+            "recallAt1": 0.4,
+            "recallAt3": 0.525,
+            "recallAt5": 0.575,
+            "mrrAt5": 0.4667,
+            "evidenceCoverageAt5": 0.4813
+          },
+          "pureVector": {
+            "recallAt1": 0.15,
+            "recallAt3": 0.325,
+            "recallAt5": 0.425,
+            "mrrAt5": 0.2433,
+            "evidenceCoverageAt5": 0.3688
+          },
+          "byCategory": {
+            "cat1": {
+              "count": 8,
+              "recallAt1": 0.25,
+              "recallAt3": 0.375,
+              "recallAt5": 0.5,
+              "evidenceCoverageAt5": 0.3125,
+              "mrrAt5": 0.3375
+            },
+            "cat2": {
+              "count": 8,
+              "recallAt1": 0.625,
+              "recallAt3": 0.75,
+              "recallAt5": 0.75,
+              "evidenceCoverageAt5": 0.75,
+              "mrrAt5": 0.6875
+            },
+            "cat3": {
+              "count": 8,
+              "recallAt1": 0.375,
+              "recallAt3": 0.375,
+              "recallAt5": 0.5,
+              "evidenceCoverageAt5": 0.375,
+              "mrrAt5": 0.4063
+            },
+            "cat4": {
+              "count": 8,
+              "recallAt1": 0.25,
+              "recallAt3": 0.375,
+              "recallAt5": 0.375,
+              "evidenceCoverageAt5": 0.375,
+              "mrrAt5": 0.3125
+            },
+            "cat5": {
+              "count": 8,
+              "recallAt1": 0,
+              "recallAt3": 0.25,
+              "recallAt5": 0.25,
+              "evidenceCoverageAt5": 0.25,
+              "mrrAt5": 0.125
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,694 @@
+{
+  "fixture": "test/fixtures/proactive-unified-bench.json",
+  "preset": "balanced",
+  "modelId": "asuka812378/bilingual-reranker-small-zh-en-v1",
+  "uniquePairsScored": 6312,
+  "caseCounts": {
+    "total": 550,
+    "positives": 300,
+    "negatives": 250
+  },
+  "note": "Dev-set sample-internal cross-validation grouped by shared expected/forbidden target labels (not blind proof).",
+  "arms": {
+    "legacy": {
+      "point": {
+        "positiveCases": 300,
+        "expectedSlots": 300,
+        "deliveredSlots": 249,
+        "tp": 236,
+        "slotPrecision": 0.9478,
+        "slotRecall": 0.7867,
+        "f1": 0.8597,
+        "anyHitRate": 0.7867,
+        "caseCoverageAllHit": 0.7867,
+        "multiSlot": {
+          "cases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotRecall": 0,
+          "slotPrecision": 0,
+          "f1": 0,
+          "allHitRate": 0
+        },
+        "negativeCases": 250,
+        "negativeInjectedCases": 3,
+        "negativeSlots": 3,
+        "negativeInsertionRate": 0.012
+      },
+      "ci": {
+        "slotRecall": [
+          0.7426,
+          0.8277
+        ],
+        "slotPrecision": [
+          0.9105,
+          0.9784
+        ],
+        "f1": [
+          0.8255,
+          0.8897
+        ],
+        "multiRecall": [
+          0,
+          0
+        ],
+        "negativeInsertionRate": [
+          0,
+          0.028
+        ]
+      }
+    },
+    "full_pkg12": {
+      "point": {
+        "positiveCases": 300,
+        "expectedSlots": 300,
+        "deliveredSlots": 257,
+        "tp": 241,
+        "slotPrecision": 0.9377,
+        "slotRecall": 0.8033,
+        "f1": 0.8654,
+        "anyHitRate": 0.8033,
+        "caseCoverageAllHit": 0.8033,
+        "multiSlot": {
+          "cases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotRecall": 0,
+          "slotPrecision": 0,
+          "f1": 0,
+          "allHitRate": 0
+        },
+        "negativeCases": 250,
+        "negativeInjectedCases": 4,
+        "negativeSlots": 5,
+        "negativeInsertionRate": 0.016
+      },
+      "ci": {
+        "slotRecall": [
+          0.7607,
+          0.8426
+        ],
+        "slotPrecision": [
+          0.9012,
+          0.9693
+        ],
+        "f1": [
+          0.8333,
+          0.8933
+        ],
+        "multiRecall": [
+          0,
+          0
+        ],
+        "negativeInsertionRate": [
+          0.004,
+          0.032
+        ]
+      }
+    }
+  },
+  "comparisons": {
+    "full_pkg12_minus_legacy": {
+      "pointDelta": {
+        "slotRecall": 0.0166,
+        "slotPrecision": -0.0101,
+        "f1": 0.0057,
+        "negativeInsertionRate": 0.004
+      },
+      "ci95": {
+        "slotRecall": [
+          0.0034,
+          0.0324
+        ],
+        "slotPrecision": [
+          -0.027,
+          0.0055
+        ],
+        "f1": [
+          -0.005,
+          0.0184
+        ],
+        "negativeInsertionRate": [
+          0,
+          0.012
+        ]
+      }
+    }
+  },
+  "negBreakdown": {
+    "legacy": {
+      "hard_negative": {
+        "n": 150,
+        "inj": 2,
+        "forb": 1
+      },
+      "generic_control": {
+        "n": 50,
+        "inj": 0,
+        "forb": 0
+      },
+      "cognitive_trap": {
+        "n": 50,
+        "inj": 1,
+        "forb": 1
+      }
+    },
+    "full_pkg12": {
+      "hard_negative": {
+        "n": 150,
+        "inj": 3,
+        "forb": 1
+      },
+      "generic_control": {
+        "n": 50,
+        "inj": 0,
+        "forb": 0
+      },
+      "cognitive_trap": {
+        "n": 50,
+        "inj": 1,
+        "forb": 1
+      }
+    }
+  },
+  "syntheticDevMulti": {
+    "cases": 150,
+    "expectedSlots": 300,
+    "note": "Dev-only synthetic concatenation of disjoint dev positive pairs; used for mechanism diagnosis, not independent blind proof.",
+    "arms": {
+      "legacy": {
+        "point": {
+          "positiveCases": 150,
+          "expectedSlots": 300,
+          "deliveredSlots": 100,
+          "tp": 95,
+          "slotPrecision": 0.95,
+          "slotRecall": 0.3167,
+          "f1": 0.475,
+          "anyHitRate": 0.5933,
+          "caseCoverageAllHit": 0.04,
+          "multiSlot": {
+            "cases": 150,
+            "expectedSlots": 300,
+            "deliveredSlots": 100,
+            "tp": 95,
+            "slotRecall": 0.3167,
+            "slotPrecision": 0.95,
+            "f1": 0.475,
+            "allHitRate": 0.04
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "ci": {
+          "slotRecall": [
+            0.2676,
+            0.3519
+          ],
+          "slotPrecision": [
+            0.9175,
+            1
+          ],
+          "f1": [
+            0.4179,
+            0.5195
+          ],
+          "multiRecall": [
+            0.2676,
+            0.3519
+          ],
+          "negativeInsertionRate": [
+            0,
+            0
+          ]
+        }
+      },
+      "full_pkg12": {
+        "point": {
+          "positiveCases": 150,
+          "expectedSlots": 300,
+          "deliveredSlots": 246,
+          "tp": 230,
+          "slotPrecision": 0.935,
+          "slotRecall": 0.7667,
+          "f1": 0.8425,
+          "anyHitRate": 0.9333,
+          "caseCoverageAllHit": 0.6,
+          "multiSlot": {
+            "cases": 150,
+            "expectedSlots": 300,
+            "deliveredSlots": 246,
+            "tp": 230,
+            "slotRecall": 0.7667,
+            "slotPrecision": 0.935,
+            "f1": 0.8425,
+            "allHitRate": 0.6
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "ci": {
+          "slotRecall": [
+            0.7407,
+            0.8689
+          ],
+          "slotPrecision": [
+            0.9214,
+            0.9815
+          ],
+          "f1": [
+            0.8235,
+            0.9167
+          ],
+          "multiRecall": [
+            0.7407,
+            0.8689
+          ],
+          "negativeInsertionRate": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "comparisonFullMinusLegacy": {
+      "pointDelta": {
+        "slotRecall": 0.45,
+        "slotPrecision": -0.015,
+        "f1": 0.3675,
+        "caseCoverageAllHit": 0.56
+      },
+      "ci95": {
+        "slotRecall": [
+          0.428,
+          0.5463
+        ],
+        "f1": [
+          0.3478,
+          0.4508
+        ]
+      }
+    }
+  },
+  "groupedCv": {
+    "folds": 5,
+    "groupCount": 312,
+    "foldReport": [
+      {
+        "fold": 0,
+        "cases": 110,
+        "groups": 45,
+        "trainSelected": "legacy",
+        "trainScores": {
+          "legacy": {
+            "f1": 0.8873563218390804,
+            "slotRecall": 0.8143459915611815,
+            "slotPrecision": 0.9747474747474747,
+            "negativeInsertionRate": 0.009852216748768473
+          },
+          "full_pkg12": {
+            "f1": 0.8868778280542986,
+            "slotRecall": 0.8270042194092827,
+            "slotPrecision": 0.9560975609756097,
+            "negativeInsertionRate": 0.014778325123152709
+          }
+        },
+        "heldOut": {
+          "legacy": {
+            "positiveCases": 63,
+            "expectedSlots": 63,
+            "deliveredSlots": 51,
+            "tp": 43,
+            "slotPrecision": 0.8431,
+            "slotRecall": 0.6825,
+            "f1": 0.7544,
+            "anyHitRate": 0.6825,
+            "caseCoverageAllHit": 0.6825,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 47,
+            "negativeInjectedCases": 1,
+            "negativeSlots": 1,
+            "negativeInsertionRate": 0.0213
+          },
+          "full_pkg12": {
+            "positiveCases": 63,
+            "expectedSlots": 63,
+            "deliveredSlots": 52,
+            "tp": 45,
+            "slotPrecision": 0.8654,
+            "slotRecall": 0.7143,
+            "f1": 0.7826,
+            "anyHitRate": 0.7143,
+            "caseCoverageAllHit": 0.7143,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 47,
+            "negativeInjectedCases": 1,
+            "negativeSlots": 1,
+            "negativeInsertionRate": 0.0213
+          }
+        }
+      },
+      {
+        "fold": 1,
+        "cases": 110,
+        "groups": 65,
+        "trainSelected": "full_pkg12",
+        "trainScores": {
+          "legacy": {
+            "f1": 0.8495575221238938,
+            "slotRecall": 0.768,
+            "slotPrecision": 0.9504950495049505,
+            "negativeInsertionRate": 0.005263157894736842
+          },
+          "full_pkg12": {
+            "f1": 0.8583877995642702,
+            "slotRecall": 0.788,
+            "slotPrecision": 0.9425837320574163,
+            "negativeInsertionRate": 0.005263157894736842
+          }
+        },
+        "heldOut": {
+          "legacy": {
+            "positiveCases": 50,
+            "expectedSlots": 50,
+            "deliveredSlots": 47,
+            "tp": 44,
+            "slotPrecision": 0.9362,
+            "slotRecall": 0.88,
+            "f1": 0.9072,
+            "anyHitRate": 0.88,
+            "caseCoverageAllHit": 0.88,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 60,
+            "negativeInjectedCases": 2,
+            "negativeSlots": 2,
+            "negativeInsertionRate": 0.0333
+          },
+          "full_pkg12": {
+            "positiveCases": 50,
+            "expectedSlots": 50,
+            "deliveredSlots": 48,
+            "tp": 44,
+            "slotPrecision": 0.9167,
+            "slotRecall": 0.88,
+            "f1": 0.898,
+            "anyHitRate": 0.88,
+            "caseCoverageAllHit": 0.88,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 60,
+            "negativeInjectedCases": 3,
+            "negativeSlots": 4,
+            "negativeInsertionRate": 0.05
+          }
+        }
+      },
+      {
+        "fold": 2,
+        "cases": 110,
+        "groups": 67,
+        "trainSelected": "full_pkg12",
+        "trainScores": {
+          "legacy": {
+            "f1": 0.85,
+            "slotRecall": 0.7791666666666667,
+            "slotPrecision": 0.935,
+            "negativeInsertionRate": 0.015
+          },
+          "full_pkg12": {
+            "f1": 0.8571428571428571,
+            "slotRecall": 0.8,
+            "slotPrecision": 0.9230769230769231,
+            "negativeInsertionRate": 0.02
+          }
+        },
+        "heldOut": {
+          "legacy": {
+            "positiveCases": 60,
+            "expectedSlots": 60,
+            "deliveredSlots": 49,
+            "tp": 49,
+            "slotPrecision": 1,
+            "slotRecall": 0.8167,
+            "f1": 0.8991,
+            "anyHitRate": 0.8167,
+            "caseCoverageAllHit": 0.8167,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 50,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          },
+          "full_pkg12": {
+            "positiveCases": 60,
+            "expectedSlots": 60,
+            "deliveredSlots": 49,
+            "tp": 49,
+            "slotPrecision": 1,
+            "slotRecall": 0.8167,
+            "f1": 0.8991,
+            "anyHitRate": 0.8167,
+            "caseCoverageAllHit": 0.8167,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 50,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          }
+        }
+      },
+      {
+        "fold": 3,
+        "cases": 110,
+        "groups": 67,
+        "trainSelected": "full_pkg12",
+        "trainScores": {
+          "legacy": {
+            "f1": 0.8590909090909091,
+            "slotRecall": 0.7907949790794979,
+            "slotPrecision": 0.9402985074626866,
+            "negativeInsertionRate": 0.014925373134328358
+          },
+          "full_pkg12": {
+            "f1": 0.8654708520179373,
+            "slotRecall": 0.8075313807531381,
+            "slotPrecision": 0.9323671497584541,
+            "negativeInsertionRate": 0.01990049751243781
+          }
+        },
+        "heldOut": {
+          "legacy": {
+            "positiveCases": 61,
+            "expectedSlots": 61,
+            "deliveredSlots": 48,
+            "tp": 47,
+            "slotPrecision": 0.9792,
+            "slotRecall": 0.7705,
+            "f1": 0.8624,
+            "anyHitRate": 0.7705,
+            "caseCoverageAllHit": 0.7705,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 49,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          },
+          "full_pkg12": {
+            "positiveCases": 61,
+            "expectedSlots": 61,
+            "deliveredSlots": 50,
+            "tp": 48,
+            "slotPrecision": 0.96,
+            "slotRecall": 0.7869,
+            "f1": 0.8649,
+            "anyHitRate": 0.7869,
+            "caseCoverageAllHit": 0.7869,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 49,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          }
+        }
+      },
+      {
+        "fold": 4,
+        "cases": 110,
+        "groups": 68,
+        "trainSelected": "full_pkg12",
+        "trainScores": {
+          "legacy": {
+            "f1": 0.8531468531468531,
+            "slotRecall": 0.782051282051282,
+            "slotPrecision": 0.9384615384615385,
+            "negativeInsertionRate": 0.014563106796116505
+          },
+          "full_pkg12": {
+            "f1": 0.859122401847575,
+            "slotRecall": 0.7948717948717948,
+            "slotPrecision": 0.9346733668341709,
+            "negativeInsertionRate": 0.019417475728155338
+          }
+        },
+        "heldOut": {
+          "legacy": {
+            "positiveCases": 66,
+            "expectedSlots": 66,
+            "deliveredSlots": 54,
+            "tp": 53,
+            "slotPrecision": 0.9815,
+            "slotRecall": 0.803,
+            "f1": 0.8833,
+            "anyHitRate": 0.803,
+            "caseCoverageAllHit": 0.803,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 44,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          },
+          "full_pkg12": {
+            "positiveCases": 66,
+            "expectedSlots": 66,
+            "deliveredSlots": 58,
+            "tp": 55,
+            "slotPrecision": 0.9483,
+            "slotRecall": 0.8333,
+            "f1": 0.8871,
+            "anyHitRate": 0.8333,
+            "caseCoverageAllHit": 0.8333,
+            "multiSlot": {
+              "cases": 0,
+              "expectedSlots": 0,
+              "deliveredSlots": 0,
+              "tp": 0,
+              "slotRecall": 0,
+              "slotPrecision": 0,
+              "f1": 0,
+              "allHitRate": 0
+            },
+            "negativeCases": 44,
+            "negativeInjectedCases": 0,
+            "negativeSlots": 0,
+            "negativeInsertionRate": 0
+          }
+        }
+      }
+    ],
+    "cvSelectedOof": {
+      "positiveCases": 300,
+      "expectedSlots": 300,
+      "deliveredSlots": 256,
+      "tp": 239,
+      "slotPrecision": 0.9336,
+      "slotRecall": 0.7967,
+      "f1": 0.8597,
+      "anyHitRate": 0.7967,
+      "caseCoverageAllHit": 0.7967,
+      "multiSlot": {
+        "cases": 0,
+        "expectedSlots": 0,
+        "deliveredSlots": 0,
+        "tp": 0,
+        "slotRecall": 0,
+        "slotPrecision": 0,
+        "f1": 0,
+        "allHitRate": 0
+      },
+      "negativeCases": 250,
+      "negativeInjectedCases": 4,
+      "negativeSlots": 5,
+      "negativeInsertionRate": 0.016
+    },
+    "oofArmCounts": {
+      "legacy": 110,
+      "full_pkg12": 440
+    }
+  }
+}

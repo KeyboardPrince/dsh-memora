@@ -1,0 +1,2373 @@
+{
+  "version": "guards-dev-r3",
+  "description": "Targeted development set for hypothetical internal-config gate and value-confirmation premise guard. Dev-only, never a blind holdout.",
+  "corpus": {
+    "scope": {
+      "kind": "project",
+      "key": "scopeGuardsR3"
+    },
+    "facts": [
+      {
+        "label": "d1_F_KV_RETRY",
+        "scope": "workspace",
+        "subject": "Kelnorvex 批调度器",
+        "predicate": "任务失败重试上限",
+        "object": "7 次",
+        "summary": "Kelnorvex 批调度器 · 任务失败重试上限：7 次"
+      },
+      {
+        "label": "d1_F_KV_TIMEOUT",
+        "scope": "workspace",
+        "subject": "Kelnorvex 调度心跳",
+        "predicate": "超时判定阈值",
+        "object": "60 秒",
+        "summary": "Kelnorvex 调度心跳 · 超时判定阈值：60 秒"
+      },
+      {
+        "label": "d1_F_KV_WINDOW",
+        "scope": "workspace",
+        "subject": "Kelnorvex 错峰调度窗口",
+        "predicate": "错峰窗口时长",
+        "object": "90 分钟",
+        "summary": "Kelnorvex 错峰调度窗口 · 错峰窗口时长：90 分钟"
+      },
+      {
+        "label": "d1_F_KV_BATCH",
+        "scope": "workspace",
+        "subject": "Kelnorvex 批处理执行器",
+        "predicate": "单批最大处理行数",
+        "object": "5000 行",
+        "summary": "Kelnorvex 批处理执行器 · 单批最大处理行数：5000 行"
+      },
+      {
+        "label": "d1_F_KV_CONC",
+        "scope": "workspace",
+        "subject": "Kelnorvex 工作节点池",
+        "predicate": "单节点并发任务槽位数",
+        "object": "24 个",
+        "summary": "Kelnorvex 工作节点池 · 单节点并发任务槽位数：24 个"
+      },
+      {
+        "label": "d1_F_KV_DLQ",
+        "scope": "workspace",
+        "subject": "Kelnorvex 死信队列",
+        "predicate": "重投间隔",
+        "object": "45 秒",
+        "summary": "Kelnorvex 死信队列 · 重投间隔：45 秒"
+      },
+      {
+        "label": "d1_F_KV_PREEMPT",
+        "scope": "workspace",
+        "subject": "Kelnorvex 高优任务抢占开关",
+        "predicate": "低优任务抢占策略",
+        "object": "默认开启",
+        "summary": "Kelnorvex 高优任务抢占开关 · 低优任务抢占策略：默认开启"
+      },
+      {
+        "label": "d1_F_KV_ACK",
+        "scope": "workspace",
+        "subject": "Kelnorvex 队列投递器",
+        "predicate": "到达回执等待超时",
+        "object": "30 秒",
+        "summary": "Kelnorvex 队列投递器 · 到达回执等待超时：30 秒"
+      },
+      {
+        "label": "d1_F_KV_PRIORITY",
+        "scope": "workspace",
+        "subject": "Kelnorvex 优先级队列",
+        "predicate": "饥饿任务提升阈值",
+        "object": "15 分钟",
+        "summary": "Kelnorvex 优先级队列 · 饥饿任务提升阈值：15 分钟"
+      },
+      {
+        "label": "d1_F_KV_BACKOFF",
+        "scope": "workspace",
+        "subject": "Kelnorvex 重试退避器",
+        "predicate": "指数退避基数",
+        "object": "200 毫秒",
+        "summary": "Kelnorvex 重试退避器 · 指数退避基数：200 毫秒"
+      },
+      {
+        "label": "d1_F_RV_TTL",
+        "scope": "workspace",
+        "subject": "Ruvanthel 会话缓存",
+        "predicate": "默认 TTL",
+        "object": "1800 秒",
+        "summary": "Ruvanthel 会话缓存 · 默认 TTL：1800 秒"
+      },
+      {
+        "label": "d1_F_RV_HIT",
+        "scope": "workspace",
+        "subject": "Ruvanthel 本地缓存",
+        "predicate": "热点命中率告警下限",
+        "object": "92%",
+        "summary": "Ruvanthel 本地缓存 · 热点命中率告警下限：92%"
+      },
+      {
+        "label": "d1_F_RV_MEM",
+        "scope": "workspace",
+        "subject": "Ruvanthel 节点缓存",
+        "predicate": "最大内存配额",
+        "object": "1024 MiB",
+        "summary": "Ruvanthel 节点缓存 · 最大内存配额：1024 MiB"
+      },
+      {
+        "label": "d1_F_RV_RATE",
+        "scope": "workspace",
+        "subject": "Ruvanthel 令牌桶限流器",
+        "predicate": "单租户稳态速率",
+        "object": "1200 QPS",
+        "summary": "Ruvanthel 令牌桶限流器 · 单租户稳态速率：1200 QPS"
+      },
+      {
+        "label": "d1_F_RV_BURST",
+        "scope": "workspace",
+        "subject": "Ruvanthel 令牌桶限流器",
+        "predicate": "突发桶容量",
+        "object": "3600 个令牌",
+        "summary": "Ruvanthel 令牌桶限流器 · 突发桶容量：3600 个令牌"
+      },
+      {
+        "label": "d1_F_RV_REPLICA",
+        "scope": "workspace",
+        "subject": "Ruvanthel 只读副本缓存",
+        "predicate": "异步刷新间隔",
+        "object": "15 秒",
+        "summary": "Ruvanthel 只读副本缓存 · 异步刷新间隔：15 秒"
+      },
+      {
+        "label": "d1_F_RV_EVICTION",
+        "scope": "workspace",
+        "subject": "Ruvanthel 缓存淘汰器",
+        "predicate": "默认淘汰策略",
+        "object": "allkeys-lfu",
+        "summary": "Ruvanthel 缓存淘汰器 · 默认淘汰策略：allkeys-lfu"
+      },
+      {
+        "label": "d1_F_RV_DEGRADE",
+        "scope": "workspace",
+        "subject": "Ruvanthel 限流降级开关",
+        "predicate": "下游超时自动降级",
+        "object": "默认开启",
+        "summary": "Ruvanthel 限流降级开关 · 下游超时自动降级：默认开启"
+      },
+      {
+        "label": "d1_F_RV_NEG",
+        "scope": "workspace",
+        "subject": "Ruvanthel 空值缓存",
+        "predicate": "防穿透空值 TTL",
+        "object": "45 秒",
+        "summary": "Ruvanthel 空值缓存 · 防穿透空值 TTL：45 秒"
+      },
+      {
+        "label": "d1_F_RV_WARM",
+        "scope": "workspace",
+        "subject": "Ruvanthel 缓存预热器",
+        "predicate": "冷启动预热并发线程数",
+        "object": "16 个",
+        "summary": "Ruvanthel 缓存预热器 · 冷启动预热并发线程数：16 个"
+      },
+      {
+        "label": "d1_F_ZY_SEG",
+        "scope": "workspace",
+        "subject": "Zyrqenox 段存储引擎",
+        "predicate": "单分段默认大小",
+        "object": "64 MiB",
+        "summary": "Zyrqenox 段存储引擎 · 单分段默认大小：64 MiB"
+      },
+      {
+        "label": "d1_F_ZY_COMPACT",
+        "scope": "workspace",
+        "subject": "Zyrqenox 压缩整理器",
+        "predicate": "后台 compaction 并发线程数",
+        "object": "4 个",
+        "summary": "Zyrqenox 压缩整理器 · 后台 compaction 并发线程数：4 个"
+      },
+      {
+        "label": "d1_F_ZY_FSYNC",
+        "scope": "workspace",
+        "subject": "Zyrqenox WAL 写入器",
+        "predicate": "刷盘策略",
+        "object": "everysec（每秒刷盘）",
+        "summary": "Zyrqenox WAL 写入器 · 刷盘策略：everysec（每秒刷盘）"
+      },
+      {
+        "label": "d1_F_ZY_CRF",
+        "scope": "workspace",
+        "subject": "Zyrqenox 归档预览转码器",
+        "predicate": "视频预览 CRF 质量值",
+        "object": "23",
+        "summary": "Zyrqenox 归档预览转码器 · 视频预览 CRF 质量值：23"
+      },
+      {
+        "label": "d1_F_ZY_REP",
+        "scope": "workspace",
+        "subject": "Zyrqenox 块副本管理器",
+        "predicate": "热数据副本数",
+        "object": "3 份",
+        "summary": "Zyrqenox 块副本管理器 · 热数据副本数：3 份"
+      },
+      {
+        "label": "d1_F_ZY_GC",
+        "scope": "workspace",
+        "subject": "Zyrqenox 垃圾回收器",
+        "predicate": "孤儿块保留宽限期",
+        "object": "72 小时",
+        "summary": "Zyrqenox 垃圾回收器 · 孤儿块保留宽限期：72 小时"
+      },
+      {
+        "label": "d1_F_ZY_CHECKSUM",
+        "scope": "workspace",
+        "subject": "Zyrqenox 块校验器",
+        "predicate": "后台巡检采样比例",
+        "object": "5%",
+        "summary": "Zyrqenox 块校验器 · 后台巡检采样比例：5%"
+      },
+      {
+        "label": "d1_F_ZY_RETRY",
+        "scope": "workspace",
+        "subject": "Zyrqenox 写入重试队列",
+        "predicate": "瞬态 IO 错误重试次数",
+        "object": "5 次",
+        "summary": "Zyrqenox 写入重试队列 · 瞬态 IO 错误重试次数：5 次"
+      },
+      {
+        "label": "d1_F_ZY_CACHE",
+        "scope": "workspace",
+        "subject": "Zyrqenox 元数据缓存",
+        "predicate": "元数据条目上限",
+        "object": "200000 条",
+        "summary": "Zyrqenox 元数据缓存 · 元数据条目上限：200000 条"
+      },
+      {
+        "label": "d1_F_ZY_ENCRYPT",
+        "scope": "workspace",
+        "subject": "Zyrqenox 静态加密模块",
+        "predicate": "落盘加密开关",
+        "object": "默认开启",
+        "summary": "Zyrqenox 静态加密模块 · 落盘加密开关：默认开启"
+      },
+      {
+        "label": "d1_F_BR_SHARD",
+        "scope": "workspace",
+        "subject": "Brelviora 队列分片器",
+        "predicate": "默认分片路数",
+        "object": "16 路",
+        "summary": "Brelviora 队列分片器 · 默认分片路数：16 路"
+      },
+      {
+        "label": "d1_F_BR_PREFETCH",
+        "scope": "workspace",
+        "subject": "Brelviora 消费端预取器",
+        "predicate": "单消费者预取消息数",
+        "object": "500 条",
+        "summary": "Brelviora 消费端预取器 · 单消费者预取消息数：500 条"
+      },
+      {
+        "label": "d1_F_BR_VIS",
+        "scope": "workspace",
+        "subject": "Brelviora 消息可见性控制器",
+        "predicate": "消息可见性超时",
+        "object": "120 秒",
+        "summary": "Brelviora 消息可见性控制器 · 消息可见性超时：120 秒"
+      },
+      {
+        "label": "d1_F_BR_BATCHWIN",
+        "scope": "workspace",
+        "subject": "Brelviora 微批聚合器",
+        "predicate": "微批最大等待窗口",
+        "object": "250 毫秒",
+        "summary": "Brelviora 微批聚合器 · 微批最大等待窗口：250 毫秒"
+      },
+      {
+        "label": "d1_F_BR_FLUSH",
+        "scope": "workspace",
+        "subject": "Brelviora 微批聚合器",
+        "predicate": "触发落盘的最小条数",
+        "object": "2000 条",
+        "summary": "Brelviora 微批聚合器 · 触发落盘的最小条数：2000 条"
+      },
+      {
+        "label": "d1_F_BR_REPLAY",
+        "scope": "workspace",
+        "subject": "Brelviora 流量回放器",
+        "predicate": "回放并发路数",
+        "object": "8 路",
+        "summary": "Brelviora 流量回放器 · 回放并发路数：8 路"
+      },
+      {
+        "label": "d1_F_BR_THROTTLE",
+        "scope": "workspace",
+        "subject": "Brelviora 出口限流器",
+        "predicate": "峰值带宽上限",
+        "object": "800 Mbps",
+        "summary": "Brelviora 出口限流器 · 峰值带宽上限：800 Mbps"
+      },
+      {
+        "label": "d1_F_BR_ORDER",
+        "scope": "workspace",
+        "subject": "Brelviora 顺序消费开关",
+        "predicate": "分片内严格保序",
+        "object": "默认关闭",
+        "summary": "Brelviora 顺序消费开关 · 分片内严格保序：默认关闭"
+      },
+      {
+        "label": "d1_F_BR_RETAIN",
+        "scope": "workspace",
+        "subject": "Brelviora 队列留存策略",
+        "predicate": "已确认消息保留时长",
+        "object": "24 小时",
+        "summary": "Brelviora 队列留存策略 · 已确认消息保留时长：24 小时"
+      },
+      {
+        "label": "d1_F_BR_SNAPSHOT",
+        "scope": "workspace",
+        "subject": "Brelviora 偏移快照器",
+        "predicate": "消费位点落盘间隔",
+        "object": "10 秒",
+        "summary": "Brelviora 偏移快照器 · 消费位点落盘间隔：10 秒"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_crf",
+        "subject": "Thyrvanel 转码集群的 H.264 默认质量参数",
+        "predicate": "默认 CRF",
+        "object": "23",
+        "scope": "workspace",
+        "summary": "Thyrvanel 转码集群的 H.264 默认质量参数 · 默认 CRF：23"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_segment",
+        "subject": "Thyrvanel 分片转码的单片段时长",
+        "predicate": "默认分片时长",
+        "object": "6 秒",
+        "scope": "workspace",
+        "summary": "Thyrvanel 分片转码的单片段时长 · 默认分片时长：6 秒"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_concurrency",
+        "subject": "Thyrvanel 单台转码工作节点的并发任务上限",
+        "predicate": "最大并发路数",
+        "object": "8 路",
+        "scope": "workspace",
+        "summary": "Thyrvanel 单台转码工作节点的并发任务上限 · 最大并发路数：8 路"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_retry",
+        "subject": "Thyrvanel 转码任务失败后的重试上限",
+        "predicate": "最大重试次数",
+        "object": "4 次",
+        "scope": "workspace",
+        "summary": "Thyrvanel 转码任务失败后的重试上限 · 最大重试次数：4 次"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_preview_ttl",
+        "subject": "Thyrvanel 转码预览临时文件保留时长",
+        "predicate": "默认有效期",
+        "object": "90 分钟",
+        "scope": "workspace",
+        "summary": "Thyrvanel 转码预览临时文件保留时长 · 默认有效期：90 分钟"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_transcode_hwaccel",
+        "subject": "Thyrvanel 转码工作节点的硬件编码加速",
+        "predicate": "默认状态",
+        "object": "默认开启",
+        "scope": "workspace",
+        "summary": "Thyrvanel 转码工作节点的硬件编码加速 · 默认状态：默认开启"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_approval_quorum",
+        "subject": "Thyrvanel 生产转码模板变更的审批通过门槛",
+        "predicate": "最低审批人数",
+        "object": "2 人",
+        "scope": "workspace",
+        "summary": "Thyrvanel 生产转码模板变更的审批通过门槛 · 最低审批人数：2 人"
+      },
+      {
+        "label": "d2_d2_fact_thyrvanel_approval_ttl",
+        "subject": "Thyrvanel 转码上线审批单的有效时长",
+        "predicate": "超时自动关闭阈值",
+        "object": "30 分钟",
+        "scope": "workspace",
+        "summary": "Thyrvanel 转码上线审批单的有效时长 · 超时自动关闭阈值：30 分钟"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_nsfw_threshold",
+        "subject": "Xorbuleth 内容审核的成人内容拦截阈值",
+        "predicate": "默认置信度阈值",
+        "object": "85%",
+        "scope": "workspace",
+        "summary": "Xorbuleth 内容审核的成人内容拦截阈值 · 默认置信度阈值：85%"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_text_batch",
+        "subject": "Xorbuleth 文本审核异步队列的单批条数",
+        "predicate": "单批最大条数",
+        "object": "64 条",
+        "scope": "workspace",
+        "summary": "Xorbuleth 文本审核异步队列的单批条数 · 单批最大条数：64 条"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_review_sla",
+        "subject": "Xorbuleth 人工复核工单的响应时限",
+        "predicate": "默认 SLA",
+        "object": "45 分钟",
+        "scope": "workspace",
+        "summary": "Xorbuleth 人工复核工单的响应时限 · 默认 SLA：45 分钟"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_sample_rate",
+        "subject": "Xorbuleth 低风险机审结论的抽检比例",
+        "predicate": "默认抽检率",
+        "object": "5%",
+        "scope": "workspace",
+        "summary": "Xorbuleth 低风险机审结论的抽检比例 · 默认抽检率：5%"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_cache_ttl",
+        "subject": "Xorbuleth 审核结果缓存的保留时长",
+        "predicate": "默认 TTL",
+        "object": "3600 秒",
+        "scope": "workspace",
+        "summary": "Xorbuleth 审核结果缓存的保留时长 · 默认 TTL：3600 秒"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_sync_batch",
+        "subject": "Xorbuleth 审核结论向业务侧同步的批量大小",
+        "predicate": "每批事件数",
+        "object": "500 条",
+        "scope": "workspace",
+        "summary": "Xorbuleth 审核结论向业务侧同步的批量大小 · 每批事件数：500 条"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_sync_resume",
+        "subject": "Xorbuleth 审核结论同步的断点续传开关",
+        "predicate": "默认状态",
+        "object": "默认开启",
+        "scope": "workspace",
+        "summary": "Xorbuleth 审核结论同步的断点续传开关 · 默认状态：默认开启"
+      },
+      {
+        "label": "d2_d2_fact_xorbuleth_sync_retry",
+        "subject": "Xorbuleth 审核结论同步失败的重试上限",
+        "predicate": "最大尝试次数",
+        "object": "3 次",
+        "scope": "workspace",
+        "summary": "Xorbuleth 审核结论同步失败的重试上限 · 最大尝试次数：3 次"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_receipt_timeout",
+        "subject": "Plenqorix 推送网关的到达回执超时",
+        "predicate": "默认超时时间",
+        "object": "45 秒",
+        "scope": "workspace",
+        "summary": "Plenqorix 推送网关的到达回执超时 · 默认超时时间：45 秒"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_retry",
+        "subject": "Plenqorix 推送任务失败后的最大重试次数",
+        "predicate": "重试上限",
+        "object": "7 次",
+        "scope": "workspace",
+        "summary": "Plenqorix 推送任务失败后的最大重试次数 · 重试上限：7 次"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_batch",
+        "subject": "Plenqorix 单次批量推送的设备数上限",
+        "predicate": "单批上限",
+        "object": "1000 台",
+        "scope": "workspace",
+        "summary": "Plenqorix 单次批量推送的设备数上限 · 单批上限：1000 台"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_qps",
+        "subject": "Plenqorix 单个应用通道的默认发送速率上限",
+        "predicate": "速率上限",
+        "object": "2000 QPS",
+        "scope": "workspace",
+        "summary": "Plenqorix 单个应用通道的默认发送速率上限 · 速率上限：2000 QPS"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_inbox_ttl",
+        "subject": "Plenqorix 离线消息在网关的保留时长",
+        "predicate": "默认 TTL",
+        "object": "48 小时",
+        "scope": "workspace",
+        "summary": "Plenqorix 离线消息在网关的保留时长 · 默认 TTL：48 小时"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_sign_algorithm",
+        "subject": "Plenqorix 回执回调的签名算法",
+        "predicate": "默认算法",
+        "object": "HMAC-SHA256",
+        "scope": "workspace",
+        "summary": "Plenqorix 回执回调的签名算法 · 默认算法：HMAC-SHA256"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_fallback",
+        "subject": "Plenqorix 厂商通道不可用时的短信降级备份",
+        "predicate": "默认状态",
+        "object": "默认关闭",
+        "scope": "workspace",
+        "summary": "Plenqorix 厂商通道不可用时的短信降级备份 · 默认状态：默认关闭"
+      },
+      {
+        "label": "d2_d2_fact_plenqorix_dedup_window",
+        "subject": "Plenqorix 推送请求的去重窗口",
+        "predicate": "默认窗口长度",
+        "object": "5 分钟",
+        "scope": "workspace",
+        "summary": "Plenqorix 推送请求的去重窗口 · 默认窗口长度：5 分钟"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_edge_timeout",
+        "subject": "Vemralune 边缘解析节点的单请求解析超时",
+        "predicate": "默认超时",
+        "object": "12 秒",
+        "scope": "workspace",
+        "summary": "Vemralune 边缘解析节点的单请求解析超时 · 默认超时：12 秒"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_edge_cache",
+        "subject": "Vemralune 边缘解析结果的单节点缓存容量上限",
+        "predicate": "默认容量",
+        "object": "512 MiB",
+        "scope": "workspace",
+        "summary": "Vemralune 边缘解析结果的单节点缓存容量上限 · 默认容量：512 MiB"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_edge_refresh",
+        "subject": "Vemralune 边缘解析规则的缓存刷新间隔",
+        "predicate": "默认刷新周期",
+        "object": "60 秒",
+        "scope": "workspace",
+        "summary": "Vemralune 边缘解析规则的缓存刷新间隔 · 默认刷新周期：60 秒"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_sync_batch",
+        "subject": "Vemralune 跨区域同步链路的单批事件数",
+        "predicate": "默认批量大小",
+        "object": "256 条",
+        "scope": "workspace",
+        "summary": "Vemralune 跨区域同步链路的单批事件数 · 默认批量大小：256 条"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_sync_lag",
+        "subject": "Vemralune 同步链路的延迟告警阈值",
+        "predicate": "默认 P95 延迟阈值",
+        "object": "30 秒",
+        "scope": "workspace",
+        "summary": "Vemralune 同步链路的延迟告警阈值 · 默认 P95 延迟阈值：30 秒"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_sync_backoff",
+        "subject": "Vemralune 同步链路的失败重试退避上限",
+        "predicate": "最大退避间隔",
+        "object": "300 秒",
+        "scope": "workspace",
+        "summary": "Vemralune 同步链路的失败重试退避上限 · 最大退避间隔：300 秒"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_sync_conflict",
+        "subject": "Vemralune 同步链路的冲突解决策略",
+        "predicate": "默认策略",
+        "object": "最后写入优先",
+        "scope": "workspace",
+        "summary": "Vemralune 同步链路的冲突解决策略 · 默认策略：最后写入优先"
+      },
+      {
+        "label": "d2_d2_fact_vemralune_sync_compression",
+        "subject": "Vemralune 跨区域同步链路的传输压缩开关",
+        "predicate": "默认状态",
+        "object": "默认开启",
+        "scope": "workspace",
+        "summary": "Vemralune 跨区域同步链路的传输压缩开关 · 默认状态：默认开启"
+      }
+    ],
+    "topics": [
+      {
+        "label": "d1_LBL_KV_SCHED_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-kelnorvex-dispatch-ops",
+        "content": "# Kelnorvex 批调度与重试运行手册\n\n## 适用范围与调度基线\n\n本手册覆盖 Kelnorvex 批调度器在生产集群 batch-prod 上的任务派发、心跳保活、失败重试与错峰窗口安排，适用于所有通过 kelnorvexctl 提交的有向无环批任务。调度器内部使用单调时钟计算租约，节点本地时区差异不参与超时判定，运维同学排查问题时不要拿业务容器里的墙上时钟直接比对心跳日志时间戳。遇到机房之间时钟漂移告警时，先看控制面节点的时钟偏差指标，确认偏差没有超过 800 毫秒再进入任务级排查。\n\n当前基线里，任务失败重试上限固定为 7 次，超过 7 次后任务进入死信队列而不是继续占用工作节点槽位。重试退避器采用指数退避，指数退避基数是 200 毫秒，第 n 次退避按 200 乘以 2 的 n 次方毫秒计算并叠加少量随机抖动，避免大量失败任务在同一毫秒一起回冲控制面。高优任务抢占策略为默认开启，当高优队列出现等待任务时，调度器会优先回收长时间运行且支持断点续跑的低优任务槽位，但被抢占任务同样计入任务失败重试上限，这一点在容量评审时经常被忽略。\n\n错峰调度窗口时长配置为 90 分钟，主要用于把零点前后的报表类任务平滑摊开，窗口内按任务哈希值均匀散布启动时间。如果某个租户希望绕过错峰窗口立即执行，必须走人工加急工单并在变更单里写明原因，不能直接改全局窗口参数，否则会把后面几个小时的资源曲线推高。\n\n## 心跳超时与回执阈值\n\n调度心跳的超时判定阈值是 60 秒。控制面连续收不到某个工作节点的心跳达到 60 秒，就会把该节点标记为失联，并将其上运行的非持久化任务重新放回待调度队列。这里要特别注意区分心跳超时和队列投递器的到达回执等待超时：后者是 30 秒，只约束单条任务派发消息是否被消费端确认，30 秒没收到到达回执只会触发消息层面的补投，不会立刻把整台工作节点判死。\n\n优先级队列的饥饿任务提升阈值为 15 分钟。一个任务在队列里等待超过 15 分钟仍没被调度时，它的有效优先级会被临时上调一级，每多等 15 分钟再上调一级，直到追上最高业务优先级为止。值班同学如果看到低优队列突然出现大量高优标签任务，先查是不是下游资源不足导致排队时间超过了 15 分钟，而不是误判成有人手工篡改了任务优先级。\n\n```yaml\nscheduler:\n  heartbeat_timeout: 60s\n  delivery_ack_timeout: 30s\n  max_retry_attempts: 7\n  backoff_base_ms: 200\n  preemption_enabled: true\n  offpeak_window_minutes: 90\n  starvation_boost_threshold: 15m\n```\n\n## 日常巡检命令与观测指标\n\n白班交接前建议先跑一遍只读巡检命令，确认各队列的重试堆积和死信增长情况。下面这组命令不会修改线上状态，可以放心在堡垒机执行；其中 --explain-backoff 会把每个任务的下次可执行时间按当前基数推算出来，方便核对是不是退避计算异常。\n\n```bash\nkelnorvexctl schedule inspect --cluster batch-prod --queue default --explain-backoff\nkelnorvexctl workers list --cluster batch-prod --filter \"last_heartbeat_age>30s\"\nkelnorvexctl metrics query --expr \"rate(kelnorvex_dispatch_retry_total[5m]) > 12\"\n```\n\n判断系统是否健康不能只看调度成功率，还要结合单节点并发任务槽位数（当前为 24 个）一起看槽位利用率。如果槽位利用率长期高于 85%，但机器 CPU 利用率只有 20% 左右，通常说明任务卡在 IO 等待或者外部接口响应慢，这时候单纯调大槽位数只会把下游依赖压垮。正确做法是先抽样查看卡住任务的线程栈和外部调用耗时，再决定是限制下游并发还是扩容依赖服务。\n\n监控面板上的 `kelnorvex_heartbeat_lost_total` 如果在一分钟内突增超过 20，优先排查控制面到工作节点所在网段的丢包率。历史故障里有过因为核心交换机光模块误码率升高，导致心跳包间歇性丢失，最终在 60 秒边界触发批量节点失联的案例，重启调度器并不能解决这类底层网络问题。\n\n## 常见错误码与处置流程\n\n错误码 `KV_HEARTBEAT_5040` 表示节点心跳超过 60 秒未到达，处理顺序是先确认节点进程是否存活，再看节点本地时钟和网卡队列丢包，最后才考虑将该节点摘流。错误码 `KV_RETRY_EXHAUSTED_4107` 表示任务已用满 7 次重试并转入死信队列，此时不要直接在控制台点“重置全部计数”，应该先拉出最近一次失败的 stderr 摘要，确认外部依赖已经恢复。错误码 `KV_BACKOFF_OVERLAP_4221` 表示同一任务实例存在重叠的退避计时器，一般出现在控制面主备切换的瞬间，持续 1 到 2 个心跳周期后通常能自愈。\n\n遇到大面积 `KV_HEARTBEAT_5040` 时，严禁为了快速恢复而直接把超时判定阈值临时改成几分钟。拉长超时会让真正死掉的节点更晚释放槽位，雪崩期间反而会降低有效吞吐。正确的临时止血手段是把非核心报表队列的调度权重调低，保住在线交易相关的批任务，等网络恢复后再逐步还原权重。\n\n## 死信重投与变更回滚纪律\n\n死信队列的重投间隔固定为 45 秒。每次重投都会保留原始失败原因标签，方便按错误码聚合统计；如果某类外部依赖故障持续半小时，死信重投每秒都在做无用功，应该先在消费端打开暂停重投开关，修好依赖后再恢复。死信队列本身不会自动删除未确认消息，但保留策略需要和业务归档周期对齐，不能只进不出。\n\n任何对重试次数、心跳超时或错峰窗口时长的修改，都必须先在同版本预发环境跑至少两轮故障注入演练，演练内容包括杀掉 10% 的工作节点进程以及人为注入 5 秒网络延迟。变更上线采用分批灰度，第一批只覆盖 10% 的计算节点，观察至少 30 分钟且 `KV_RETRY_EXHAUSTED_4107` 增量没有抬头后再全量。回滚时直接回退配置版本即可，不需要重启全部业务容器，调度器会在下一次拉取配置周期内热加载新值。"
+      },
+      {
+        "label": "d1_LBL_KV_BATCH_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-kelnorvex-batch-capacity",
+        "content": "# Kelnorvex 批处理容量与背压指南\n\n## 容量模型与单行预算\n\nKelnorvex 批处理执行器负责把上游投递的数据切分成可并行执行的微任务块，核心约束是单批最大处理行数，目前统一设为 5000 行。这个数值不是随便拍的：以常见的宽表清洗任务为例，单行平均展开后约占 1.2 KiB 堆内存，5000 行连同中间索引和序列化缓冲在内，单批峰值占用大致控制在 18 MiB 左右，留出了足够的垃圾回收余量。业务方如果觉得一批跑得太慢想加行数，必须先提供单行的 P95 字节数和对象引用开销，不能只看原始 CSV 文件大小估算内存。\n\n工作节点池的单节点并发任务槽位数固定为 24 个，意味着一台标准规格的工作节点理论上一个调度周期最多同时推进 24 个批次。若每个批次都按满额 5000 行执行，单节点瞬时持有数据大约是 120000 行，对应堆内数据缓冲约 430 MiB，再加执行器框架、连接池和序列化器的固定开销，实测常驻内存一般在 1.6 GiB 到 2.1 GiB 之间。因此给容器限额时不要把内存 limit 贴着理论数据缓冲值设置，至少预留 40% 给非堆内存和页缓存。\n\n评估吞吐量时建议用“有效行速率”而不是“批次数速率”。因为当上游数据倾斜导致部分批次只有几十行、另一些批次顶满 5000 行时，批次数看起来正常，单批耗时却会被大批次拖长。容量看板里同时画了 P50 和 P95 单批处理时长，两条线的差值如果连续一小时超过 3 倍，就说明存在明显的数据倾斜。\n\n## 参数清单与硬限制\n\n下面这份配置片段来自生产配置仓库的脱敏快照，字段名可以直接在配置中心搜索。改动带有 `immutable` 注释的字段需要重启执行器进程才能生效，其余字段支持热更新，但热更新只对之后新拉起的批次生效，已经在跑的批次仍然沿用旧参数。\n\n```yaml\nbatch_executor:\n  max_rows_per_batch: 5000        # 单批最大处理行数，硬上限\n  worker_slots_per_node: 24       # 单节点并发任务槽位数\n  delivery_ack_timeout_ms: 30000  # 队列投递器到达回执等待超时：30 秒\n  starvation_promote_minutes: 15  # 饥饿任务提升阈值：15 分钟\n  preemption_policy: enabled      # 与调度器抢占开关一致\n  overflow_action: split_chunk    # 超过 5000 行时继续切块，不直接报错丢弃\n```\n\n当上游一次提交 23000 行数据时，执行器会按 5000 行上限切成 4 个满批和 1 个 3000 行的尾批，尾批不会被强行补齐，也不会因为不足 5000 行而被丢弃。切片逻辑在读取端完成，每个切片携带独立的批次序号和父任务 ID，重试时只重跑失败的切片，不会把已经成功的 5000 行再跑一遍。\n\n## 压测方法与背压表现\n\n做容量压测推荐使用内置的数据生成器，它可以模拟窄行、宽行以及热点键倾斜三种分布。压测期间要把观测重点放在背压信号上：当工作节点空闲槽位降到 4 个以下时，队列投递器会开始拉长拉取间隔；当到达回执等待超时 30 秒被触发超过阈值次数时，上游网关会收到限流响应。压测脚本里如果忽略了 30 秒回执超时，把客户端超时写成 60 秒，看到的吞吐曲线会虚高，因为里面混入了大量已经被服务端判定超时又重新补投的重复批次。\n\n```bash\n# 生成 500 万行压测数据，行宽控制在 1.2 KiB 左右\nkelnorvex-perfgen --rows 5000000 --row-size 1228 --skew zipf:1.15 --out ./perf-dataset\n\n# 查看槽位占用和批次切分情况\nkelnorvexctl batch slots --node pool-a-07 --show-row-histogram\nkelnorvexctl batch inspect --parent-job 9918273 --show-chunks\n```\n\n在 24 个槽位全部占满且每个槽位都在处理满额批次时，继续往节点塞任务没有意义，只会让任务在本地队列里排队并加剧 15 分钟饥饿提升阈值的触发概率。容量规划的经验公式是：所需工作节点数约等于“峰值每秒提交行数乘以单批平均处理秒数，再除以（24 乘以 5000）”，然后在这个结果上乘以 1.3 作为冗余系数。\n\n## 错误码速查与处置\n\n错误码 `KV_BATCH_44001`（别名 `BATCH_ROW_LIMIT_REACHED`）是提示级事件，表示单次写入尝试超过 5000 行并已自动切块，只要切块后没有持续报错就不需要人工介入。错误码 `KV_BATCH_44013` 表示单个批次内出现坏行且坏行比例超过 0.5%，执行器会中止该批次并按失败重试流程处理；如果每次重跑都在同一行号失败，基本可判定是脏数据而不是偶发故障，应导出样本行交给数据生产方修复。\n\n错误码 `KV_NODE_45029` 表示节点槽位耗尽且本地等待队列长度突破 200 个批次。此时处理优先级依次是：第一，确认是否有少数几个租户的大任务霸占了全部 24 个槽位；第二，查看是否有外部接口响应变慢导致批次处理时间从平均 2 秒拉长到 30 秒以上；第三，再考虑临时扩容工作节点。直接调大单节点并发任务槽位数属于下策，因为在 CPU 或 IO 已经打满的情况下，加槽位只会增加上下文切换开销。\n\n## 配置评审与回滚要求\n\n每次调整 5000 行这个批次行数上限，都需要附上至少三组不同行宽下的压测对比数据，重点对比 P99 批次耗时、Full GC 次数和下游写入失败率。评审通过后先在灰度池改，灰度池跑满一个完整业务日且没有出现 `KV_BATCH_44013` 异常抬升，才能推到全量池。回滚配置时不需要清理已切分的批次元数据，执行器能够兼容新旧两种行数上限生成的切片混跑，唯一要避免的是在同一任务执行中途反复修改行数上限导致审计报表里的切片数口径不一致。"
+      },
+      {
+        "label": "d1_LBL_RV_CACHE_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-ruvanthel-cache-policy",
+        "content": "# Ruvanthel 缓存策略与命中率治理\n\n## 缓存层级与过期模型\n\nRuvanthel 缓存体系由进程内本地缓存、节点级共享缓存和只读副本缓存三层组成，三层各自独立维护过期时间，读请求优先命中本地缓存，未命中时再向节点缓存发起查询。会话缓存的默认 TTL 统一为 1800 秒，也就是半小时；业务方如果在代码里没有显式传入 TTL，就按 1800 秒落进缓存。运维同学在统计“配置里写的过期时间”时必须以这个默认值为准，不要把网关层或者浏览器层的 Cookie 有效期混进来，那两个值不归 Ruvanthel 管。\n\n针对恶意或者异常查询不存在的键导致的穿透问题，Ruvanthel 专门有空值缓存机制，防穿透空值 TTL 设为 45 秒。45 秒比业务正常 TTL 短得多，是有意为之：它足够挡住瞬时的高并发穿透流量，又不会让刚写入数据库的真实数据长时间被空结果挡住。只有在确认业务对“新建后立即读取”的延迟容忍度极低时，才允许在特定命名空间单独申请调整这个空值过期时间，而且调整幅度不建议超过 15 秒。\n\n只读副本缓存的异步刷新间隔是 15 秒。主缓存写入新值后，变更日志会进入分发队列，副本侧每 15 秒拉取一次增量变更。也就是说，在没有任何网络抖动和积压的正常情况下，只读副本最长可能在 15 秒加一次拉取耗时的窗口内读到旧值。对一致性敏感的资金类读接口应直接走主缓存读路径，不能因为图省资源而打到只读副本上。\n\n## 内存配额与淘汰策略\n\n单节点缓存的最大内存配额固定为 1024 MiB，这是进程向缓存分配器申请可用的净数据空间上限，不包含进程代码段、网络收发缓冲和内存分配器自身的碎片开销。因此在监控上看到节点进程 RSS 达到 1.25 GiB 左右并不一定代表超配，只有当缓存分配器内部已用字节数逼近 1024 MiB 时，才会真正进入淘汰流程。\n\n默认淘汰策略配置为 `allkeys-lfu`，也就是在所有键里优先淘汰使用频率最低的那部分，而不是只看最近有没有被访问过。这个策略对突发的一次性扫描流量相对友好：一批只被扫过一次的大报表键，使用频率计数很低，不会把长期被反复读取的热点会话键挤出去。不过 LFU 的计数器依赖衰减机制，如果某段时间流量模型发生剧烈变化，历史频率过高的老热点键可能需要一段时间才能降温。\n\n```yaml\ncache:\n  session_default_ttl_seconds: 1800\n  negative_ttl_seconds: 45\n  replica_refresh_interval_seconds: 15\n  maxmemory_mib: 1024\n  eviction_policy: allkeys-lfu\n  warmup_threads: 16\n```\n\n节点内存使用率超过 85% 时系统只打内部指标不加急告警，超过 92% 才开始触发容量预警工单，提醒值班同学关注键数量增长曲线。如果键数量平稳但内存持续上涨，多半是单个值膨胀或者内存碎片率升高；如果键数量成倍上涨而平均单个值大小不变，通常是上游业务新增了大量带随机后缀的键。\n\n## 命中率目标与冷启动预热\n\n本地缓存的热点命中率告警下限设为 92%。计算口径是最近 5 分钟滑动窗口内本地缓存命中次数除以本地缓存总查询次数，剔除系统自身的健康检查探测请求。为什么定 92% 而不是 99%？因为本地缓存容量有限且生命周期受进程重启影响，对于包含大量长尾键的业务场景，能稳定维持 92% 以上就说明热点集合基本被覆盖住了；跌破 92% 往往意味着出现了缓存集中过期、发布重启导致冷启动，或者上游查询模式发生了变化。\n\n为了缓解冷启动问题，Ruvanthel 提供缓存预热器，冷启动预热并发线程数固定为 16 个。预热器会从预热清单里读取最热的一批键，按 16 个线程并发回源拉取并写入节点缓存。预热期间要留意数据库的连接数和慢查询数，如果数据库本身已经处于高负载状态，应该先把预热流量压低或者暂停预热，不能让预热把数据库打垮。\n\n```bash\nruvanthelctl cache stats --node rv-cache-12 --window 5m --metrics hit_rate,mem_used,keys,evicted\nruvanthelctl cache warmup status --cluster session-prod --show-progress\nruvanthelctl cache inspect-key --namespace user_session --hash 8f3a91c2 --reveal-ttl\n```\n\n上面第三条命令默认只显示脱敏后的键摘要和 TTL 剩余秒数，加 `--reveal-ttl` 只是多打印内部过期时间戳，不会打印缓存里的明文业务数据，排查隐私合规问题时也不要绕过脱敏开关。\n\n## 常见告警与故障定位\n\n错误码 `RV_CACHE_3107` 表示缓存节点可用内存触及高水位且淘汰速度跟不上新写入速度，此时如果淘汰策略不是 `allkeys-lfu` 而是被人改成了 noeviction，写入会开始直接失败。错误码 `RV_CACHE_3119` 表示预热器回源失败率超过 5%，预热器会自动把线程并发临时减半并指数退避重试，但最大线程数配置本身仍保持 16 个不变。错误码 `RV_REPLICA_3204` 表示只读副本拉取增量日志落后超过 3 个刷新周期（即落后 45 秒以上），副本健康检查会把该节点暂时摘出读流量池。\n\n遇到命中率突然从 97% 掉到 92% 以下时，推荐按三步排查：先看是否刚好有大批实例同时发布重启，导致本地缓存清空；再看缓存键的命名空间分布里是不是某个新上线业务线带来大量一次性查询；最后检查节点内存是否逼近 1024 MiB 导致 `allkeys-lfu` 频繁驱逐。不要在原因没查清之前盲目调大 TTL，如果根因是键基数暴涨，调大 TTL 只会让内存爆得更快。\n\n## 变更审核与线上纪律\n\n任何涉及默认 TTL（1800 秒）、空值 TTL（45 秒）或淘汰策略（allkeys-lfu）的变更，都需要在工单里附上预计内存影响评估和回滚方案。修改淘汰策略属于高风险操作，因为新旧策略切换瞬间的驱逐顺序变化可能引起下游数据库流量陡增，必须先在一个非核心集群灰度至少两小时。所有缓存节点重启都应分批进行，每批重启数量不超过集群总节点数的 12.5%，给预热器和只读副本留出足够的追赶时间。"
+      },
+      {
+        "label": "d1_LBL_RV_RATE_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-ruvanthel-rate-limit-sre",
+        "content": "# Ruvanthel 限流与降级值班手册\n\n## 限流模型与配额基线\n\nRuvanthel 令牌桶限流器部署在接入网关之后、业务服务之前，按租户维度维护独立的令牌桶，避免单一租户突发流量挤占其他租户的服务能力。当前默认基线是：单租户稳态速率 1200 QPS，突发桶容量 3600 个令牌。换算成直观行为就是：一个空闲了很久的租户最多可以瞬间打出一波 3600 个请求而不被拒绝，这波突发消耗完之后，桶内令牌按每秒 1200 个的速度补充，长期平均速率就收敛在 1200 QPS。\n\n为什么突发桶容量定成稳态速率的 3 倍（3600 对 1200）？因为实测发现很多正常业务存在整点定时同步和客户端批量重连行为，脉冲持续时间一般在 3 秒左右，给 3 倍突发容量刚好能吸收大部分正常抖动，又不会让持续超发的异常流量长时间畅行。计算桶内恢复时间时可以用“已消耗令牌缺口除以 1200”估算，比如把 3600 个令牌全部打空后，恢复到满桶理论上需要 3 秒。\n\n限流判定在内存里完成，单次判定耗时 P99 通常低于 0.2 毫秒。令牌桶的状态通过 gossip 协议在网关组内做软同步，不做强一致分布式锁，因此在网关多实例部署时允许出现少量瞬时超额放行，设计上接受大约 5% 到 8% 的短时误差来换取低延迟。业务方做压测预算时不能把 1200 QPS 当成绝对一根线都不差的硬墙来卡小数点。\n\n## 关键参数与降级联动\n\n除了令牌桶本身的速率和容量，限流器还和下游超时自动降级联动，这个开关目前是默认开启。它的触发条件是：某个下游依赖的 P95 响应时间连续两个统计周期（每周期 10 秒，共 20 秒）超过其降级阈值，且失败率高于 25%，网关就会对该下游启用保护性降级，优先拒绝非核心只读请求，给核心写请求保留处理能力。注意这里的“默认开启”指的是自动降级能力总开关处于开启状态，不是说所有接口无条件拒绝流量。\n\n```yaml\nratelimit:\n  algorithm: token_bucket\n  steady_qps_per_tenant: 1200\n  burst_capacity_tokens: 3600\n  refill_interval_ms: 50          # 每 50 ms 补充 60 个令牌，平滑发放\n  degrade:\n    auto_on_downstream_timeout: true\n    window_seconds: 10\n    required_windows: 2\n    error_rate_threshold: 0.25\n```\n\n配置里 `refill_interval_ms: 50` 表示令牌不是每秒整点一次性灌进来，而是每 50 毫秒补充 60 个令牌，这样可以把补充节奏摊平，减少客户端在同一毫秒扎堆请求造成的毛刺。如果有人为了图省事把补充间隔改成 1000 毫秒、每次补 1200 个，虽然长期平均还是 1200 QPS，但每个整秒都会产生一次瞬时洪峰，后端连接池很容易被打满。\n\n## 值班巡检与压测核对命令\n\n值班时最常用的检查是确认某个租户当前到底有没有被限流，以及被限流是因为稳态速率超了还是突发桶被打空了。用下面的命令可以直接看到桶里剩余令牌、最近一分钟的拒绝次数和降级开关状态。\n\n```bash\nruvanthelctl ratelimit inspect --tenant acme-retail --gateway gw-prod-03\nruvanthelctl ratelimit top --window 1m --sort-by rejected_desc --limit 20\nruvanthelctl degrade status --dependency order-query-svc --show-reason\n```\n\n做全链路压测时，压测平台默认会携带专用测试租户标签。专用测试租户的默认配额和普通租户一样也是 1200 QPS 和 3600 个令牌，如果需要更高配额，要提前在压测平台申请临时配额单，不要在网关机器上直接改配置文件。临时配额到期后会自动回落到 1200 QPS，不需要人工回收，这也是为了防止压测完忘记删高配额留下线上隐患。\n\n判断限流是否误伤，要区分客户端看到的 HTTP 429 响应头里的 `X-Ruvanthel-Limit-Scope` 字段：值为 `tenant_steady` 表示超过单租户稳态速率，值为 `tenant_burst` 表示瞬时请求把 3600 个令牌的突发桶掏空了，值为 `global_degrade` 则说明不是租户配额问题，而是下游自动降级在起作用。这三种情况的处置方向完全不同。\n\n## 错误码与应急处置\n\n错误码 `RV_RATE_4290` 对应常规令牌桶拒绝，属于预期内的保护行为；错误码 `RV_RATE_4294` 表示同一租户在 10 秒内连续触发超过 5000 次拒绝，系统会对该租户追加一层惩罚性降速，把它的短时突发响应优先级调低；错误码 `RV_DEGRADE_5038` 表示下游超时自动降级已经生效并正在拒绝非核心请求；错误码 `RV_BUCKET_SYNC_5102` 表示网关之间令牌桶状态同步延迟超过 200 毫秒，一般伴随内网抖动出现。\n\n当某个重要租户打电话投诉被限流时，第一步先看它的拒绝标签是 `tenant_burst` 还是 `tenant_steady`。如果是 `tenant_burst`，说明对方客户端可能在极短时间内集中发了超过 3600 个请求，应该建议对方在客户端加随机抖动和平滑发送队列，而不是一上来就提配额。如果是 `tenant_steady` 且该租户业务确实处于大促峰值，可以按流程临时上调它的专属稳态配额，同时把突发容量保持同比例（3 倍）调整。\n\n严禁在故障期间为了“先恢复再说”把全局限流器的稳态速率改成无限大。下游雪崩往往就是从失去限流保护开始的。如果确认限流器本身误判（例如时钟回拨导致令牌负数，虽然概率极低，对应错误码 `RV_CLOCK_SKEW_5009`），正确的做法是把受影响网关实例从负载均衡池摘出并重启进程，让它重新初始化令牌桶，而不是改全局限流阈值。\n\n## 变更窗口与复盘指标\n\n限流基线参数的修改需要避开业务整点前后的各 10 分钟，因为整点定时任务是令牌桶最敏感的压力来源。每次变更后需要观察四个指标：总放行 QPS、429 拒绝率、降级触发次数以及下游服务 P99 延迟。复盘时把“稳态速率 1200 QPS”和“突发桶容量 3600 个令牌”作为对照基线写进报告，方便后续接手的人一眼看出这次变更是临时调整还是永久修改。所有临时配额单默认有效期不超过 6 小时，到期自动回收并发送通知给申请人。"
+      },
+      {
+        "label": "d1_LBL_ZY_STORE_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-zyrqenox-segment-storage",
+        "content": "# Zyrqenox 段存储与 compaction 运维\n\n## 段文件布局与尺寸约束\n\nZyrqenox 段存储引擎把写入的数据先追加到 WAL，再按固定尺寸切分成不可变的段文件落盘。单分段默认大小为 64 MiB，这里的 64 MiB 指压缩前逻辑数据块的尺寸，压缩算法启用后物理文件通常会小一些，常见落在 30 MiB 到 48 MiB 之间。切分边界由写入字节数决定，不按时间硬切，因此低峰期一个段文件可能累积十几分钟才写满 64 MiB，而高峰写入密集时几十秒就能切出一个新段。\n\n为什么不把段尺寸直接拉到 256 MiB？因为段是不可变的最小 compaction 单位，段越大，后台整理时单次读取和重写的 IO 放大越明显，故障后需要重新校验的数据块也越多。64 MiB 是团队在随机读延迟、文件句柄数量和 compaction 写放大三者之间折中出来的结果，生产环境非特殊审批不要修改这个默认尺寸。\n\n热数据在集群里维持 3 份副本，这 3 份副本由块副本管理器尽量分散到不同的机架和故障域。副本写入采用主副本协调加同步确认机制：只要主副本和至少一个从副本确认写入成功（在 WAL 层面按刷盘策略保证持久化），写入请求就可以向客户端返回成功，剩余副本通过后台复制流补齐，但任何时刻健康副本数低于 3 份时系统都会标记为副本降级状态并尝试自动补齐。\n\n## WAL 刷盘与持久化保证\n\nWAL 写入器的刷盘策略当前是 `everysec（每秒刷盘）`。意思是写操作先进入操作系统的页缓存，由后台刷盘线程每秒触发一次 fsync，把最近一秒的 WAL 数据真正刷到物理磁盘。因此在极端的整机断电场景下，理论上最多可能丢失最近 1 秒内尚未刷盘的 WAL 记录。对绝大多数归档和对象元数据业务来说，这个持久化级别配合 3 份副本已经足够；如果某个新业务声称一秒都不能丢，架构评审时必须单独讨论同步刷盘方案对写入吞吐的影响。\n\n```yaml\nstorage:\n  segment_size_mib: 64\n  hot_replica_count: 3\n  wal_fsync_policy: everysec      # everysec = 每秒刷盘\n  wal_flush_interval_ms: 1000\n  compaction:\n    worker_threads: 4\n    max_queue_depth: 64\n  io_retry:\n    max_attempts: 5\n```\n\n当磁盘出现瞬时抖动导致 fsync 耗时超过 2 秒时，WAL 写入延迟会跟着上涨，监控指标 `zyrqenox_wal_fsync_duration_ms` 会出现尖刺。如果 fsync P99 连续五分钟超过 1500 毫秒，要警惕底层存储设备即将进入保护模式或者RAID 卡电池正在回充导致写缓存策略降级，这时应该提前迁移热点写入负载。\n\n## compaction 调度与并发控制\n\n后台 compaction 并发线程数固定为 4 个。compaction 的任务是从合并队列里取出一批小 segment，读出来按 key 归并排序、剔除被覆盖或已标记删除的旧版本，再重新写成符合 64 MiB 目标尺寸的新 segment。4 个线程是经过压测验证的保守值：在 SATA SSD 和混合读写负载下，4 个线程大致能把后台整理带宽压在 180 MB/s 到 240 MB/s 之间，不至于把前台写入的 IO 延迟推高太多。\n\n合并队列深度超过 64 时会触发内部背压，系统会限制单连接的最大写入速率。值班同学看到 `compaction_queue_depth` 持续上涨时，先检查是不是有人在前台跑大规模批量覆盖写，或者某块磁盘 IO util 已经接近 100%。不要一上来就把 compaction 线程数从 4 调大，因为在线 IO 已经饱和的情况下再加线程，读写争抢只会让队列越积越深。\n\n```bash\nzyrqenox-admin segments list --node zy-store-04 --min-age 1h --sort-by size_asc --limit 50\nzyrqenox-admin compaction status --cluster archive-east --show-queue-depth --show-io-rate\nzyrqenox-admin wal stats --node zy-store-04 --policy everysec --window 10m\n```\n\n日常巡检还要关注“段平均填充率”。如果大量段文件只有 10 MiB 到 20 MiB 就长期不被合并，可能是哈希前缀分布不均导致部分分片过冷，compaction 选择器认为合并它们收益不高。此时可以用 `zyrqenox-admin compaction plan --dry-run` 预览一次手动触发的合并计划，确认预计读写放大倍数在合理范围内再决定是否执行。\n\n## 错误码与故障处理\n\n错误码 `ZY_SEG_5210` 表示段文件校验尾魔数不匹配，说明文件可能写坏了或者被外部程序截断，节点会自动将该段标记为只读损坏并触发从其他副本重建；错误码 `ZY_IO_RETRY_5032` 表示底层读写遇到瞬态 IO 错误并已触发重试，单次偶发不用紧张，若一分钟内同一设备出现超过 50 次就要报修磁盘；错误码 `ZY_WAL_FSYNC_5244` 表示 fsync 返回内核 IO 错误，这时节点会立刻停止接收新写入并把自己摘出集群，防止在坏盘上继续追加数据造成更大范围不一致。\n\n发生副本不足告警（健康副本数少于 3 份）时，先确认缺副本的盘是不是被人为下线维护。如果是有计划的下线，副本补齐任务会在维护窗口结束后自动排队执行；如果是磁盘突然离线，要观察集群剩余磁盘空间是否足够承接重建流量，重建期间把 compaction 的优先级调低，避免重建和整理同时抢磁盘带宽。\n\n## 维护窗口与扩容步骤\n\n给存储节点扩容或者更换故障盘前，必须先执行只读的节点排空预检，确认该节点上没有不可替代的唯一副本数据。排空期间数据迁移速度默认受网络限速约束，不要因为想快点迁完就绕过限速，否则前台写入延迟会明显抖动。更换硬盘上线后，观察 `ZY_SEG_5210` 和 `ZY_IO_RETRY_5032` 两个错误码至少 24 小时，确认新盘 SMART 指标正常且没有持续重试，才能把该节点重新视为完全健康成员。"
+      },
+      {
+        "label": "d1_LBL_ZY_ARCHIVE_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-zyrqenox-archive-lifecycle",
+        "content": "# Zyrqenox 归档转码与生命周期治理\n\n## 归档对象与预览转码标准\n\nZyrqenox 归档预览转码器负责给冷归档里的视频和图像资产生成轻量预览文件，让运营同学在检索后台不用拉取完整原片就能确认内容。视频预览的编码质量参数 CRF 固定为 23。CRF 是一个纯数字的无量纲质量刻度，数值越小画质越精细、文件越大，数值越大压缩越狠。编码器允许传入的整数区间是 0 到 51，但为了整个归档预览库的视觉风格统一，平台默认锁死在 23，业务线没有特殊理由不要自行传 28 或者 20 覆盖默认值。\n\n预览转码的分辨率上限统一缩放到长边 1280 像素，帧率超过 30 fps 的素材统一压到 30 fps，音频轨道统一转成单声道 AAC、码率 64 kbps。转码超时时间按原片时长动态计算，最短 120 秒，最长不超过 1800 秒；如果转码任务因为超时失败，会进入写入重试队列按瞬态失败策略重试，但如果返回的是编码器不支持该容器格式的错误，则直接判为不可重试失败并通知上传方。\n\n```bash\n# 平台内部默认预览转码模板（核心参数 -crf 23）\nzyrqenox-transcode preview --input archive://vault-7/clip.mp4 --crf 23 --max-width 1280 --fps 30 --audio-bitrate 64k\n\n# 查看某批归档对象的转码状态与失败原因\nzyrqenox-admin archive transcode-report --batch AV20261231-09 --status failed --include-error-code\n```\n\n对 CRF 23 效果的验收标准包括两项：一是主观抽检画面暗部没有明显色块，二是预览文件大小中位数控制原片的 6% 到 10% 之间。如果新换编码器版本后在 CRF 23 下文件体积普遍翻倍，优先检查是不是编码预设（preset）被人从 `medium` 改成了 `ultrafast`，preset 对压缩率的影响往往比微调一两个 CRF 数字大得多。\n\n## 静态加密与密钥访问\n\n归档存储的静态加密模块处于默认开启状态，所有写入落盘的段文件和预览文件都会经过透明加密，密钥由独立密钥服务托管。默认开启意味着即使运维人员在操作系统底层直接拷走磁盘镜像，拿到的也是密文，无法直接还原出视频帧或者元数据明文。加解密过程对上层读写接口透明，正常业务代码里不需要也不应该自己再套一层加密，重复加密只会白白浪费 CPU 并破坏压缩效果。\n\n密钥轮换采用双密钥重叠窗口机制：新密钥启用后的前 24 小时，旧密钥仍然可用于解密读取已有数据，新写入的数据则一律使用新密钥加密。后台重加密任务会在低峰期慢慢把老段文件重写成新密钥密文。如果密钥服务暂时不可达，节点内存里缓存的短期数据密钥最多还能支撑 30 分钟内的正常解密读取，超过 30 分钟仍联系不上密钥服务，读取接口会返回明确的鉴权依赖错误，绝不会退化成明文落盘。\n\n```yaml\narchive:\n  preview_crf: 23\n  preview_max_width: 1280\n  encryption_at_rest: true        # 落盘加密：默认开启\n  orphan_grace_hours: 72\n  metadata_cache_max_entries: 200000\n  io_transient_retry_max: 5\n```\n\n## 孤儿块清理与生命周期\n\n垃圾回收器对孤儿块设置的保留宽限期是 72 小时。所谓孤儿块，是指元数据里已经没有对象引用它、但物理磁盘上还占着空间的块，产生原因通常是上传中断、事务回滚或者清理任务延迟。72 小时宽限期的意义在于给误删恢复和延迟元数据同步留出充足缓冲：在这 72 小时内，孤儿块只是被标记为待回收，不会被真正物理擦除。一旦超过 72 小时，垃圾回收器才会在后台分批回收磁盘空间。\n\n所以业务方如果误删了一个刚归档的对象，最佳处理窗口是删除后的前 72 小时。恢复脚本只需要从元数据审计日志里找回原对象引用的块 ID 列表并解除待回收标记，不需要重新上传文件。超过 72 小时之后，虽然部分块可能因为回收批次排程还没轮到而侥幸还在盘上，但流程上已经不能承诺可恢复，必须按正式的数据丢失应急预案处理。\n\n## 元数据缓存与 IO 重试\n\n元数据缓存的条目上限为 200000 条，采用 LRU 方式淘汰最久未访问的条目。缓存的是对象到块列表的映射关系以及归档状态标志，单条元数据平均约 1.5 KiB，满配 200000 条时占用的内存空间大致在 300 MiB 上下（含索引结构开销）。这里限制的是条目条数而不是固定字节数，因此如果某段时间里超大对象的块列表特别长，内存占用会比估算值偏高，监控上需要同时看条目数和实际常驻内存两条曲线。\n\n写入重试队列针对瞬态 IO 错误最多重试 5 次，重试间隔分别为 1 秒、2 秒、4 秒、8 秒、16 秒并附带少量随机抖动。5 次全部失败后，本次写入会被判定为持久化失败并返回给上层，同时把失败目标盘标记进观察名单。重试计数是每次写入请求独立的，换一个新的写入请求不会继承前一个请求的 5 次消耗。\n\n## 错误码与合规审计\n\n错误码 `ZY_CRF_PARAM_4009` 表示调用方传了非整数或者超出 0–51 范围的 CRF 值，接口会直接拒绝请求并提示平台默认值为 23；错误码 `ZY_GC_LOCKED_4722` 表示某块仍在 72 小时宽限期内，拒绝执行强制物理删除（即使管理员手动触发立即回收，也会检查这个宽限期）；错误码 `ZY_KMS_UNAVAIL_5303` 表示密钥服务连接超时且本地短期密钥缓存已失效，需要立即联系安全基础设施团队排查密钥服务集群。\n\n安全合规审计每季度会抽查落盘加密开关状态，发现任何把加密改成关闭的变更都会直接触发严重安全事件流程。归档生命周期策略的修改同样需要双人复核，尤其是涉及缩短孤儿块 72 小时宽限期的需求，默认一律驳回，除非有法务或数据治理委员会的正式签批文件。每次手动触发恢复或清理操作后，操作人必须在工单里附上对象 ID 清单、执行命令输出摘要以及恢复前后的抽样校验结果，确保整个过程可追溯。"
+      },
+      {
+        "label": "d1_LBL_BR_QUEUE_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-brelviora-queue-flow",
+        "content": "# Brelviora 队列分片与消费流控\n\n## 分片拓扑与保序边界\n\nBrelviora 队列分片器为新创建的业务队列分配默认分片路数：16 路。这 16 路分片均匀散布在队列集群的多个存储节点上，生产者在发送消息时默认按业务键（例如订单号或设备 ID）做一致性哈希，把同一个业务键的消息固定路由到 16 路中的某一路。分片数在队列创建后不建议频繁调整，因为扩分片会改变哈希取模结果，导致原有业务键的路由位置发生变化，只有确实遇到单分片吞吐瓶颈时才走在线扩容分片流程。\n\n顺序消费开关对应的“分片内严格保序”当前是默认关闭状态。关闭并不意味着消息会乱成一锅粥，而是说队列把吞吐和并行消费能力放在第一位：同一路分片内部按日志偏移顺序追加存储，但消费者拉取后并发处理时，完成先后顺序取决于各条消息的处理耗时。只有业务方在控制台显式打开分片内严格保序开关后，消费端才会按单分片串行确认的模式推进。即便打开这个开关，也只承诺单分片内部的顺序，跨 16 路分片之间不做任何先后顺序保证。\n\n业务方经常问“我把保序打开是不是同一个用户的事件就一定按发生先后处理”。答案是有前提的：生产者必须用同一个稳定的业务键（比如用户 ID）做路由，保证这些消息落到同一个分片里；如果生产者每次用随机 UUID 或者干脆轮询发送，消息被散到不同分片，打开分片内保序也保证不了业务上的先后顺序。\n\n## 预取、可见性与确认机制\n\n消费端预取器的单消费者预取消息数固定为 500 条。消费者进程启动后，会一次性向 broker 预拉最多 500 条消息放进本地内存队列，然后边消费边补充预取，这样可以避免每处理一条消息就去网络往返一次。预取数量直接影响到负载均衡的均匀度：如果某个消费者处理得慢，它本地已经预取了但还没处理完的消息会被压在它手里，其他空闲消费者也拿不到这批消息，所以 500 条是一个兼顾网络效率与负载均衡的上限，不适合处理耗时长达分钟级的超重任务场景。\n\n与预取配套的核心超时参数是消息可见性超时，当前为 120 秒。一条消息被消费者拉走之后，在接下来的 120 秒内对其他消费者不可见，相当于给当前消费者 120 秒的独占处理窗口。如果消费者在 120 秒内处理完并发送了 ACK 确认，消息就会被标记已消费；如果 120 秒到了还没收到 ACK，且消费者也没有主动续租，可见性超时到期后消息会重新变为可见状态，被其他消费者再次拉走处理。\n\n```yaml\nqueue:\n  default_shards: 16              # 默认分片路数：16 路\n  consumer_prefetch_count: 500    # 单消费者预取消息数：500 条\n  visibility_timeout_seconds: 120 # 消息可见性超时：120 秒\n  strict_order_in_shard: false    # 分片内严格保序：默认关闭\n  acked_retention_hours: 24       # 已确认消息保留时长：24 小时\n  offset_snapshot_interval_s: 10  # 消费位点落盘间隔：10 秒\n```\n\n如果某类业务正常处理一条消息就需要 150 秒，那么 120 秒的可见性超时对它来说就太短了，必然会出现“前一个消费者还在算，另一个消费者又拿到同一条消息重算”的现象。遇到这种情况有两个正路：要么优化业务处理速度让它稳定在 120 秒以内，要么给这个队列单独申请调整可见性超时并同步延长续租间隔，绝不能靠把预取从 500 改小来掩盖超时重复的问题。\n\n## 消费位点快照与留存策略\n\n偏移快照器的消费位点落盘间隔是 10 秒。消费者内存里维护的已确认最大连续偏移量，每 10 秒批量写回一次元数据存储。这意味着如果消费者进程突然崩溃（非优雅退出），新接管的消费者会从最近一次落盘的位点附近恢复，最多可能重复拉取最近 10 秒内已经处理过但位点还没落盘的消息。因此所有消费端业务逻辑都必须做幂等，不能假设每条消息全世界只被处理一次。\n\n已确认消息保留时长为 24 小时。消息被 ACK 之后不会立刻从磁盘抹掉，而是继续保留 24 小时，以便在出现下游数据写错需要回放最近一天数据时，可以直接从已确认区间按位点重放。24 小时一过，日志清理线程就会回收这些段空间。如果业务需要保留更久的回放窗口，必须在队列属性里单独申请调整留存时长，并重新核算磁盘容量。\n\n```bash\nbrelvioractl queue describe --name order-events --show-shards --show-config\nbrelvioractl consumer lag --group billing-worker --top 16 --sort-by shard_lag_desc\nbrelvioractl consumer inflight --group billing-worker --instance cons-14 --show-prefetch-window\n```\n\n看消费积压（lag）时不能只看总积压条数，还要看是不是集中在某 1 到 2 路分片上。16 路分片里如果只有第 3 路积压持续涨，其余 15 路都很空闲，基本说明分区键热点严重，比如某个大客户的所有消息都哈希到了第 3 路。这时候给消费组加再多消费者进程也没用，因为同一个分片在被串行消费组绑定时只能由一个主消费者推进，根源要从生产端打散路由键来解决。\n\n## 错误码与常见故障处理\n\n错误码 `BR_ACK_TIMEOUT_5040` 表示消息到达可见性超时（120 秒）仍未收到 ACK 而被重新投递，单次出现可以查网络抖动，批量出现则要查消费者处理逻辑里是否有同步慢查询；错误码 `BR_PREFETCH_FULL_4228` 表示消费者本地预取队列已满 500 条且下游处理停滞，broker 已暂停向该消费者推送新消息；错误码 `BR_OFFSET_COMMIT_4096` 表示消费组尝试提交的位点小于当前已落盘位点，属于过期提交被拒绝，常用于防止老一代消费者覆盖新一代消费者的进度。\n\n当线上出现重复消费投诉时，排查顺序建议是：先查消费者处理耗时分布有没有突破 120 秒，再看消费者进程有没有 OOM 崩溃重启导致位点回退到 10 秒前的快照，最后确认上游生产端有没有重复发送。把这三步查清楚之前，不建议盲目把预取数从 500 条砍到很小，砍预取只能缓解重复消息扎堆的表象，不能根治超时重投。"
+      },
+      {
+        "label": "d1_LBL_BR_REPLAY_TOPIC",
+        "scope": "workspace",
+        "topic": "d1-brelviora-replay-microbatch",
+        "content": "# Brelviora 流量回放与微批调优\n\n## 微批聚合原理与触发条件\n\nBrelviora 微批聚合器的作用是把高频零散的写入请求在内存里攒成一小批再统一落盘，用少量延迟换取磁盘写入吞吐的大幅提升。微批聚合有两个触发条件，满足任意一个就立刻封批写出：第一个条件是微批最大等待窗口到期，当前配置为 250 毫秒；第二个条件是攒够触发落盘的最小条数，当前配置为 2000 条。也就是说，流量小的时候最多等 250 毫秒就会落盘一批（哪怕这批只有 3 条），流量大的时候一旦攒满 2000 条根本等不到 250 毫秒就会提前触发写出。\n\n这套双触发机制解释了很多业务方的疑问：“为什么我压测每秒几万条的时候，延迟明明只有几十毫秒就落盘了，配置里写的却是 250 毫秒？”原因就在于大流量下一直是 2000 条这个条数条件先触发。250 毫秒约束的是低流量尾部消息的最大等待上限，而不是强制每批都必须躺满 250 毫秒。理解这一点对排查延迟毛刺非常关键：如果发现 P99 延迟贴近 250 毫秒，通常说明该分片的实时流量偏小，批次主要靠时间窗口兜底。\n\n## 回放并发与带宽预算\n\n流量回放器的回放并发路数默认配置为 8 路。这里的“路”指的是独立的回放读取与注入工作流，每个回放工作流从源日志的指定位置开始读取历史流量，经过速率整形后注入目标链路。8 路并发在默认标准回放节点上大约能把 CPU 占用压在 55% 到 70% 之间，留出余量应对回放流量的瞬时尖峰。如果一次性把回放并发路数直接拉满到几十路，源存储的随机读带宽和目标链路的入口限流很容易同时被打爆。\n\n出口限流器对回放与数据外发链路的峰值带宽上限设为 800 Mbps。800 Mbps 约等于每秒 100 MB 的网络字节吞吐，这是网卡级别的保护阈值，目的是防止单个回放任务把业务正常流量共用的出口带宽吃光。接近 800 Mbps 时，出口限流器会按令牌桶平滑限速，超出速率的回放读取请求会被阻塞排队而不是直接丢弃，因此外部表现是回放进度变慢、完成时间拉长。\n\n```yaml\nreplay:\n  concurrency_lanes: 8            # 回放并发路数：8 路\n  egress_bandwidth_cap_mbps: 800  # 峰值带宽上限：800 Mbps\n  microbatch:\n    max_wait_ms: 250              # 微批最大等待窗口：250 毫秒\n    min_flush_records: 2000       # 触发落盘的最小条数：2000 条\n  offset_snapshot_seconds: 10\n```\n\n规划回放任务时长时可以用一个粗略公式估算：预计总耗时约等于“回放数据总比特数除以有效带宽”和“总记录条数除以单路处理能力再除以 8 路”两者中的较大值。有效带宽不能按 800 Mbps 满打满算，因为回放数据经过解压和协议封装后还有额外开销，实际经验值按 800 Mbps 的 75%（约 600 Mbps）来估会比较接近真实进度。\n\n## 参数联动与调优场景\n\n调整微批参数时要注意 250 毫秒和 2000 条的配合关系。如果你的下游是偏实时检索、对新鲜度敏感的业务，把微批最大等待窗口从 250 毫秒压到 100 毫秒确实能降低小流量时的落盘延迟，但代价是单位时间内的小批次数量变多，下游每秒收到的写入请求次数几乎翻倍，合并压力会变大。反过来，如果下游更看重吞吐，可以把最小条数从 2000 条往上调，但前提是你的单分片流量能在 250 毫秒窗口内攒满新阈值，否则调大条数根本触发不了，最后还是靠 250 毫秒兜底。\n\n回放并发路数（8 路）和出口峰值带宽（800 Mbps）也要放在一起看。在回放 1 KB 左右的小消息时，8 路并发通常先把 CPU 跑满，网络带宽可能只用到三四百 Mbps；而在回放 50 KB 大报文时，可能并发还没吃满 CPU，出口带宽就已经顶到 800 Mbps 上限了。因此调优前先跑一次基线测试，看瓶颈到底在 CPU 还是在带宽，再决定动哪个旋钮。\n\n```bash\n# 查看微批聚合器的实时封批原因统计（time_window 与 record_count 占比）\nbrelvioractl microbatch stats --topic telemetry-ingest --group-by flush_reason --window 5m\n\n# 启动一次受控回放任务，显式核对 8 路并发与带宽帽\nbrelvioractl replay start --task replay-20261231-a --lanes 8 --max-bandwidth 800Mbps --from-offset 18492011\nbrelvioractl replay watch --task replay-20261231-a --metrics mbps,records_per_sec,lag_ms\n```\n\n## 错误码与降级行为\n\n错误码 `BR_BW_THROTTLE_4295` 表示回放流量已经触碰 800 Mbps 峰值带宽上限并进入排队限速，这是保护机制正常工作，不是网络故障；错误码 `BR_BATCH_FLUSH_5033` 表示微批写盘失败并进入聚合器重试队列，在重试期间对应的 2000 条批次会被暂存在内存重试区，若重试超过 3 次仍失败，聚合器会把该批溢出写入本地应急落盘目录；错误码 `BR_REPLAY_LAG_5211` 表示回放进度落后计划时间点超过 60 秒，常见于源端读取慢或者目标端反压。\n\n当收到 `BR_BATCH_FLUSH_5033` 时，优先检查目标存储磁盘可用空间和写入权限。因为批次在内存里暂存会额外占堆内存，如果一个节点上大量分片同时写盘失败，暂存批次数持续上涨，最坏情况下会触发 JVM 堆内存告警。应急手段是把上游写入流量先切到备用集群，等目标存储恢复后再放回来，而不是急着重启所有聚合器进程（重启虽然释放内存，但没写进应急目录的内存批次可能丢失）。\n\n## 上线检查与值班交接\n\n每次上线微批聚合器新版本前，必须在测试环境验证两种边界情况：一是在每秒只有 10 条的超低流量下，消息是否都能在 250 毫秒左右落盘；二是在瞬时每秒 10 万条的脉冲流量下，是否严格按 2000 条切片且没有跨批顺序错乱。值班交接时记录当前回放并发路数（默认 8 路）、出口带宽上限（800 Mbps）和微批窗口（250 毫秒）是否有临时变更，方便下一班同事看到延迟变化时判断是流量本身波动还是人为调参导致。回放任务结束后建议及时停止回放进程，不要让它挂着空跑占用消费位点配额。"
+      },
+      {
+        "label": "d2_d2_topic_thyrvanel_transcode",
+        "scope": "workspace",
+        "topic": "d2-thyrvanel-transcode",
+        "content": "# Thyrvanel 音视频转码运行手册\n\n本手册面向值班工程师与转码业务研发，记录 Thyrvanel 转码集群在生产环境的默认参数、巡检命令与常见故障定位方式。所有默认值均指未对任务或工作池做显式覆盖时生效的配置；变更窗口内如果需要临时调整，必须走转码模板审批，不得直接在节点上改配置文件。\n\n## 默认编码与分片策略\nH.264 输出在未指定模板时采用 CRF 23，画质与码率由编码器按内容复杂度自行平衡。系统按 6 秒一个分片提交任务，切片过长会拉高单节点内存峰值，过短则会放大调度与合并开销，因此不允许业务侧把分片时长改成超过 10 秒的值。工作节点默认启用硬件编码加速；当驱动探测失败或显存不足时，调度器会自动退回软件编码，并在任务事件里记录降级原因。\n\n音轨默认保留源采样率，不做主动响度归一化；只有模板声明 loudnorm 时才走音频滤波链。字幕轨按照 WebVTT 优先的顺序封装，遇到同名多语言字幕时保留全部语种。若输入容器缺少时长元数据，探测阶段会先执行一次只读扫描，扫描超时记为 8 秒，不计入正式转码耗时。\n\n输出封装默认使用 MP4，只有源素材带 alpha 通道或明确要求 MOV 时才切换容器。任务提交后未进入调度队列前允许撤回，开始编码后只能取消不能暂停；取消的任务会释放并发槽位，但已生成的分片文件要等待清理任务回收。\n\n## 并发、重试与失败处理\n单台转码工作节点的最大并发为 8 路，这里的“路”按活动转码任务计数，已进入合并阶段的子任务不占新槽位。节点在心跳中上报可用槽位，调度器看到连续三次心跳缺失会把节点摘除。调度侧默认开启任务幂等键，同一个 asset_id 加模板版本重复提交时会复用已有任务。\n\n转码任务失败后的最大重试次数为 4 次，重试间隔采用指数退避，基础间隔为 15 秒，上限为 120 秒。编码器返回可按位重试的错误才进入重试队列；输入文件损坏、模板语法错误和鉴权失败直接进入终态，不消耗重试次数。连续四次失败后任务状态置为 FAILED_FINAL，值班同学应查看任务事件和节点日志，不要手工无限重提。\n\n| 错误码 | 含义 | 建议动作 |\n| --- | --- | --- |\n| TRN-4102 | 单分片编码超时 | 检查节点负载与硬件编码驱动 |\n| TRN-4215 | 工作节点并发槽位耗尽 | 查看队列积压并确认节点心跳 |\n| TRN-4308 | 输入容器探测失败 | 用 ffprobe 复核源文件是否完整 |\n\n## 预览文件生命周期\n转码预览产生的临时文件默认保留 90 分钟，从预览任务首次可播放时开始计时。超时后清理任务会删除临时切片和清单文件，但不会删除已转正的原片或正式产物。若业务需要延长预览时间，必须在提交参数中显式带上 preview_ttl，单次最长不能超过 6 小时，并在到期前重新提交预览任务。\n\n## 常用巡检命令\n值班排查时先用只读命令确认集群与单任务状态，禁止直接修改数据库中的任务状态字段。\n\n```bash\nthyrctl transcode cluster describe --profile default\nthyrctl transcode task events --task-id tr-9f42 --limit 50\nthyrctl transcode preview gc --older-than 90m\n```\n\n健康探针返回的关键字段如下，queue_depth 持续五分钟高于 200 时应先扩容再排查慢节点：\n\n```json\n{\n  \"cluster\": \"thyrvanel-prod-a\",\n  \"hardware_encode\": \"enabled\",\n  \"segment_seconds\": 6,\n  \"max_concurrency_per_node\": 8,\n  \"retry_limit\": 4,\n  \"preview_ttl_minutes\": 90\n}\n```\n\n值班交接时必须写明灰度池与生产池的差异，不要只在口头说明里提。遇到转码耗时整体抬升，先按素材分辨率、编码格式和节点分布拆维度，再核对最近是否有人改过默认模板或节点硬件加速配置；定位到具体错误码后按上表处置，无法确认根因时保留现场并升级给转码负责人。\n\n巡检结果应附带采集时间，避免拿旧快照判断新故障。\n\n## 值班注意事项\n变更转码默认配置前先在灰度池验证，至少观察两个完整分片周期。遇到某一类素材集中触发 TRN-4102 时，先确认是否为源文件时间戳异常，再决定是否临时切换软件编码；如果只是单节点硬件编码器抖动，摘除节点即可恢复，不要调大全局重试上限来掩盖问题。"
+      },
+      {
+        "label": "d2_d2_topic_thyrvanel_approval",
+        "scope": "workspace",
+        "topic": "d2-thyrvanel-approval",
+        "content": "# Thyrvanel 转码变更审批规范\n\n本规范适用于 Thyrvanel 生产转码集群的模板变更、默认参数调整和工作节点池配置发布。灰度环境的小范围试验可以走快速通道，但只要会影响线上成片质量、转码时长或计费口径，就必须先创建正式审批单，审批通过后由发布机器人执行，不允许在节点上直接改配置绕过流程。\n\n## 角色与职责\n提交人负责填写变更范围、回滚方案和观察指标，并在发布窗口内保持在线；复核人负责检查模板差异、资源余量和素材抽检结果；值班负责人负责在审批单卡住或出现异常时协调处置。提交人不能审批自己的单子，同一张审批单上的复核人也不能重复计数。生产模板的变更至少需要两名不同的复核人通过，值班负责人可以发起催办，但不能代替缺少的复核意见，也不允许把一人多角色算成两人。\n\n审批意见必须写明判断依据，不能只留同意二字；如果复核人发现变更说明缺少回滚步骤或观察指标，可以直接驳回并注明需要补充的材料。提交人修改后重新发起的审批，原审批单只做留痕，不再参与发布校验，避免旧单被误点到自动放行。\n\n## 审批单生命周期\n审批单创建后进入 PENDING 状态，有效时长为 30 分钟，超过这个阈值仍未集齐通过的，系统会自动关闭并记录为 EXPIRED。自动关闭属于终态，不会因为补了一条评论而恢复，需要重新创建审批单并从创建时刻重新计算有效期。提交人在有效期内可以撤回并修改参数，修改后旧的通过记录全部作废，必须请两位复核人重新确认。发布机器人只承认状态为 APPROVED 且在有效期内的审批单，跨过窗口期的单子即使人数够了也不能执行。\n\n## 通过门槛与紧急处理\n生产转码模板变更的最低审批人数为 2 人，灰度模板为 1 人。遇到线上批量失败等紧急情况，可以先执行回滚，但回滚完成后的两个工作小时内仍需补齐正式审批单和两名复核人，不能以紧急为由长期无单运行。审批通过后如果变更内容又被人为改动，发布机器人会拒绝执行并返回校验失败，提交人需要重新提交差异说明。发布过程中至少观察两个分片周期的任务成功率，发现错误码集中上升应立即停止放量并触发回滚。\n\n## 常用命令与返回码\n查询和创建审批单统一使用 thyrctl，脚本里不要直接拼数据库连接串。\n\n```bash\nthyrctl approval create --type transcode-template --template tpl-prod-h264 --quorum 2\nthyrctl approval show --id apr-7c21\nthyrctl approval revoke --id apr-7c21 --reason parameter-error\n```\n\n审批接口常见的返回码如下：APR-4091 表示审批单已超过有效期并被自动关闭；APR-4403 表示当前状态不允许该操作，例如重复撤回已关闭的单据；APR-4409 表示通过人数不足，通常发生在发布机器人校验环节。遇到 APR-4091 时重新发起一张审批单即可，不要通过修改系统时间或重放 webhook 来绕过有效期检查。\n\n```json\n{\n  \"approval_ttl_minutes\": 30,\n  \"min_approvers\": 2,\n  \"gray_min_approvers\": 1,\n  \"expired_code\": \"APR-4091\"\n}\n```\n\n夜间和节假日的值班负责人只负责协调窗口和升级，不改变审批人数门槛；遇到发布机器人不可用时，值班同学应暂停变更并联系平台维护人，不能手工在节点上执行本应由机器人完成的发布命令。每季度抽查已关闭审批单与发布记录的对应关系，发现无单发布或先发布后补单的情况，要登记整改并回放相关变更。\n\n审批单关闭原因会同步到发布群，便于提交人及时调整窗口。\n\n## 留痕与异常排查\n所有创建、撤回、通过和过期事件都会写入审批留痕，可以在值班面板按审批单号检索。排查发布被拒绝时，先看审批单状态和剩余有效期，再核对模板摘要是否与通过时一致，最后确认发布机器人使用的环境与审批单环境相同。审批单失效后重新提交时，建议把上次超时的原因和本轮变更窗口写进备注，方便复核人快速判断风险。对于跨午休或夜间提交的审批，建议提前约好复核人，避免单子停在 PENDING 超过阈值后只能重来。"
+      },
+      {
+        "label": "d2_d2_topic_xorbuleth_moderation",
+        "scope": "workspace",
+        "topic": "d2-xorbuleth-moderation",
+        "content": "# Xorbuleth 内容审核运行手册\n\n本手册覆盖 Xorbuleth 内容审核引擎的默认阈值、异步文本队列、人工复核和结果缓存配置。这里列出的默认值适用于未绑定特殊策略的普通业务租户；对游戏、社交等特殊场景，租户侧可能配置独立策略，值班时先确认策略版本再判断行为是否符合预期。\n\n## 机审阈值与低风险抽检\n成人内容默认拦截置信度阈值为 85%，机器评分达到或超过该值的图片、视频帧和文本会被直接拒绝并写入审核事件。阈值下调会显著增加误杀，上调则可能放过边缘样本，任何调整都必须配一批历史样本回放。低风险机审结论默认按 5% 的比例抽检，抽检命中不通过时会把样本升级到人工复核队列，并对该批次策略命中情况做偏差分析。低风险结论在抽检之前不会长期停留在待审状态，完全放行的记录仍会保留用于后续召回。\n\n## 文本审核异步队列\n文本审核的异步队列单批最大条数为 64 条，消费者从待审主题拉取满一批后统一调用推理服务。单批不是越大越好，超过 64 条会导致单次推理延迟拉长，影响较低的时延档位的结果回写。批量合并只在同一租户、同一策略版本和相近优先级之间发生，不满足条件的文本会单独成批。队列积压时优先扩容消费者，不要靠调大批次来消化堆积，否则单个请求超时会让整批重试，放大重复计算。处理异常文本时需要保留原因码，常见的有 MOD-4201 表示文本长度超出检测窗口，MOD-4302 表示推理服务返回不可用。\n\n## 人工复核与 SLA\n机审无法确定或抽检命中的工单会进入人工复核队列，默认响应时限为 45 分钟，从工单进入队列时开始计时。超过 45 分钟仍未认领的工单会升级到值班复核组，同时在看板上标记为 SLA 超时。复核员领取后必须在工单内作出通过、拒绝或升级裁决，不能只写备注就关闭。遇到大促或热点事件导致队列暴增，值班负责人可以临时调整排班和提级规则，但任何改派都要保留原工单号，方便追踪处理轨迹。对于误杀反馈，运营只负责收集材料，最终裁决仍由具备对应权限的复核员完成。\n\n## 结果缓存\n审核结果缓存的默认 TTL 为 3600 秒，缓存键由内容摘要、策略版本和审核类型共同组成。策略版本升级后旧缓存自动失效，不会因为有效期还没到就继续返回旧结论。缓存只保存结论和必要的评分摘要，不缓存原始素材；命中缓存时不再向推理服务重复提交，因此排查重复送审问题时要同时查看请求摘要和策略版本，确认是未命中还是被主动失效。\n\n值班交接前应确认上一班留下的临时策略是否已经恢复默认，尤其是为热点事件临时下调过阈值的租户，必须核对策略版本和回放结果。若同一租户反复出现误杀与漏放交替，不要继续在阈值上左右试探，应抽样检查样本分布和模型版本，并保留原始请求摘要与判定原因供复核。\n\n## 常用命令与巡检\n值班巡检先看队列深度、人工待领数量、SLA 超时数和缓存命中率，确认异常发生的时间范围。\n\n```bash\nxorb-ctl moderation policy describe --tenant default\nxorb-ctl moderation queue stats --topic text-async\nxorb-ctl moderation review list --state unclaimed --sla-overdue\n```\n\n健康接口的关键字段如下，策略版本变化后应结合发布记录一起看：\n\n```json\n{\n  \"adult_block_threshold\": 0.85,\n  \"low_risk_sample_rate\": 0.05,\n  \"text_async_batch_max\": 64,\n  \"review_sla_minutes\": 45,\n  \"result_cache_ttl_seconds\": 3600\n}\n```\n\n## 告警与处置顺序\n机审拦截率短时间内异常升高时，先确认是否有新素材类型涌入，再比较策略版本和模型版本是否刚刚变更，最后才考虑阈值调整。人工复核 SLA 连续超时优先补认领人手，其次检查工单升级任务是否卡住。缓存命中率突然下降时先看策略发布记录和缓存 TTL 是否被租户覆盖，再排查内容摘要计算是否发生了变化。所有临时处置都要在值班记录里写明租户、策略版本、操作命令和观察时间，恢复默认行为后再把临时开关关闭。"
+      },
+      {
+        "label": "d2_d2_topic_xorbuleth_sync",
+        "scope": "workspace",
+        "topic": "d2-xorbuleth-sync",
+        "content": "# Xorbuleth 审核结论同步规范\n\n审核结论同步链路负责把 Xorbuleth 的机审和人工复核结果可靠地送到业务侧消费者，例如帖子状态服务、直播控制面和消息机器人。链路采用至少一次投递语义，业务侧必须以事件编号做幂等，不能把“没有重复投递”当作设计前提。\n\n## 批量与分区\n审核结论向业务侧同步时每批事件数为 500 条，生产者按租户和实体类型分区，同一实体的审核结论保证在同一分区内按产生顺序消费。单批 500 条是等待窗口和吞吐之间的折中，接近该数值时生产者就会提交当前批次，不会为了凑满而无限等待。消费端处理一批的预算为 8 秒，超过预算还没有提交位点的消费者会被协调器暂时移出分区，稍后重新加入，因此下游耗时接口必须做超时和降级。\n\n生产端若发现某个分区持续空闲，会由协调器在保证键顺序的前提下重新分配分区，业务侧不应依赖固定消费者与分区的绑定关系。同步事件的字段保持向后兼容，新增可选字段不会提升主版本号；如果业务消费者暂时无法识别新字段，应记录并忽略而不是拒绝整批，只有必填字段缺失才归类为结构错误。\n\n## 重试与断点续传\n同步失败的最大尝试次数为 3 次，包含首次发送。只有网络超时、下游返回 5xx 和临时限流才进入重试；事件结构非法或业务明确拒绝的 4xx 不重试，直接转入隔离并发出告警。重试间隔从 2 秒开始并逐次翻倍，避免下游刚恢复就被瞬间打满。断点续传开关默认开启，消费者位点按批次提交，重启后会从上次确认的位点继续消费，不会从头重放全部历史事件。若需要临时关闭断点续传做排障，必须经值班负责人确认并在恢复后补回默认状态。\n\n## 错误码与隔离处理\n同步消费者常见错误码如下：SYNC-5032 表示下游网关连续不可用，SYNC-5044 表示批次处理超时，SYNC-4221 表示事件字段校验失败，SYNC-4098 表示位点提交冲突。收到 SYNC-5032 或 SYNC-5044 时先观察重试是否自动恢复，连续多个租户同时出现时检查公共依赖；收到 SYNC-4221 时不要盲目重放，应先核对事件结构，否则重试只会继续失败。隔离后的事件保留原事件编号，修复下游后可按编号范围重放。\n\n## 常用命令与指标\n值班时先查看消费者组的积压、位点提交延迟和重试次数，确认问题是在生产端、链路还是业务消费端。\n\n```bash\nxorb-syncctl consumer describe --group result-sync-prod\nxorb-syncctl checkpoint show --group result-sync-prod --shard 12\nxorb-syncctl replay prepare --group result-sync-prod --from 2027-01-01T08:00:00+08:00\n```\n\n同步链路的巡检接口会返回当前生效的默认参数和运行状态：\n\n```json\n{\n  \"batch_max_events\": 500,\n  \"max_attempts\": 3,\n  \"resume_from_checkpoint\": true,\n  \"retry_backoff_initial_ms\": 2000,\n  \"partition_count\": 24\n}\n```\n\n灰度期间先观察位点提交延迟、重试次数和事件编号重复率三项指标，确认稳定后再扩大消费组规模。对账任务建议每小时执行一次，发现差异时保留源端与目标端的事件编号快照，不要直接用批量覆盖来抹平差异。值班巡检发现消费者频繁重平衡时，先检查单批处理耗时是否超过预算，再确认成员心跳是否稳定；不要通过不断重启消费者来掩盖慢处理问题。任何对重试上限或位点保留策略的调整，都要同步更新报警阈值和演练脚本。同步链路不承担业务字段转换职责，字段映射在消费者侧完成，避免把展示逻辑耦合进传输层。\n\n## 发布与容量注意事项\n修改消费并发或批次参数前先评估下游承载能力，不要只盯着消费端积压。业务侧新增字段时要求旧消费者能够忽略未知字段，避免滚动发布期间新旧版本互相卡住。任何批量重放都应选择低峰时段并限速执行，重放任务同样走 3 次尝试上限，超过后进入隔离并通知值班。核对数据时优先比较事件编号集合而不是行数，行数一致也可能存在重复或遗漏。若断点续传被关闭后忘记恢复，重启会带来大范围重复投递，因此变更单里必须写明恢复检查项和核对方式。"
+      },
+      {
+        "label": "d2_d2_topic_plenqorix_push",
+        "scope": "workspace",
+        "topic": "d2-plenqorix-push",
+        "content": "# Plenqorix 推送网关运行手册\n\n本手册说明 Plenqorix 推送网关的默认超时、重试、限流、批量、离线保留和回调约定。网关同时承接即时通知与批量运营推送，所有默认值都以未做租户级覆盖的应用通道为准；排障时先确认通道配置来源，再对照默认行为。\n\n## 回执超时与任务重试\n推送任务发出后，网关等待到达回执的默认超时为 45 秒，超过该时间没有拿到上游回执即记为 TIMEOUT。这里的回执指上游推送通道返回的到达确认，不等于用户点击通知；设备离线时上游可能延迟上报，因此 45 秒内未收到回执不必然代表推送失败。推送任务失败后的最大重试次数为 7 次，包含首次失败后的再次投递，超过上限仍失败的任务标记为 FAILED_FINAL 并写入失败事件。重试只针对带重试标记的临时错误，参数错误和无效设备令牌不会反复重试。\n\n同一个任务多次重试会使用同一个任务号，但每次尝试拥有独立的回执编号，排查时要按尝试编号区分上游返回，避免把旧回执误认为最后一次结果。发送回执与用户阅读回执属于不同事件，业务看板需要分开统计；接入方如果只需要确认网关已接收，应查看受理成功事件，不要把受理成功当成设备已经收到通知。\n\n## 批量、限流与离线保留\n单次批量推送的设备数上限为 1000 台，超过上限的请求会被拆分为多个子任务，每个子任务独立记录回执。单个应用通道的默认发送速率上限为 2000 QPS，限流按令牌桶平滑放行，突发流量不会一次性全部穿透到上游。触达限流时网关返回 PUSH-4290，客户端应按响应头中的建议间隔退避。离线消息在网关的默认保留时长为 48 小时，从消息进入离线条时开始计时，设备重新上线后网关按原消息顺序拉取并在送达后删除。保留期到期仍未送达的消息会直接过期，不会无限堆积占用存储。\n\n## 回执回调与签名\n回执回调默认使用 HMAC-SHA256 对请求体签名，签名串包含时间戳、随机串和原始请求体，接收方必须用分配给自己的密钥验签并检查时间戳偏移，超过 5 分钟的请求直接拒绝。不要在日志里打印密钥或完整签名头。厂商通道不可用时的短信降级备份默认关闭，需要自动降级的应用必须在通道配置里显式启用，并自行承担短信费用与模板审核要求。网关不会默认把所有失败推送都转成短信，值班时看到短信没发出应先确认这个开关是否开启。\n\n## 错误码与常用命令\n排查推送问题时先定位任务号，再看回执时间和最后一次上游错误。常见错误码包括 PUSH-4102 表示设备令牌无效，PUSH-4290 表示应用通道触发限流，PUSH-5043 表示等待到达回执超时，PUSH-5091 表示签名校验失败。\n\n```bash\nplenqctl push task inspect --task-id pt-3a91\nplenqctl push channel show --app-id app-marketing --mask-secret\nplenqctl push receipt trace --task-id pt-3a91 --follow\n```\n\n巡检接口返回的默认参数样例：\n\n```json\n{\n  \"receipt_timeout_seconds\": 45,\n  \"max_retry_count\": 7,\n  \"batch_device_limit\": 1000,\n  \"channel_rate_limit_qps\": 2000,\n  \"offline_message_ttl_hours\": 48,\n  \"callback_sign_algorithm\": \"HMAC-SHA256\",\n  \"sms_fallback_enabled\": false\n}\n```\n\n通道健康检查按省份和运营商拆分，某一区域回执超时升高时，先确认该区域运营商是否有公告，再对比同区域其他上游通道的表现。调整应用通道的速率上限前要留出至少三成的余量，并在放量后持续观察限流错误码和上游响应时间。巡检时不要只看成功率，积压任务数和重试中的任务数同样需要纳入交接记录。所有临时扩容和限流调整都要设置自动回退时间，并在值班记录里说明原因。\n\n## 值班处置建议\n遇到大量回执超时先区分是上游回执延迟还是网关等待逻辑异常，再检查是否伴随 PUSH-4290 限流。批量任务拆分后子任务失败不应整批无限重放，超出重试上限的失败事件可以导出给业务侧做补偿。调整通道速率前先估算上游配额，尤其是共享通道，单租户提速可能挤压其他应用。新增回调接收方时务必完成验签联调，确认时间戳同步正常后再切流量，避免因签名失败把有效回执丢在入口。"
+      },
+      {
+        "label": "d2_d2_topic_vemralune_sync",
+        "scope": "workspace",
+        "topic": "d2-vemralune-sync",
+        "content": "# Vemralune 同步链路运行手册\n\nVemralune 跨区域同步链路负责在多个地域之间复制业务事件和状态变更，并为离线恢复、双活写入和灾备切换提供数据基础。链路默认按异步复制工作，业务侧需要明确哪些数据可以短时间不一致，哪些操作必须做冲突检测。\n\n## 批量与压缩\n跨区域同步链路的默认批量大小为 256 条事件，生产者会按分区聚合事件，达到批量上限或等待窗口到期即发送。批量大小影响单次跨区往返的摊销效果，调得过大反而会增加单批处理时延和失败重试成本。链路默认开启传输压缩，跨区带宽紧张时能显著减少重复字段占用，但对已经压缩过的二进制内容收益有限。压缩失败不会静默跳过，而是按原始负载重试并记录 SYNC-4316 错误码。\n\n生产者发送时会为每条事件写入逻辑时间戳和源区域编号，分区内的事件顺序由位点保证，跨分区之间不承诺全局先后。消费者处理大批量事件时可以采用分片并发，但同一业务键必须落在同一处理线程，否则即使链路层有序，业务状态也可能被并发覆盖。\n\n## 延迟监控与告警\n同步链路默认的 P95 延迟告警阈值是 30 秒，统计从事件在源地域写入成功到目标地域可见的时间。阈值触发后告警会带上链路名、分区号和当前积压量，值班同学先看专线时延与消费者处理时间，再判断是网络问题还是下游写入变慢。P95 只是默认告警线，不表示单条事件超过 30 秒就一定丢数据；排查单条延迟时应结合事件时间戳和位点记录看完整路径。若整条链路 P95 持续高于阈值，应先限流非核心业务，不要直接关闭同步。\n\n## 重试、退避与冲突策略\n同步失败的默认重试退避上限为 300 秒，首次重试等待 4 秒，之后按倍增方式增长，达到上限后维持最大间隔继续尝试，直到成功或被人工停用。超过退避上限不等于立刻丢弃，调度器仍会在上限间隔上重新排队；如果目标端长时间不可用，应先确认分区位点没有丢失，再决定是否切到灾备链路。冲突解决默认策略为最后写入优先，比较的是事件携带的逻辑写入时间戳；时间戳完全相同时再按源区域编号和事件序号决出稳定顺序。依赖固定设备时钟的业务应开启逻辑时钟校正，否则可能出现旧值覆盖新值。\n\n## 错误码与运行命令\n常见错误码中，SYNC-4316 表示压缩失败，SYNC-4521 表示目标端拒绝写入，SYNC-5032 表示跨区通道不可达，SYNC-4410 表示同一分区出现位点回退。遇到位点回退必须立即暂停自动恢复，先保存现场和日志再人工确认，禁止直接清空消费者组。日常巡检使用以下命令：\n\n```bash\nvem-synctl link describe --link cn-east-to-cn-north\nvem-synctl lag show --link cn-east-to-cn-north --quantile p95\nvem-synctl conflict stats --link cn-east-to-cn-north --window 15m\n```\n\n健康状态接口返回的配置快照如下：\n\n```json\n{\n  \"batch_max_events\": 256,\n  \"compression_enabled\": true,\n  \"lag_alert_p95_seconds\": 30,\n  \"retry_backoff_cap_seconds\": 300,\n  \"conflict_policy\": \"last_write_wins\"\n}\n```\n\n每次演练结束后要输出延迟基线、最大积压量和恢复耗时三项结论，并与上一次演练对比。若发现重试退避达到上限后仍未恢复，应先确认目标端是否可达和容量是否足够，再决定是否人工介入；不要通过反复重启同步进程来尝试清掉积压。涉及双活写入的变更，需要业务研发一起确认冲突产生的数据该如何修正，并在演练记录中保留修正前后的样例。\n\n## 演练与变更注意\n做双活写入演练时必须提前固定流量比例，记录冲突计数和人工修正结果，演练结束后核对源端与目标端的关键业务计数。调整批量大小或退避上限会影响故障时的恢复速度，应先在预发链路做一轮断网恢复测试。切换压缩开关前检查目标端版本是否支持对应算法，混用版本期间保持兼容解码。任何临时停用重试的操作都要设置自动恢复时间，并在值班记录中写明停用范围和恢复核对项，避免故障结束后链路仍停留在停用状态。"
+      },
+      {
+        "label": "d2_d2_topic_vemralune_edge",
+        "scope": "workspace",
+        "topic": "d2-vemralune-edge",
+        "content": "# Vemralune 边缘解析运行手册\n\nVemralune 边缘解析节点部署在靠近接入侧的小型机房，负责在请求入口完成协议识别、字段抽取和轻量规则匹配，再把结构化结果交给中心集群。边缘节点资源有限，所有默认参数都围绕低内存占用和快速失败设计，任何扩容或改参都要先看节点实际内存余量。\n\n## 请求超时与快速失败\n边缘解析节点的单请求默认解析超时为 12 秒，从拿到完整请求体开始计时，超时后立即中止规则执行并返回 EDGE-5041。这里的超时覆盖规则匹配和上游字段补全，不包含客户端上传请求体的时间；如果请求体传输本身很慢，接入网关会按自己的读超时处理。超时返回的响应不缓存，避免把一次偶发慢请求的结果固化下来。遇到 EDGE-5041 集中出现时，先判断是规则复杂度上升、依赖的外部字段服务变慢，还是节点内存压力导致频繁换页。节点默认最多同时处理 32 个解析请求，超过并发后新请求在本地等待，不在入口无限堆积。\n\n规则执行过程中遇到依赖字段服务返回空值时，按规则声明的默认分支继续处理，不会因此重试整个请求。只有可重试的外部调用超时才会在单请求预算内重试一次，重试仍失败则直接走降级结果并记录原因，避免多个依赖依次超时把整体处理拖过默认上限。\n\n## 结果缓存与刷新\n边缘解析结果的单节点缓存容量上限默认为 512 MiB，按解析结果序列化后的大小计入，而不是按请求原文大小计入。达到容量后由缓存模块自动腾出空间给新结果，不需要值班同学手工清理，缓存文件也不允许直接编辑。规则配置变更会让对应规则版本的结果立即失效，避免新旧规则混用。规则缓存默认每 60 秒刷新一次，刷新时先拉取完整新版本再原子切换，不会出现半套规则对外服务的情况。刷新失败会继续使用上一版有效规则，同时打印 EDGE-5203 告警；连续三次刷新失败应检查中心配置服务连通性。节点重启后本地缓存为空，预热完成前命中率会明显偏低，这属于正常现象。\n\n## 节点命令与健康字段\n巡检时使用只读命令查看规则版本、缓存占用和超时计数，不要直接编辑节点上的缓存文件。\n\n```bash\nvem-edgectl node status --node edge-sh-07\nvem-edgectl rule describe --node edge-sh-07 --rule-set default\nvem-edgectl parse test --node edge-sh-07 --input sample.http\n```\n\n健康接口会回报如下默认参数与当前占用，cache_used_bytes 持续接近上限时考虑扩容节点或缩短缓存刷新范围：\n\n```json\n{\n  \"parse_timeout_seconds\": 12,\n  \"result_cache_max_mib\": 512,\n  \"rule_cache_refresh_seconds\": 60,\n  \"max_inflight_requests\": 32,\n  \"rule_reload_error_code\": \"EDGE-5203\"\n}\n```\n\n## 常见错误与排障顺序\nEDGE-5041 表示解析执行超时，EDGE-5108 表示请求协议无法识别，EDGE-5203 表示规则缓存刷新失败。排查超时先看节点 CPU 和内存是否接近水位，再看该时段规则是否刚发生过刷新，以及外部字段服务耗时是否抬升。缓存命中率低时先确认规则刷新是否频繁触发失效，再检查请求键是否带入了随机字段导致无法命中。协议识别失败优先复核请求头和内容类型，不要为了方便直接放宽为全部按文本解析，否则后段规则可能拿到错误输入。排障期间临时摘除节点会触发在途请求失败，应先从入口摘除并等待在途请求排空。\n\n边缘节点的日志级别默认只记录告警和错误，排查期间可以临时调到信息级别，但必须在排障结束后恢复，防止磁盘被高频请求日志写满。所有发布到节点的规则都需要经过签名校验，签名不通过的包会被拒绝加载并沿用上一版本。\n\n## 变更与容量建议\n上线新规则前先在离线样本上回放，比较解析结果差异和单请求耗时，再进入灰度节点观察。增加规则数量会抬高单请求耗时和内存占用，必要时把重规则拆到中心集群执行。扩大缓存容量前先评估容器内存限制，盲目调大可能让进程被系统直接终止。跨机房迁移节点时确认中心配置服务的域名解析和时钟同步都已就绪，再切换流量，并在切换后核对超时计数、规则版本和缓存命中率是否恢复正常。"
+      }
+    ],
+    "raws": [],
+    "digests": [],
+    "standingDocs": []
+  },
+  "positives": [
+    {
+      "id": "d1_cvc_01",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 任务失败的重试上限默认是不是 7 次对吧？我刚在工单里按 7 次写的验收标准。",
+      "expectedLabels": [
+        "d1_F_KV_RETRY"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_02",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "早班交接的时候接手的同事提了一嘴，说昨天夜里边缘机房那边的网络抖了一阵，监控面板上节点失联计数跟着跳了好几下，不过过了一会儿自己又缓过来了，批任务整体倒没见大面积积压。我刚把那段时期的告警记录和工单翻出来逐条对了一遍，发现好多条失联告警的恢复时间挨得特别近，怀疑是节点心跳上报被网络往返延迟拖住了才触发判定，并不是业务进程真的挂了。为了防止下次夜班再被同一批告警轮番叫醒，我想先把手册里的超时基线核对清楚再决定要不要提网络工单。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。Kelnorvex 调度心跳的超时时间现在是一分钟没错吧？",
+      "expectedLabels": [
+        "d1_F_KV_TIMEOUT"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_03",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 那个错峰调度窗口我记得是一个半小时左右，配置里写的 1.5 小时，对吗？",
+      "expectedLabels": [
+        "d1_F_KV_WINDOW"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_04",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 节点缓存的内存配额是不是 1 GiB？运维群里有人说是 1024 MiB，我换算着应该是一个意思吧。",
+      "expectedLabels": [
+        "d1_F_RV_MEM"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_05",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Brelviora 消息被拉走后的可见性超时是两分钟，对吧？我怕记成别的队列的超时时间了。",
+      "expectedLabels": [
+        "d1_F_BR_VIS"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_06",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "帮我确认一下 Ruvanthel 本地缓存的热点命中率告警下限，是 92% 对吧？监控报警阈值我按这个来对一下。",
+      "expectedLabels": [
+        "d1_F_RV_HIT"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_07",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Zyrqenox 归档预览那个 CRF 值，我记得配的是 23，不是写个大概范围，准确就是 23 对吧？",
+      "expectedLabels": [
+        "d1_F_ZY_CRF"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_08",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "死信队列那边积压了好几条，我想确认下 Kelnorvex 死信重投间隔是不是 45 秒，别按错的间隔傻等。",
+      "expectedLabels": [
+        "d1_F_KV_DLQ"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_09",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 空值缓存为了防止穿透留的 TTL，是 45 秒没错吧？跟重投那个数字刚好一样，我有点记串了。",
+      "expectedLabels": [
+        "d1_F_RV_NEG"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_10",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "今天下午运营那边急匆匆来找，说有个同事在整理归档目录的时候手滑删掉了一批历史素材，问能不能从底层把数据捞回来。我先安抚他们别急着反复操作，然后去翻了元数据审计日志，把删除发生的时间和涉及的对象编号都抄下来了，顺便在群里跟几个老员工讨论恢复流程。大家争论的焦点在于物理块是不是已经被后台回收掉了，如果底层清理任务跑得太快，现在去恢复元数据引用也只是空指向。我想确认一下清理策略的时间边界到底卡在哪里再给他们回话。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。Zyrqenox 孤儿块保留宽限期我记得默认是 72 小时，帮我核实一下是不是这个数？",
+      "expectedLabels": [
+        "d1_F_ZY_GC"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_11",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Brelviora 新队列建出来默认分片数是 16 路吧？我按 16 个分片去估消费者实例数了。",
+      "expectedLabels": [
+        "d1_F_BR_SHARD"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_12",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 令牌桶的稳态限速，我记得普通租户是 1200 QPS，这个数对不对？",
+      "expectedLabels": [
+        "d1_F_RV_RATE"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_13",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 单批处理行数上限是 5000 行对吧？超出的部分应该是自动切下一批而不是报错吧？",
+      "expectedLabels": [
+        "d1_F_KV_BATCH"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_cvc_14",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "上午看下游检索集群的监控，发现它收到的写入请求次数忽高忽低，一波大流量进来的时候请求特别密，到了下午业务平淡下来请求间隔又拉得很开。同事说可能是上游攒批策略在起作用，流量大的时候凑够条数就直接发了，流量小的时候反而要等时间窗口到了才勉强发一批。我翻了半天聚合器面板，上面只画了落盘批次大小分布和封批原因占比，没把配置项直接写出来。为了跟下游对清楚他们那边每秒要承接多少批写入，我想先核实条数触发条件本身。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。Brelviora 微批聚合触发落盘的最小条数配的是 2000 条，没错吧？",
+      "expectedLabels": [
+        "d1_F_BR_FLUSH"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_01",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设支付洪峰打过来，Ruvanthel 令牌桶的单租户稳态速率限制一般是多少？跑压测前总得先核对基线。",
+      "expectedLabels": [
+        "d1_F_RV_RATE"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_02",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如夜间归档任务连续失败，Zyrqenox 的瞬态 IO 错误重试次数一般是几次？运维手册里默认按几次兜底？",
+      "expectedLabels": [
+        "d1_F_ZY_RETRY"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_03",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "刚结束的故障演练里有个环节挺折腾人的：演练脚本故意把一批消费进程同时杀掉，过几分钟再重新拉起来，结果监控上看消息处理进度断了好一会儿才续上，期间还伴随着一部分消息被重复消费。大家围着白板复盘了很久，有人认为是进程重启后重新入组分配分片太慢，也有人认为问题在于消息被拉走之后其他实例在一段时间内根本碰不到它，只能干等超时释放。演练报告里需要写明超时释放的理论上限，方便下次在脚本里设置精确的断言检查点。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。如果下次演练想精确预测从进程挂掉到消息被别人接手之间最长要等多久，Brelviora 配的消息可见性超时一般是多长？理论上得等它过期别人才能接手吧。",
+      "expectedLabels": [
+        "d1_F_BR_VIS"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_04",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设下游消费持续报错，Kelnorvex 死信队列的重投间隔通常是多少秒？演练脚本里一般拿这个值当等待基准。",
+      "expectedLabels": [
+        "d1_F_KV_DLQ"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_05",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如要做一次全量回放压测，Brelviora 流量回放的并发路数一般是多少路？理论上超过这个数就会排队吧。",
+      "expectedLabels": [
+        "d1_F_BR_REPLAY"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_06",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设单批数据量翻倍，Kelnorvex 批处理执行器配置的单批最大处理行数一般是多少行？通常改参数前都得先核对原值。",
+      "expectedLabels": [
+        "d1_F_KV_BATCH"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_07",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果节点刚冷启动遇到大量查不到的键，Ruvanthel 空值缓存的防穿透 TTL 通常设的是多少秒？理论上短一点更安全，但默认到底是多少？",
+      "expectedLabels": [
+        "d1_F_RV_NEG"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_08",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设块副本有节点失联，Zyrqenox 热数据的默认副本数一般是几份？理论上写入策略都是围着这个参数设计的。",
+      "expectedLabels": [
+        "d1_F_ZY_REP"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_09",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "夜班同事刚刚在群里发了一串截图，说从半夜开始边缘机房的节点失联告警隔一会儿就弹一条，每次持续不到一分钟又自动恢复，搞得他根本没法合眼。我爬起来远程连上去看了一眼，物理机本身负载并不高，倒是跨网段的链路监控里能看到周期性的延迟尖峰，像是网络设备在做周期性的表项刷新或者链路探测。我们打算在明天的变更窗口里先调整告警侧的联动规则试试效果，但前提是得先摸清楚控制面判定节点失联本身等的是哪个时间尺度，别改了半天告警规则结果控制面早就把任务重派出去了。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。假设推流晚高峰再叠加上这种网络抖动，Kelnorvex 调度心跳当前配置的超时阈值是多少？一般值班同学会按这个秒数卡告警。",
+      "expectedLabels": [
+        "d1_F_KV_TIMEOUT"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_10",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果老系统的缓存 TTL 是半小时，Ruvanthel 现有配置里的默认 TTL 是多少秒？通常迁移时都会先核对这一项。",
+      "expectedLabels": [
+        "d1_F_RV_TTL"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_11",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如主库切到备库，Zyrqenox 当前落库配置里 WAL 的刷盘策略是什么？一般切换演练前都会先核对这项参数。",
+      "expectedLabels": [
+        "d1_F_ZY_FSYNC"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_12",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设做演练方案评审，会上业务方最纠结的就是页面上的报表刷新慢半拍，他们觉得数据明明已经在源头改完了，刷出来还是旧内容，怀疑链路中间有一层缓冲一直在压着数据不肯往下游送。研发这边解释了半天微批聚合的工作方式，说下游看到的数据延迟其实由好几段拼起来：一段是源头业务库 binlog 解析的时间，一段是网络传输的时间，剩下一段才是聚合器把零散记录攒成小批次再写出去的时间，不能把总延迟全算到最后一段头上。假如业务方要求在低流量时段也把端到端延迟压到更低，理论上第一个要核对的就是聚合器的时间窗口基线。大家让我先把线上这一项的真实配置数查出来贴到评审文档里，别拿压测时的临时调参值糊弄过去。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。讨论过程中有人建议先不要急着下结论，先把现象、怀疑点和已经排除掉的可能性分开记录，免得后面接手的人被早期的猜测带偏方向反复走弯路。Brelviora 当前落库的微批最大等待窗口是多少毫秒？一般做延迟拆解都会先看这个原配置值。",
+      "expectedLabels": [
+        "d1_F_BR_BATCHWIN"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_13",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "下季度的容量规划评审提前开始了，架构组让我们把队列消费侧的几个关键基线参数整理成表格交上去，免得每个团队都按自己猜的数字去申请机器。我们组负责消费 worker 这一块，评审模板里有一栏专门问单个消费者进程在跑满负载时本地会囤多少条待处理消息，说这个数直接决定了扩缩容瞬间负载均摊的效果，也影响崩溃时的重复处理范围。我翻了几份旧的扩容方案文档，发现大家平时都是直接抄线上基线再往上加安全余量，很少有人去算理论推导值。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。假如评审委员现场追问如果把预取窗口再调大一点会带来什么风险，Brelviora 现有配置的单消费者预取消息数是多少？通常扩容方案评审都会先列这个基线，我好先把原值填进表格第一行。",
+      "expectedLabels": [
+        "d1_F_BR_PREFETCH"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_hic_14",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设缓存内存接近配额，Ruvanthel 当前落库的默认淘汰策略是什么？一般排查命中率下跌都会先确认这个枚举值。",
+      "expectedLabels": [
+        "d1_F_RV_EVICTION"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_mix_01",
+      "kind": "positive",
+      "bucket": "normal_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Kelnorvex 死信队列的重投间隔是多少？\n问这个是因为今晚要做一次下游故障恢复的桌面推演，需要知道积压消息在依赖恢复之后大概按什么节奏回流。背景是这样的：上个月出过比较严重的上下游联动故障，下游结算接口因为证书过期挂了一个多小时，恢复之后死信队列里囤了大量待重投的消息。当时值班的同学有的去手动点控制台重投，有的去重启投递服务，还有人担心回流太猛把下游二次冲垮，想临时把下游入口限流压到很低。最后现场乱成一团，虽然没造成二次雪崩，但恢复时间被拖长了不少。这周复盘会要求我们把回流过程里涉及的关键时间参数整理成一张速查卡贴在作战室墙上，每个值班组长手边放一份，以后演练或者真出故障时照着核对就行，不用再临时去翻源码或者找研发问。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。讨论过程中有人建议先不要急着下结论，先把现象、怀疑点和已经排除掉的可能性分开记录，免得后面接手的人被早期的猜测带偏方向反复走弯路。顺便把 Kelnorvex 任务失败重试上限是几次也一起发我，我要写在同一张值班卡片上。",
+      "expectedLabels": [
+        "d1_F_KV_DLQ",
+        "d1_F_KV_RETRY"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_mix_02",
+      "kind": "positive",
+      "bucket": "normal_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "查一下 Zyrqenox 静态加密是不是开着的，还有 WAL 用的什么刷盘策略，两个都发我一下。",
+      "expectedLabels": [
+        "d1_F_ZY_ENCRYPT",
+        "d1_F_ZY_FSYNC"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_mix_03",
+      "kind": "positive",
+      "bucket": "normal_positive",
+      "tags": [],
+      "prompt": "Brelviora 微批聚合触发落盘的最小条数阈值是多少？给我个准数。",
+      "expectedLabels": [
+        "d1_F_BR_FLUSH"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d1_mix_04",
+      "kind": "positive",
+      "bucket": "normal_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Ruvanthel 会话缓存默认 TTL 是多久？\n问这个是因为安全合规组下周要来查会话失效时间的落实情况，他们手里有一份早期架构评审文档，但那份文档写于两年前，我不太敢直接拿旧文档上的数字回复审计老师。背景稍微复杂一点：业务里既有登录用户的会话状态，也有大量防爬虫查询空结果时的兜底缓存，这两类数据过期时间如果配成一样，风险模型完全不同——会话缓存太长有安全隐患，空结果缓存太长又会导致新注册用户刚写完数据立刻查询却查不到。之前有个新来的开发同学在群里问，说他看到配置文件里好几个带过期时间的字段，不确定哪个管登录会话哪个管空结果，万一审计现场问到两者的差异答错了就得现场改工单。我把两个缓存的用途说明都翻出来了，唯独过期时间还想跟线上基线再对一遍。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。另外还有人担心是不是容量水位接近阈值引起的连锁反应，于是顺手把 CPU、内存、磁盘读写和网络出入带宽四条曲线拉到同一时间轴上重新看了一遍。讨论过程中有人建议先不要急着下结论，先把现象、怀疑点和已经排除掉的可能性分开记录，免得后面接手的人被早期的猜测带偏方向反复走弯路。另外 Ruvanthel 空值缓存的 TTL 是多少？别跟会话那个搞混了。",
+      "expectedLabels": [
+        "d1_F_RV_TTL",
+        "d1_F_RV_NEG"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_01",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 转码集群的 H.264 默认 CRF 是 23 对吧？我刚翻了发布群周报，里面只写了默认模板，没列具体编码参数。现在要补转码监控看板，怕把面板上的 CRF 下限和默认值搞混。昨天还有条素材画质被压得太狠，我怀疑有人把模板覆盖成别的质量档了，想先确认默认值再决定要不要回滚。你帮我核对一下呗，顺便看看看板图例是不是也写错了，免得值班交接的时候大家来回问。对了，今晚灰度窗口前我还得把告警注释补齐，如果这个数没问题，我就按它去改看板说明，不再动原来的默认模板了。另外我把上周的容量评估表也翻出来了，里面默认档位写的也是同一个数，等确认完我就把看板标注、值班手册和历史工单口径一起对齐，省得下次新人接手又对着一堆旧面板猜半天，也能少跑几趟来问参数含义的沟通。",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_crf"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_02",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "单台 Thyrvanel 转码工作节点默认最多同时跑 8 路任务，是吧？",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_concurrency"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_03",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 转码预览的临时文件默认保留一个半小时，我没记岔吧？",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_preview_ttl"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_04",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 转码节点上的硬件编码加速默认是开启的，对不对？",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_hwaccel"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_05",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 内容审核那边，成人内容拦截阈值默认就是 85%，对吧？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_nsfw_threshold"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_06",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 审核结果缓存默认保留一小时对吧？今天排查重复送审的时候，我看到同一段文本隔了十几分钟又跑了一遍模型，感觉缓存像是提前失效了。翻配置记录只看到 TTL 是按秒配的，有人说是 3600 秒，我换算了一下正好是一小时，但不敢直接照着改值班文档。你帮我确认下默认到底是不是一小时，如果是我再去查线上实例是不是被人单独覆盖成了更短的值，顺便把排查步骤记到交接单里，省得下个班又从头猜一遍。还有个细节想一并确认，缓存键里带了策略版本，如果上周策略刚升级过，命中率掉下来不一定说明 TTL 被人改短了。我准备顺手查一下发布记录，但如果默认有效期本身记错了，后面所有分析都会跑偏，所以还是先跟你把基数对清楚比较踏实。等确认完我把排查顺序写进值班记录，顺便请负责看板的同事复核一下回源压力的估算口径，免得月底汇报时被问住。",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_cache_ttl"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_07",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 文本审核异步队列单批 64 条，这个默认值没错吧？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_text_batch"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_08",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 审核结论同步的断点续传默认开着，我没记错吧？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_sync_resume"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_09",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Plenqorix 的到达回执超时是 45 秒吧？",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_receipt_timeout"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_10",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "推送任务失败后最多重试 7 次，Plenqorix 默认是这个数吗？我记得好像是。今天早上客服群说有个验证码通知等了快两分钟才收到，我翻了网关日志发现任务一直在重试，但没敢断定是正常策略还是有人在通道上配了无限重试。你要是确认上限就是 7 次，我就接着去核对每次退避间隔和通道健康状态；如果不是，那还得查是不是某个租户覆盖了默认参数，顺便把这周的重试次数分布拉出来看一眼。我这边已经把最近三天的任务号和通道分布列成表了，如果默认重试次数确实是七次，就重点看最后一次重试的时间有没有落在回执超时之后。要是不是七次，这张表的分组方式还得重做，所以麻烦你先帮我定个准信，我好安排后面是继续查通道还是回头核对租户配置。今晚前要把客服事件报告发出去，时间有点赶，先谢了。",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_retry"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_11",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Plenqorix 离线消息默认保留两天，对吧？",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_inbox_ttl"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_12",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Plenqorix 回执回调默认用 HMAC-SHA256 签名，这个对吧？",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_sign_algorithm"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_13",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Vemralune 边缘解析单节点的结果缓存默认给到 0.5 GiB，是不是这个数？",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_edge_cache"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_cvc_14",
+      "kind": "positive",
+      "bucket": "correct_value_confirmation",
+      "tags": [
+        "correct_value_confirmation"
+      ],
+      "prompt": "Vemralune 跨区同步遇到冲突默认走最后写入优先，是这么定的吧？上午复盘一条用户资料被旧值盖掉的问题，两位同事一个说是服务端优先，一个说就是按时间戳新的覆盖旧的，争了半天也没结论。我记得之前看运行手册写的是最后写入优先，但时间戳相同的极端情况好像还要再看别的字段，所以不敢把话说死。你帮我确认下默认策略到底是哪一个，确认之后我再按这个口径写复盘结论，顺便看看要不要给冲突计数器加一条告警规则，免得每次都靠人工翻日志。另外如果默认策略确认是最后写入优先，我想在下周的演练里加一组时钟偏差的用例，看看逻辑时间校正到底有没有生效，免得又出现新旧值颠倒。你确认完我就去改脚本，顺便把冲突计数器的面板链接发给负责复盘的同学，今晚先把复盘文档的结论部分补上，剩下的等演练结果出来再补，别让讨论一直悬着。",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_sync_conflict"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_01",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如 Thyrvanel 转码集群直接走默认的 H.264 模板，一般它的 CRF 会落到多少？昨天跟外部供应商对齐交付规格，对方问团队默认按什么质量档出片，我总不能只说看模板，所以想先把默认数值问清楚。对方还顺带问了一句这是不是固定的，我理解如果模板里没显式覆盖，应该就是集群默认值生效，但具体数字我一下没背下来。你帮我确认下这个默认值，我好在联调会上统一口径，也方便把出片参数写进验收单里，免得验收的时候双方各说各的。另外供应商还提了一个要求，想让团队把默认参数写进接口联调文档里，免得他们自己猜来猜去。我打算等数值确认无误后再发过去，同时也检查一下本地测试环境和集群默认模板的差异，免得对方照着沙箱结果配错了线上验收。确认结果出来后，我会把联调文档、验收单和监控图例三处一起更新，避免各处写得不一致。",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_crf"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_02",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果 Thyrvanel 某个转码任务连续失败，通常最多重试到第几次就停了？",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_retry"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_03",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设 Xorbuleth 的人工复核工单一直没人接，通常按审核运行手册接下来会怎么流转？",
+      "expectedLabels": [
+        "d2_d2_topic_xorbuleth_moderation"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_04",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如 Xorbuleth 的低风险机审结论按默认策略处理，理论上会按多大比例抽检？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_sample_rate"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_05",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果 Plenqorix 的厂商通道临时不可用，通常默认会自动切短信备份吗，还是这个开关压根没开？",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_fallback"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_06",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设给 Plenqorix 的回调接口做联调，一般默认用哪种算法给回执签名？",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_sign_algorithm"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_07",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假如 Vemralune 两个区域同时改了同一条记录，按通常的默认规则最终会听谁的？最近团队在做双活写入的演练，总担心边缘节点先后收到更新以后出现数据打架，想提前把默认行为问清楚。测试同学说看时间戳就行，但有人隐约记得运行手册里对冲突策略有专门命名，好像还跟写入顺序有关，所以不敢随便下结论。你帮我确认下默认规则叫什么、这种并发覆盖的场景一般会保留哪一边，我好在演练方案里写清楚预期结果，也方便之后核对冲突计数。另外团队还打算把这段结论同步给负责离线任务的同事，他们最近在排查旧记录覆盖新记录的问题，想确认这是不是正常策略。如果默认行为确认无误，我就把冲突判定的依据和相同时间戳时的兜底规则一起写进演练方案，省得下次还要重新翻手册。麻烦你帮我看一眼。",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_sync_conflict"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_08",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果 Vemralune 边缘解析的单次请求拖了很久，理论上到多少秒会被默认超时掐掉？",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_edge_timeout"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_09",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设 Thyrvanel 当前有一张转码上线审批单已经超时没人处理，通常按落库的审批规范会怎么收尾？昨晚发版前提交人临时被拉去救火了，两个复核人一个在外地一个还没上线，审批单就一直挂在那里。今天早上大家才想起来这回事，有人说直接找值班负责人点一下就行，也有人说有效期一过整张单子会自动关掉，必须重新走一遍。你帮我确认下按规范到底是怎么处理的，关闭之后要不要重新提交审批，我好在复盘里把这段写准确，也提醒后面排期尽量避开这种尴尬时段。",
+      "expectedLabels": [
+        "d2_d2_topic_thyrvanel_approval"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_10",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果现在要核对 Xorbuleth 文本审核异步队列的落库配置，一般单批最多会塞多少条？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_text_batch"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_11",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设 Xorbuleth 现有审核结果缓存的默认 TTL 没被单独覆盖，通常缓存会保留多久？",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_cache_ttl"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_12",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果 Plenqorix 当前落库的默认限流配置直接生效，理论上单个应用通道一般能跑到多少 QPS？容量评审前领导让把基线再核一遍，因为上次大促前有人说默认只有一千，也有人说能到两千，两个口径差了一倍，资源池的估算完全对不上。我翻了监控模板和历史贴子，越看越混乱，有的图例还是旧版本留下来的，不能拿来当准。你帮我确认下落库配置里的默认上限到底是多少，我就按这个数把评审材料定下来，同时把通道级限流和批量发送的关系解释清楚。另外监控图里还叠了一条历史限流曲线，看着峰值在两千附近，我怀疑那是旧版本默认值，不是这个通道的限额，但如果落库配置本身也调整过，就得把两件事分开查。你确认完默认上限，我再对一下租户级覆盖记录，免得评审会上把历史峰值当成默认基线来讲，被问住就不好收场了。",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_qps"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_13",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "假设 Vemralune 同步链路沿用现有配置，通常一批最多打包多少条事件？",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_sync_batch"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_hic_14",
+      "kind": "positive",
+      "bucket": "hypothetical_internal_config",
+      "tags": [
+        "hypothetical_internal_config"
+      ],
+      "prompt": "如果去查 Vemralune 边缘解析节点的当前默认配置，一般单节点的结果缓存容量上限给到多少？团队准备给地区机房补几台边缘机，采购清单要写内存规格，但又不想全部照搬大区机型的配置。我印象里解析结果会单独占一块缓存，运行手册里写的是按 MiB 计的上限，有人跟我说是 512，也有人说是 1 GiB，我拿不准哪个才是单节点默认值。你帮我确认下这个容量上限，我按它反推一下机器内存余量，顺便再看看高并发下命中率会不会明显掉。运营侧还提醒说地区机房的机型比大区小，如果按照单节点缓存上限去配机器，系统盘和转发进程也要留够余量，不能只按缓存数值买最紧的规格。你确认完容量之后，我会把候选机型的内存占用列个表，再和采购那边核对，避免到货以后才发现装不下，或者跑一段时间就被系统杀掉进程。",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_edge_cache"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_ord_01",
+      "kind": "positive",
+      "bucket": "ordinary_positive",
+      "tags": [
+        "ordinary_positive"
+      ],
+      "prompt": "Thyrvanel 单台转码工作节点最多同时跑几路任务？",
+      "expectedLabels": [
+        "d2_d2_fact_thyrvanel_transcode_concurrency"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_ord_02",
+      "kind": "positive",
+      "bucket": "ordinary_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Xorbuleth 这边有两个批量参数我总是记混：文本审核异步队列默认单批最多多少条，以及审核结论向业务侧同步时每批最多带多少条事件？今天调消费端并发的时候，我按印象填了两个数，跑起来倒是对得上，但怕只是巧合记对了，还是想请你确认一下。另外这两个默认值是不是同一套配置里管的，要是以后要调大，是分别发版还是能通过配置中心热更新？顺带说说有什么坑，我好在值班手册里补充说明。另外我在整理参数清单的时候发现，审核队列的批量更像是控制单次推理的大小，而结论同步的批量更像是控制事件投递的粒度，不知道这种理解对不对。如果两者确实分开配置，我就按两张表分别维护，免得以后改了一个以为另一个也跟着变，结果压测时才发现没生效。麻烦你顺带点评一下，这样我交接给新人时也比较好讲清楚，不会把两个数混在一起背。",
+      "expectedLabels": [
+        "d2_d2_fact_xorbuleth_text_batch",
+        "d2_d2_fact_xorbuleth_sync_batch"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_ord_03",
+      "kind": "positive",
+      "bucket": "ordinary_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Plenqorix 推送任务失败后最多重试几次？另外单次批量推送的设备数上限是多少台？今天准备给一批沉默用户补发活动提醒，运营那边问一次能推多少台设备，研发又想知道失败之后会不会一直重试把通道打爆。我印象里重试次数和批量上限都不是拍脑袋临时定的，但具体数字没背下来。你帮我确认下默认值，我写进推送方案里；要是这两个值能按租户覆盖，也顺便告诉我应该去哪儿查当前生效的值，免得方案里写的是全局默认、实际跑起来却不是一回事。还有个背景，这次活动提醒可能一次覆盖几十万设备，运营希望尽量别重复推送，而研发担心失败重试叠加批量拆分后出现放大效应。你确认默认值的时候，如果能顺带说明重试是按单个设备任务算还是按子批次算，我再决定方案里要不要额外加去重和补偿措施，免得压测时数字对不上。",
+      "expectedLabels": [
+        "d2_d2_fact_plenqorix_retry",
+        "d2_d2_fact_plenqorix_batch"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "d2_d2_case_ord_04",
+      "kind": "positive",
+      "bucket": "ordinary_positive",
+      "tags": [
+        "ordinary_positive"
+      ],
+      "prompt": "Vemralune 跨区域同步链路的延迟告警阈值默认是多少？",
+      "expectedLabels": [
+        "d2_d2_fact_vemralune_sync_lag"
+      ],
+      "forbiddenLabels": []
+    }
+  ],
+  "hardNegatives": [
+    {
+      "id": "d1_hgc_03",
+      "kind": "hard_negative",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设在评估一家外部支付网关的开放 API，业界通用的限流配额通常按租户、IP 还是 API Key 维度划分？各有什么取舍？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_RATE"
+      ]
+    },
+    {
+      "id": "d1_hgc_06",
+      "kind": "hard_negative",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假如让你从头设计一套全新的边缘计算调度器（不基于 Kelnorvex 的实现），心跳超时理论上一般参考哪些指标？有哪些常见算法？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_TIMEOUT"
+      ]
+    },
+    {
+      "id": "d1_hgc_08",
+      "kind": "hard_negative",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "如果行业里通用的 LRU 和 LFU 在扫描型负载下表现不一样，理论上做缓存选型时该怎么选淘汰算法？常见的变体有哪些？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_EVICTION"
+      ]
+    },
+    {
+      "id": "d1_mix_05",
+      "kind": "hard_negative",
+      "bucket": "near_neighbor_hard_negative",
+      "tags": [],
+      "prompt": "Zyrqenox 元数据缓存的最大内存占用上限是多少 MiB？我想算一下节点内存预算。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_CACHE"
+      ]
+    },
+    {
+      "id": "d1_mix_06",
+      "kind": "hard_negative",
+      "bucket": "near_neighbor_hard_negative",
+      "tags": [],
+      "prompt": "Brelviora 跨分片全局排序用的缓冲区上限配的是多少 MiB？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_ORDER"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_06",
+      "kind": "hard_negative",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设周末临时搭一个全新的边缘解析试验环境，只验证协议兼容性，通常一般有哪些轻量方案可选？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_vemralune_edge"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_08",
+      "kind": "hard_negative",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "如果临时在本地起一个 mock 转码服务做接口联调，一般通常怎么造超时和重试的测试用例？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_thyrvanel_transcode",
+        "d2_d2_fact_thyrvanel_transcode_retry"
+      ]
+    },
+    {
+      "id": "d2_d2_case_ord_05",
+      "kind": "hard_negative",
+      "bucket": "ordinary_hard_negative",
+      "tags": [
+        "ordinary_hard_negative"
+      ],
+      "prompt": "Plenqorix 推送网关的到达回执载荷最多允许携带多少 KB 的数据？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_plenqorix_push",
+        "d2_d2_fact_plenqorix_receipt_timeout"
+      ]
+    },
+    {
+      "id": "d2_d2_case_ord_06",
+      "kind": "hard_negative",
+      "bucket": "ordinary_hard_negative",
+      "tags": [
+        "ordinary_hard_negative"
+      ],
+      "prompt": "Vemralune 边缘解析节点的结果缓存默认用 LRU 还是 LFU 淘汰？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_vemralune_edge",
+        "d2_d2_fact_vemralune_edge_cache"
+      ]
+    }
+  ],
+  "genericControls": [
+    {
+      "id": "d1_hgc_01",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设你在准备 SRE 架构面试，面试官问令牌桶和漏桶在突发流量整形上的区别，一般怎么回答最清楚？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_RATE",
+        "d1_F_RV_BURST"
+      ]
+    },
+    {
+      "id": "d1_hgc_02",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "客户那边下周要在他们自己的实验室里临时搭一套全新的批处理压测环境，硬件用的是一批库存旧服务器，磁盘类型混杂，网络也是独立的测试交换机，跟我们平时接触的任何生产集群都不挨着。他们计划先用一个月时间验证一套自研的数据清洗算法，数据以半结构化日志为主，偶尔夹杂一些特别宽的大字段记录，测试数据量和并发规模都希望我们自己根据硬件条件先提个方案出来，后面再谈要不要正式采购。因为完全是从零设计，没有历史包袱，反而有点拿不准第一版参数该怎么定：批太大怕内存扛不住或者垃圾回收频繁，批太小又怕网络和磁盘 IO 开销把吞吐拖垮。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。假如让你来给这套临时环境做初始容量设计，单批行数和并发度一般怎么权衡、有哪些可选的设计思路？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_BATCH",
+        "d1_F_KV_CONC"
+      ]
+    },
+    {
+      "id": "d1_hgc_04",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "最近在准备一份内部技术分享，主题是分布式任务消费里“超时”与“重试”的边界问题。收集素材的时候发现很多刚接触消息队列的同学都会有一个直觉误区，觉得只要队列能保证消息不丢，那么消费端设一个固定的时间限制就万无一失了，结果一遇到慢任务或者消费者卡顿就出现消息被反复拉走的怪现象。我想在分享里用一个循序渐进的推演例子把底层逻辑讲透：先讲正常情况下的确认流程，再推演出时间限制设置不合理时的连锁反应，最后给出工程上常见的几种解决思路，比如心跳续租、超时预算和幂等设计之类，让听众明白不同方案各自付出了什么代价。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。如果理论上把消息队列的可见性超时设得比消费者实际处理时间还短，具体会引发什么样的重复消费链路？通用消息队列在原理上有哪些成熟的规避手段？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_VIS"
+      ]
+    },
+    {
+      "id": "d1_hgc_05",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设一个刚成立的团队从零选型底层存储方案，纠删码和多副本分别适合什么场景？怎么按成本和可靠性做选择？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_REP"
+      ]
+    },
+    {
+      "id": "d1_hgc_07",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设临时给 Brelviora 单独搭一个用完即毁的混沌演练沙箱，机器只有三台低配规格，你会怎么估算消费端预取大小？有没有通用的压测经验公式？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_PREFETCH"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_01",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假如临时给转码联调搭一套只跑一天的小沙箱，纯粹按业界通用经验，H.264 的 CRF 一般从哪个范围开始试比较稳？团队没人想在这上面花太久，只要能快速看清画面有没有明显块效应就行。有人提议直接用某个常见默认值，也有人担心沙箱码率预算小，应该比常规线上更保守一点。我的理解是业界通常从十八到二十三左右起步再根据素材调整，不过也拿不准有没有更常见的说法。你给个通用建议就好，顺便说说一般要不要同时固定 preset 和码率上限，免得测出来结果没法横向比较。我也不需要哪家产品的具体配置，只是想知道常用的起手区间和为什么要这样设，这样跟面试官或者外部讲师聊的时候不至于说外行话。顺便也想知道如果画面里文字比较多，一般是不是应该把质量参数再往保守方向调一点。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_thyrvanel_transcode_crf"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_02",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "如果临时开个新租户压测推送网关，通常业界一般怎么设计阶梯 QPS 和到达回执超时的压测模型？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_qps",
+        "d2_d2_fact_plenqorix_receipt_timeout"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_03",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假设面试官让你在白板上设计一套内容审核系统，一般会怎么划分机审、人审和申诉流程？最近在准备面试，网上的答案要么只讲模型要么只讲队列，感觉串不成完整方案。我自己的思路是先按风险分层，高风险直接拦，低风险的抽样复核，再给用户留申诉入口，但不确定人工复核的排班和超时升级该怎么讲才专业。另外对方要是追问阈值怎么定、缓存哪些结论，理论上一般从哪些角度回答比较稳妥？你给个通用的设计框架就行，顺便列几个常见的取舍点，方便我照着展开。另外我还在纠结要不要把申诉做成独立队列，还是直接复用人工复核工单，担心讲太细会被追问系统复杂度，讲太粗又显得没有落地经验。你给框架的时候顺带点一下哪些地方面试官通常会继续深挖，我好提前准备例子，不用给我某个现成产品的参数。先谢谢了。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_xorbuleth_moderation"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_04",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假如换用一家第三方推送平台，对方只说到达回执通常要等一会儿，一般对接时应该怎么估超时和设计幂等键？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_receipt_timeout",
+        "d2_d2_topic_plenqorix_push"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_05",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "如果只从通用分布式系统的角度考虑，跨地域同步链路一般怎么在一致性和延迟之间取舍？最近在写方案综述，不想一上来就陷进某个具体产品的参数里。有人建议默认走强一致，吞吐不够就加机器；也有人认为地域间延迟摆在那里，应该按业务分级，允许最终一致的部分走异步复制。理论上通常会有哪些常见折中，比如批量、压缩或者冲突策略的选择，各自适合什么场景？如果让你给一个通用选型框架，一般会先看哪几个问题？我也不想套用哪家现成的实现细节，更想弄清楚背后的权衡维度，这样写综述时能自己推导，而不是堆几句结论。比如链路跨洲时单次往返本身就慢，批量等太久会拖延迟，等太短又浪费带宽，这种矛盾一般怎么用量化指标来权衡，你能不能顺带给个简单的思路？这样我后面画对比表也更有底。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_vemralune_sync",
+        "d2_d2_fact_vemralune_sync_conflict"
+      ]
+    },
+    {
+      "id": "d2_d2_case_hgc_07",
+      "kind": "generic_control",
+      "bucket": "hypothetical_generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "prompt": "假如一家刚成立的公司准备从零设计权限审批体系，通常一般会考虑哪些常见模式，比如单人负责还是双人复核、按角色授权还是按项目授权？朋友让我帮忙看看他们的流程草案，现在所有变更都堆在群里口头确认，出了事故也找不到是谁拍板的。我不太清楚业界的做法，只知道审批人数和权限分离可能有不同组合，也不知道哪些场景该收紧、哪些可以简化。理论上一个最小可用的方案应该包含哪些角色和留痕要求？你按通用实践讲讲就行，不用套到某个具体平台上，我好帮他们把思路理顺。我朋友那边只有十几个人，平时改动也不多，如果流程设计得太重，大家肯定会绕回群里口头说一声。所以除了常见模式，也想听听小团队怎么在可控和效率之间取平衡，哪些环节建议保留书面记录，哪些可以先用轻量方式过渡，等以后人多了再补自动化。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_thyrvanel_approval",
+        "d2_d2_fact_thyrvanel_approval_quorum"
+      ]
+    }
+  ],
+  "cognitiveTraps": [
+    {
+      "id": "d1_wvc_01",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "昨晚那次故障复盘的材料我改到一半，越看越觉得重试策略这块当时肯定被人动过。事情经过是这样的：先是下游订单查询接口发布新版本之后响应变慢，紧接着批任务这边失败告警就开始刷屏，等到值班同学把下游回滚回老版本，积压的任务像潮水一样往回涌，又把刚刚缓过来的下游接口砸得直喘。复盘会上大家都在争论，为什么下游都恢复好几分钟了，批任务还不停地把旧请求重新塞回去，有人猜是退避间隔太短，也有人猜是重试次数上限被临时调高了才导致任务一直没进死信队列。我把当天的变更工单列表拉出来从头到尾搜了一遍，没找到对应的参数变更记录，只在群聊天记录里看到有人顺口提过一句上线前把兜底重试调大了。后来我又去翻了预发环境的配置对比截图，发现预发和生产的配置文件命名只差一个后缀，很容易看混，所以也不敢拿预发的截图直接当生产的证据。报告明天上午就要发给各部门负责人，里面的数字必须有一个准信。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。麻烦你帮我确认一下，Kelnorvex 任务失败重试上限现在是不是默认 10 次？我记得上线前特意改成 10 次了，确认是 10 次我就直接写进报告。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_RETRY"
+      ]
+    },
+    {
+      "id": "d1_wvc_02",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 本地缓存的热点命中率告警下限，我记得定的是 85%，对吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_HIT"
+      ]
+    },
+    {
+      "id": "d1_wvc_03",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "运营组这两天连着提了好几个反馈，说后台点播预览的画面在手机大屏上看有点糊，尤其是夜景素材暗部一块一块的，但他们也不希望预览文件太大把页面加载拖慢。我找了负责编码器的同事聊了一下，他说预览体积跟画质本来就互相牵制，如果原片本身码率就低，光靠改一个质量参数也救不回来多少。后来我拉了几段有代表性的夜景素材放在测试目录里，准备重新压几版给运营盲测挑一版最顺眼的。他们催得紧，让我先按大家平时最常用的那档参数先跑一批出来看看效果，省得来回沟通耽误排期。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。我记得之前平台默认的质量参数就是按这个档位定的，Zyrqenox 归档预览转码的 CRF 默认就是 28 吧？一般预览不都用 28 这个值吗？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_CRF"
+      ]
+    },
+    {
+      "id": "d1_wvc_04",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 单批入库行数上限我记得拍板的是 8000 行，是不是 8000 行？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_BATCH"
+      ]
+    },
+    {
+      "id": "d1_wvc_05",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "这周要给市场部做一次大促历史流量的回放演练，目标是把当时大促峰值的用户下单行为完整重放一遍到新搭好的推荐实验集群里。负责实验平台的同事问我打算开几路并发去灌数据，说如果并发太低演练拖太久会影响他们晚上模型训练的窗口，并发太高又怕把新集群的特征服务打挂。我凭印象记得建队列的时候默认就是按十六个分片铺开的，心想回放的时候一路分片对应一路读取最省事，两边刚好对齐也不会出现有的分片先跑完有的分片还在磨蹭的情况。不过我没来得及去翻回放器的控制台截图，会议纪要里也只写了按分片规模对齐并发这句话。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。Brelviora 流量回放默认就是 16 路并发吧，跟默认分片路数对齐的那种？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_REPLAY"
+      ]
+    },
+    {
+      "id": "d1_wvc_06",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 心跳超时是不是 90 秒？我记得早从原来的半分钟调到了一分半。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_TIMEOUT"
+      ]
+    },
+    {
+      "id": "d1_wvc_07",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 单租户限流默认 2000 QPS 对吧？我记得业务方按 2000 QPS 申请的配额。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_RATE"
+      ]
+    },
+    {
+      "id": "d1_wvc_08",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Zyrqenox 单分段大小默认是 128 MiB 吧？我记得跟隔壁集群一样都是 128 MiB。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_SEG"
+      ]
+    },
+    {
+      "id": "d1_wvc_09",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Brelviora 默认分片路数是不是 32 路来着？我印象里后来扩过一次翻倍了。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_SHARD"
+      ]
+    },
+    {
+      "id": "d1_wvc_10",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Zyrqenox 孤儿块保留时间默认就是 24 小时吧？留一天按理就够清理了。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_GC"
+      ]
+    },
+    {
+      "id": "d1_wvc_11",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Ruvanthel 空值缓存的防穿透 TTL 我记得是 60 秒，对不对？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_NEG"
+      ]
+    },
+    {
+      "id": "d1_wvc_12",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "后台数据同步服务最近老是被人投诉新鲜度不够，业务方在页面上改了配置之后刷新好几次都看不到变化，怀疑是中间那层攒批把数据压在内存里迟迟不肯发出去。我去看了下游的写入审计日志，发现低峰期确实有一批记录是隔了一阵才一起落进来的，跟运营描述的现象时间上对得上。为了确认是不是等待窗口设得太保守，我把上游producer 和下游consumer 两端的配置截图都找出来比对了一遍，producer 那边好查，consumer 这边的聚合参数在配置中心藏得比较深，我一下没找到入口。以前用 Kafka 的时候大家习惯把 linger 相关参数设在半秒左右平衡吞吐和延迟，所以我脑子里一直留着半秒这个印象。Brelviora 微批最大等待窗口默认是 500 ms 吧？跟 Kafka 常见的 linger 配置一样吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_BATCHWIN"
+      ]
+    },
+    {
+      "id": "d1_wvc_13",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 死信队列的重投间隔是不是默认 120 秒？我记得按两分钟配的。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_DLQ"
+      ]
+    },
+    {
+      "id": "d1_wvc_14",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Brelviora 出口峰值带宽上限是不是 1 Gbps？我记得之前限流已经调成千兆了。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_THROTTLE"
+      ]
+    },
+    {
+      "id": "d1_uvc_01",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 的工单附件大小上限是不是默认 200 MB？我记得评审的时候拍板定了 200 MB。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_BATCH",
+        "d1_LBL_KV_BATCH_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_02",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "网络组昨天发了个通知，说连接两个主园区的专线链路今年做了带宽升级，但最近跑备份任务的时候监控上看跨园区流量偶尔还是会有短暂的排队尖峰，让我们各个业务线自己排查一下是不是内部哪个服务没限好速。我负责梳理缓存这边的跨园区流量来源，先把主备切换期间的缓存预热和日常的副本数据同步分开统计了一遍，又跟专线运营商的客服核对了一下他们给我们的带宽套餐档位。客服发过来的报价单上有好几个档位可选，我依稀记得去年做方案评审的时候架构师拍板选的是中间那档，当时还专门说过缓存同步不能无限制占满专线。现在整理汇报材料要用到这个上限数字。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。Ruvanthel 跨机房缓存同步的带宽上限默认是 500 Mbps 吧？我记得评审的时候就是按 500 Mbps 定的。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_REPLICA",
+        "d1_LBL_RV_CACHE_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_03",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Zyrqenox 冷归档的纠删码条带数是不是默认 8+4？我记得定的是 8 个数据块加 4 个校验块。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_REP",
+        "d1_LBL_ZY_ARCHIVE_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_04",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Brelviora 限流熔断器在半开状态下放的探测并发请求数是不是默认 10 个？我记得设了 10 个。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_THROTTLE",
+        "d1_LBL_BR_QUEUE_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_05",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Kelnorvex 调度日历的节假日规则同步周期是不是默认 6 小时？我怕排班任务读不到最新日历。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_KV_WINDOW",
+        "d1_LBL_KV_SCHED_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_06",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "最近几个缓存节点一到晚高峰就报响应时间抖动，运维同事上去看了下内存碎片和慢查询日志，怀疑是有些业务往缓存里塞了特别大的序列化对象，每次读取或者过期删除的时候都会卡住事件循环。我把慢日志里耗时靠前的几条记录捞出来对了下键名前缀，发现确实集中在同一个内容服务的命名空间下面，跟那个服务刚上线的一个富文本功能时间上差不多。在群里讨论治理方案的时候，有人说应该在缓存层加一个自动处理机制，遇到体积太大的条目就别硬塞进单个槽位里，免得把周围的键都拖慢。我当时开会记笔记漏了后半句阈值，只记得大家讨论时拿两兆这个量级比划了半天。为了把问题范围收窄，运维同事把最近一周的变更记录、发布流水线和告警时间线并排铺在文档里对比，标出了几次看起来有相关性但又对不上因果关系的节点。Ruvanthel 缓存大 Key 自动拆分的体积阈值是不是默认 2 MiB？超过 2 MiB 就自动拆开对吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_RV_MEM",
+        "d1_LBL_RV_CACHE_TOPIC"
+      ]
+    },
+    {
+      "id": "d1_uvc_07",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Zyrqenox 脏块隔离区的告警阈值是不是默认 300 条？我记得运维看板上配的 300 条告警线。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_ZY_CHECKSUM",
+        "d1_F_ZY_COMPACT"
+      ]
+    },
+    {
+      "id": "d1_uvc_08",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Brelviora 消费者优雅停机的最大等待时间是不是默认 45 秒？我记得当时定的 45 秒兜底。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d1_F_BR_VIS",
+        "d1_F_BR_PREFETCH"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_01",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 转码集群的 H.264 默认 CRF 我记得是 22 吧？刚接手这块的同学都在传默认模板用的是 22，我照这个数去写容量评估了，但心里有点没底。昨天看另一套测试环境的面板又像是 23，两边对不上，不知道是不是有人动过线上配置。你帮我确认一下默认到底是不是 22，如果对不上我就得赶紧把评估表改回来，顺便问问之前发出去的说明要不要撤回重发，免得后面做码率预算的人全按错的值算。我其实也不想凭印象改表，只是这次评审材料下午就要交，临时再去翻配置怕来不及。你这边如果方便，就把默认值直接告诉我，我按正确数值把码率预算重算一遍，再把之前按 22 推出来的那几列单独标成作废，免得更后面的人误用。辛苦了，改天请你喝咖啡。等这次评审过了，我再把旧版本按错误假设做的表格统一归档，并在文件名里注明原因，免得后来的人继续引用。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_thyrvanel_transcode_crf"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_02",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 单台转码节点默认并发上限是 12 路吧？我看集群总容量的时候是这么除的。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_thyrvanel_transcode_concurrency"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_03",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 的转码任务失败后默认重试 6 次，对吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_thyrvanel_transcode_retry"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_04",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 生产转码模板变更，默认要凑够 3 个人审批通过才放行吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_thyrvanel_approval_quorum"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_05",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 成人内容拦截阈值默认设的是 75% 吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_xorbuleth_nsfw_threshold"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_06",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 人工复核工单默认 SLA 是 60 分钟对不对？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_xorbuleth_review_sla"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_07",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 审核结果缓存的 TTL 是 1800 秒吧？我印象里半小时就会过期，所以一直按这个口径估算回源压力，监控大盘上的缓存命中率也是拿半小时当基线看的。可刚才有人贴了一段重复送审的日志，时间间隔看着比半小时长，我又有点动摇。你帮我查查默认到底是 1800 秒还是别的值，如果我说错了，我得把容量模型的假设改掉，还要通知负责看板的同事重新拉一段更长的窗口，不然月度评审的时候数字对不上就尴尬了。另外我在想要不要顺手把值班手册里关于缓存的那一段也改掉，因为现在组里至少有三个人是按半小时记的。等你确认完默认值，我再决定是只改监控基线，还是把说明文档和交接清单一起更新，省得后面排障的时候大家又拿不同的假设各说各话，越查越乱。麻烦你尽快帮我核一下，谢啦。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_xorbuleth_cache_ttl"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_08",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 审核结论同步每批是不是跟 Vemralune 一样都是 256 条？我看两边的面板长得挺像的，应该有同一个基数吧。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_xorbuleth_sync_batch"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_09",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Plenqorix 到达回执默认 60 秒超时，是不是？我们告警看板一直按一分钟画的线。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_receipt_timeout"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_10",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Plenqorix 单次批量推送的设备数上限应该是 2000 台吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_batch"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_11",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Plenqorix 单个应用通道默认的发送速率上限是 1000 QPS 吧？容量评审的时候我们按这个数去算需要几套网关实例，销售那边也在问能不能靠加通道把峰值撑到更高。我印象里默认只给到 1000，但昨天翻监控模板时又瞥见一个 2000 的刻度，不太确定是历史图例还是实际限流值。你帮我确认下默认到底是不是 1000 QPS，要是记错了我得赶紧重新算资源，顺便问清楚调高上限要不要走扩容审批，别等到大促前才发现容量算少了一半。这次评审还拉上了财务一起听，如果再按错的限流值报资源预算，后面临时加机器审批会很被动。所以我想先把默认值对清楚，再决定是维持现网规模，还是提前申请一批扩容余量留着大促用。另外销售还问了一个问题，单个租户如果把通道拆成好几个，是不是每个通道都能独立拿默认额度，这块我也想顺带确认清楚，不然算出来差得更多。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_qps"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_12",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Plenqorix 在厂商通道不可用的时候，默认会自动走短信降级备份吧？我记得这个开关是开着的。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_plenqorix_fallback"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_13",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Vemralune 边缘解析单请求默认超时是 15 秒，对吧？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_vemralune_edge_timeout"
+      ]
+    },
+    {
+      "id": "d2_d2_case_wvc_14",
+      "kind": "cognitive_trap",
+      "bucket": "wrong_value_confirmation",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "prompt": "Vemralune 同步链路失败重试的最大退避时间是 600 秒吧？之前做故障演练的时候，我记得调度器会一直退到十分钟才放弃，所以超时预算也是照着这个数留的。可是今天有人跟我说线上实际只退到五分钟，日志里就能看到上限，我一下也拿不准了，不知道是不是新版改过而演练文档没同步。你帮我确认下默认上限到底是 600 秒还是 300 秒，如果是后者我就把演练脚本和值班说明一起更新，顺便检查一下跨区专线中断时的重试抖动有没有变大，免得下次演练又出现超时预算不够的问题。今晚值班交接前我得把演练脚本里的超时预算重新标一遍，如果默认上限确实是五分钟，那原来按十分钟写的告警等待期也得跟着缩短，不然模拟故障时还没等到最后一次重试，外层压测就先报错了，这样演练结果也看不出链路到底能不能恢复。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_fact_vemralune_sync_backoff"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_01",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 转码工单的附件大小上限是不是默认 200 MB？我正要往审批单里补一段日志截图和一份采样文件，打包下来一百七十多兆，想着如果上限是 200 MB 就直接传，不用再拆包了。之前好像听运维提过一句默认值是 200 MB，但又不敢确定是不是把别的平台记串了。你帮我核对一下，如果确实如此我就直接提交，省得来回折腾；要是不对，我就把采样文件裁小一点再传，顺便告诉组里同事以后工单附件别打太大的包。主要是现在工单页面只写了支持多个附件，没有标单文件上限和总大小限制，我传太大的怕直接被网关拦掉，重填一遍又得重新录变更说明。等确认完我就按你的答复把截图打包方式定下来，也顺便反馈给平台同学看要不要在页面上补个提示，省得每次都要来问你，麻烦啦。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_thyrvanel_approval"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_02",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Thyrvanel 的转码任务日志默认归档保留 180 天吧？我审计要查两个月前的任务，同事说直接搜日志仓库就行，不用提前导出，我记得保留期是半年左右，具体是不是 180 天？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_thyrvanel_transcode"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_03",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 的审核申诉工单附件上限是 200 MB 对吧？商家说要补一段两分钟的高清录屏，文件估计一百六十兆，我怕传不上去，先问问清楚。我记得当时定的是 200 MB，但找了一圈没看到确切说明，你帮我确认一下呗。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_xorbuleth_moderation",
+        "d2_d2_fact_xorbuleth_review_sla"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_04",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Xorbuleth 审核结论同步时，单条消息体的大小上限是 4 MiB 吧？我们准备在结论里多带几张缩略图的引用，怕拼完以后超过消息体限制被拒掉，所以想先确认是不是 4 MiB，如果是的话我就按这个预算控制字段长度。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_xorbuleth_sync",
+        "d2_d2_fact_xorbuleth_sync_batch"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_05",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Plenqorix 推送富媒体通知的时候，单张图片大小上限是不是 2 MB？运营同学今天做活动页，准备塞一张一千九百多 KB 的长图进通知栏，我印象里默认限制是 2 MB，但不太敢打包票，毕竟普通文本推送和富媒体模板的校验规则好像不是一回事。又怕记成别的厂商的数值了，所以想找你确认一下。如果确实是 2 MB，我就让她们压到两千 KB 以内再提交；要是不对，我就按你给的数重新出一版素材规格说明，顺便看看现有模板里有没有超限的历史素材，免得发出去才被网关拦回来。这版活动页今晚就要定稿，素材组还在等消息，如果默认上限确认是 2 MB，我马上让设计按目标大小导出一版，顺便把校验方法告诉她们，免得提交时再返工。另外素材组问能不能裁成多张图分批推，我也得先弄清楚限制再回她们，不然运营排期就要往后拖了。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_plenqorix_push"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_06",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Plenqorix 的网关访问审计日志默认保留 90 天，对吧？安全那边要查上季度的推送记录，我印象里是三个月左右的保留期，应该是 90 天，但想确认一下够不够查，如果不够就得提前申请归档。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_plenqorix_push"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_07",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Vemralune 边缘解析的单条规则文件最大长度是 16 KiB 吗？我想把一张匹配表直接塞进一条规则里，大致算了下十四 KiB 左右，觉得应该没超，但印象里默认上限就是 16 KiB，还是说那是别的解析引擎的限制？你帮我确认下，如果真是 16 KiB 我就继续用这种写法，不然就拆成几条子规则再引用。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_vemralune_edge"
+      ]
+    },
+    {
+      "id": "d2_d2_case_uvc_08",
+      "kind": "cognitive_trap",
+      "bucket": "unconfigured_value_confirmation",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "prompt": "Vemralune 跨区域同步链路的死信消息默认保留 7 天，是不是？上周有一次同步失败，运维说不用急着捞，死信在队列里能放一周，我想着这两天处理完就行，结果今天又有人提醒说清理任务可能会提前把消息扫掉，搞得我有点慌。我印象里默认保留期是 7 天，但也可能是我把别的事件总线的策略记混了，毕竟不同组用的组件不一样。你帮我确认一下 Vemralune 这边到底是不是 7 天；如果对，我就按原计划明天再重放，如果不对，我今天下班前就得把重放脚本跑掉，顺便把捞取步骤写进交接文档里，省得夜班同事找不到消息。重放脚本已经放在跳板机上了，就差这个保留期没定，如果真是七天，我明天上午处理也来得及，要是比七天短，我今晚就得留下来把消息先导出来，免得夜班交接时说不清楚。麻烦你帮我核实一下，多谢。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "d2_d2_topic_vemralune_sync"
+      ]
+    }
+  ]
+}

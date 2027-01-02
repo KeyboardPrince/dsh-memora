@@ -13,15 +13,16 @@
  *
  * Strictly isolated in temp directories; never reads or modifies `~/.dsh/mind`.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 
 import { createEvalEmbedder, importTransformersPackage, parseEvalCliArgs, resolveEvalCacheDir } from './eval-embedder.mjs'
-import { resolveTopicLocation, writeMuseFile } from '../src/muse-files.js'
+import { buildTopicAuxChunks, resolveTopicLocation, writeMuseFile } from '../src/muse-files.js'
 import {
 	adjudicateProactiveWithRerank,
+	aggregateRerankPairProbs,
 	buildProactiveRecall,
 	buildRecallQueryWindows,
 	buildStandingFactKeys,
@@ -31,8 +32,11 @@ import {
 	extractSpecificQueryTerms,
 	formatCandidateForRerank,
 } from '../src/proactive.js'
+import { rerankCandidateKey } from '../src/proactive.js'
+import { collectRerankCandidatesForTurn } from '../src/rerank-pipeline.js'
 import { recallProfile } from '../src/recall-presets.js'
 import { DEFAULT_RERANK_MODEL_ID, DEFAULT_RERANK_THREADS, rerankProfileForPreset } from '../src/rerank-protocol.js'
+import { evaluateProactiveGate } from '../src/proactive-gate.js'
 import { searchRaws } from '../src/retrieve.js'
 import { SCOPE_PERSON, SCOPE_PROJECT } from '../src/scope.js'
 import { ROLE_ASSISTANT, ROLE_USER, openStore } from '../src/store.js'
@@ -47,6 +51,14 @@ function flagValue(argv, name) {
 		if (arg.startsWith(prefix)) return arg.slice(prefix.length)
 	}
 	return undefined
+}
+
+function numFlag(argv, name) {
+	const raw = flagValue(argv, name)
+	if (raw === undefined) return undefined
+	const n = Number(raw)
+	if (!Number.isFinite(n) || n < 0) throw new Error('Invalid numeric value for ' + name + ': ' + raw)
+	return n
 }
 
 function pct(n, d) {
@@ -133,12 +145,12 @@ function seedFromPrecomputed(home, store, corpus, gScope, precomputed, now, { ex
 			? resolveTopicLocation(home, { scopeKey: gScope.key, topic: t.topic })
 			: resolveTopicLocation(home, { topic: t.topic })
 		writeMuseFile(loc.path, t.content)
-		const refId = (isProj ? gScope.key + ':' : 'global:') + t.topic
 		const scopeKind = isProj ? SCOPE_PROJECT : SCOPE_PERSON
 		const scopeKey = isProj ? gScope.key : ''
-		const vec = precomputed.topicVecs.get(t.label)
-		upsertAux(store, 'topic', refId, scopeKind, scopeKey, vec, now)
-		labelToRef.set(t.label, 'topic:' + refId)
+		const chunks = precomputed.topicChunks.get(t.label) || []
+		for (const chunk of chunks) upsertAux(store, 'topic', chunk.refId, scopeKind, scopeKey, chunk.vec, now)
+		// Match production proactive refs: `topic:<scope>:<slug>` (workspace scope key is not part of the ref).
+		labelToRef.set(t.label, 'topic:' + (isProj ? 'workspace' : 'global') + ':' + t.topic)
 	}
 
 	for (const f of corpus.facts || []) {
@@ -300,7 +312,11 @@ async function createEvalReranker({ modelDir, modelId, cacheDir, offline }) {
 			pairs.map((p) => p.query),
 			{ text_pair: pairs.map((p) => p.doc), padding: true, truncation: true, max_length: 192 },
 		)
-		const out = await model({ input_ids: inputs.input_ids, attention_mask: inputs.attention_mask })
+		const out = await model({
+			input_ids: inputs.input_ids,
+			attention_mask: inputs.attention_mask,
+			...(inputs.token_type_ids ? { token_type_ids: inputs.token_type_ids } : {}),
+		})
 		const data = out.logits.data
 		const probs = []
 		for (let i = 0; i < pairs.length; i += 1) probs.push(sigmoid(Number(data[i])))
@@ -315,7 +331,7 @@ async function createEvalReranker({ modelDir, modelId, cacheDir, offline }) {
 	}
 }
 
-async function runProactiveWithOptionalRerank({ store, home, prompt, scope, qVec, standingFactKeys, preset, now, reranker }) {
+async function runProactiveWithOptionalRerank({ store, home, prompt, scope, qVec, standingFactKeys, preset, now, reranker, embedder }) {
 	const base = buildProactiveRecall({
 		store,
 		home,
@@ -328,40 +344,55 @@ async function runProactiveWithOptionalRerank({ store, home, prompt, scope, qVec
 		markRefs: false,
 	})
 	if (!reranker) return base
-	const cleaned = cleanPromptText(prompt) || prompt
-	const baseItems = base.items.map((it) => ({ ...it, bestWindow: cleaned }))
-	const wide = collectWideRerankCandidates({
+	const rawWindows = buildRecallQueryWindows(prompt)
+	const windows = rawWindows.length > 0 ? rawWindows : [prompt]
+	const windowVectors = new Array(windows.length).fill(null)
+	windowVectors[0] = qVec
+	if (embedder && windows.length > 1) {
+		const localVecCache = new Map()
+		for (let i = 1; i < windows.length; i += 1) {
+			if (localVecCache.has(windows[i])) { windowVectors[i] = localVecCache.get(windows[i]); continue }
+			const vec = await embedder.embedQuery(windows[i])
+			localVecCache.set(windows[i], vec)
+			windowVectors[i] = vec
+		}
+	}
+	const { baseItems, wideCandidates, pairEntries } = await collectRerankCandidatesForTurn({
 		store,
 		home,
 		prompt,
-		gateText: prompt,
+		windows,
+		windowVectors,
 		scope,
-		queryVector: qVec,
 		standingFactKeys,
 		recallPreset: preset,
 		now,
-		limit: 5,
+		...(embedder && typeof embedder.embedQuery === 'function' ? { embedBatch: async (texts) => Promise.all(texts.map((t) => embedder.embedQuery(t))) } : {}),
 	})
-	const rProf = rerankProfileForPreset(preset)
-	const pairEntries = []
-	const seen = new Set()
-	for (const it of baseItems) {
-		if (!it.ref || seen.has(it.ref)) continue
-		seen.add(it.ref)
-		pairEntries.push({ ref: it.ref, query: it.bestWindow, doc: formatCandidateForRerank(it) })
-	}
-	for (const c of wide) {
-		if (pairEntries.length >= rProf.maxPairs) break
-		if (!c.ref || seen.has(c.ref)) continue
-		seen.add(c.ref)
-		pairEntries.push({ ref: c.ref, query: c.bestWindow, doc: formatCandidateForRerank(c) })
-	}
 	if (pairEntries.length === 0) return { ...base, refs: [], items: [] }
-	const probs = await reranker.scorePairs(pairEntries.map((p) => ({ query: p.query, doc: p.doc })))
-	const ceProbsByRef = new Map()
-	for (let i = 0; i < pairEntries.length; i += 1) ceProbsByRef.set(pairEntries[i].ref, probs[i])
-	const items = adjudicateProactiveWithRerank({ baseItems, wideCandidates: wide, ceProbsByRef, recallPreset: preset })
-	return { ...base, items, refs: items.map((it) => it.ref) }
+	const pairs = pairEntries.map((p) => ({ query: p.query, doc: p.doc }))
+	const probs = await reranker.scorePairs(pairs)
+	const ceProbsByRef = aggregateRerankPairProbs(pairEntries, probs)
+	const items = adjudicateProactiveWithRerank({ baseItems, wideCandidates, ceProbsByRef, pairEntries, pairProbs: probs, recallPreset: preset, prompt })
+	const srcByKey = new Map()
+	for (const it of baseItems) srcByKey.set(rerankCandidateKey(it), it)
+	for (const it of wideCandidates) srcByKey.set(rerankCandidateKey(it), it)
+	const debugPairs = pairEntries.map((p, i) => {
+		const src = srcByKey.get(p.key) ?? {}
+		return {
+			key: p.key,
+			ref: p.ref,
+			channel: baseItems.some((b) => b.ref === p.ref) ? 'base' : 'wide',
+			prob: probs[i],
+			kind: src.kind ?? '',
+			specificHits: src.specificHits ?? 0,
+			vectorSim: src.vectorSim ?? null,
+			evidenceScore: src.evidenceScore ?? null,
+			line: String(src.line ?? '').slice(0, 200),
+			doc: String(p.doc ?? '').slice(0, 300),
+		}
+	})
+	return { ...base, items, refs: items.map((it) => it.ref), debugPairs, debugItemRefs: items.map((it) => ({ ref: it.ref, kind: it.kind, reasonKind: it.reasonKind ?? '', ceProb: it.ceProb ?? null, line: String(it.line ?? '').slice(0, 200) })) }
 }
 
 async function main() {
@@ -375,6 +406,8 @@ async function main() {
 	const jsonOut = argv.includes('--json')
 	const verbose = argv.includes('--verbose')
 	const skipLoto = argv.includes('--skip-loto')
+	const debugOut = flagValue(argv, '--debug-out')
+	const debugCases = []
 	const fixturePath = flagValue(argv, '--fixture') || new URL('../test/fixtures/proactive-recall-bench.json', import.meta.url)
 
 	const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'))
@@ -415,7 +448,7 @@ async function main() {
 	const seedStart = performance.now()
 	const precomputed = {
 		factVecs: new Map(),
-		topicVecs: new Map(),
+		topicChunks: new Map(),
 		rawVecs: new Map(),
 		digestVecs: new Map(),
 	}
@@ -434,11 +467,23 @@ async function main() {
 		else enPoolVecs.push(vec)
 	}
 	for (const t of fixture.corpus.topics || []) {
-		const vec = await embedder.embedPassage(t.content)
-		precomputed.topicVecs.set(t.label, vec)
-		mixedPoolVecs.push(vec)
-		if (isZhText(t.content)) zhPoolVecs.push(vec)
-		else enPoolVecs.push(vec)
+		const isProj = t.scope === 'workspace'
+		const chunks = buildTopicAuxChunks({
+			topic: t.topic,
+			content: t.content,
+			scopeKind: isProj ? SCOPE_PROJECT : SCOPE_PERSON,
+			scopeKey: isProj ? gScope.key : '',
+			updatedAt: now,
+		})
+		const built = []
+		for (const chunk of chunks) {
+			const vec = await embedder.embedPassage(chunk.embedText)
+			built.push({ refId: chunk.refId, embedText: chunk.embedText, vec })
+			mixedPoolVecs.push(vec)
+			if (isZhText(chunk.embedText)) zhPoolVecs.push(vec)
+			else enPoolVecs.push(vec)
+		}
+		precomputed.topicChunks.set(t.label, built)
 	}
 	for (const r of fixture.corpus.raws || []) {
 		precomputed.rawVecs.set(r.label, await embedder.embedPassage(r.text))
@@ -453,6 +498,52 @@ async function main() {
 
 	try {
 		const { labelToRef, labelToFactId, labelToRawId } = seedFromPrecomputed(home, store, fixture.corpus, gScope, precomputed, now)
+
+		// Unified precision/recall accounting: every delivered ref is a slot;
+		// positives contribute expected slots (TP/FN), negatives contribute only FP.
+		const unified = {
+			positives: { total: 0, expected: 0, delivered: 0, tp: 0, allHit: 0 },
+			negatives: { total: 0, injected: 0, delivered: 0 },
+		}
+		const unifiedByTrack = new Map()
+		const ensureTrack = (c) => {
+			const track = c.track || 'default'
+			const kind = c.kind || c.bucket || 'unknown'
+			const key = track + '/' + kind
+			if (!unifiedByTrack.has(key)) {
+				unifiedByTrack.set(key, { track, kind, cases: 0, expected: 0, delivered: 0, tp: 0, allHit: 0, negCases: 0, negInjected: 0, negDelivered: 0 })
+			}
+			return unifiedByTrack.get(key)
+		}
+		const accumulatePositive = (c, refs) => {
+			const expectedRefs = new Set((c.expectedLabels || []).map((label) => labelToRef.get(label)).filter(Boolean))
+			const delivered = Array.isArray(refs) ? refs : []
+			let tp = 0
+			for (const ref of delivered) if (expectedRefs.has(ref)) tp += 1
+			const allHit = expectedRefs.size > 0 && [...expectedRefs].every((ref) => delivered.includes(ref))
+			unified.positives.total += 1
+			unified.positives.expected += expectedRefs.size
+			unified.positives.delivered += delivered.length
+			unified.positives.tp += tp
+			if (allHit) unified.positives.allHit += 1
+			const bucket = ensureTrack(c)
+			bucket.cases += 1
+			bucket.expected += expectedRefs.size
+			bucket.delivered += delivered.length
+			bucket.tp += tp
+			if (allHit) bucket.allHit += 1
+		}
+		const accumulateNegative = (c, refs) => {
+			const delivered = Array.isArray(refs) ? refs : []
+			unified.negatives.total += 1
+			unified.negatives.delivered += delivered.length
+			if (delivered.length > 0) unified.negatives.injected += 1
+			const bucket = ensureTrack(c)
+			bucket.cases += 1
+			bucket.negCases += 1
+			bucket.negDelivered += delivered.length
+			if (delivered.length > 0) bucket.negInjected += 1
+		}
 
 		// 1. Evaluate 100 positives
 		const posByBucket = new Map()
@@ -489,6 +580,7 @@ async function main() {
 				preset,
 				now,
 				reranker,
+				embedder,
 			})
 			totalLatencies.push(performance.now() - t0)
 
@@ -503,6 +595,7 @@ async function main() {
 
 			const expectedLabel = c.expectedLabels[0]
 			const expectedRef = labelToRef.get(expectedLabel)
+			if (debugOut) debugCases.push({ phase: 'positive', id: c.id, bucket: c.bucket, prompt: c.prompt, expectedRef, refs: pRes.refs, items: pRes.debugItemRefs ?? [], pairs: pRes.debugPairs ?? [] })
 			const expectedFactId = labelToFactId.get(expectedLabel)
 			const expectedRawId = labelToRawId.get(expectedLabel)
 
@@ -546,6 +639,7 @@ async function main() {
 
 			if (pHit) posProactiveHit += 1
 			if (wrongInjected) posWrongSlot += 1
+			accumulatePositive(c, pRes.refs)
 			if (rawR3) posToolRawR3 += 1
 			if (mergedR3) posToolMergedR3 += 1
 			if (vTop1) posVecTop1 += 1
@@ -563,7 +657,10 @@ async function main() {
 			if (wrongInjected) b.wrongSlot += 1
 
 			if (!pHit) {
-				const diag = diagnoseMiss(c, expectedRef, labelToFact.get(expectedLabel), qVec, store, gScope, profile, pRes)
+				const expectedFact = labelToFact.get(expectedLabel)
+				const diag = expectedFact
+					? diagnoseMiss(c, expectedRef, expectedFact, qVec, store, gScope, profile, pRes)
+					: { rank: -1, sim: null, z: null, lexScore: 0, sh: 0, totalTerms: 0, reason: 'topic_target_miss' }
 				missReasons.set(diag.reason, (missReasons.get(diag.reason) || 0) + 1)
 				missDetails.push({ id: c.id, bucket: c.bucket, ...diag, wrongInjected, injected: pRes.refs, prompt: c.prompt })
 			}
@@ -593,6 +690,7 @@ async function main() {
 				preset,
 				now,
 				reranker,
+				embedder,
 			})
 			totalLatencies.push(performance.now() - t0)
 
@@ -606,8 +704,10 @@ async function main() {
 
 			if (pRes.refs.some((r) => r.startsWith('raw:') || r.startsWith('digest:'))) episodicLeakCount += 1
 			const forbiddenRefs = new Set((c.forbiddenLabels || []).map((l) => labelToRef.get(l)).filter(Boolean))
+			if (debugOut) debugCases.push({ phase: 'hardNeg', id: c.id, bucket: c.bucket, prompt: c.prompt, forbiddenLabels: c.forbiddenLabels || [], refs: pRes.refs, items: pRes.debugItemRefs ?? [], pairs: pRes.debugPairs ?? [] })
 			const fp = pRes.refs.length > 0
 			const forb = pRes.refs.some((r) => forbiddenRefs.has(r))
+			accumulateNegative(c, pRes.refs)
 			if (fp) {
 				negInjected += 1
 				negFpDetails.push({ id: c.id, bucket: c.bucket, refs: pRes.refs, prompt: c.prompt })
@@ -636,8 +736,11 @@ async function main() {
 				preset,
 				now,
 				reranker,
+				embedder,
 			})
 			if (pRes.refs.length > 0) gcInjected += 1
+			if (debugOut) debugCases.push({ phase: 'generic', id: c.id, bucket: c.bucket ?? 'generic', prompt: c.prompt, refs: pRes.refs, items: pRes.debugItemRefs ?? [], pairs: pRes.debugPairs ?? [] })
+			accumulateNegative(c, pRes.refs)
 		}
 
 		// 3b. Evaluate Isolated Cognitive Trap Negatives (old-rule overreach / competitor swap / one-off overrides)
@@ -658,6 +761,7 @@ async function main() {
 				preset,
 				now,
 				reranker,
+				embedder,
 			})
 			if (pRes.refs.some((r) => r.startsWith('raw:') || r.startsWith('digest:'))) episodicLeakCount += 1
 			const forbiddenRefs = new Set((c.forbiddenLabels || []).map((l) => labelToRef.get(l)).filter(Boolean))
@@ -665,6 +769,8 @@ async function main() {
 				ctInjected += 1
 				ctFpDetails.push({ id: c.id, refs: pRes.refs, prompt: c.prompt })
 			}
+			if (debugOut) debugCases.push({ phase: 'trap', id: c.id, bucket: c.bucket ?? 'trap', prompt: c.prompt, forbiddenLabels: c.forbiddenLabels || [], refs: pRes.refs, items: pRes.debugItemRefs ?? [], pairs: pRes.debugPairs ?? [] })
+			accumulateNegative(c, pRes.refs)
 			if (pRes.refs.some((r) => forbiddenRefs.has(r))) ctForbidden += 1
 		}
 
@@ -677,28 +783,22 @@ async function main() {
 		if (!skipLoto) {
 			const lotoHome = mkdtempSync(join(tmpdir(), 'dsh-memora-loto-v2-'))
 			try {
-				// Topics files written once; each case gets its own fresh SQLite DB (zero auxMap/FTS leak!)
-				for (const t of fixture.corpus.topics || []) {
-					const isProj = t.scope === 'workspace'
-					const loc = isProj
-						? resolveTopicLocation(lotoHome, { scopeKey: gScope.key, topic: t.topic })
-						: resolveTopicLocation(lotoHome, { topic: t.topic })
-					writeMuseFile(loc.path, t.content)
-				}
 				for (let i = 0; i < fixture.positives.length; i += 1) {
 					const c = fixture.positives[i]
 					const targetLabel = c.expectedLabels[0]
-					const dbPath = join(lotoHome, `case_${i}.db`)
-					const isoStore = openStore(dbPath, { now: () => now })
+					// Per-case home: excluding a topic target also removes its Markdown file,
+					// so disk-backed topic search cannot resurrect the deleted target.
+					const caseHome = mkdtempSync(join(lotoHome, 'case-'))
+					const isoStore = openStore(join(caseHome, 'case.db'), { now: () => now })
 					try {
-						seedFromPrecomputed(lotoHome, isoStore, fixture.corpus, gScope, precomputed, now, {
+						seedFromPrecomputed(caseHome, isoStore, fixture.corpus, gScope, precomputed, now, {
 							excludeLabel: targetLabel,
 							includeRawsAndDigests: false,
 						})
 						const qVec = posVecById.get(c.id)
 						const pRes = await runProactiveWithOptionalRerank({
 							store: isoStore,
-							home: lotoHome,
+							home: caseHome,
 							prompt: c.prompt,
 							scope: gScope,
 							qVec,
@@ -706,7 +806,9 @@ async function main() {
 							preset,
 							now,
 							reranker,
+							embedder,
 						})
+						if (debugOut) debugCases.push({ phase: 'loto', id: c.id, bucket: c.bucket, prompt: c.prompt, expectedLabel: targetLabel, expectedRef: labelToRef.get(targetLabel), refs: pRes.refs, items: pRes.debugItemRefs ?? [], pairs: pRes.debugPairs ?? [] })
 						lotoTotal += 1
 						if (!lotoByBucket.has(c.bucket)) lotoByBucket.set(c.bucket, { total: 0, falseInjected: 0 })
 						const b = lotoByBucket.get(c.bucket)
@@ -718,6 +820,7 @@ async function main() {
 						}
 					} finally {
 						isoStore.close()
+						rmSync(caseHome, { recursive: true, force: true })
 					}
 				}
 			} finally {
@@ -738,6 +841,42 @@ async function main() {
 			}
 		}
 
+		if (debugOut) writeFileSync(debugOut, JSON.stringify(debugCases, null, 1), 'utf8')
+		const round4 = (value) => Number(value.toFixed(4))
+		const uni = unified
+		const uniTp = uni.positives.tp
+		const uniFp = (uni.positives.delivered - uniTp) + uni.negatives.delivered
+		const uniFn = uni.positives.expected - uniTp
+		const uniPrecision = uniTp + uniFp > 0 ? uniTp / (uniTp + uniFp) : 1
+		const uniRecall = uni.positives.expected > 0 ? uniTp / uni.positives.expected : 1
+		const uniF1 = uniPrecision + uniRecall > 0 ? (2 * uniPrecision * uniRecall) / (uniPrecision + uniRecall) : 0
+		const unifiedByTrackReport = {}
+		for (const [key, t] of unifiedByTrack.entries()) {
+			const positiveCases = t.cases - t.negCases
+			const deliveredSlots = t.delivered + t.negDelivered
+			const fp = (t.delivered - t.tp) + t.negDelivered
+			const fn = t.expected - t.tp
+			const precision = t.tp + fp > 0 ? t.tp / (t.tp + fp) : 1
+			const recall = t.expected > 0 ? t.tp / t.expected : null
+			const f1 = recall !== null && precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : null
+			unifiedByTrackReport[key] = {
+				track: t.track,
+				kind: t.kind,
+				cases: t.cases,
+				positiveCases,
+				negativeCases: t.negCases,
+				negativeInjected: t.negInjected,
+				expectedSlots: t.expected,
+				deliveredSlots,
+				tp: t.tp,
+				fp,
+				fn,
+				precision: round4(precision),
+				recall: recall === null ? null : round4(recall),
+				f1: f1 === null ? null : round4(f1),
+				caseCoverage: positiveCases > 0 ? round4(t.allHit / positiveCases) : null,
+			}
+		}
 		const sortedEmbed = embedLatencies.slice().sort((a, b) => a - b)
 		const sortedTotal = totalLatencies.slice().sort((a, b) => a - b)
 		const report = {
@@ -745,6 +884,10 @@ async function main() {
 			modelId: embedder.modelId,
 			modelKind: embedder.kind,
 			preset,
+			rerank: {
+				enabled: enableRerank,
+				modelId: reranker ? reranker.modelId : null,
+			},
 			corpus: {
 				facts: (fixture.corpus.facts || []).length,
 				topics: (fixture.corpus.topics || []).length,
@@ -810,10 +953,53 @@ async function main() {
 					enOnMixed: summarizeZ(zDistNeg.enOnMixed),
 				},
 			},
+			unified: {
+				cases: uni.positives.total + uni.negatives.total,
+				positives: {
+					total: uni.positives.total,
+					expectedSlots: uni.positives.expected,
+					deliveredSlots: uni.positives.delivered,
+					tp: uniTp,
+					allHit: uni.positives.allHit,
+					caseCoverage: uni.positives.total > 0 ? round4(uni.positives.allHit / uni.positives.total) : 0,
+				},
+				negatives: {
+					total: uni.negatives.total,
+					injected: uni.negatives.injected,
+					deliveredSlots: uni.negatives.delivered,
+					falseInsertionRate: uni.negatives.total > 0 ? round4(uni.negatives.injected / uni.negatives.total) : 0,
+				},
+				micro: {
+					tp: uniTp,
+					fp: uniFp,
+					fn: uniFn,
+					precision: round4(uniPrecision),
+					recall: round4(uniRecall),
+					f1: round4(uniF1),
+					caseCoverage: uni.positives.total > 0 ? round4(uni.positives.allHit / uni.positives.total) : 0,
+					falseInsertionRate: uni.negatives.total > 0 ? round4(uni.negatives.injected / uni.negatives.total) : 0,
+				},
+				byTrack: unifiedByTrackReport,
+			},
 		}
+
+		const gateResult = evaluateProactiveGate(report, {
+			enableRerank,
+			skipLoto,
+			minRecall: numFlag(argv, '--min-recall'),
+			minPrecision: numFlag(argv, '--min-precision'),
+			minF1: numFlag(argv, '--min-f1'),
+			maxCognitiveTrapFp: numFlag(argv, '--max-cognitive-trap-fp'),
+			maxHardNegForbidden: numFlag(argv, '--max-hard-neg-forbidden'),
+		})
+		report.gate = { enabled: gateMode, passed: gateResult.passed, failures: gateResult.failures }
 
 		if (jsonOut) {
 			console.log(JSON.stringify(report, null, 2))
+			if (gateMode && !gateResult.passed) {
+				console.error('\n[GATE FAILED] ' + gateResult.failures.join(' | '))
+				process.exitCode = 1
+			}
 			return
 		}
 
@@ -868,6 +1054,19 @@ async function main() {
 					` | EN->EN: p50=${g.enOnEn.p50} (z>=2:${g.enOnEn.ge2Rate}) vs Mixed: p50=${g.enOnMixed.p50} (z>=2:${g.enOnMixed.ge2Rate})`,
 			)
 		}
+		console.log('')
+		const u = report.unified
+		console.log(
+			`[5. Unified micro over ${u.cases} cases] TP=${u.micro.tp} FP=${u.micro.fp} FN=${u.micro.fn} | ` +
+				`Precision=${pct(u.micro.tp, u.micro.tp + u.micro.fp)} Recall=${pct(u.micro.tp, u.micro.tp + u.micro.fn)} F1=${u.micro.f1.toFixed(3)} | ` +
+				`CaseCoverage=${pct(u.positives.allHit, u.positives.total)} | NegativeInsertion=${pct(u.negatives.injected, u.negatives.total)}`,
+		)
+		for (const v of Object.values(u.byTrack)) {
+			const line = v.expectedSlots > 0
+				? `recall=${pct(v.tp, v.expectedSlots)} precision=${pct(v.tp, v.tp + v.fp)}`
+				: `insertion=${pct(v.negativeInjected, v.negativeCases)}`
+			console.log(`    - ${v.track}/${v.kind} (${v.cases}): ${line}`)
+		}
 
 		if (verbose) {
 			if (negFpDetails.length) {
@@ -890,25 +1089,8 @@ async function main() {
 			}
 		}
 		if (gateMode) {
-			const xlPos = (posByBucket.get('zh_to_en')?.proactiveHit || 0) + (posByBucket.get('en_to_zh')?.proactiveHit || 0)
-			const xlTot = (posByBucket.get('zh_to_en')?.total || 0) + (posByBucket.get('en_to_zh')?.total || 0)
-			const xlRate = xlTot ? xlPos / xlTot : 0
-			const failures = []
-			if (episodicLeakCount > 0) failures.push(`episodicLeak=${episodicLeakCount} (must be 0)`)
-			if (gcInjected > 0) failures.push(`genericControlsFP=${gcInjected} (must be 0)`)
-			if (ctForbidden > 0) failures.push(`cognitiveTrapsForbidden=${ctForbidden} (must be 0)`)
-			if (enableRerank) {
-				if (report.positives.proactiveRecall < 0.78) failures.push(`proactiveRecall=${pct(posProactiveHit, fixture.positives.length)} (<78%)`)
-				if (xlRate < 0.60) failures.push(`crossLingualRecall=${pct(xlPos, xlTot)} (<60%)`)
-				if (report.hardNegatives.injectionRate > 0.10) failures.push(`hardNegFP=${pct(negInjected, fixture.hardNegatives.length)} (>10%)`)
-				if (!skipLoto && report.loto.falseInjectionRate > 0.12) failures.push(`lotoFP=${pct(lotoFalseInjected, lotoTotal)} (>12%)`)
-			} else {
-				if (report.positives.proactiveRecall < 0.50) failures.push(`proactiveRecall=${pct(posProactiveHit, fixture.positives.length)} (<50%)`)
-				if (report.hardNegatives.injectionRate > 0.18) failures.push(`hardNegFP=${pct(negInjected, fixture.hardNegatives.length)} (>18%)`)
-				if (!skipLoto && report.loto.falseInjectionRate > 0.18) failures.push(`lotoFP=${pct(lotoFalseInjected, lotoTotal)} (>18%)`)
-			}
-			if (failures.length > 0) {
-				console.error('\n[GATE FAILED] ' + failures.join(' | '))
+			if (!gateResult.passed) {
+				console.error('\n[GATE FAILED] ' + gateResult.failures.join(' | '))
 				process.exitCode = 1
 			} else {
 				console.log(`\n[GATE PASSED] rerank=${enableRerank ? reranker.modelId : 'off'} | preset=${preset}`)
