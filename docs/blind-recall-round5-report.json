@@ -1,0 +1,1864 @@
+{
+  "generatedAt": "2027-01-01T14:01:28.260Z",
+  "fixtureSha256": "85d6275c00e359be5c6b99891c50af65b40f61b7ac6ef619339984da65995bfb",
+  "protocolPath": "docs/blind-recall-round5-preregister.json",
+  "preregisteredPrimaryComparison": "prod_new - prev_prod",
+  "baselineId": "prev_prod",
+  "prevProdProfile": "pre-round5-struct",
+  "models": {
+    "embedModelId": "asuka812378/bilingual-e5-small-zh-en-v3",
+    "primaryReranker": "asuka812378/bilingual-reranker-small-zh-en-v1"
+  },
+  "preset": "balanced",
+  "counts": {
+    "positives": 108,
+    "multiSlotPositives": 36,
+    "hardNegatives": 24,
+    "genericControls": 18,
+    "cognitiveTraps": 42,
+    "totalCases": 192,
+    "distinctExpectedLabels": 110,
+    "positiveClusters": 57
+  },
+  "groups": {
+    "prod_new": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 162,
+        "deliveredSlots": 146,
+        "tp": 128,
+        "slotPrecision": 0.8767,
+        "slotRecall": 0.7901,
+        "f1": 0.8312,
+        "anyHitRate": 0.9537,
+        "caseCoverageAllHit": 0.7963,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 66,
+          "tp": 58,
+          "slotRecall": 0.6444,
+          "slotPrecision": 0.8788,
+          "f1": 0.7436,
+          "allHitRate": 0.4444
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 23,
+        "negativeSlots": 34,
+        "negativeInsertionRate": 0.2738
+      },
+      "ci": {
+        "slotRecall": [
+          0.7192,
+          0.8627
+        ],
+        "slotPrecision": [
+          0.8222,
+          0.9308
+        ],
+        "f1": [
+          0.7833,
+          0.8791
+        ],
+        "multiRecall": [
+          0.5435,
+          0.7531
+        ],
+        "negativeInsertionRate": [
+          0.1786,
+          0.369
+        ],
+        "caseCoverageAllHit": [
+          0.7222,
+          0.8687
+        ]
+      }
+    },
+    "prev_prod": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 162,
+        "deliveredSlots": 138,
+        "tp": 107,
+        "slotPrecision": 0.7754,
+        "slotRecall": 0.6605,
+        "f1": 0.7133,
+        "anyHitRate": 0.7593,
+        "caseCoverageAllHit": 0.6019,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 66,
+          "tp": 58,
+          "slotRecall": 0.6444,
+          "slotPrecision": 0.8788,
+          "f1": 0.7436,
+          "allHitRate": 0.4444
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 43,
+        "negativeSlots": 57,
+        "negativeInsertionRate": 0.5119
+      },
+      "ci": {
+        "slotRecall": [
+          0.5864,
+          0.7426
+        ],
+        "slotPrecision": [
+          0.7097,
+          0.8421
+        ],
+        "f1": [
+          0.6561,
+          0.7725
+        ],
+        "multiRecall": [
+          0.5435,
+          0.7531
+        ],
+        "negativeInsertionRate": [
+          0.4048,
+          0.619
+        ],
+        "caseCoverageAllHit": [
+          0.5138,
+          0.7
+        ]
+      }
+    },
+    "legacy_struct": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 162,
+        "deliveredSlots": 93,
+        "tp": 72,
+        "slotPrecision": 0.7742,
+        "slotRecall": 0.4444,
+        "f1": 0.5647,
+        "anyHitRate": 0.6204,
+        "caseCoverageAllHit": 0.4074,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 35,
+          "tp": 31,
+          "slotRecall": 0.3444,
+          "slotPrecision": 0.8857,
+          "f1": 0.496,
+          "allHitRate": 0.0833
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 60,
+        "negativeSlots": 81,
+        "negativeInsertionRate": 0.7143
+      },
+      "ci": {
+        "slotRecall": [
+          0.3724,
+          0.5217
+        ],
+        "slotPrecision": [
+          0.6949,
+          0.8657
+        ],
+        "f1": [
+          0.4963,
+          0.6345
+        ],
+        "multiRecall": [
+          0.2469,
+          0.4419
+        ],
+        "negativeInsertionRate": [
+          0.619,
+          0.8095
+        ],
+        "caseCoverageAllHit": [
+          0.3223,
+          0.5
+        ]
+      }
+    }
+  },
+  "comparisons": {
+    "prod_new_vs_prev_prod": {
+      "label": "prod_new 相对 prev_prod（同题配对）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": 0.1296,
+          "ci95": [
+            0.084,
+            0.1749
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "slotPrecision": {
+          "pointDelta": 0.1013,
+          "ci95": [
+            0.0429,
+            0.1561
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "f1": {
+          "pointDelta": 0.1179,
+          "ci95": [
+            0.0852,
+            0.1539
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "multiRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "interpretation": "点差为 0 变化尚不显著（95% CI 跨 0）"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.2381,
+          "ci95": [
+            -0.3333,
+            -0.1429
+          ],
+          "interpretation": "点差为负 误插入减少（区间全负）"
+        },
+        "caseCoverageAllHit": {
+          "pointDelta": 0.1944,
+          "ci95": [
+            0.1263,
+            0.2596
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        }
+      }
+    },
+    "prod_new_vs_legacy_struct": {
+      "label": "prod_new 相对 legacy_struct（同题配对）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": 0.3457,
+          "ci95": [
+            0.265,
+            0.4314
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "slotPrecision": {
+          "pointDelta": 0.1025,
+          "ci95": [
+            0.0056,
+            0.19
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "f1": {
+          "pointDelta": 0.2665,
+          "ci95": [
+            0.2029,
+            0.3351
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "multiRecall": {
+          "pointDelta": 0.3,
+          "ci95": [
+            0.1728,
+            0.4432
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.4405,
+          "ci95": [
+            -0.5476,
+            -0.3333
+          ],
+          "interpretation": "点差为负 误插入减少（区间全负）"
+        },
+        "caseCoverageAllHit": {
+          "pointDelta": 0.3889,
+          "ci95": [
+            0.2981,
+            0.4793
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        }
+      }
+    }
+  },
+  "confirmation": {
+    "primaryMetric": "f1 paired delta CI",
+    "f1DeltaPositiveStable": true,
+    "recallDeltaPositiveStable": true,
+    "multiFullHitDeltaPoint": 0.1944,
+    "newProdSlotRecall": 0.7901,
+    "newProdPrecision": 0.8767,
+    "newProdF1": 0.8312,
+    "newProdNegativeInsertionRate": 0.2738,
+    "negativeInsertionDelta": {
+      "pointDelta": -0.2381,
+      "ci95": [
+        -0.3333,
+        -0.1429
+      ],
+      "interpretation": "点差为负 误插入减少（区间全负）"
+    },
+    "regexInternalTag": null,
+    "wrongValueTag": {
+      "positiveCount": 0,
+      "negativeCount": 24,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 1,
+          "negativeSlots": 1,
+          "negativeInsertionRate": 0.0417
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 12,
+          "negativeSlots": 15,
+          "negativeInsertionRate": 0.5
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 24,
+          "negativeSlots": 33,
+          "negativeInsertionRate": 1
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.4583,
+          "ci95": [
+            -0.6667,
+            -0.25
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.9583,
+          "ci95": [
+            -1,
+            -0.8571
+          ]
+        }
+      }
+    },
+    "unconfiguredValueTag": {
+      "positiveCount": 0,
+      "negativeCount": 18,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 10,
+          "negativeSlots": 10,
+          "negativeInsertionRate": 0.5556
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 14,
+          "negativeSlots": 14,
+          "negativeInsertionRate": 0.7778
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.5556,
+          "ci95": [
+            -0.7778,
+            -0.3125
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.7778,
+          "ci95": [
+            -0.9474,
+            -0.5714
+          ]
+        }
+      }
+    }
+  },
+  "tagMetrics": {
+    "correct_value_confirmation": {
+      "positiveCount": 21,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 21,
+          "expectedSlots": 21,
+          "deliveredSlots": 22,
+          "tp": 21,
+          "slotPrecision": 0.9545,
+          "slotRecall": 1,
+          "f1": 0.9767,
+          "anyHitRate": 1,
+          "caseCoverageAllHit": 1,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 21,
+          "expectedSlots": 21,
+          "deliveredSlots": 11,
+          "tp": 3,
+          "slotPrecision": 0.2727,
+          "slotRecall": 0.1429,
+          "f1": 0.1875,
+          "anyHitRate": 0.1429,
+          "caseCoverageAllHit": 0.1429,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 21,
+          "expectedSlots": 21,
+          "deliveredSlots": 13,
+          "tp": 3,
+          "slotPrecision": 0.2308,
+          "slotRecall": 0.1429,
+          "f1": 0.1765,
+          "anyHitRate": 0.1429,
+          "caseCoverageAllHit": 0.1429,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0.8571,
+          "ci95": [
+            0.6667,
+            1
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0.6818,
+          "ci95": [
+            0.3644,
+            0.9474
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.7892,
+          "ci95": [
+            0.5898,
+            0.973
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0.8571,
+          "ci95": [
+            0.6667,
+            1
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0.7237,
+          "ci95": [
+            0.5,
+            0.9474
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.8002,
+          "ci95": [
+            0.6208,
+            0.973
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "crosslingual_paraphrase": {
+      "positiveCount": 12,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 13,
+          "tp": 11,
+          "slotPrecision": 0.8462,
+          "slotRecall": 0.9167,
+          "f1": 0.88,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 13,
+          "tp": 11,
+          "slotPrecision": 0.8462,
+          "slotRecall": 0.9167,
+          "f1": 0.88,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 15,
+          "tp": 11,
+          "slotPrecision": 0.7333,
+          "slotRecall": 0.9167,
+          "f1": 0.8148,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0.1129,
+          "ci95": [
+            0,
+            0.2888
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.0652,
+          "ci95": [
+            0,
+            0.1731
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "hard_negative": {
+      "positiveCount": 0,
+      "negativeCount": 24,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 19,
+          "negativeSlots": 30,
+          "negativeInsertionRate": 0.7917
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 19,
+          "negativeSlots": 30,
+          "negativeInsertionRate": 0.7917
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 20,
+          "negativeSlots": 32,
+          "negativeInsertionRate": 0.8333
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.0416,
+          "ci95": [
+            -0.1429,
+            0
+          ]
+        }
+      }
+    },
+    "hypothetical_generic_control": {
+      "positiveCount": 0,
+      "negativeCount": 18,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 3,
+          "negativeSlots": 3,
+          "negativeInsertionRate": 0.1667
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 2,
+          "negativeSlots": 2,
+          "negativeInsertionRate": 0.1111
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 2,
+          "negativeSlots": 2,
+          "negativeInsertionRate": 0.1111
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0.0556,
+          "ci95": [
+            0,
+            0.1875
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0.0556,
+          "ci95": [
+            0,
+            0.1875
+          ]
+        }
+      }
+    },
+    "long_background_single": {
+      "positiveCount": 27,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 27,
+          "expectedSlots": 27,
+          "deliveredSlots": 32,
+          "tp": 26,
+          "slotPrecision": 0.8125,
+          "slotRecall": 0.963,
+          "f1": 0.8814,
+          "anyHitRate": 0.963,
+          "caseCoverageAllHit": 0.963,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 27,
+          "expectedSlots": 27,
+          "deliveredSlots": 35,
+          "tp": 23,
+          "slotPrecision": 0.6571,
+          "slotRecall": 0.8519,
+          "f1": 0.7419,
+          "anyHitRate": 0.8519,
+          "caseCoverageAllHit": 0.8519,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 27,
+          "expectedSlots": 27,
+          "deliveredSlots": 18,
+          "tp": 16,
+          "slotPrecision": 0.8889,
+          "slotRecall": 0.5926,
+          "f1": 0.7111,
+          "anyHitRate": 0.5926,
+          "caseCoverageAllHit": 0.5926,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0.1111,
+          "ci95": [
+            0,
+            0.24
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0.1554,
+          "ci95": [
+            0.0156,
+            0.2943
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.1395,
+          "ci95": [
+            0.0571,
+            0.2333
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0.3704,
+          "ci95": [
+            0.2,
+            0.5652
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": -0.0764,
+          "ci95": [
+            -0.2143,
+            0.0758
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.1703,
+          "ci95": [
+            0.0371,
+            0.3403
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "manual_runbook": {
+      "positiveCount": 12,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 13,
+          "tp": 12,
+          "slotPrecision": 0.9231,
+          "slotRecall": 1,
+          "f1": 0.96,
+          "anyHitRate": 1,
+          "caseCoverageAllHit": 1,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 13,
+          "tp": 12,
+          "slotPrecision": 0.9231,
+          "slotRecall": 1,
+          "f1": 0.96,
+          "anyHitRate": 1,
+          "caseCoverageAllHit": 1,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 12,
+          "expectedSlots": 12,
+          "deliveredSlots": 12,
+          "tp": 11,
+          "slotPrecision": 0.9167,
+          "slotRecall": 0.9167,
+          "f1": 0.9167,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0.0833,
+          "ci95": [
+            0,
+            0.2727
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0.0064,
+          "ci95": [
+            0,
+            0.0296
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.0433,
+          "ci95": [
+            0,
+            0.1579
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "multi_intent": {
+      "positiveCount": 36,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 66,
+          "tp": 58,
+          "slotPrecision": 0.8788,
+          "slotRecall": 0.6444,
+          "f1": 0.7436,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.4444,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 90,
+            "deliveredSlots": 66,
+            "tp": 58,
+            "slotRecall": 0.6444,
+            "slotPrecision": 0.8788,
+            "f1": 0.7436,
+            "allHitRate": 0.4444
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 66,
+          "tp": 58,
+          "slotPrecision": 0.8788,
+          "slotRecall": 0.6444,
+          "f1": 0.7436,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.4444,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 90,
+            "deliveredSlots": 66,
+            "tp": 58,
+            "slotRecall": 0.6444,
+            "slotPrecision": 0.8788,
+            "f1": 0.7436,
+            "allHitRate": 0.4444
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 36,
+          "expectedSlots": 90,
+          "deliveredSlots": 35,
+          "tp": 31,
+          "slotPrecision": 0.8857,
+          "slotRecall": 0.3444,
+          "f1": 0.496,
+          "anyHitRate": 0.7222,
+          "caseCoverageAllHit": 0.0833,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 90,
+            "deliveredSlots": 35,
+            "tp": 31,
+            "slotRecall": 0.3444,
+            "slotPrecision": 0.8857,
+            "f1": 0.496,
+            "allHitRate": 0.0833
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0.3,
+          "ci95": [
+            0.1728,
+            0.4432
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": -0.0069,
+          "ci95": [
+            -0.1216,
+            0.1152
+          ]
+        },
+        "f1": {
+          "pointDelta": 0.2476,
+          "ci95": [
+            0.1297,
+            0.3822
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        }
+      }
+    },
+    "unconfigured_value_confirmation": {
+      "positiveCount": 0,
+      "negativeCount": 18,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 10,
+          "negativeSlots": 10,
+          "negativeInsertionRate": 0.5556
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 18,
+          "negativeInjectedCases": 14,
+          "negativeSlots": 14,
+          "negativeInsertionRate": 0.7778
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.5556,
+          "ci95": [
+            -0.7778,
+            -0.3125
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.7778,
+          "ci95": [
+            -0.9474,
+            -0.5714
+          ]
+        }
+      }
+    },
+    "wrong_value_confirmation": {
+      "positiveCount": 0,
+      "negativeCount": 24,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 1,
+          "negativeSlots": 1,
+          "negativeInsertionRate": 0.0417
+        },
+        "prev_prod": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 12,
+          "negativeSlots": 15,
+          "negativeInsertionRate": 0.5
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 24,
+          "negativeInjectedCases": 24,
+          "negativeSlots": 33,
+          "negativeInsertionRate": 1
+        }
+      },
+      "pairedVsPrevProd": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.4583,
+          "ci95": [
+            -0.6667,
+            -0.25
+          ]
+        }
+      },
+      "pairedVsLegacyStruct": {
+        "slotRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "slotPrecision": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "f1": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ]
+        },
+        "negativeInsertionRate": {
+          "pointDelta": -0.9583,
+          "ci95": [
+            -1,
+            -0.8571
+          ]
+        }
+      }
+    }
+  }
+}

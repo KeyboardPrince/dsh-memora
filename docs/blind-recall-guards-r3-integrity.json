@@ -1,0 +1,12 @@
+{
+  "codeUnchangedAfterRun": true,
+  "fixtureShaUnchangedAfterRun": true,
+  "modelRunsAttempted": 1,
+  "criteriaResults": {
+    "overallF1DeltaPositiveStable": true,
+    "overallRecallDeltaPositiveStable": true,
+    "negativeInsertionReducedStable": true,
+    "regexInternalRecallDeltaPositiveStable": true
+  },
+  "allPreregisteredCriteriaPassed": true
+}

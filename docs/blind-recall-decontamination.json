@@ -1,0 +1,87 @@
+{
+  "blindFixture": "test/fixtures/proactive-blind-holdout-20270101.json",
+  "comparedOldSuites": [
+    "proactive-unified-bench.json",
+    "proactive-recall-bench.json",
+    "proactive-precision-eval.json"
+  ],
+  "oldPromptCount": 716,
+  "blindPromptCount": 192,
+  "maxChar3GramJaccard": 0.1789,
+  "pairsWithChar3GramJaccardAtLeast04": 0,
+  "maxVectorCosineSimilarity": 0.7595,
+  "pairsWithVectorCosineAtLeast07": 11,
+  "reviewNote": "Top cosine pairs inspected manually: all are generic topical overlaps (alert escalation, invite validity, config-key syntax, retries) with disjoint fictional brand names and distinct values; no paraphrased or copied benchmark items.",
+  "topCosinePairs": [
+    {
+      "id": "s1_p21",
+      "oldId": "proactive-unified-bench.json:en_zh_20",
+      "cos": 0.76,
+      "prompt": "Under Nexaluma alert escalation rules, how long can a P1 call ring unanswered by",
+      "oldPrompt": "After how many minutes does an unacknowledged P0 alert escalate to a phone call?"
+    },
+    {
+      "id": "s1_g07",
+      "oldId": "proactive-unified-bench.json:ex_xl_hn_15",
+      "cos": 0.757,
+      "prompt": "Linux 服务器上 df -h 看磁盘空间还很充足，但创建文件却报 No space left on device，一般是什么原因？怎么排查？",
+      "oldPrompt": "Linux 下怎么查看磁盘剩余空间？"
+    },
+    {
+      "id": "s2_p34",
+      "oldId": "proactive-unified-bench.json:ex_d_pos_55",
+      "cos": 0.748,
+      "prompt": "假设有人拿 Talveriq 跨空间邀请链接批量拉外部账号进来，按我们已经存的配置，链接默认角色是什么、有效期通常给多久？",
+      "oldPrompt": "团队邀请链接的有效期是多少小时？"
+    },
+    {
+      "id": "s1_h05",
+      "oldId": "proactive-unified-bench.json:hn_us_03",
+      "cos": 0.737,
+      "prompt": "Zephralix 单个消息的最大体积 max.message.bytes 咱们线上集群限制成多少 MB 了？",
+      "oldPrompt": "Kafka order topic 的单条消息最大字节数 max.message.bytes 配了多少？"
+    },
+    {
+      "id": "s2_hn11",
+      "oldId": "proactive-unified-bench.json:ex_xl_cross_13",
+      "cos": 0.732,
+      "prompt": "竞品 BoltPay 的单通道支付路由最多重试几次，退避间隔是怎么排的？",
+      "oldPrompt": "支付网关客户端失败会重试几次？"
+    },
+    {
+      "id": "s2_hn07",
+      "oldId": "proactive-unified-bench.json:zh_zh_17",
+      "cos": 0.723,
+      "prompt": "Mirenvale 对账补偿批任务的 cron 触发时间和分布式锁超时是多少？",
+      "oldPrompt": "定时任务防重入的分布式互斥锁租约时长设了多少秒？"
+    },
+    {
+      "id": "s1_h14",
+      "oldId": "proactive-unified-bench.json:zh_en_10",
+      "cos": 0.717,
+      "prompt": "Quorvanta 链路追踪的默认尾部采样率是多少？错误链路是不是 100% 保留？",
+      "oldPrompt": "生产环境链路监控的采样比例和未捕获异常上报比例怎么设的？"
+    },
+    {
+      "id": "s1_g06",
+      "oldId": "proactive-unified-bench.json:pos_06",
+      "cos": 0.716,
+      "prompt": "如果让你从头设计一个通用的第三方 Webhook 接收规范，签名验证、时间戳防重放和重试退避一般怎么设计？",
+      "oldPrompt": "Webhook 重试退避策略怎么定的"
+    },
+    {
+      "id": "s2_p17",
+      "oldId": "proactive-unified-bench.json:hn_us_01",
+      "cos": 0.715,
+      "prompt": "第三方身份源接入 Klyndorix 时，回调超时我们当前配的是多少秒？最多允许跟随几次重定向？",
+      "oldPrompt": "Nginx 的 client_body_timeout 超时时间配了多少秒？"
+    },
+    {
+      "id": "s3_h10",
+      "oldId": "proactive-unified-bench.json:zh_en_11",
+      "cos": 0.709,
+      "prompt": "Drevanix 网关设备证书到期前的手动提醒邮件提前几天发？",
+      "oldPrompt": "安全证书自动化组件会在证书到期前多少天提前续签？"
+    }
+  ]
+}

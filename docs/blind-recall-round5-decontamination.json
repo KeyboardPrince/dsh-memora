@@ -1,0 +1,84 @@
+{
+  "generatedAt": "2027-01-01T13:59:36.373Z",
+  "fixture": "test/fixtures/proactive-blind-holdout-20270101-r5.json",
+  "fixtureSha256": "85d6275c00e359be5c6b99891c50af65b40f61b7ac6ef619339984da65995bfb",
+  "priorUniverse": "All distinct prompt strings in other test/fixtures JSON files (including sealed blind r1-r4, read strictly for text/vector overlap decontamination; never evaluated with retrieval/CE on them). Count = 1565",
+  "char3Gram": {
+    "priorDistinctPromptCount": 1565,
+    "maxChar3GramJaccard": 0.2162,
+    "pairsGE04Count": 0,
+    "bestPair": {
+      "newId": "c1-cvc-01",
+      "newPrompt": "Zephqorin清结算网关 的 网关回执超时 是 45 秒 吗？",
+      "oldPrompt": "Plenqorix 的到达回执超时是 45 秒吧？",
+      "j": 0.2162
+    }
+  },
+  "vectorCosine": {
+    "priorCount": 1565,
+    "maxVectorCosine": 0.8203,
+    "topPairs": [
+      {
+        "newId": "c3-hn-01",
+        "cos": 0.8203,
+        "newPrompt": "Dralqveon 死信队列里的消息保留时长配置的是多久？",
+        "oldPrompt": "RabbitMQ 死信队列的消息保留时间和告警积压怎么配置？"
+      },
+      {
+        "newId": "c3-hn-03",
+        "cos": 0.8111,
+        "newPrompt": "Xyphorix 对象存储服务的冷归档解冻超时设置的是多少秒？",
+        "oldPrompt": "Zynkavora 冷归档取回超时配置是多少秒？"
+      },
+      {
+        "newId": "c3-wv-03",
+        "cos": 0.7955,
+        "newPrompt": "Is Xyphorix 对象存储服务 预签名链接有效期 60 分钟?",
+        "oldPrompt": "对象存储网关生成的预签名临时下载链接有效期是几分钟？"
+      },
+      {
+        "newId": "c1-hn-04",
+        "cos": 0.7907,
+        "newPrompt": "Vluvexia仓储同步器的跨仓调拨在途超时阈值设成了几个小时？",
+        "oldPrompt": "Quervelis 做跨仓库存调拨时，跨仓调拨锁的超时时间配多少？"
+      },
+      {
+        "newId": "c3-lb-02",
+        "cos": 0.7894,
+        "newPrompt": "昨晚排查小批次过多问题时，我把链路上几个环节的指标拉出来对比了一遍，发现写入吞吐没掉，但刷盘动作特别频繁，磁盘写入次数比上周高出一截。有人怀疑是定时刷盘触发得太勤，也有人说是批次等待逻辑被别的参数带偏了。而且上午刚有一个新接入的业务方把自己",
+        "oldPrompt": "上午看下游检索集群的监控，发现它收到的写入请求次数忽高忽低，一波大流量进来的时候请求特别密，到了下午业务平淡下来请求间隔又拉得很开。同事说可能是上游攒批策略在起作用，流量大的时候凑够条数就直接发了，流量小的时候反而要等时间窗口到了才勉强发一"
+      },
+      {
+        "newId": "c3-lb-01",
+        "cos": 0.7859,
+        "newPrompt": "这周数据接入层做了几次扩容，流量高峰时重试日志明显变多，运维群里贴出来的几个看板显示部分节点的重试间隔拉得很散。下午复盘时大家翻了之前的变更记录，发现最近几次热更新只核对过超时和缓冲相关的配置，退避这块的参数一直没人确认当前生效值。另外昨晚",
+        "oldPrompt": "刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后"
+      },
+      {
+        "newId": "c3-hn-04",
+        "cos": 0.7844,
+        "newPrompt": "Xyphorix 对象存储服务跨区域复制的带宽上限是多少？",
+        "oldPrompt": "Vexmarune 做跨区域镜像同步时的带宽上限配的是多少？"
+      },
+      {
+        "newId": "c1-gc-01",
+        "cos": 0.7804,
+        "newPrompt": "假设从零设计一个支付清结算网关，回执超时和重试次数一般怎么权衡？业界常见的经验做法是什么？",
+        "oldPrompt": "假如从零搭一个一次性的临时测试环境来验证支付网关超时保护，超时和重试参数通常怎么设计比较稳妥？"
+      },
+      {
+        "newId": "c3-hn-05",
+        "cos": 0.779,
+        "newPrompt": "Wuvaness 容器调度服务的节点心跳上报间隔配的是几秒？",
+        "oldPrompt": "假设 Zalverune 调度器心跳上报间隔按默认档位走，通常配的是多少秒？"
+      },
+      {
+        "newId": "c3-lb-03",
+        "cos": 0.7789,
+        "newPrompt": "最近客户端直传大文件失败率有点高，测试同学在预发环境复现了几次，发现每次拆出来的分片数量和预期对不上。前端同事说他们是按平台返回的分片规则切文件的，但后端网关前阵子换过一版配置模板，没人记得模板里到底写了多大的切片粒度。另外我们还注意到几个",
+        "oldPrompt": "顺手整理了一下上周的故障复盘记录，主要是网络抖动导致的短暂重连，相关业务方已经确认恢复。刚看了一会儿监控大盘，下午那波流量高峰已经过去，队列积压基本都消费完了，磁盘水位也回落到正常区间。刚把本地的依赖包升级了一下，编译通过了，单元测试还在后"
+      }
+    ]
+  },
+  "manualReviewConclusion": "Reviewed top vector-cosine pairs before preregistration and before any retrieval/CE run on r5. Highest cosine (0.8203) pairs generic slot phrasing (死信队列保留时长/冷归档解冻超时/预签名有效期) across different invented brands (Dralqveon/Xyphorix vs RabbitMQ/Zynkavora) with distinct expected fact labels. Char 3-gram max Jaccard is 0.2162 with zero pairs >=0.4 across 1,565 prior distinct prompts. All 12 target brands are newly invented names verified absent from all prior fixtures and docs."
+}

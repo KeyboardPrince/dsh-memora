@@ -1,0 +1,17 @@
+{
+  "runCompletedAt": "2027-01-01T14:01:28.381Z",
+  "exitCode": 0,
+  "codeUnchanged": true,
+  "shaUnchanged": true,
+  "prevProdProfile": "pre-round5-struct",
+  "postLintTestRecheck": "passed",
+  "codeUnchangedAfterLintAndTest": true,
+  "fixtureUnchangedAfterLintAndTest": true,
+  "historicalBlindFrozen": {
+    "r1": true,
+    "r2": true,
+    "r3": true,
+    "r4": true,
+    "r5": true
+  }
+}

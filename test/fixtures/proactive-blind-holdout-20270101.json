@@ -1,0 +1,3243 @@
+{
+  "version": "blind-holdout-20270101",
+  "suiteRole": "one-shot-unseen-holdout-blind-eval",
+  "counts": {
+    "positives": 108,
+    "hardNegatives": 42,
+    "genericControls": 24,
+    "cognitiveTraps": 18,
+    "total": 192
+  },
+  "corpus": {
+    "facts": [
+      {
+        "label": "s1_f01",
+        "scope": "workspace",
+        "subject": "Veylonis 外部回调网关",
+        "predicate": "第三方回调默认超时时间",
+        "object": "4.5 秒",
+        "summary": "Veylonis 外部回调网关 · 第三方回调默认超时时间：4.5 秒"
+      },
+      {
+        "label": "s1_f02",
+        "scope": "workspace",
+        "subject": "Veylonis 路由熔断器",
+        "predicate": "连续 5xx 熔断阈值",
+        "object": "连续 18 次 5xx",
+        "summary": "Veylonis 路由熔断器 · 连续 5xx 熔断阈值：连续 18 次 5xx"
+      },
+      {
+        "label": "s1_f03",
+        "scope": "workspace",
+        "subject": "Veylonis 灰度发布",
+        "predicate": "金丝雀初始流量比例",
+        "object": "7%",
+        "summary": "Veylonis 灰度发布 · 金丝雀初始流量比例：7%"
+      },
+      {
+        "label": "s1_f04",
+        "scope": "workspace",
+        "subject": "Veylonis 跨可用区重试",
+        "predicate": "重试次数与初始退避",
+        "object": "最多重试 4 次，初始退避 120 毫秒",
+        "summary": "Veylonis 跨可用区重试 · 重试次数与初始退避：最多重试 4 次，初始退避 120 毫秒"
+      },
+      {
+        "label": "s1_f05",
+        "scope": "workspace",
+        "subject": "Quorvanta 卷快照",
+        "predicate": "保留策略",
+        "object": "保留 14 天且单卷最多 30 个快照",
+        "summary": "Quorvanta 卷快照 · 保留策略：保留 14 天且单卷最多 30 个快照"
+      },
+      {
+        "label": "s1_f06",
+        "scope": "workspace",
+        "subject": "Quorvanta 副本放置",
+        "predicate": "跨机架副本约束",
+        "object": "总副本数 5，单副本组至少跨 3 个机架各保留 1 副本",
+        "summary": "Quorvanta 副本放置 · 跨机架副本约束：总副本数 5，单副本组至少跨 3 个机架各保留 1 副本"
+      },
+      {
+        "label": "s1_f07",
+        "scope": "workspace",
+        "subject": "Quorvanta 存储节点",
+        "predicate": "磁盘水位只读保护阈值",
+        "object": "磁盘使用率达 88% 触发只读保护",
+        "summary": "Quorvanta 存储节点 · 磁盘水位只读保护阈值：磁盘使用率达 88% 触发只读保护"
+      },
+      {
+        "label": "s1_f08",
+        "scope": "workspace",
+        "subject": "Quorvanta 修复限速",
+        "predicate": "后台数据重建带宽上限",
+        "object": "平时每节点 180 MB/s，业务高峰时段降至 90 MB/s",
+        "summary": "Quorvanta 修复限速 · 后台数据重建带宽上限：平时每节点 180 MB/s，业务高峰时段降至 90 MB/s"
+      },
+      {
+        "label": "s1_f09",
+        "scope": "workspace",
+        "subject": "Zephralix 消息队列",
+        "predicate": "死信队列触发条件",
+        "object": "单条消息投递失败满 9 次后进入死信队列",
+        "summary": "Zephralix 消息队列 · 死信队列触发条件：单条消息投递失败满 9 次后进入死信队列"
+      },
+      {
+        "label": "s1_f10",
+        "scope": "workspace",
+        "subject": "Zephralix 消费者组",
+        "predicate": "再均衡会话超时与心跳间隔",
+        "object": "session.timeout.ms 为 45 秒，心跳间隔 8 秒",
+        "summary": "Zephralix 消费者组 · 再均衡会话超时与心跳间隔：session.timeout.ms 为 45 秒，心跳间隔 8 秒"
+      },
+      {
+        "label": "s1_f11",
+        "scope": "workspace",
+        "subject": "Zephralix 消息保留",
+        "predicate": "冷数据分层前本地保留与总保留时长",
+        "object": "本地磁盘保留 36 小时后转冷分层，总保留 21 天",
+        "summary": "Zephralix 消息保留 · 冷数据分层前本地保留与总保留时长：本地磁盘保留 36 小时后转冷分层，总保留 21 天"
+      },
+      {
+        "label": "s1_f12",
+        "scope": "workspace",
+        "subject": "Zephralix 生产者",
+        "predicate": "幂等批量刷写参数",
+        "object": "linger.ms 为 25 毫秒，batch.size 为 96 KB",
+        "summary": "Zephralix 生产者 · 幂等批量刷写参数：linger.ms 为 25 毫秒，batch.size 为 96 KB"
+      },
+      {
+        "label": "s1_f13",
+        "scope": "workspace",
+        "subject": "Nexaluma 链路追踪",
+        "predicate": "常规环境默认采样策略",
+        "object": "默认尾部采样率 12%，错误链路 100% 保留",
+        "summary": "Nexaluma 链路追踪 · 常规环境默认采样策略：默认尾部采样率 12%，错误链路 100% 保留"
+      },
+      {
+        "label": "s1_f14",
+        "scope": "workspace",
+        "subject": "Nexaluma 指标告警",
+        "predicate": "节点失联告警静默判定窗口",
+        "object": "连续 90 秒无心跳上报才触发失联告警",
+        "summary": "Nexaluma 指标告警 · 节点失联告警静默判定窗口：连续 90 秒无心跳上报才触发失联告警"
+      },
+      {
+        "label": "s1_f15",
+        "scope": "workspace",
+        "subject": "Nexaluma 告警值班",
+        "predicate": "P1 级告警首轮通知与升级规则",
+        "object": "直接电话呼叫当班 SRE 主值班，15 分钟未接升级值班经理",
+        "summary": "Nexaluma 告警值班 · P1 级告警首轮通知与升级规则：直接电话呼叫当班 SRE 主值班，15 分钟未接升级值班经理"
+      },
+      {
+        "label": "s1_f16",
+        "scope": "workspace",
+        "subject": "Veylonis 管理平面",
+        "predicate": "配置快照本地存放目录",
+        "object": "/var/lib/veylonis/config-snapshots",
+        "summary": "Veylonis 管理平面 · 配置快照本地存放目录：/var/lib/veylonis/config-snapshots"
+      },
+      {
+        "label": "s1_f17",
+        "scope": "workspace",
+        "subject": "Quorvanta 挂载守护进程",
+        "predicate": "专用运行账户与数据根目录",
+        "object": "运行账户 qvstor，数据根目录 /srv/quorvanta/volumes",
+        "summary": "Quorvanta 挂载守护进程 · 专用运行账户与数据根目录：运行账户 qvstor，数据根目录 /srv/quorvanta/volumes"
+      },
+      {
+        "label": "s1_f18",
+        "scope": "workspace",
+        "subject": "Zephralix 跨地域镜像",
+        "predicate": "同步积压熔断阈值",
+        "object": "积压超过 120000 条消息时暂停非核心 Topic 同步",
+        "summary": "Zephralix 跨地域镜像 · 同步积压熔断阈值：积压超过 120000 条消息时暂停非核心 Topic 同步"
+      },
+      {
+        "label": "s1_f19",
+        "scope": "workspace",
+        "subject": "Nexaluma 告警路由",
+        "predicate": "错误码 NV-4092 自动处理策略",
+        "object": "NV-4092（通知渠道限流）触发后自动切换备用 Webhook 并在 30 分钟后回切",
+        "summary": "Nexaluma 告警路由 · 错误码 NV-4092 自动处理策略：NV-4092（通知渠道限流）触发后自动切换备用 Webhook 并在 30 分钟后回切"
+      },
+      {
+        "label": "s1_f20",
+        "scope": "workspace",
+        "subject": "Veylonis 兜底开关",
+        "predicate": "上游 DNS 故障静态兜底开关配置",
+        "object": "VYL_STATIC_FALLBACK=strict",
+        "summary": "Veylonis 兜底开关 · 上游 DNS 故障静态兜底开关配置：VYL_STATIC_FALLBACK=strict"
+      },
+      {
+        "label": "s1_f21",
+        "scope": "workspace",
+        "subject": "Quorvanta 密钥轮换",
+        "predicate": "卷加密主密钥自动轮换周期",
+        "object": "每 47 天自动轮换一次卷加密主密钥",
+        "summary": "Quorvanta 密钥轮换 · 卷加密主密钥自动轮换周期：每 47 天自动轮换一次卷加密主密钥"
+      },
+      {
+        "label": "s1_f22",
+        "scope": "workspace",
+        "subject": "Zephralix 运维治理",
+        "predicate": "分区扩缩容审批负责人",
+        "object": "分区数变更须由存储平台架构组林岚审批，紧急扩容先执行后 2 小时内补单",
+        "summary": "Zephralix 运维治理 · 分区扩缩容审批负责人：分区数变更须由存储平台架构组林岚审批，紧急扩容先执行后 2 小时内补单"
+      },
+      {
+        "label": "s2_f01",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "支付路由单通道重试上限与退避",
+        "object": "最多重试 4 次，退避依次为 200ms、800ms、2s、5s",
+        "summary": "Orvellex · 支付路由单通道重试上限与退避：最多重试 4 次，退避依次为 200ms、800ms、2s、5s"
+      },
+      {
+        "label": "s2_f02",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "跨通道熔断阈值与熔断时长",
+        "object": "滚动 60 秒失败率超过 42% 且样本不少于 50 笔时熔断 90 秒",
+        "summary": "Orvellex · 跨通道熔断阈值与熔断时长：滚动 60 秒失败率超过 42% 且样本不少于 50 笔时熔断 90 秒"
+      },
+      {
+        "label": "s2_f03",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "对账补偿批任务调度与锁参数",
+        "object": "每天 03:17 UTC 触发，分布式锁超时 11 分钟，分片数 12",
+        "summary": "Orvellex · 对账补偿批任务调度与锁参数：每天 03:17 UTC 触发，分布式锁超时 11 分钟，分片数 12"
+      },
+      {
+        "label": "s2_f04",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "回调验签失败告警规则与接收方",
+        "object": "错误码 OPX-4197，15 分钟内满 8 次告警到 #pay-ops 并呼叫值班人林澈",
+        "summary": "Orvellex · 回调验签失败告警规则与接收方：错误码 OPX-4197，15 分钟内满 8 次告警到 #pay-ops 并呼叫值班人林澈"
+      },
+      {
+        "label": "s2_f05",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "沙箱环境单笔支付上限",
+        "object": "单笔上限 7500 元，超出返回错误码 ORV-4021",
+        "summary": "Orvellex · 沙箱环境单笔支付上限：单笔上限 7500 元，超出返回错误码 ORV-4021"
+      },
+      {
+        "label": "s2_f06",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "令牌有效期",
+        "object": "访问令牌 17 分钟，刷新令牌 21 天",
+        "summary": "Klyndorix · 令牌有效期：访问令牌 17 分钟，刷新令牌 21 天"
+      },
+      {
+        "label": "s2_f07",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "高危权限审批超时升级规则",
+        "object": "审批单 45 分钟未处理升级给安全负责人周岚，再宽限 15 分钟未批则自动作废",
+        "summary": "Klyndorix · 高危权限审批超时升级规则：审批单 45 分钟未处理升级给安全负责人周岚，再宽限 15 分钟未批则自动作废"
+      },
+      {
+        "label": "s2_f08",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "服务间 mTLS 证书轮换参数",
+        "object": "证书目录 /var/lib/klyndorix/pki，提前 72 小时轮换，剩余 24 小时拒绝旧证书",
+        "summary": "Klyndorix · 服务间 mTLS 证书轮换参数：证书目录 /var/lib/klyndorix/pki，提前 72 小时轮换，剩余 24 小时拒绝旧证书"
+      },
+      {
+        "label": "s2_f09",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "连续登录失败锁定策略",
+        "object": "15 分钟内失败 6 次锁定 30 分钟，解锁验证码有效期 5 分钟",
+        "summary": "Klyndorix · 连续登录失败锁定策略：15 分钟内失败 6 次锁定 30 分钟，解锁验证码有效期 5 分钟"
+      },
+      {
+        "label": "s2_f10",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "会话踢出广播主题与消费者组",
+        "object": "广播 topic 为 auth.revoke.v4，消费者组名为 authz-revoker",
+        "summary": "Klyndorix · 会话踢出广播主题与消费者组：广播 topic 为 auth.revoke.v4，消费者组名为 authz-revoker"
+      },
+      {
+        "label": "s2_f11",
+        "scope": "workspace",
+        "subject": "Talveriq",
+        "predicate": "消息撤回窗口与审计日志保留期",
+        "object": "普通成员撤回窗口 7 分钟，审计日志保留 400 天",
+        "summary": "Talveriq · 消息撤回窗口与审计日志保留期：普通成员撤回窗口 7 分钟，审计日志保留 400 天"
+      },
+      {
+        "label": "s2_f12",
+        "scope": "workspace",
+        "subject": "Talveriq",
+        "predicate": "大文件分片上传参数",
+        "object": "超过 64 MiB 走分片，分片大小 8 MiB，单文件并发 3 个分片",
+        "summary": "Talveriq · 大文件分片上传参数：超过 64 MiB 走分片，分片大小 8 MiB，单文件并发 3 个分片"
+      },
+      {
+        "label": "s2_f13",
+        "scope": "workspace",
+        "subject": "Talveriq",
+        "predicate": "周报提醒机器人静默时段",
+        "object": "工作日 22:30 至次日 08:45 静默，节假日顺延到 10:00 补发",
+        "summary": "Talveriq · 周报提醒机器人静默时段：工作日 22:30 至次日 08:45 静默，节假日顺延到 10:00 补发"
+      },
+      {
+        "label": "s2_f14",
+        "scope": "workspace",
+        "subject": "Talveriq",
+        "predicate": "跨空间邀请链接默认策略",
+        "object": "默认角色 guest-restricted，有效期 36 小时，最多接受 120 次",
+        "summary": "Talveriq · 跨空间邀请链接默认策略：默认角色 guest-restricted，有效期 36 小时，最多接受 120 次"
+      },
+      {
+        "label": "s2_f15",
+        "scope": "workspace",
+        "subject": "Talveriq",
+        "predicate": "全文索引重建触发阈值与并发上限",
+        "object": "待索引积压超过 25000 篇或延迟超过 180 秒触发，最大并发重建任务 2 个",
+        "summary": "Talveriq · 全文索引重建触发阈值与并发上限：待索引积压超过 25000 篇或延迟超过 180 秒触发，最大并发重建任务 2 个"
+      },
+      {
+        "label": "s2_f16",
+        "scope": "workspace",
+        "subject": "Mirenvale",
+        "predicate": "离线包预下载网络与重试策略",
+        "object": "仅 Wi-Fi 自动预下载，蜂窝网络下超过 12 MiB 需用户确认，失败重试 3 次",
+        "summary": "Mirenvale · 离线包预下载网络与重试策略：仅 Wi-Fi 自动预下载，蜂窝网络下超过 12 MiB 需用户确认，失败重试 3 次"
+      },
+      {
+        "label": "s2_f17",
+        "scope": "workspace",
+        "subject": "Mirenvale",
+        "predicate": "崩溃符号文件存储与保留策略",
+        "object": "上传至 /srv/mirenvale/symbols，保留 180 天，超过 45 天转冷存储",
+        "summary": "Mirenvale · 崩溃符号文件存储与保留策略：上传至 /srv/mirenvale/symbols，保留 180 天，超过 45 天转冷存储"
+      },
+      {
+        "label": "s2_f18",
+        "scope": "workspace",
+        "subject": "Mirenvale",
+        "predicate": "热更新包自动回滚阈值",
+        "object": "10 分钟窗口崩溃率超过 1.8% 且启动样本大于 2000 次时自动回滚",
+        "summary": "Mirenvale · 热更新包自动回滚阈值：10 分钟窗口崩溃率超过 1.8% 且启动样本大于 2000 次时自动回滚"
+      },
+      {
+        "label": "s2_f19",
+        "scope": "workspace",
+        "subject": "Mirenvale",
+        "predicate": "深链域名白名单配置键与缓存",
+        "object": "配置键 deeplink.allowed_hosts，缓存 TTL 为 900 秒",
+        "summary": "Mirenvale · 深链域名白名单配置键与缓存：配置键 deeplink.allowed_hosts，缓存 TTL 为 900 秒"
+      },
+      {
+        "label": "s2_f20",
+        "scope": "workspace",
+        "subject": "Mirenvale",
+        "predicate": "低端设备图片解码降级阈值",
+        "object": "可用内存低于 420 MiB 时降级为 RGB565，单图解码边长上限 2048",
+        "summary": "Mirenvale · 低端设备图片解码降级阈值：可用内存低于 420 MiB 时降级为 RGB565，单图解码边长上限 2048"
+      },
+      {
+        "label": "s2_f21",
+        "scope": "workspace",
+        "subject": "Orvellex",
+        "predicate": "人工退款双人复核条件",
+        "object": "单笔退款超过 20000 元或同一商户当日累计退款超过 8 笔时需双人复核",
+        "summary": "Orvellex · 人工退款双人复核条件：单笔退款超过 20000 元或同一商户当日累计退款超过 8 笔时需双人复核"
+      },
+      {
+        "label": "s2_f22",
+        "scope": "workspace",
+        "subject": "Klyndorix",
+        "predicate": "第三方身份源回调超时与重定向配置",
+        "object": "默认超时 6.5 秒，最多跟随 2 次重定向，重试间隔 300ms",
+        "summary": "Klyndorix · 第三方身份源回调超时与重定向配置：默认超时 6.5 秒，最多跟随 2 次重定向，重试间隔 300ms"
+      },
+      {
+        "label": "s3_f01",
+        "scope": "workspace",
+        "subject": "Ostravique 事件时间窗口",
+        "predicate": "最大乱序容忍（watermark 延迟）",
+        "object": "4500 ms",
+        "summary": "Ostravique 事件时间窗口 · 最大乱序容忍（watermark 延迟）：4500 ms"
+      },
+      {
+        "label": "s3_f02",
+        "scope": "workspace",
+        "subject": "Ostravique 状态检查点",
+        "predicate": "默认间隔",
+        "object": "12 秒",
+        "summary": "Ostravique 状态检查点 · 默认间隔：12 秒"
+      },
+      {
+        "label": "s3_f03",
+        "scope": "workspace",
+        "subject": "Ostravique 反压保护",
+        "predicate": "暂停上游消费的持续反压阈值",
+        "object": "连续 75 秒",
+        "summary": "Ostravique 反压保护 · 暂停上游消费的持续反压阈值：连续 75 秒"
+      },
+      {
+        "label": "s3_f04",
+        "scope": "workspace",
+        "subject": "Ostravique 死信队列",
+        "predicate": "消息保留时长",
+        "object": "14 天",
+        "summary": "Ostravique 死信队列 · 消息保留时长：14 天"
+      },
+      {
+        "label": "s3_f05",
+        "scope": "workspace",
+        "subject": "Ostravique 消费位点提交",
+        "predicate": "失败重试策略",
+        "object": "最多重试 5 次，指数退避基数 200 ms",
+        "summary": "Ostravique 消费位点提交 · 失败重试策略：最多重试 5 次，指数退避基数 200 ms"
+      },
+      {
+        "label": "s3_f06",
+        "scope": "workspace",
+        "subject": "Ostravique 流作业灰度发布",
+        "predicate": "流量切换策略",
+        "object": "按 tenant_id 一致性哈希切 10% 流量，双跑比对 30 分钟",
+        "summary": "Ostravique 流作业灰度发布 · 流量切换策略：按 tenant_id 一致性哈希切 10% 流量，双跑比对 30 分钟"
+      },
+      {
+        "label": "s3_f07",
+        "scope": "workspace",
+        "subject": "Praxelion 在线特征服务",
+        "predicate": "P99 延迟预算",
+        "object": "18 ms",
+        "summary": "Praxelion 在线特征服务 · P99 延迟预算：18 ms"
+      },
+      {
+        "label": "s3_f08",
+        "scope": "workspace",
+        "subject": "Praxelion 特征新鲜度监控",
+        "predicate": "判定 stale_feature 的落后阈值",
+        "object": "特征事件时间落后当前时间超过 300 秒",
+        "summary": "Praxelion 特征新鲜度监控 · 判定 stale_feature 的落后阈值：特征事件时间落后当前时间超过 300 秒"
+      },
+      {
+        "label": "s3_f09",
+        "scope": "workspace",
+        "subject": "Praxelion 历史特征回填任务",
+        "predicate": "默认并发分片数",
+        "object": "24 个分片",
+        "summary": "Praxelion 历史特征回填任务 · 默认并发分片数：24 个分片"
+      },
+      {
+        "label": "s3_f10",
+        "scope": "workspace",
+        "subject": "Praxelion 特征注册审批",
+        "predicate": "工作日超时升级规则",
+        "object": "超过 2 小时未审自动升级给特征平台负责人林澈",
+        "summary": "Praxelion 特征注册审批 · 工作日超时升级规则：超过 2 小时未审自动升级给特征平台负责人林澈"
+      },
+      {
+        "label": "s3_f11",
+        "scope": "workspace",
+        "subject": "Praxelion 离在线一致性校验",
+        "predicate": "生产环境开关与偏差容忍度",
+        "object": "strict_parity_check=true，数值偏差容忍度 0.001",
+        "summary": "Praxelion 离在线一致性校验 · 生产环境开关与偏差容忍度：strict_parity_check=true，数值偏差容忍度 0.001"
+      },
+      {
+        "label": "s3_f12",
+        "scope": "workspace",
+        "subject": "Praxelion 特征快照",
+        "predicate": "落盘路径模板",
+        "object": "/data/praxelion/snapshots/{feature_group}/{dt}",
+        "summary": "Praxelion 特征快照 · 落盘路径模板：/data/praxelion/snapshots/{feature_group}/{dt}"
+      },
+      {
+        "label": "s3_f13",
+        "scope": "workspace",
+        "subject": "Sylvarion 关节急停",
+        "predicate": "安全扭矩释放时限",
+        "object": "35 ms 内完成释放",
+        "summary": "Sylvarion 关节急停 · 安全扭矩释放时限：35 ms 内完成释放"
+      },
+      {
+        "label": "s3_f14",
+        "scope": "workspace",
+        "subject": "Sylvarion 关节空间轨迹规划",
+        "predicate": "默认加加速度（jerk）上限",
+        "object": "140 rad/s³",
+        "summary": "Sylvarion 关节空间轨迹规划 · 默认加加速度（jerk）上限：140 rad/s³"
+      },
+      {
+        "label": "s3_f15",
+        "scope": "workspace",
+        "subject": "Sylvarion 阻抗控制碰撞保护",
+        "predicate": "触发柔顺回退的外力条件",
+        "object": "末端外力超过 42 N 且持续满 12 ms",
+        "summary": "Sylvarion 阻抗控制碰撞保护 · 触发柔顺回退的外力条件：末端外力超过 42 N 且持续满 12 ms"
+      },
+      {
+        "label": "s3_f16",
+        "scope": "workspace",
+        "subject": "Sylvarion 回零流程",
+        "predicate": "错误码 E-HOME-409 的处理策略",
+        "object": "禁止自动重试，锁定驱动器并通知现场安全员韩芮",
+        "summary": "Sylvarion 回零流程 · 错误码 E-HOME-409 的处理策略：禁止自动重试，锁定驱动器并通知现场安全员韩芮"
+      },
+      {
+        "label": "s3_f17",
+        "scope": "workspace",
+        "subject": "Sylvarion 实时控制总线",
+        "predicate": "控制周期与抖动上限",
+        "object": "周期 1 ms，抖动上限 80 µs",
+        "summary": "Sylvarion 实时控制总线 · 控制周期与抖动上限：周期 1 ms，抖动上限 80 µs"
+      },
+      {
+        "label": "s3_f18",
+        "scope": "workspace",
+        "subject": "Drevanix 边缘网关离线缓存",
+        "predicate": "容量与写满丢弃策略",
+        "object": "4 GB 环形缓存；写满优先丢弃 P2 遥测，保留 P0 告警",
+        "summary": "Drevanix 边缘网关离线缓存 · 容量与写满丢弃策略：4 GB 环形缓存；写满优先丢弃 P2 遥测，保留 P0 告警"
+      },
+      {
+        "label": "s3_f19",
+        "scope": "workspace",
+        "subject": "Drevanix 固件 OTA 升级",
+        "predicate": "启动后自动回滚触发条件",
+        "object": "新固件启动 120 秒内未上报心跳或连续看门狗复位满 3 次",
+        "summary": "Drevanix 固件 OTA 升级 · 启动后自动回滚触发条件：新固件启动 120 秒内未上报心跳或连续看门狗复位满 3 次"
+      },
+      {
+        "label": "s3_f20",
+        "scope": "workspace",
+        "subject": "Drevanix 设备异常保护",
+        "predicate": "错误码 DRV-4291 的处理策略",
+        "object": "自动回退至上一 LTS 固件分区并冻结远程升级 24 小时",
+        "summary": "Drevanix 设备异常保护 · 错误码 DRV-4291 的处理策略：自动回退至上一 LTS 固件分区并冻结远程升级 24 小时"
+      },
+      {
+        "label": "s3_f21",
+        "scope": "workspace",
+        "subject": "Drevanix 低功耗传感节点",
+        "predicate": "休眠唤醒周期与低电量策略",
+        "object": "默认 45 秒唤醒一次；电量低于 15% 时改为 180 秒",
+        "summary": "Drevanix 低功耗传感节点 · 休眠唤醒周期与低电量策略：默认 45 秒唤醒一次；电量低于 15% 时改为 180 秒"
+      },
+      {
+        "label": "s3_f22",
+        "scope": "workspace",
+        "subject": "Drevanix 网关设备证书",
+        "predicate": "自动轮换提前量与失败重试",
+        "object": "到期前 21 天轮换，失败重试 4 次、间隔 10 分钟",
+        "summary": "Drevanix 网关设备证书 · 自动轮换提前量与失败重试：到期前 21 天轮换，失败重试 4 次、间隔 10 分钟"
+      }
+    ],
+    "topics": [
+      {
+        "label": "s1_t01",
+        "scope": "workspace",
+        "topic": "veylonis-edge-routing-runbook",
+        "content": "# Veylonis 边缘网关路由与兜底切换手册\n\n## 适用场景与基本原则\n本手册适用于 Veylonis 边缘入口在跨可用区网络抖动、上游 DNS 解析异常或后端集群大面积 5xx 时的应急切换。所有手动变更必须先记录变更单号，禁止直接修改运行中容器的内存配置。常规情况下路由熔断器在连续 18 次 5xx 后触发熔断，金丝雀初始流量固定从 7% 起步。\n\n## 静态兜底配置路径与操作\n上游 DNS 故障时启用静态兜底开关 VYL_STATIC_FALLBACK=strict。兜底路由文件固定存放在 /etc/veylonis/fallback/routes.json，修改前先备份到配置快照目录 /var/lib/veylonis/config-snapshots。切流与校验命令如下：\n\n```bash\n#!/usr/bin/env bash\nset -euo pipefail\nexport VYL_STATIC_FALLBACK=strict\ncp /etc/veylonis/fallback/routes.json /var/lib/veylonis/config-snapshots/routes.$(date +%s).json\nveylonisctl config reload --file /etc/veylonis/fallback/routes.json\nveylonisctl health probe --target static-fallback --expect-status 200 --consecutive 3\n```\n\n## 回切冷却与金丝雀放量\n从静态兜底切回正常动态路由前，必须满足健康检查连续 3 次返回 HTTP 200，且两次回切之间至少间隔 10 分钟回切冷却期，防止网络未稳时来回震荡。金丝雀放量按 7%、20%、50%、100% 四档推进，每档观察不少于 15 分钟。\n\n```python\nimport subprocess, time\nSTAGES = [7, 20, 50, 100]\ndef advance_rollout(service):\n    for weight in STAGES:\n        subprocess.run([\"veylonisctl\", \"rollout\", \"set-canary\", \"--service\", service, \"--weight\", str(weight)], check=True)\n        time.sleep(900)  # 每档固定观察 15 分钟\n```\n\n## 值班交接注意事项\n如果兜底状态持续超过 2 小时，接班同学需要在交接文档里写明当前 routes.json 的哈希值、剩余上游 IP 列表以及最近一次 DNS 探测结果，避免下一班误以为已切回自动路由。"
+      },
+      {
+        "label": "s1_t02",
+        "scope": "workspace",
+        "topic": "veylonis-callback-and-retry",
+        "content": "# Veylonis 第三方回调与重试治理规范\n\n## 超时预算与白名单例外\nVeylonis 对外部第三方网关回调的默认超时时间是 4.5 秒。只有支付对账类专用回调路径 /open/callback-reconcile 经过业务方评审后加入白名单，超时单独放宽到 9 秒（9000ms），其他任何业务方不得照搬 9 秒配置。跨可用区内部 RPC 重试策略与外部回调不同：最多重试 4 次，初始退避 120 毫秒。\n\n## 网关路由配置片段\n下面这段 YAML 是线上生效的回调路由基线，connect-timeout 与 read-timeout 之和不能超过对应路径的总预算。熔断器在连续 18 次 5xx 后打开，熔断持续 25 秒进入半开状态，每次半开只放行 3 个探测请求。\n\n```yaml\nroute_group: third-party-callbacks\ndefaults:\n  timeout_ms: 4500\n  retry_on: [connect-timeout, 502, 503, 504]\n  non_retryable_status: [400, 409, 422]\ncircuit_breaker:\n  consecutive_5xx: 18\n  half_open_after_ms: 25000\n  half_open_probes: 3\noverrides:\n  - path: /open/callback-reconcile\n    timeout_ms: 9000\n```\n\n## 重试放大排查\n重试仅针对连接超时以及 502、503、504 触发；遇到 400、409、422 等业务错误绝不重试。若发现上游 QPS 异常放大，优先检查是否有调用方把 4xx 错误也包进了重试循环。\n\n```bash\n# 统计过去 10 分钟各状态码触发的重试次数，确认 4xx 没有进入重试\nveylonisctl logs query --since 10m --filter retry_count_gt_0 --group-by status_code\n# 查看当前处于半开状态的熔断器名单\nveylonisctl breaker list --state half_open --output json\n```\n\n## 联调常见误区\n合作方联调时常要求把超时直接翻倍到 20 秒，这会占满网关 worker 连接池。正确做法是先确认对方是否命中 /open/callback-reconcile 白名单，不在白名单内的一律维持 4.5 秒并推动对方优化接口耗时。"
+      },
+      {
+        "label": "s1_t03",
+        "scope": "workspace",
+        "topic": "quorvanta-volume-recovery",
+        "content": "# Quorvanta 卷只读保护与数据重建操作手册\n\n## 触发条件与回差设计\nQuorvanta 存储节点在磁盘使用率达到 88% 时触发只读保护（read-only protection），防止写满磁盘导致元数据损坏。为避免水位在阈值附近反复横跳，解除只读设有 8 个百分点的回差：必须清理到 80% 以下，并连续稳定 5 分钟才会自动恢复读写。\n\n## 清理与手动解除流程\n优先清理过期临时分片与已过期快照（快照默认保留 14 天且单卷最多 30 个）。手动解除只读需要指定观察窗口 force-window 600（即 600 秒），窗口内若再次触及 88% 会立即重新锁定。\n\n```bash\n# 1. 查看卷水位与只读标记\nqvctl volume list --filter protection=read_only --output wide\n# 2. 清理 14 天前的过期快照\nqvctl snapshot prune --older-than 14d --max-per-volume 30 --dry-run=false\n# 3. 确认降到 80% 以下后手动解除（窗口 600 秒）\nqvctl volume clear-protection --volume vol-2091 --force-window 600\n```\n\n## 后台数据重建限速\n只读解除后往往伴随副本重建，必须同步检查重建限速：平时上限每节点 180 MB/s，业务高峰时段自动降到 90 MB/s。配置文件位于 /etc/quorvanta/rebuild-limits.yaml，修改后执行 SIGHUP 热加载即可，不要重启守护进程。\n\n```yaml\n# /etc/quorvanta/rebuild-limits.yaml\nrebuild:\n  normal_bandwidth_mbps: 180\n  peak_bandwidth_mbps: 90\n  peak_hours: [\"10:00-12:30\", \"19:00-22:00\"]\n  read_only_watermark_pct: 88\n  resume_watermark_pct: 80\n  stable_minutes: 5\n```\n\n## 常见报错\n如果执行 clear-protection 返回 QV-2064（window_too_short），说明传入的 force-window 小于 300 秒下限，改用 600 秒即可。数据根目录 /srv/quorvanta/volumes 下的文件属主必须保持 qvstor，手动删文件后务必核对属主。"
+      },
+      {
+        "label": "s1_t04",
+        "scope": "workspace",
+        "topic": "quorvanta-placement-and-encryption",
+        "content": "# Quorvanta 副本放置与卷密钥轮换细则\n\n## 五副本三机架拓扑约束\nQuorvanta 单副本组总副本数为 5，且必须至少跨 3 个物理机架，每个入选机架至少保留 1 个副本，剩余 2 个副本可以落在其中任意两个机架上。机架拓扑信息读取节点标签 topology.quorvanta.io/rack，禁止把副本放到未打该机架标签的裸机上。\n\n## 拓扑合规巡检脚本\n下面脚本用于每日巡检副本组是否满足跨机架约束，发现单机架超过 3 副本时输出告警并触发再平衡评估。\n\n```python\nimport collections\nRACK_LABEL = \"topology.quorvanta.io/rack\"\ndef check_placement(replicas, min_racks=3, total=5):\n    racks = [r.labels[RACK_LABEL] for r in replicas]\n    counts = collections.Counter(racks)\n    ok = (len(racks) == total and len(counts) >= min_racks and max(counts.values()) <= 3)\n    return {\"ok\": ok, \"racks\": dict(counts), \"label_key\": RACK_LABEL}\n```\n\n## 密钥轮换周期与窗口\n卷加密主密钥每 47 天自动轮换一次，执行窗口固定在 UTC 02:00-04:30。每次轮换生成新主密钥后，旧密钥还会额外保留 72 小时，专门用于解密轮换前创建但延迟上传的在途快照；超过 72 小时未完成归档的快照需要重新加密。\n\n```bash\n# 查询下一次轮换倒计时与当前轮换批次\nqvctl kms rotation-status --format json\n# 窗口外手动触发前必须先申请维护工单，并指定保留旧密钥 72 小时\nqvctl kms rotate-master-key --reason ticket-88213 --old-key-ttl 72h --dry-run\n```\n\n## 回滚与密钥归档\n密钥轮换不支持原地回滚，若新密钥写入后 KMS 鉴权失败，系统会自动切回上一把仍处于 72 小时保留期内的旧密钥。运维人员严禁手工删除 /var/lib/quorvanta/kms/ 下的历史密钥索引文件。"
+      },
+      {
+        "label": "s1_t05",
+        "scope": "workspace",
+        "topic": "zephralix-dlq-and-rebalance",
+        "content": "# Zephralix 死信队列与消费者再均衡排障指南\n\n## 死信队列命名与保留规则\nZephralix 单条消息投递失败满 9 次后进入死信队列。死信 Topic 的命名规则为原 Topic 名加上后缀 .dlq.zx（例如订单 Topic 名为 orders-core，对应死信 Topic 就是 orders-core.dlq.zx）。死信消息默认保留 14 天，重放前必须检查消息头 zx-origin-partition 以确认原分区路由，重放限速固定为每秒 500 条。\n\n## 死信重放脚本\n使用以下脚本批量重放前先做小批量灰度，避免瞬间打垮刚恢复的消费者。注意重放工具会保留原 header zx-origin-partition，并写入重放时间戳。\n\n```python\nimport time\nfrom zxdlq_client import Producer, DlqConsumer\nREPLAY_RATE_PER_SEC = 500\nORIGIN_HEADER = \"zx-origin-partition\"\ndef replay_dlq(base_topic, max_count=5000):\n    consumer = DlqConsumer(topic=base_topic + \".dlq.zx\")\n    producer = Producer(limiter_per_sec=REPLAY_RATE_PER_SEC)\n    for i, msg in enumerate(consumer.poll(batch=500)):\n        origin_part = msg.headers.get(ORIGIN_HEADER)\n        producer.send(topic=base_topic, key=msg.key, value=msg.value, headers={ORIGIN_HEADER: origin_part})\n        if i + 1 >= max_count:\n            break\n        time.sleep(1 / REPLAY_RATE_PER_SEC)\n```\n\n## 再均衡参数核对\n消费者组 session.timeout.ms 配置为 45 秒（45000ms），心跳间隔 heartbeat.interval.ms 为 8 秒（8000ms）。处理慢消息时如果单批消费超过 300 秒，还会撞上 max.poll.interval.ms=300000 触发主动离组。\n\n```yaml\n# 消费者组基线配置\nsession.timeout.ms: 45000\nheartbeat.interval.ms: 8000\nmax.poll.interval.ms: 300000\ndelivery.max_attempts: 9\ndlq.retention.hours: 336\ndlq.replay.rate_per_sec: 500\n```\n\n## 值班协同要求\n再均衡风暴期间禁止盲目重启整个消费者组，先挑出处理耗时超过 45 秒的实例单独隔离。若死信积压超过 50 万条，重放前必须先和下游业务负责人确认幂等表容量，避免重放导致下游去重表打满。"
+      },
+      {
+        "label": "s1_t06",
+        "scope": "workspace",
+        "topic": "zephralix-mirror-and-retention",
+        "content": "# Zephralix 跨地域镜像与冷分层容量策略\n\n## 镜像积压熔断边界\n跨地域镜像同步在积压超过 120000 条消息时触发保护：暂停所有带 tier=noncore 标签的非核心 Topic 同步，释放跨境带宽。带 tier=core 标签的核心 Topic（如支付流水、账户变更）永不自动暂停，即使积压达到 50 万条也继续抢占带宽同步。\n\n## 镜像恢复与追赶操作\n故障恢复后不要一次性放开全部带宽，追赶同步的带宽上限配置为 240 MB/s。先恢复非核心 Topic 的同步确认链路稳定后再全速。\n\n```bash\n# 查看镜像积压，按 tier 分组确认被暂停的非核心 Topic\nzx-mirrorctl status --group-by tier --lag-threshold 120000\n# 恢复非核心 Topic 同步并限制追赶带宽为 240 MB/s\nzx-mirrorctl resume --selector tier=noncore --max-catchup-bandwidth 240MB/s\n# 确认积压清零后再恢复常态带宽配额\nzx-mirrorctl resume --selector tier=noncore --max-catchup-bandwidth 600MB/s\n```\n\n## 本地与冷分层保留配置\nZephralix 消息在本地磁盘保留 36 小时后自动转冷分层存储，总保留时长为 21 天（含本地 36 小时，不是额外再加 21 天）。超过 21 天的数据由后台清理器物理删除。\n\n```yaml\nretention:\n  local_tier_hours: 36\n  total_retention_days: 21\n  cold_tier_bucket: zx-cold-archive-main\nmirror:\n  lag_pause_threshold: 120000\n  noncore_label_selector: \"tier=noncore\"\n  core_label_selector: \"tier=core\"\n  catchup_bandwidth_cap_mbps: 240\n```\n\n## 分区扩缩容审批\n分区数变更统一由存储平台架构组林岚审批。常规扩容提前一个工作日提工单；线上突发流量需要紧急扩容时，允许值班负责人先执行扩容命令，但必须在执行完成后 2 小时内补齐审批单，并通知林岚本人确认分区键热点情况。"
+      },
+      {
+        "label": "s1_t07",
+        "scope": "workspace",
+        "topic": "nexaluma-sampling-and-alerts",
+        "content": "# Nexaluma 采样策略与 P1 告警处置手册\n\n## 尾部采样判定顺序\nNexaluma 默认尾部采样率为 12%，错误链路 100% 保留。采样器按固定顺序判定：先看是否为错误链路（是则 100% 保留），再看是否为慢请求——端到端耗时超过 2.5 秒（2500ms）的请求定义为慢请求，同样按 100% 采样保留，最后剩余的正常请求才按 12% 概率抽样。\n\n## 大促临时上调采样\n大促压测期间可通过策略 promo-burst 把临时采样率调到 0.30（30%）。该临时策略最长持续 2 小时（120 分钟），到期后系统自动回落到默认 12%，无需人工值守回改，防止忘记回退导致存储成本暴涨。\n\n```bash\n# 开启 promo-burst 临时采样策略：30% 采样率，120 分钟后自动过期\nnexalumactl trace-sampling set --policy promo-burst --rate 0.30 --ttl 120m\n# 检查当前生效策略与剩余有效时间\nnexalumactl trace-sampling current --show-ttl\n```\n\n## P1 告警升级链路\nP1 级告警首轮通知规则是直接电话呼叫当班 SRE 主值班（以轮值表主岗为准，不先发 IM 群消息等人回复）。若主值班 15 分钟未接听电话，系统自动升级呼叫值班经理；值班经理联系方式不在文档里硬编码，值班同学可通过内部接口 /api/v1/oncall/manager 查询当前当班人，避免人员调班后打错电话。\n\n```python\nimport requests\ndef current_manager_contact():\n    # 实时查询值班经理，禁止缓存超过 5 分钟\n    resp = requests.get(\"https://ops.internal.example/api/v1/oncall/manager\", timeout=5)\n    resp.raise_for_status()\n    return resp.json()[\"oncall_phone\"]\n```\n\n## 交接核对清单\n交接班时必须确认轮值表主岗电话能正常振铃，并用测试告警触发一次电话链路自检；若主值班在飞机或地铁上无信号，应提前在排班系统里换主岗，而不是依赖 15 分钟后的被动升级。"
+      },
+      {
+        "label": "s1_t08",
+        "scope": "workspace",
+        "topic": "nexaluma-error-codes-and-webhooks",
+        "content": "# Nexaluma 告警通知错误码与 Webhook 容灾规范\n\n## 通知渠道错误码对照\nNexaluma 告警通知模块有两类高频错误码需要区分处理。NV-4092 表示通知渠道被限流，属于可自动容灾的软故障：触发后系统自动切换备用 Webhook，并在 30 分钟后自动回切主 Webhook。NV-4010 表示 Webhook 签名密钥过期（signature_key_expired），属于安全凭据故障，系统绝不重试也不切换备用通道，而是直接告警安全组处理，防止未签名流量外发。\n\n## 自动容灾判定逻辑\n下面脚本对应线上 webhook-router 的处理分支，注意 NV-4010 与 NV-4092 的处理路径完全分离。\n\n```python\ndef handle_delivery_error(code):\n    if code == \"NV-4092\":\n        switch_webhook(target=\"/hooks/nexaluma-secondary\", revert_after_sec=1800)\n        schedule_revert(delay_sec=1800, target=\"/hooks/nexaluma-primary\")\n    elif code == \"NV-4010\":\n        page_security_team(reason=\"signature_key_expired\", error_code=code)\n        return {\"action\": \"halt_and_escalate_security\"}\n```\n\n## Webhook 签名与超时基线\n备用 Webhook 的超时设为 6 秒（主 Webhook 超时为 8 秒，备用更短以避免雪崩时协程堆积）。主 Webhook 路径为 /hooks/nexaluma-primary，备用路径为 /hooks/nexaluma-secondary，签名统一采用 HMAC-SHA256，结果放在请求头 X-Nexaluma-Signature。\n\n```yaml\nwebhooks:\n  primary:\n    path: /hooks/nexaluma-primary\n    timeout_seconds: 8\n  secondary:\n    path: /hooks/nexaluma-secondary\n    timeout_seconds: 6\nsigning:\n  algorithm: HMAC-SHA256\n  header_name: X-Nexaluma-Signature\nrevert_after_seconds: 1800\n```\n\n## 人工介入边界\n备用 Webhook 连续运行超过 60 分钟仍未收到回切事件时，值班同学不要手动强杀路由进程，先查告警队列里是否还有未消费完的 NV-4092 事件，确认限流窗口已过后再手动触发一次回切。"
+      },
+      {
+        "label": "s2_t01",
+        "scope": "workspace",
+        "topic": "orvellex-routing-failover",
+        "content": "# Orvellex 支付路由灰度与故障切换手册\n\n本手册只适用于 Orvellex 生产路由集群的灰度放量与跨通道切换。任何通道调整都必须先在变更单里写明目标商户分组、开始时间和回切负责人，禁止直接改内存路由表。当前线上主通道组名为 `primary-a`，备用通道组名为 `stable-b`，金丝雀实验通道组名为 `canary-c`。\n\n## 灰度权重与观察窗口\n金丝雀通道初始权重固定为 7%，影子流量对比窗口为 15 分钟。放量门槛是影子请求与主通道在业务状态码上的一致率不低于 99.6%，且金丝雀自身错误率与主通道差值小于 0.3%。满足条件后才允许按 7% -> 20% -> 45% -> 100% 阶梯放量，每一档至少观察 20 分钟。\n\n```yaml\nrouting:\n  laneWeights: { primary-a: 93, canary-c: 7 }\n  shadowCompareMinutes: 15\n  maxErrorDelta: 0.003\n  promotionSteps: [7, 20, 45, 100]\n  stepObserveMinutes: 20\n```\n\n## 熔断与兜底队列\n跨通道熔断解除后不会立刻全量恢复流量，而是先放行每秒 10 笔的探测流量。连续 5 次探测成功才允许回切到原通道，回切动作必须走脚本，不能手动改配置中心键值。若主备通道同时返回 `ORV-5031`，请求统一落入兜底队列 `orv-fallback-slowpath`，兜底消费端最大并发固定为 16。\n\n```bash\n/opt/orvellex/bin/probe-lane.sh --lane primary-a --count 5 --interval 2s\n/opt/orvellex/bin/switch-lane.sh --from canary-c --to stable-b --confirm OPX-ROLLBACK\nqueuectl stats --queue orv-fallback-slowpath --expect-max-inflight 16\n```\n\n## 值班协作与变更审计\n夜班变更窗口为 23:30 到次日 01:30（UTC+8）。窗口内做单通道权重调整时，必须由当班 SRE 与支付值班开发双人在变更单点击确认。若 10 分钟内出现三次人工回切，自动冻结该商户分组的路由变更 6 小时，并在审计记录里打上 `route-flap-lock` 标签。解冻只能由支付平台负责人唐屿操作，审计日志保留在 `/var/log/orvellex/route-audit.log`。"
+      },
+      {
+        "label": "s2_t02",
+        "scope": "workspace",
+        "topic": "orvellex-settlement-reconciliation",
+        "content": "# Orvellex 清结算对账与差错处置规范\n\n对账范围覆盖 Orvellex 全量支付单、退款单与手续费台账。日间小批次每两小时跑一次增量核对，日终全量核对在补偿任务之后启动。对账只读从库快照，禁止在业务主库上直接跑全表扫描。\n\n## 金额容差与差错码\n单笔金额差异容差为 0.03 元，币种精度转换导致的尾差在这一额度内自动归为汇兑舍入。差异文件统一写到 `/data/orvellex/recon/diff-YYYYMMDD.jsonl`。`ORV-6803` 表示渠道已清算而我方缺单，需要走补单脚本；`ORV-6811` 表示重复记账，必须先把重复分录标记为 `void_dup`，不能直接物理删除。\n\n```sql\nSELECT recon_id, amount_diff, error_code FROM orv_recon_diff WHERE status = 'open';\nUPDATE ledger_entries SET entry_state = 'void_dup', handled_by = 'recon-bot' WHERE entry_no = :dup_no;\n```\n\n## 补单与重放脚本\n补单脚本路径是 `/opt/orvellex/jobs/replay-settlement.py`，执行时必须带 `--date` 和 `--dry-run` 先预检。预检输出差异笔数与金额合计，人工核对无误后去掉 `--dry-run` 加 `--confirm-replay` 正式执行。单次脚本调用最多处理 5000 笔差异，超过就按 `shard_no` 分批跑，严禁用 `--force-all` 跳过分片。\n\n```bash\npython3 /opt/orvellex/jobs/replay-settlement.py --date 2027-01-02 --shard 3 --dry-run\npython3 /opt/orvellex/jobs/replay-settlement.py --date 2027-01-02 --shard 3 --confirm-replay\n```\n\n## 差错关闭条件\n差错单关闭必须同时满足：差额归零、资金流水号非空、复核人不为补单发起人。`ORV-6803` 补单完成后还要等下一轮增量核对通过才能关单，最短观察期为 2 小时。若同一商户连续三天出现 `ORV-6811`，财务运营值班人韩霁需暂停该商户的自动结算开关，直到拿到通道侧盖章的对账确认函。"
+      },
+      {
+        "label": "s2_t03",
+        "scope": "workspace",
+        "topic": "klyndorix-token-session-policy",
+        "content": "# Klyndorix 令牌校验与会话生命周期约定\n\nKlyndorix 的统一鉴权网关同时承担令牌 introspection 与本地签名验证。网关与认证服务之间允许的最大时钟偏移为 45 秒，超出偏移窗口签发的令牌一律按过期处理，错误码为 `KLN-1104`。客户端看到 `KLN-1104` 时应当刷新令牌后重放一次原请求，而不是立刻跳转登录页。\n\n## JWKS 与内省缓存\nJWKS 公钥集的定时刷新周期为 11 分钟，收到未知 `kid` 时可额外触发一次即时拉取，但同一实例 60 秒内最多拉取 3 次。introspection 结果在网关本地缓存 25 秒，因此账号被禁用后最坏仍可能在 25 秒内通过旧缓存校验。高敏接口必须传 `cache_control: bypass` 跳过本地缓存。\n\n```yaml\ntokenValidation:\n  clockSkewSeconds: 45\n  jwksRefreshMinutes: 11\n  jwksBurstPerMinute: 3\n  introspectionCacheSeconds: 25\n  audienceClaim: 'klyndorix-api'\n```\n\n## 错误码处理对照\n`KLN-1104` 代表签名或有效期不通过，`KLN-1109` 代表 audience 或 scope 不匹配。`KLN-1109` 不允许刷新令牌硬试，必须返回 403 并记录调用方 client_id。会话被踢出后，业务服务除了消费广播外，还要把本地内存会话表里的 `session_epoch` 加一，避免旧长连接继续复用。\n\n```bash\ncurl -s -X POST https://auth.internal.klyndorix/introspect -d token=$TOKEN -H 'Cache-Control: no-cache'\nklynctl session show --user u-8821 --explain-claim audience\nklynctl cache flush-introspection --reason KLN-1109-spike\n```\n\n## 排障检查顺序\n遇到大面积 401 时先查 NTP 偏移是否超过 45 秒，再看 JWKS 最近更新时间是否超过 11 分钟，最后才怀疑签名密钥泄露。只有在确认私钥泄露时才能轮换签名密钥并清空 introspection 缓存；单纯重启网关不会清除共享缓存节点上的条目。"
+      },
+      {
+        "label": "s2_t04",
+        "scope": "workspace",
+        "topic": "klyndorix-rbac-emergency-access",
+        "content": "# Klyndorix RBAC 模型与紧急破窗权限规范\n\nKlyndorix 的常规权限分三层：空间角色、资源策略、字段级脱敏规则。判定顺序是先拒绝后允许，显式 `deny` 优先级高于任何 `allow`。给岗位授权时只允许绑预定义角色模板，禁止把 `iam:*` 直接写进个人用户策略。\n\n## 紧急破窗角色\n线上事故破窗统一使用角色 `bg-incident-lead`，单次授权最长 50 分钟，到期自动回收且不可续期，需要继续处置必须重新开单。工单标题必须以 `INC-SEC-` 开头，并由值班安全工程师和业务主管双人批准。破窗期间产生的所有操作都要额外写入审计流 `audit.privileged.session`。\n\n```yaml\nbreakGlass:\n  role: bg-incident-lead\n  maxDurationMinutes: 50\n  renewable: false\n  ticketPrefix: 'INC-SEC-'\n  approvers: [duty-security, service-owner]\n  auditStream: audit.privileged.session\n```\n\n## 授权与回收命令\n紧急授权只准使用受控 CLI 工具 `/usr/local/sbin/klyn-breakglass`，工具会自动附带工单号和操作人身份，不接受匿名调用。回收操作可以单人立即执行，不需要等原审批人到场。若发现破窗账号执行了导出全量用户表动作，安全值班员有权先冻结对应令牌再补审计说明。\n\n```bash\n/usr/local/sbin/klyn-breakglass grant --role bg-incident-lead --ticket INC-SEC-2048 --ttl 50m --user chenmu\n/usr/local/sbin/klyn-breakglass revoke --ticket INC-SEC-2048 --all-grants\n/usr/local/sbin/klyn-breakglass audit-tail --ticket INC-SEC-2048\n```\n\n## 定期复核\n安全团队每月 5 号复核上一个月所有 `bg-incident-lead` 授权记录，重点检查是否存在非事故时段使用、审批人与被授权人相同、回收时间晚于 50 分钟三类异常。常规角色模板变更则要求提前两个工作日提交 PR 到 `policy-baseline` 仓库，合并前必须通过策略模拟测试。"
+      },
+      {
+        "label": "s2_t05",
+        "scope": "workspace",
+        "topic": "talveriq-message-archive-search",
+        "content": "# Talveriq 消息归档与全文检索运维笔记\n\nTalveriq 的消息检索采用热索引加冷归档两层结构。热数据保留 45 天，超过 45 天的消息正文转入冷归档桶 `talveriq-archive-cold`，热索引里只保留消息 ID、空间 ID 与时间戳的骨架记录。当前线上全文索引名是 `talveriq_msg_v9`，旧索引 `talveriq_msg_v8` 只用于回滚对比。\n\n## 索引重建与限速\n手动重建索引的单批拉取条数固定为 500 条，批间暂停 200ms。重建任务默认只占用 `search-worker` 池里一半线程；白天业务高峰时若 P95 检索延迟超过 900ms，应执行暂停命令而不是杀进程，因为直接杀进程会留下未提交的 segment。\n\n```bash\ntql-index rebuild --index talveriq_msg_v9 --batch-size 500 --pause-ms 200 --from-checkpoint\ntql-index pause --index talveriq_msg_v9 --graceful\ntql-index status --index talveriq_msg_v9 --show-checkpoint\n```\n\n## 归档读取与回灌\n用户搜索命中超过 45 天的骨架记录时，前端发起二次查询到 `talveriq-archive-cold`，单次回灌上限是 2000 条消息。回灌结果只进临时缓存，不直接写回热索引。运维需要导出某个空间归档数据时，必须用空间管理员工具生成带过期时间的只读凭据，凭据有效期 2 小时。\n\n```sql\nSELECT space_id, msg_id, archived_at FROM msg_skeleton WHERE archived_at < '2026-11-01' LIMIT 200;\nSELECT index_name, doc_count, last_rebuild_at FROM search_index_meta WHERE index_name = 'talveriq_msg_v9';\n```\n\n## 审计与合规导出\n审计日志本身不走消息热索引，独立保留 400 天。导出审计 CSV 时字段里包含操作者、目标对象、动作类型和来源 IP，文件加密密钥每天轮换一次。若导出任务排队超过 30 分钟，由数据平台值班人调整导出队列优先级，不允许业务方直接连库拷表。"
+      },
+      {
+        "label": "s2_t06",
+        "scope": "workspace",
+        "topic": "talveriq-space-webhook-governance",
+        "content": "# Talveriq 空间 Webhook 投递与安全约定\n\nTalveriq 空间向第三方插件推送事件时，请求头统一携带 `X-Talveriq-Signature` 和 `X-Talveriq-Timestamp`。签名算法为 HMAC-SHA256，对时间戳字符串与原始请求体拼接结果做摘要。接收端校验时间戳时允许的最大偏差是 240 秒，超过即视为重放风险并返回 401。\n\n## 超时重试与死信\n单次 webhook 投递超时为 9 秒。首次失败后最多重试 5 次，退避间隔依次为 1s、5s、15s、45s、120s。5 次重试仍失败的投递进入死信队列 `talveriq-wh-dead`，保留 14 天。死信消息不会自动无限重投，只能由空间管理员在控制台选择批次重放，重放时消息头会加上 `X-Talveriq-Replay: 1`。\n\n```yaml\nwebhookDelivery:\n  signatureHeader: X-Talveriq-Signature\n  timestampHeader: X-Talveriq-Timestamp\n  toleranceSeconds: 240\n  timeoutSeconds: 9\n  maxRetries: 5\n  backoffSeconds: [1, 5, 15, 45, 120]\n  deadLetterQueue: talveriq-wh-dead\n```\n\n## 签名验证示例\n下面脚本是给插件开发方参考的本地验签方式。注意必须先取原始 body 字节，不能先把 JSON 反序列化再序列化，否则字段顺序变化会导致验签失败。\n\n```python\nimport hmac, hashlib, time\ndef verify(raw_body, ts, sig, secret):\n    if abs(time.time() - int(ts)) > 240: return False\n    mac = hmac.new(secret.encode(), (ts + '.').encode() + raw_body, hashlib.sha256).hexdigest()\n    return hmac.compare_digest('sha256=' + mac, sig)\n```\n\n## 密钥轮换与限流\n空间管理员在控制台轮换 webhook 密钥后，旧密钥并行有效 24 小时，请求头 `X-Talveriq-Key-Version` 用来区分新旧密钥。单空间每秒最大投递速率默认限制在 80 个事件，超出部分进入平滑队列延迟发送，不直接丢弃。修改限流值超过 200/s 需要平台侧审批。"
+      },
+      {
+        "label": "s2_t07",
+        "scope": "workspace",
+        "topic": "mirenvale-ota-release-pipeline",
+        "content": "# Mirenvale 热更新灰度发布流水线\n\nMirenvale 热更新包按渠道分为 `internal`、`beta`、`prod` 三条线。`prod` 正式包签名密钥别名固定为 `mir-ota-prod-2026`，客户端低于 App 版本 `7.4.0` 时直接拒绝下发新热更新包。打包流水线产出的 manifest 必须带包哈希、最低运行版本和回滚目标版本三个字段，缺一不可发布。\n\n## 灰度比例与观察期\n`prod` 灰度比例依次为 5%、25%、100%。5% 阶段观察 40 分钟且无明显崩溃异常才能进入 25%，25% 阶段同样观察 40 分钟，全量前还要由发布经理在群里发确认消息。每日 22:00 至次日 02:00（UTC+8）为变更冻结窗口，`prod` 禁止启动新发布或推进灰度比例，但执行回滚不受冻结限制。\n\n```yaml\nchannel: prod\nstages:\n  - percent: 5\n    observeMinutes: 40\n  - percent: 25\n    observeMinutes: 40\n  - percent: 100\nminAppVersion: '7.4.0'\nkeyAlias: mir-ota-prod-2026\nfreezeWindow: '22:00-02:00'\n```\n\n## 暂停与回滚命令\n发现异常指标时优先执行暂停命令，暂停会保留当前已下载包的设备状态，不再向新设备推送。回滚只切回上一个已签名版本，流水线始终保留最近 3 个正式版本的签名包，禁止手工删除回滚目标包。\n\n```bash\n/opt/mirenvale/bin/otactl pause --channel prod --reason 'crash-spike-investigation'\n/opt/mirenvale/bin/otactl rollback --channel prod --to previous --sign-alias mir-ota-prod-2026\n/opt/mirenvale/bin/otactl status --channel prod --show-cohorts\n```\n\n## 客户端下载校验\n客户端下载完更新包后先在临时目录验签，验签通过再原子替换本地包目录。验签失败次数达到 3 次时清除该版本下载缓存并回退到内置兜底 bundle，同时上报事件 `ota_signature_mismatch`。弱网下断点续传的有效期为 6 小时，超过 6 小时重新拉取完整包。"
+      },
+      {
+        "label": "s2_t08",
+        "scope": "workspace",
+        "topic": "mirenvale-offline-storage-sync",
+        "content": "# Mirenvale 离线存储与多端同步实现约定\n\nMirenvale 本地离线库文件名固定为 `miren_local_v3.db`，运行在 WAL 模式。单个写事务最多包含 250 个操作，超出就按 250 切批提交；WAL 文件达到 4 MiB 时触发 checkpoint。同步引擎启动时先恢复未完成事务日志，再拉服务端增量游标，不能颠倒顺序。\n\n## 冲突合并策略\n不同数据集合采用不同冲突策略：用户资料集合 `profile` 发生冲突时采用 `server_version`（以服务端版本号高者为准）；草稿集合 `draft` 采用 `client_timestamp`（以客户端本地最后编辑毫秒时间戳较新者为准）。两条客户端时间戳完全相同时，比较设备 ID 字典序较大者胜出，保证确定性。\n\n```sql\nCREATE INDEX idx_sync_dirty ON sync_outbox(device_id, updated_at_ms) WHERE state = 'pending';\nPRAGMA journal_mode = WAL;\nPRAGMA wal_autocheckpoint = 1024;\n```\n\n## 合并代码示例\n同步 worker 在应用服务端变更前会先写 outbox 备份表，合并失败时整个批次回滚。下面伪代码展示冲突分支的判定顺序，不能对 `profile` 误用客户端时间戳，否则弱网设备会覆盖掉服务端刚审核过的实名资料。\n\n```python\ndef merge_record(kind, local, remote, device_id):\n    if kind == 'profile':\n        return remote if remote['version'] >= local['version'] else local\n    if kind == 'draft':\n        if local['ts_ms'] != remote['ts_ms']:\n            return local if local['ts_ms'] > remote['ts_ms'] else remote\n        return local if local['device_id'] > device_id else remote\n    raise ValueError('unknown collection: ' + kind)\n```\n\n## 本地密钥轮换\n本地数据库加密密钥每 30 天轮换一次，轮换流程是生成新密钥、后台增量重加密、校验页校验和、最后销毁旧密钥句柄。设备处于低电量模式（电量低于 20% 且未接电源）时推迟密钥轮换，最长推迟不超过 7 天。卸载重装后服务端只恢复已同步数据，纯本地未同步草稿不做云端找回承诺。"
+      },
+      {
+        "label": "s3_t01",
+        "scope": "workspace",
+        "topic": "ostravique-replay-recovery-runbook",
+        "content": "# Ostravique 流作业故障恢复与死信回放操作手册\n\n## 故障分级与恢复入口判断\n本手册适用于 Ostravique 实时计算集群的生产故障恢复，值班同学先根据控制面告警码分流：OST-5021 表示水位线停滞（watermark stall），优先检查乱序源和空闲分区是否未注入 idle 标记；OST-5034 表示状态后端校验和不一致，禁止原地热重启，必须走干净状态恢复；OST-5077 表示下游提交超时，先确认目标存储配额再重试。若只是单个算子线程死锁，优先从最近一次 savepoint 恢复而不是从最新 checkpoint 硬拉，因为 checkpoint 可能正处于半提交状态。\n\n## 从 Savepoint 恢复与水位线对齐\n执行 savepoint 后先记录 savepoint ID 与对应消费位点映射表，不要在恢复时跳过位点核对。恢复任务启动后进入对齐屏障（alignment barrier）阶段：要求全部输入分区的当前水位线重新追平到同一基准，且任意两个分区之间的水位线最大偏差收敛在 8 秒以内才允许打开下游输出闸门。追数据阶段必须限流，回放速率上限设为正常业务峰值的 1.8 倍，防止恢复期把下游特征库和实时大屏一起打垮；单批拉取固定为 2048 条记录。\n```yaml\nrecovery_profile:\n  trigger_code: OST-5034\n  use_savepoint: true\n  max_watermark_skew_sec: 8\n  replay_speed_factor: 1.8\n  fetch_batch_records: 2048\n  open_output_gate: after_watermark_aligned\n```\n\n## 死信队列回放操作与核验\n死信队列落盘根目录是 /var/lib/ostravique/dlq。回放统一使用运维工具 /opt/ostravique/bin/dlq-replay，不要使用临时脚本直接写主输出 topic。标准回放限速为每秒 12000 条消息，遇到下游写入延迟上升时自动按半速降档；回放前用 header 过滤掉重试次数不小于 6 的毒丸消息，单独隔离到 quarantine 目录。回放产物默认先写入带 -replayed 后缀的影子 topic，抽样核对 200 条业务主键幂等键后再合并回正式流。\n```bash\n/opt/ostravique/bin/dlq-replay \\\n  --dlq-dir /var/lib/ostravique/dlq \\\n  --job fin-risk-stream \\\n  --rate-limit 12000 \\\n  --max-header x-retry-count:6 \\\n  --target-suffix -replayed --dry-run=false\n```\n\n## 恢复后观察与复盘归档\n输出闸门打开后的前 15 分钟是观察窗口，值班人每 3 分钟记录一次输入 lag、算子 busy 占比和下游提交延迟。若 OST-5021 在恢复后 30 分钟内再次出现，直接升级给流平台二线负责人周牧，不要在一线重复做无意义的重启。故障单关闭前必须附上 savepoint ID、回放消息总量、隔离毒丸消息条数三份数据，复盘文档在 24 小时内上传到团队知识库对应月份目录。"
+      },
+      {
+        "label": "s3_t02",
+        "scope": "workspace",
+        "topic": "ostravique-backpressure-tuning-notes",
+        "content": "# Ostravique 反压与热点分区调优实战笔记\n\n## 指标口径与告警判定线\n反压定位先看算子 busy 占比而不是只看 CPU 利用率：连续 5 分钟 busyTimeMsPerSecond 超过 850（即 busy 占比大于 85%）才算有效反压，偶发 GC 尖刺不算。mailbox 积压告警线是单 task 超过 4096 条未处理事件。判断是否热点倾斜用 skew ratio，即最忙分区速率除以所有分区平均速率，比值大于 4.0 就进入热点排查流程。注意：连续 75 秒反压暂停上游消费是系统自动兜底保护，日常调优必须在触发该兜底之前把根因处理掉，绝不能靠调高兜底时间来掩盖问题。\n\n## 热点 key 拆分与两阶段聚合\n实时指标里最常见的倾斜是头部大客户或单一设备型号贡献了大量事件。处理方案是把高频聚合 key 拼上 0 到 31 号盐值桶打散成 32 个子桶，先在本地做局部预聚合，再按原始 key 做第二阶段全局汇总。启用两阶段聚合前必须确认算子状态 TTL 已显式设置，避免旧桶状态无限膨胀。\n```yaml\nhotkey_split:\n  enabled: true\n  salt_buckets: 32\n  trigger_skew_ratio: 4.0\n  state_ttl_minutes: 45\n  second_stage_parallelism: 48\n  buffer_bytes_per_task: 33554432\n```\n\n## 网络缓冲与背压传导排查\n跨节点 shuffle 默认网络缓冲池上限设为每 task 32 MB（33554432 字节）。如果下游全部健康但上游个别 subtask 长期 busy，检查是否是某一个网络连接被慢消费拖住：用运维诊断脚本抓取各 subtask 的 inPoolUsage 与 outPoolUsage，确认空闲缓冲不足 20% 且持续 3 个采样周期的 task 编号。调整并行度前先在预发集群用 1 小时影子流量回放验证，禁止直接在高峰期改生产并行度触发全量状态迁移。\n```bash\n/opt/ostravique/bin/backpressure-diag \\\n  --job order-enrich-v4 \\\n  --window 5m \\\n  --busy-threshold 0.85 \\\n  --skew-threshold 4.0 \\\n  --dump-top 12 --format json\n```\n\n## 变更回滚与交接要求\n任何盐值桶数量或并行度修改都要走灰度发布流程，观察至少 30 分钟无新增反压告警才算通过。交接班记录里写清楚当时的 skew ratio、buffer 使用峰值和兜底保护触发次数，下一班才能判断新出现的毛刺是流量自然增长还是上一次调优留下的隐患。"
+      },
+      {
+        "label": "s3_t03",
+        "scope": "workspace",
+        "topic": "praxelion-feature-onboarding-parity",
+        "content": "# Praxelion 新特征接入与离在线一致性验收规范\n\n## 命名规范、TTL 与注册材料\n所有特征统一命名为 feature_group.entity.feature 三段式，例如 device_risk.device.last_1h_fault_cnt。特征组离线表默认 TTL 为 7 天，确有长周期回溯需求的业务可在审批单中申请延长，但热数据覆盖上限不允许超过 30 天。提交注册单时必须附带：业务负责人、样本时间字段名、去重主键、空值填充策略和离线血缘 SQL 链接。审批走工作日的值班流，超时未审会按既定规则升级。\n\n## Point-in-time 正确性与离线关联 SQL\n离线训练样本生成最容易犯的错误是特征穿越：用标签产生之后才落库的特征去预测历史标签。编写训练样本 SQL 时，关联条件必须同时满足三个时间约束：特征事件时间 feature_event_ts 不晚于标签时间 label_ts，特征落库时间 feature_ingest_ts 不晚于样本快照截止时间 snapshot_cutoff_ts，并且特征分区日期落在回溯窗口内。下面是我们标准模板的核心写法：\n```sql\nSELECT s.sample_id, f.feature_value\nFROM label_snapshot s\nLEFT JOIN feature_group_daily f\n  ON s.entity_id = f.entity_id\n AND f.feature_event_ts <= s.label_ts\n AND f.feature_ingest_ts <= s.snapshot_cutoff_ts\nWHERE f.dt BETWEEN s.lookback_start_dt AND s.label_dt\nQUALIFY ROW_NUMBER() OVER (PARTITION BY s.sample_id ORDER BY f.feature_event_ts DESC) = 1;\n```\n\n## 离在线一致性验收与灰度放行\n新特征上线前必须跑 strict_parity_check，生产环境强制开启，不允许在审批单里临时关掉。抽验样本量为最近 3 天的 20 万条真实请求回放，数值型特征绝对偏差超过既定容忍度即视为不通过，错误码登记为 PRX-PARITY-017。除了数值偏差，还要比对空值率：线上与离线空值率差值绝对值超过 0.5% 时直接阻断灰度发布，即使均值看起来接近也不放行。\n```python\ndef check_parity(offline_rows, online_rows, tolerance=0.001):\n    diffs, null_oo, null_ol = [], 0, 0\n    for off, onl in zip(offline_rows, online_rows):\n        if off is None or onl is None:\n            null_oo += (off is None); null_ol += (onl is None)\n            continue\n        diff = abs(float(off) - float(onl))\n        if diff > tolerance:\n            raise ValueError(f\"PRX-PARITY-017 diff={diff}\")\n        diffs.append(diff)\n    return len(diffs)\n```\n\n## 归档与责任人\n验收报告保存在特征注册单附件中，包含 parity 抽验样本量、P99 计算耗时和空值率对比表。特征下线前需保留 14 天只读观察期，确认没有在线服务继续拉取后再清理离线调度任务。"
+      },
+      {
+        "label": "s3_t04",
+        "scope": "workspace",
+        "topic": "praxelion-serving-latency-postmortem",
+        "content": "# Praxelion 在线特征服务延迟毛刺与雪崩处置复盘\n\n## 背景与延迟预算拆解\n本次复盘源于结算前高峰期在线特征服务 P99 延迟一度冲到 27 ms，超过了既定 P99 预算。事后拆解 18 ms 预算发现：网关转发与序列化固定占掉约 3 ms，留给特征读取与合并的时间只有约 15 ms。连接池参数此前设置为最小 16、最大 128，早高峰冷启动扩容太慢；调整后固定为最小 64、最大 256，单分片读取超时设为 14 ms，给上层合并留出余量。\n\n## 对冲请求与重试纪律\n为了压掉尾部延迟，我们在主请求发出后第 9 ms 若仍未收到结果，就向健康副本发送对冲请求（hedged request），谁先返回有效结果就采纳谁并取消另一路。严禁在 18 ms 预算内做无限重试：客户端重试次数上限严格为 1 次，退避加 20% 随机抖动，避免故障分片上形成重试风暴。读取失败的错误计数按分钟窗口聚合，供值班看板核对。\n\n## 熔断阈值与降级白名单\n熔断器判定条件为 10 秒滑动窗口内错误或超时比例超过 30% 且样本量不少于 200 次，触发后熔断保持 20 秒再进入半开探测。熔断或超时后的降级策略分业务域：普通推荐、广告排序类特征允许回退到本地内存的旧缓存（stale cache），但旧缓存数据年龄最大不得超过 20 分钟，超过即返回默认值并打降级标记。特别注意：risk_control（风控）命名空间下的特征严禁回退到任何过期缓存，因为过期风控分会导致资损误判，必须直接返回明确错误码 PRX-STALE-403 由调用方走保守拦截逻辑。\n```python\ndef fetch_feature(key, budget_ms=18):\n    res = primary_get(key, timeout_ms=14)\n    if res is None:\n        res = hedge_get(key, after_ms=9, budget_ms=budget_ms)\n    if res is not None:\n        return res\n    if key.startswith(\"risk_control.\"):\n        raise FeatureUnavailable(\"PRX-STALE-403\")\n    return stale_cache_get(key, max_age_sec=1200)\n```\n\n## 值班止血命令与事后核对\n值班同学发现缓存命中率跌破 70% 且伴随冷启动回源抖动时，先执行预热脚本把热点 top 50000 个实体键灌入本地缓存，再检查是否需要重启异常实例。预热必须在非高峰或限流下执行，单实例预热速率不超过每秒 5000 个键。\n```bash\nprx-ctl cache warmup --top-keys 50000 --rate-limit 5000 --namespace recommend_\nprx-ctl cache status --namespace recommend_ --show-circuit-breaker\n```\n\n复盘确认本次毛刺的根因是冷启动连接池过小叠加无退避重试，并不是模型计算变慢。后续变更要求：连接池最小空闲连接数修改后必须压测观察两个早高峰才能固化。"
+      },
+      {
+        "label": "s3_t05",
+        "scope": "workspace",
+        "topic": "sylvarion-vibration-notch-tuning",
+        "content": "# Sylvarion 运动控制参数整定与振动抑制手册\n\n## 整定前的机械与电气检查\n在做任何增益调整之前，先确认减速机联轴器无松动、抱闸释放完成（抱闸打开信号稳定至少 120 ms）且负载惯量参数已按实际末端夹具更新。整定初期先把最大速度限制在额定值的 30%，并且一次只整定一根轴，严禁六根轴同时改增益后直接跑全轨迹。首次运动务必在仿真示教模式或低速空载模式下确认方向符号没有接反。\n\n## S 曲线与加加速度整定顺序\n参数整定顺序固定为：先确认电流环带宽无异常啸叫，再调速度环 Kp/Ki 使阶跃响应无明显超调，接着调位置环比例增益，最后收紧加加速度（jerk）约束。躯干与基座关节的默认加加速度上限按产品配置执行；对于腕部细轴 J4、J5、J6，由于谐波减速器扭转刚度较低，默认 jerk 上限要单独降额到 95 rad/s³，避免高速启停激起腕部扭转模态。\n\n## 陷波滤波器抑制结构共振\n当频谱分析仪（FFT 日志）显示末端加速度在 68 Hz 附近出现明显共振峰时，使用双二阶陷波器（notch filter）而不是盲目压低速度环增益。标准出厂推荐的一组初始陷波参数为：中心频率 68 Hz、陷波宽度（带宽）9 Hz、衰减深度 -18 dB。单轴最多串联 2 级陷波器，过多陷波会带来相位滞后，反而降低 10 Hz 附近的轨迹跟踪精度。\n```yaml\naxis_j4:\n  jerk_limit_rad_s3: 95\n  notch_filters:\n    - freq_hz: 68\n      bandwidth_hz: 9\n      depth_db: -18\n      order: biquad_2nd\n  settle_window_ms: 50\n```\n\n## 参数下发与扫频验证\n参数下发只通过控制器维护接口写入临时区，验证通过后才执行 persist 落盘到 EEPROM。下发脚本如下，注意每次写入后必须重新读取回校验：\n```python\nimport sylvarion_sdk as syl\nctl = syl.Controller.connect(\"192.168.40.17\", timeout_s=2.0)\naxis = \"J4\"\nctl.motion.set_scurve_jerk(axis, 95)\nctl.motion.add_notch(axis, 68, 9, -18)\nreport = ctl.diag.sweep(axis, fmin=10, fmax=120, amp_pct=5)\nassert report.peak_velocity_error_pct < 3.0, report\nctl.motion.persist(axis)\n```\n\n## 验收判据\n验收必须同时满足：正弦跟踪最大位置误差小于 0.4 mrad、阶跃稳定时间小于 90 ms、末端加速度计振动 RMS 小于 1.2 mm/s。若抖动只在高速段出现，优先检查 jerk 上限是否触顶饱和，而不是继续加位置环增益。"
+      },
+      {
+        "label": "s3_t06",
+        "scope": "workspace",
+        "topic": "sylvarion-safety-interlock-sop",
+        "content": "# Sylvarion 安全联锁与现场异常处置 SOP\n\n## 安全回路硬件边界与急停释放\n安全扭矩关断（STO）走的是双通道独立硬件安全继电器，不经过上层实时控制软件。软件侧承诺的急停后安全扭矩释放时限是配置基线中的硬指标，现场绝对禁止用短接线或屏蔽继电器的方式绕过门锁与光栅。每次急停解除后，驱动器重新上使能前必须满足 60 秒安全冷却计时，并确认所有轴的静态位置偏差未超出 5 mrad，否则视为可能存在机械卡死或外力碰撞。\n\n## 常见现场错误码处置口径\nE-HOME-409 代表回零基准点搜索冲突（常见于零点挡块重复触发或绝对编码器多圈数据跳变），处理纪律是严格禁止自动重试回零：立即锁定驱动器，防止二次撞击挡块，并通知现场安全员韩芮到场复核机械零点。E-SAFE-112 表示安全光栅或安全门被遮挡触发联锁停机，现场人员确认危险区域无人并撤离工装后，在控制柜钥匙开关上执行手动复位，不允许在 HMI 上远程强清。E-COM-307 表示实时控制总线同步报文丢失，当连续丢失同步报文达到 5 个控制周期时判定严重通信故障并切断运动使能；排查顺序为电缆屏蔽层接地、交换机端口 CRC 误码计数、末端从站时钟漂移。\n\n## 现场日志导出与证据固定\n复位任何报警之前先导出故障前后 30 秒的环形缓冲区日志与总线统计，日志默认保存在控制器本地 /opt/sylvarion/logs/ 目录下。下面的采集脚本会同时拉取驱动器故障码快照和最近 200 个周期的同步抖动记录，打包上传到运维审计服务器：\n```bash\n/opt/sylvarion/bin/syl-diag-bundle \\\n  --controller 192.168.40.17 \\\n  --pre-sec 30 --post-sec 30 \\\n  --include-bus-jitter --include-safety-relay \\\n  --output /tmp/syl-incident-$(date +%Y%m%d-%H%M%S).tar.zst\n```\n\n## 双人确认复位与授权流程\n涉及回零类锁定或 STO 触发后的恢复，必须走双人确认（four-eyes principle）电子授权流，不允许单人既做操作又做审批。授权单中必须包含两个不同角色的签名：现场安全负责人（role=safety_officer）与生产工艺负责人（role=process_owner），且两张签名的时间间隔不得超过 10 分钟，否则授权单自动作废需要重新发起。\n```yaml\nreset_authorization:\n  required_roles: [safety_officer, process_owner]\n  max_signature_gap_min: 10\n  cooldown_after_estop_sec: 60\n  allow_auto_retry_e_home_409: false\n  evidence_bundle: /opt/sylvarion/logs/\n```\n\n## 常见误操作提醒\n夜班最常见的问题是清洁机器人围绕底座作业时光栅误触发，操作工为赶产量直接在 HMI 上连续点击“屏蔽区域”。安全规程明确禁止永久屏蔽光栅区域，临时旁路（muting）只允许在物料输送门打开的限定行程内生效，且单次 muting 最长不得超过 8 秒。"
+      },
+      {
+        "label": "s3_t07",
+        "scope": "workspace",
+        "topic": "drevanix-ota-canary-rollback",
+        "content": "# Drevanix 边缘网关灰度 OTA 与回滚现场手册\n\n## 灰度批次、浸泡时间与准入门槛\nOTA 固件推送分三档灰度：第一批 5% 设备，第二批 25%，最后全量 100%。每一批放量之后必须完成 40 分钟的浸泡观察（soak time），期间无新增 P0 告警且 OTA 成功率达到 99% 以上才能推进下一档。单台设备进入升级前有两项硬性环境门槛：如果未接市电，电池电量 SOC 必须大于等于 30%；同时上行链路无线信号 RSRP 必须优于 -105 dBm，信号太弱的站点强行推送大包极易中途断传。设备剩余可用闪存空间必须大于固件镜像大小的 2.5 倍。\n\n## 升级下发与状态监控命令\n所有灰度指令通过统一运维 CLI 下发，命令会先把镜像签名写入目标分区的 metadata 区再触发静默下载，不允许直接 scp 覆盖运行分区。查看批次进度时使用 watch 模式观察心跳与版本号切换：\n```bash\ndrotctl ota push --ring canary-5pct --package /srv/images/drevanix-4.8.2.bin \\\n  --soak-min 40 --min-soc 30 --min-rsrp -105 \\\n  --rollback-policy strict-field-v3 --confirm-tag field-ops\ndrotctl ota status --ring canary-5pct --watch --interval 15s\n```\n\n## 自动回滚条件与专项错误码\n新固件首次启动后的早期观察窗是判断是否变砖的关键期：满足既定心跳超时或启动崩溃次数条件时引导加载器（bootloader）会自动切回上一可启动分区。除通用回滚条件外，两个现场高频错误码要分开处理：错误码 DRV-4291 表示新固件网络协议栈自检失败，处理方式是自动回退到上一个长期支持版（LTS）固件分区，并把该设备的远程升级通道冻结 24 小时，防止云端调度器反复把它拉进升级死循环；错误码 DRV-4102 表示镜像数字签名验签失败，此时严禁运维使用 --skip-verify 之类的参数绕过验签强刷，正确动作是校验包哈希、清理损坏的下载缓存并重新走签名仓库拉取完整包。\n```yaml\nrollback_policy: strict-field-v3\nsoak_minutes: 40\nmin_soc_percent: 30\nmin_rsrp_dbm: -105\nsignature_check:\n  allow_skip_verify: false\n  on_fail_code: DRV-4102\n  action: purge_cache_and_refetch\ncatchup_window: \"02:00-05:00 local\"\n```\n\n## 离线设备补刷窗口\n野外部分网关因运营商基站夜间维护会错过首批升级，未升级设备不手动强推，统一放入本地时间每天 02:00 到 05:00 的补刷窗口（catch-up window）重试。补刷失败超过 3 次的设备进入现场维护清单，由片区工程师携带串口线到场处理。"
+      },
+      {
+        "label": "s3_t08",
+        "scope": "workspace",
+        "topic": "drevanix-power-cache-field-notes",
+        "content": "# Drevanix 野外低功耗节点供电与离线缓存维护笔记\n\n## 供电结构、休眠策略与低温充电\n野外站点普遍采用 20W 太阳能板加磷酸铁锂电池包供电，控制板通过 MPPT 控制器管理充电。传感节点平时大部分时间处于休眠状态，默认唤醒周期与低电量拉长策略以系统配置事实为准；现场维护时特别注意：当电芯温度低于 0 摄氏度时，充电管理芯片会硬件禁止大电流充电，只保留微弱的涓流维护，这是为了防止低温锂析出而不是固件故障，排查时不要误判为太阳能板损坏。\n\n## 三级数据优先级与 4 GB 环形存储\n离线缓存目录位于 /var/lib/drevanix/cache，文件系统挂载必须开启 noatime 以减少不必要的写放大。缓存写满时的淘汰顺序严格按数据等级执行：P0 是安全告警、设备故障码和开关机事件，任何情况下都不参与自动淘汰，磁盘不足时宁可阻塞普通上传也要保住 P0；P1 是 15 分钟粒度统计聚合值，当磁盘占用超过 92% 时才允许开始裁剪最旧的 P1 分片；P2 是普通原始高频遥测采样，一旦 4 GB 环形空间写满，第一时间被覆盖和丢弃的就是 P2。绝对不要把缓存目录改到 tmpfs 内存盘上，野外节点掉电重启后内存缓存会全部丢失。\n```python\ndef evict_for_space(cache_root, disk_used_pct):\n    if disk_used_pct < 92:\n        evict_oldest(\"P2\", protect=False)\n        return\n    evict_oldest(\"P1\", protect=False)\n    assert_ring_intact(cache_root, protected_tiers=[\"P0\"])\n```\n\n## 时间同步与断网补传格式\n节点本地时钟采用 GNSS PPS 秒脉冲配合 RTC 晶振守时。如果基站或卫星信号丢失导致本机时钟与标准时间差值绝对值超过 800 ms，节点会在补传数据包头中强制打上 clock_uncertain=true 标记，后端特征侧看到该标记时会走宽窗口去重。离线攒下的数据在上传时采用 gzip 压缩并切成 64 KB 小块逐块确认，每块带单调递增的块序号，网关重启后从未确认的最后一块继续断点续传。\n```bash\n# 现场巡检：查看缓存水位、P0 占用和当前时钟漂移（毫秒）\ndrov-cache stat --dir /var/lib/drevanix/cache --tiers P0,P1,P2\ndrov-clock status --source gnss-pps --max-drift-ms 800\n```\n\n## 雨季与极寒巡检清单\n每年汛期前巡检要额外检查太阳能板接线盒密封胶圈与缓存盘坏块率；当预测未来连续 5 天阴雨时，运维平台可远程下发节能预案，把非告警类传感采样频率临时减半，优先保住电池 SOC 不跌破保护线。"
+      }
+    ],
+    "standingDocs": [],
+    "raws": [],
+    "digests": []
+  },
+  "positives": [
+    {
+      "id": "s1_p01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "昨天下午部门群里还在讨论季度团建到底是去周边古镇住民宿还是组织大家去打羽毛球，行政催着今天下午五点前接龙统计人数，前台也插话说有快递到了要下去拿。这些跟运维配置无关，我打字打在一起是怕漏掉上下文，团建那段你直接忽略。昨晚 22 点值班群里一直在刷 Veylonis 边缘入口 502 的消息，前端同学以为是他们发版引起的，后端又在查数据库慢查询，折腾了快一个小时才发现是上游 DNS 解析抽风。当时临时把流量切到了静态兜底，今天早上准备切回去了。另外插一句，行政刚在群里通知下周工位调整，跟这没关系不用管。我想跟你确认一下手册里定的规矩：从静态兜底切回动态路由之前，健康检查要连续多少次返回 200 才算具备回切条件？而且为了防止刚切回去又抖回来，两次回切之间要求至少间隔多少分钟的冷却期？顺便把兜底路由配置文件 routes.json 在服务器的完整路径也发我一下，我核对下快照目录有没有备份对。",
+      "expectedLabels": [
+        "s1_t01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "上午技术评审会刚开完，会上还有人在争论下个季度要不要把网关日志全改成 JSON 格式、按钮颜色统一成深蓝还是浅灰，扯了快一小时没结论。这些闲话跟下面要问的配置无关，麻烦你过滤一下。合作方那边今天下午又打电话过来抱怨回调收不到响应，说他们支付对账系统和普通订单通知走的是同一个出口 IP，希望我们全部给放宽超时。我记得我们之前定过规矩，不能随便把所有第三方回调超时都拉长，只有特定路径有白名单待遇。现在后台监控平台那边也弹了几条提示，不过先不用管它。你帮我查一下咱们之前存的那篇回调治理规范：支付对账类白名单路径具体是哪个 URL 路径，它的超时从默认的 4.5 秒放宽到了多少毫秒？另外如果遇到后端连续报错把熔断器打开了，熔断持续多少秒或者多少毫秒后进入半开状态，每次半开只放行几个探测请求？400 和 409 这种状态码到底重不重试？",
+      "expectedLabels": [
+        "s1_t02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "昨晚半夜监控系统其实就发过两条容量预警邮件，只是值班同学没及时看到，今早交接班才被人翻出来。旁边采购还在问要不要趁年底多买几块备用固态硬盘，让我们给型号清单，这块先放放。早上巡检发现 Quorvanta 有个存储节点的磁盘报警了，业务方在群里问为什么突然写不进去数据，还说昨晚跑完批处理任务后空间应该已经释放了一部分。我跟他说这是触发了只读保护，不是硬盘坏了。他接着问那是不是只要磁盘占用一低于阈值就马上能写、要不要他手动重启一下挂载服务。我记得我们为了防抖动专门做了回差设计，跟直接降回阈值以下就恢复不一样。麻烦帮我确认一下操作手册里的细节：达到 88% 触发只读之后，具体要清理到百分之多少以下、并且连续稳定多少分钟才会恢复读写？如果走手动解除命令 qvctl volume clear-protection，参数 force-window 推荐的秒数是多少、传太小会报什么错误码？",
+      "expectedLabels": [
+        "s1_t03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "这周办公室杂事特别多，先是新人入职找 IT 排队领电脑，又是财务催着把上季度差旅发票贴好交上去，拖到周五下午才开始整安全审计的材料。上面这些琐事忽略即可。信息安全部这个月来做例行合规审计，抽到了我们 Quorvanta 的卷加密这块，问了一堆关于主密钥生命周期的问题。我翻了下工单系统只看到上个月换过一次密钥，具体的轮换周期、时间窗口还有旧密钥怎么处理都不敢凭印象乱说，怕写错审计材料。另外他们还想看我们五副本在三机架之间到底是怎么落盘的，问有没有明确的标签键名可以给他们写进检查脚本。你先帮我把专题文档里这几项核对出来：卷加密主密钥轮换周期是多少天、固定执行的 UTC 时间窗口是哪段？轮换之后旧密钥额外保留多少小时、保留期间主要用来解密什么数据？还有机架拓扑标签的完整 label key 叫什么？",
+      "expectedLabels": [
+        "s1_t04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "午休刚结束桌上就堆了一堆事，行政发通知说下午三点全员去楼下参加消防演习，走到一半业务方又打电话催我们回工位处理问题，说演习先请假。演习那段跟技术无关，不用管。下午业务方找过来说他们有个订单 Topic 的消费者一直消费异常，还问我们死信消息存哪儿去了、能不能直接一把全量重放回去。我让他们先别急着重放，万一原分区路由信息丢了会打到错误分区上。除了这个事，仓库管理员刚才还发来消息说地下一层机房的空调温度有点高，让我们注意机柜进风温度，这个我晚点再回他。你先帮我查一下 Zephralix 死信队列排障指南里的具体规定：死信 Topic 在原 Topic 名后面加的后缀是什么？死信消息默认保留多少天？重放前必须检查哪个消息头（header 名）来确认原分区路由？还有批量重放限速是多少条每秒，怕把刚恢复的消费者又打垮。",
+      "expectedLabels": [
+        "s1_t05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "前天晚上的内部技术培训还在讲跨境网络延迟优化，讲师讲了一堆光缆物理路由和运营商选路理论，没想到第三天就真碰上实战了。刚才楼下咖啡机坏了行政还在群里报修，跟咱们这事没关系。跨境专线那边凌晨反馈说运营商链路在割接，让我们提前做好流量降级的心理准备。我们担心割接期间 Zephralix 跨地域镜像会大量积压，把核心交易的数据同步也拖慢。运维群里有人提议要不直接把镜像任务全停了，等专线修好再手动开，我觉得一刀切不可取，核心支付流水不能停。等会儿我先去开个视频会议，大概半小时后回来处理。趁现在你先帮我把跨地域镜像与冷分层策略文档里的准确规则找出来：积压超过多少条会暂停非核心 Topic？带什么标签的核心 Topic 是永不自动暂停的？故障恢复后追赶同步的带宽上限设为多少 MB/s，是不是恢复后要立刻放开到 600 MB/s？",
+      "expectedLabels": [
+        "s1_t06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "这个月预算评审刚开完，财务对存储成本卡得特别严，说要是再有团队压测完忘了关临时采样导致超支就直接扣部门预算，大家听得都挺紧张的。预算会那段背景你了解就行，重点看后面的问题。下周要做大促全链路压测，性能测试组想让链路追踪多采一点数据好分析火焰图，但上次压测完忘了把采样率调回来，结果月末存储账单超了一截，被财务追着问。所以这次我们想提前把自动过期机制搞清楚，省得压测完再背锅。刚才还有同事问慢请求的定义，说有的接口平时几十毫秒，一到大促就卡到两三秒，这种能不能保证都采下来？麻烦帮我看一下 Nexaluma 采样与告警手册：慢请求的耗时阈值是多少秒、慢请求是不是 100% 采样？大促临时上调采样率的策略名叫什么、可以调到多少比例、最长持续多少分钟后自动回落？把对应的 nexalumactl 命令里的关键参数也一并告诉我。",
+      "expectedLabels": [
+        "s1_t07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "今天一早刚坐下就看到研发群九十九加未读，一半人在问昨晚发版怎么把报表导出搞慢了，另一半在讨论中午点哪家外卖拼单便宜。这些聊天记录我一块儿贴过来了，外卖那段忽略掉。昨晚值班的时候 Nexaluma 的通知渠道报了一次错，新来的同学看到错误码就慌了，直接手动重启了路由服务，还把备用通道也重启了一遍，结果告警延迟了好几分钟。今天晨会技术负责人让我们把错误码处置边界再复习一遍，免得下次又乱动手。另外人事那边发了新的值班补贴申请表，这个跟技术无关我待会儿自己填。你帮我查一下 Webhook 容灾规范专题：NV-4010 这个错误码代表什么意思，触发之后系统会不会重试或者切备用 Webhook，正确动作是什么？另外备用 Webhook 的超时是多少秒、主 Webhook 超时又是多少秒，请求头里放签名的 header_name 准确拼写是什么？",
+      "expectedLabels": [
+        "s1_t08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p09",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "咱们第三方网关回调超时一般配多少秒？上次跟合作方联调他们老说超时，我想确认下 Veylonis 这边当前存的默认值是多少。",
+      "expectedLabels": [
+        "s1_f01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p10",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果第三方风控接口连续报 5xx，我们 Veylonis 这边的路由熔断器一般是连续失败多少次就会把路由熔断掉？",
+      "expectedLabels": [
+        "s1_f02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p11",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方流量入口那边说要配合我们做灰度验证，咱们 Veylonis 金丝雀一开始通常放多少比例的流量？",
+      "expectedLabels": [
+        "s1_f03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p12",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果第三方归档服务反馈写入慢，假设存储节点压力也很大，Quorvanta 磁盘使用率通常到多少百分比就会触发只读保护？",
+      "expectedLabels": [
+        "s1_f07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p13",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "假设第三方物流平台高峰期大量重复推单导致下游处理报错，Zephralix 一般投递失败多少次会把消息扔进死信队列？",
+      "expectedLabels": [
+        "s1_f09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p14",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方审计团队来问咱们的链路追踪数据留存策略，Nexaluma 平时默认的尾部采样率一般是多少？",
+      "expectedLabels": [
+        "s1_f13"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p15",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果第三方监控探针收不到我们节点的心跳上报，Nexaluma 通常要连续失联多少秒才会触发节点失联告警？",
+      "expectedLabels": [
+        "s1_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p16",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "跟第三方 DNS 服务商联调时发现解析不稳，假设真发生上游 DNS 故障，Veylonis 一般会打开哪个静态兜底开关、参数值是什么？",
+      "expectedLabels": [
+        "s1_f20"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p17",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "For Quorvanta volume snapshots, how many days do we retain them and what is the maximum number of snapshots kept per volume?",
+      "expectedLabels": [
+        "s1_f05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p18",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "When Zephralix consumer groups keep rebalancing in prod, what session timeout and heartbeat interval did we settle on?",
+      "expectedLabels": [
+        "s1_f10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p19",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Who needs to approve a partition count increase on Zephralix, and how soon must the ticket be filed after an emergency expansion?",
+      "expectedLabels": [
+        "s1_f22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p20",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Which local filesystem directory does Veylonis use to store its management-plane configuration snapshots?",
+      "expectedLabels": [
+        "s1_f16"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p21",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Under Nexaluma alert escalation rules, how long can a P1 call ring unanswered by the primary on-call SRE before it escalates to the duty manager?",
+      "expectedLabels": [
+        "s1_f15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p22",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "咱们镜像数据往隔壁地域传的时候要是堵得厉害，Zephralix 大概堆到啥规模会先掐掉不重要的同步？",
+      "expectedLabels": [
+        "s1_f18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p23",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Quorvanta 给数据卷加密的那把总钥匙，隔多久会自己换一把新的？",
+      "expectedLabels": [
+        "s1_f21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p24",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Nexaluma 要是蹦出个 NV-4092 报错，值班同学不用动手的话系统自己会怎么处理、过一阵子会不会自己切回来？",
+      "expectedLabels": [
+        "s1_f19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p25",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Veylonis 金丝雀一开始切多少比例的流量？另外路由熔断器连续收到多少次 5xx 会触发熔断？",
+      "expectedLabels": [
+        "s1_f03",
+        "s1_f02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p26",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Quorvanta 卷快照保留多少天、单个卷最多留几个快照？顺便问下磁盘用到多少水位会进只读保护。",
+      "expectedLabels": [
+        "s1_f05",
+        "s1_f07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p27",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Zephralix 死信队列是消息投递失败满几次进的？还有消费者组的 session.timeout.ms 和心跳间隔分别配的多少？",
+      "expectedLabels": [
+        "s1_f09",
+        "s1_f10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p28",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Nexaluma 默认尾部采样率是多少？另外 P1 级告警第一轮打给谁、多久不接会升级值班经理？",
+      "expectedLabels": [
+        "s1_f13",
+        "s1_f15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p29",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Veylonis 管理平面的配置快照存在服务器哪个目录下？Zephralix 分区数变更又归谁审批？",
+      "expectedLabels": [
+        "s1_f16",
+        "s1_f22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p30",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Quorvanta 挂载守护进程用什么专用系统账户运行、数据根目录在哪？还有卷加密主密钥多久自动轮换一次？",
+      "expectedLabels": [
+        "s1_f17",
+        "s1_f21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p31",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Zephralix 生产者的 linger.ms 和 batch.size 各配了多少？跨地域镜像积压多少条消息会停掉非核心 Topic 同步？",
+      "expectedLabels": [
+        "s1_f12",
+        "s1_f18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p32",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Veylonis 跨可用区重试最多几次、初始退避多久？Zephralix 消息在本地磁盘留多久后转冷分层？",
+      "expectedLabels": [
+        "s1_f04",
+        "s1_f11"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p33",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Quorvanta 后台数据重建带宽平时上限多少、业务高峰降到多少？Nexaluma 节点失联告警判定窗口是多少秒？",
+      "expectedLabels": [
+        "s1_f08",
+        "s1_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p34",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "帮我确认三件事：Veylonis 第三方回调默认超时几秒、Quorvanta 总副本数是多少且至少要跨几个机架，以及 Nexaluma 遇到 NV-4092 切到备用 Webhook 后多少分钟自动回切。",
+      "expectedLabels": [
+        "s1_f01",
+        "s1_f06",
+        "s1_f19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p35",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "确认一下 Zephralix 这几项：失败几次进死信、消息总保留多少天，还有紧急扩容后补审批单的时限是几小时？",
+      "expectedLabels": [
+        "s1_f09",
+        "s1_f11",
+        "s1_f22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_p36",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Nexaluma 节点连续多少秒没心跳算失联？Veylonis 配置快照存放目录在哪？顺便确认下 Quorvanta 守护进程的运行账户名。",
+      "expectedLabels": [
+        "s1_f14",
+        "s1_f16",
+        "s1_f17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Orvellex 支付路由现在单通道最多重试几次、退避怎么排？另外金丝雀通道初始权重配的是百分之几？",
+      "expectedLabels": [
+        "s2_f01",
+        "s2_t01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "想问下 Orvellex 两件事：跨通道熔断是失败率达到多少、样本多少才触发，熔断多久？还有对账补偿批任务每天几点跑、锁超时多久？",
+      "expectedLabels": [
+        "s2_f02",
+        "s2_f03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Klyndorix 的访问令牌和刷新令牌分别活多久？另外同一账号 15 分钟内输错密码几次会锁、锁多长时间？",
+      "expectedLabels": [
+        "s2_f06",
+        "s2_f09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "帮我确认 Klyndorix 两个权限规则：高危权限审批单超过 45 分钟没批会升级给谁、之后多久作废？紧急破窗角色的最长授权时长又是多少？",
+      "expectedLabels": [
+        "s2_f07",
+        "s2_t04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Talveriq 普通成员发出去的消息几分钟后就不能撤了，审计日志留多久？顺带问下跨空间邀请链接默认是什么角色、有效期多长？",
+      "expectedLabels": [
+        "s2_f11",
+        "s2_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Talveriq 大文件多大开始走分片上传、分片大小和单文件并发是多少？另外全文索引积压到多少会触发重建？",
+      "expectedLabels": [
+        "s2_f12",
+        "s2_f15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Mirenvale 离线包在什么网络下会自动预下载，蜂窝网超过多大要确认？还有低端机可用内存低于多少会降级 RGB565？",
+      "expectedLabels": [
+        "s2_f16",
+        "s2_f20"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Mirenvale 热更新自动回滚的崩溃率阈值和样本条件是什么？prod 灰度各阶段的比例和每档观察时长又是怎么定的？",
+      "expectedLabels": [
+        "s2_f18",
+        "s2_t07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p09",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent",
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "For Orvellex, how many OPX-4197 errors within 15 minutes trigger an alert, where does it get sent, and who gets paged? Also, above what single-refund amount is dual approval required?",
+      "expectedLabels": [
+        "s2_f04",
+        "s2_f21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p10",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent",
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Which broadcast topic and consumer group does Klyndorix use for session revocation, and what clock skew tolerance and introspection cache TTL are configured in the token service?",
+      "expectedLabels": [
+        "s2_f10",
+        "s2_t03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p11",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent",
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "In Mirenvale, what config key holds the deep-link host allowlist and what is its cache TTL? Also, where are crash symbol files uploaded and how many days are they retained?",
+      "expectedLabels": [
+        "s2_f19",
+        "s2_f17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p12",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "multi_intent",
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "For Talveriq, what's the webhook timestamp tolerance and max retry count from our runbook, and during what hours is the weekly-report bot muted on weekdays?",
+      "expectedLabels": [
+        "s2_t06",
+        "s2_f13"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p13",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "What's the per-payment ceiling in Orvellex sandbox, and which error code is returned when a sandbox charge goes above it?",
+      "expectedLabels": [
+        "s2_f05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p14",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Where does Klyndorix keep its mTLS certificates on disk, and how far ahead of expiry does automatic rotation kick in?",
+      "expectedLabels": [
+        "s2_f08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p15",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "For Talveriq cross-space invite links, what's the default role and how many times can a single link be accepted at most?",
+      "expectedLabels": [
+        "s2_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p16",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "In Mirenvale's offline storage notes, what's the local SQLite database filename and the maximum number of operations allowed inside one transaction?",
+      "expectedLabels": [
+        "s2_t08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p17",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方身份源接入 Klyndorix 时，回调超时我们当前配的是多少秒？最多允许跟随几次重定向？",
+      "expectedLabels": [
+        "s2_f22"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p18",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果第三方回调网关连续超时，Orvellex 跨通道熔断一般按什么失败率和最小样本量触发？",
+      "expectedLabels": [
+        "s2_f02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p19",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方应用接入 Klyndorix 做单点踢出时，一般订阅哪个广播 topic、用哪个消费者组？",
+      "expectedLabels": [
+        "s2_f10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p20",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果第三方协作插件接收 Talveriq 空间的 webhook 推送，超时时间和重试次数一般按哪套约定执行？",
+      "expectedLabels": [
+        "s2_t06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p21",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [],
+      "prompt": "Orvellex 对账时单笔金额差多少算正常容差？出现 ORV-6811 重复记账应该把分录状态改成什么？",
+      "expectedLabels": [
+        "s2_t02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p22",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [],
+      "prompt": "Talveriq 消息热数据保留多少天后转归档？冷归档桶名和当前线上全文索引名分别叫什么？",
+      "expectedLabels": [
+        "s2_t05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p23",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [],
+      "prompt": "Orvellex 主备通道同时返回 ORV-5031 时会落到哪个兜底队列？兜底消费端最大并发限制在多少？",
+      "expectedLabels": [
+        "s2_t01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p24",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [],
+      "prompt": "Mirenvale 热更新 prod 正式包用的签名密钥别名是什么？低于哪个 App 版本会拒绝下发？",
+      "expectedLabels": [
+        "s2_t07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p25",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "昨晚 Orvellex 夜班变更快把我折腾坏了，先是运营问能不能临时把灰度再往上提一档，接着另一个同事说他看到控制台里金丝雀权重好像是手动填的，我跟他解释了半天要走变更单和双人确认。凌晨一点多又有人来问回切流程，说是不是把配置中心里的权重改回去就行，我怕他乱动线上路由，专门把发布群里贴的脚本路径翻出来。还有一个细节我也拿不准了：按咱们现在的路由手册，金丝雀通道影子流量对比窗口到底规定多少分钟？回切前要求的连续探测成功次数和兜底队列最大消费并发分别是多少？麻烦按手册里的说法给我对一下。中午吃饭的时候大家还在复盘这件事，说以后跨班组沟通不能只靠群语音，因为实习同学根本听不到背景。下午三点监控又报了一次瞬时抖动，持续了不到两分钟就自己恢复了，结果运营误以为又要回滚，连着打了三个电话过来确认。值班群里还插进来两条关于新商户联调排期的消息，把真正的技术结论冲到了几十条之前。晚上交接班时白班同事特意交代，回切动作千万别手动点配置中心，因为他们上周就见过有人改了一半忘了另一半。先帮我核一下这三个数，别的先不用展开。",
+      "expectedLabels": [
+        "s2_t01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p26",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "财务那边早上发了张截图过来，说 Orvellex 昨天日终对账又冒出一批差错，群里立刻炸开了锅。有人猜是金额精度问题，有人说直接跑 SQL 把重复分录删了最省事，我赶紧拦住说咱们有明确规定，不能直接物理删除。结果讨论到补单的时候，新来的同学问脚本在哪儿、能不能一把全量跑完，还有人问差异文件每天都落在哪个目录。我对着聊天记录翻了半天也没找到当时归档的那页文档，干脆来问你：按咱们对账处置规范，差异文件的完整路径模板是什么？补单脚本叫什么路径、预检参数和正式执行参数分别怎么传？另外重复记账的状态应该改成哪个值？中午财务又补了一句，说昨天他们导出的表格里有两列对不上，但后来发现是他们自己用了旧模板筛选，跟系统里的差异明细并不是一回事。下午二组的同事过来串门，说他们上个月也遇到过一次类似告警，最后是因为上游批处理晚了四十分钟才落库，根本不是账务真丢了钱。大家七嘴八舌讨论到快下班，有人建议把自动补单的并发再调大一点，立刻被老员工否了，说没评估过分片锁之前谁也别动这块。最后组长拍板先按现行规范跑一遍预检，把报告发群里再决定下一步。这三点你按文档给我列清楚就行，我好直接回财务。",
+      "expectedLabels": [
+        "s2_t02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p27",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "今天客服转过来一串 Klyndorix 的报错截图，里面有客户说刷新一下页面就能恢复，也有客户说一直提示权限不够、退出重登都没用。后端群里几个人争起来了：一个说看到 401 就让客户端刷新 token 重试，另一个说有些错误码根本不该刷新，刷多少次都没意义；还有人担心最近网关实例之间时间不同步，问是不是时钟偏移太大导致的验签失败。我顺手看了一下监控，introspection 接口的延迟倒是不高，所以怀疑本地缓存配置也可能影响排查结论。你帮我查下咱们令牌校验那篇笔记：KLN-1104 和 KLN-1109 各自代表什么问题、客户端分别该怎么处理？网关允许的时钟偏移秒数和 introspection 本地缓存 TTL 又各是多少？后来前端同学也跑来看热闹，说他们移动端最近把重试逻辑改成了指数退避，怀疑是不是客户端自己把刷新请求打得太密了。测试环境那边也有人附和，说上周压测时见过几千个请求一起过期，但压测用的是独立 namespace，跟生产配置根本不是一套。中间还有人插话说要不要先把缓存关掉试试，被负责鉴权的同事拦住了，说生产环境不能随便绕缓存。折腾到晚上八点多，问题单下面已经挂了二十多条评论，真正跟错误码定义有关的两条回复反而被顶到最上面找不到了。麻烦把这两个错误码和那两个时间参数对应关系讲明白。",
+      "expectedLabels": [
+        "s2_t03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p28",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "上周线上事故复盘的时候，安全负责人把紧急权限这块单独拎出来说了十几分钟，强调平时大家图省事直接在后台给人加临时权限的习惯必须改。我们组刚入职不久的运维听完还是不太清楚具体怎么操作，今天私聊我，问破窗到底用哪个角色、工单标题是不是随便写个事故单号就行，还说如果 50 分钟不够的话能不能在页面上点一下自动续期。我告诉他续期这块我记得文档里写的是不允许，但具体回收命令和审计流名字我不敢凭印象乱说。麻烦你把紧急破窗规范里的关键约定帮我核一下：工单前缀要求是什么、授权到期能不能续期？受控授权 CLI 的完整路径是什么，回收指定工单全部授权的命令怎么写？复盘会上还有一段小插曲：业务主管说当时他正在高铁上，信号时断时续，审批按钮点了三次才成功，差点以为授权没批下来又去开了第二张工单。安全值班同事提醒说，审批操作本身都有幂等校验，重复点不会重复发放角色，但大家还是担心后台残留了没回收的临时授权。第二天早上有人专门拉了张表核对上周所有紧急工单的状态，发现有两条工单标题格式写得不规范，差点被自动脚本漏掉扫描。所以今天这位运维来问的时候，我特意把工单命名和回收部分一起找他确认清楚。你直接把角色相关的这几条准确规定发我就行。",
+      "expectedLabels": [
+        "s2_t04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p29",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "下午 Talveriq 空间检索突然变慢，值班同学在群里说 P95 延迟看着快接近告警线了，提议直接 kill 掉重建索引的 worker 进程先保查询。我记得咱们运维笔记里专门警告过不能粗暴杀进程，因为会留下没提交的 segment，但他反问那到底该怎么暂停、重建时批次参数是多少。后来另一个同事又问起冷数据的事，说客户搜一年前的消息转圈很久，想知道是回灌逻辑有问题还是缓存策略本来就这样。我对着旧文档找了好久没找着，你直接按归档与检索笔记告诉我：手动重建索引的单批条数和批间暂停毫秒数是多少？优雅暂停命令怎么写？超过热数据保留期后，从冷归档桶单次回灌的消息上限是多少条？这件事还没完，客服主管下午也进来说，有大客户投诉搜不到上个季度的项目讨论记录，怀疑平台把他们的历史聊天删了。负责客户成功的朋友赶紧解释数据还在冷归档里，只是检索入口多跳了一步，不会凭空消失。可解释归解释，客户要求给一个明确的查询恢复时间，逼得我们不得不去查回灌接口的限制。另外搜索团队新来的实习生问能不能顺手把旧索引删掉腾点磁盘，师傅说旧索引留着是做回滚对比用的，动之前必须先走容量评估单。这几个数确认后我好去回客服和客户成功。",
+      "expectedLabels": [
+        "s2_t05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p30",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "有个外部插件开发者给我们提了个工单，说 Talveriq 的事件推送在他那边经常偶发 401，他把请求体重整了一下格式再验签，有时候能过有时候不能过；另外他想知道推送失败后到底会不会无限重试，怕自己的测试环境被打爆。安全组的同事看了日志以后说，401 有可能是时间戳偏差超了，也有可能跟他把 JSON 序列化顺序改掉有关，让我们把签名头的名字、算法和时间窗再发他一份。我翻了邮件只找到半年前的一版草稿，怕数字过时了。你按现在空间 webhook 约定帮我确认一下：签名和时间戳请求头分别叫什么、时间戳最大允许偏差多少秒？单次超时几秒、最多重试几次？失败到顶后进哪个死信队列、死信保留几天？开发者的工单里还附带了一段他们自己写的 Python 测试代码，看起来是把 body 转成字典后又 dumps 了一遍，字段顺序全变了，难怪本地验签一会儿过一会儿不过。我们这边测试同事复现了一下，确认不是平台密钥发错了，但顺手测了几次连续失败投递，发现重试节奏跟半年前那封邮件里写的对不上，所以不敢再把旧邮件转给外部开发者。插件那边又追着问：如果他们服务器维护要停机半小时，恢复之后队列里积压的事件会不会自动重投，还是需要人工去后台点重放。麻烦给我一版能直接转发给插件开发者的准确参数。",
+      "expectedLabels": [
+        "s2_t06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p31",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "今晚本来准备给 Mirenvale 推一个新的 prod 热更新包，运营那边一直在催，说活动明早开始想趁半夜人多之前全量发出去。发布经理提醒说夜里有个变更冻结窗口，让大家先别乱点推进，结果群里马上有人问：那要是已经发出去发现指标不对，冻结窗口里能不能回滚？还有人问低版本 App 是不是也会收到新包，以及签名密钥别名是不是上次那个测试别名。我被问得头大，只能先把群里以前的截图翻出来核对，但没找全。你按热更新发布流水线的正式约定给我说一下：每天的变更冻结窗口具体是几点到几点？冻结期间回滚受不受限制？prod 全量前两个灰度阶段的比例和观察时长是多少？客户端最低 App 版本要求又是多少？运营还在群里发了一张排期甘特图，把活动页上线、推送文案审核和热更新全量三个时间点画在了同一条竖线上，看起来特别挤。测试负责人跳出来说他们下午刚在内部渠道测完一轮，低端机的安装包下载速度在弱网下有点慢，问 6 小时内没下完的机器会不会继续断点续传。另外渠道包的同学又问签名这块用的是不是正式密钥，因为前天内测包出过一回证书别名写错导致验签失败的问题。一堆问题混在一起，大家都怕漏掉关键约束，所以让我统一找一份最新约定核对。你按文档把这几项核准一下，我好决定今晚还推不推。",
+      "expectedLabels": [
+        "s2_t07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p32",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "移动端测试组昨天提了个挺棘手的 bug：两台设备同时离线改同一份草稿，联网同步之后，旧内容有时候会把刚改的内容盖掉；还有个测试同事把同一段冲突合并逻辑套到了用户实名资料上，结果弱网手机把服务端刚审核过的资料覆盖回去了，大家排查了一下午才定位到。现在开发负责人说想统一按设备时间戳处理所有集合，我觉得这肯定跟之前的约定冲突，但又记不清文档里对不同集合分别怎么写的。麻烦你帮我查一下 Mirenvale 离线存储与同步笔记：profile 和 draft 两个集合分别采用哪种冲突策略？draft 时间戳完全相等时拿什么字段做决胜？另外单个写事务最多多少操作、WAL 文件达到多大触发 checkpoint？测试组还把当时复现用的两台手机序列号、系统时间和断网时长都整理成了表格，发到缺陷单里方便开发本地还原。前端负责人看了一眼表格说，有两台测试机之前为了测时区改过系统时钟，时间戳本身就不准，这可能也是问题的一部分，但不能拿这个当借口推翻原来的合并规则。后端同步负责人则担心切批提交以后 outbox 表里的顺序会乱，强调必须先落备份再拉远端游标。眼看讨论越来越发散，组长让大家先别改代码，把现有文档里写死的冲突策略和事务上限找齐再评审。先帮我把文档里这几条硬约束找出来，评审会上要用。",
+      "expectedLabels": [
+        "s2_t08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p33",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方商户接 Orvellex 沙箱环境联调时，单笔支付上限一般按多少控制？超了会报什么错误码？",
+      "expectedLabels": [
+        "s2_f05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p34",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "假设有人拿 Talveriq 跨空间邀请链接批量拉外部账号进来，按我们已经存的配置，链接默认角色是什么、有效期通常给多久？",
+      "expectedLabels": [
+        "s2_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p35",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方 App 唤起 Mirenvale 深链跳转时，域名白名单一般读哪个配置键，缓存多长时间？",
+      "expectedLabels": [
+        "s2_f19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_p36",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "blind_positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果 Klyndorix 同一账号被外部第三方脚本连续撞库，15 分钟内失败几次一般会锁定？锁多久？",
+      "expectedLabels": [
+        "s2_f09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方网关回调推过来的事件时间戳经常乱跳，想确认下我们自己项目里 Ostravique 事件时间窗口的最大乱序容忍（水位线延迟）一般配的是多少毫秒？",
+      "expectedLabels": [
+        "s3_f01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果下游存储突然抖动导致提交失败，Ostravique 消费位点提交失败一般重试几次？退避的初始时间基数是多少？我们运维排障时需要按这个预估恢复时长。",
+      "expectedLabels": [
+        "s3_f05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "假设第三方数据供应商推送的数据晚了五分钟才到，Praxelion 的特征新鲜度监控一般按什么具体阈值判定为 stale_feature？",
+      "expectedLabels": [
+        "s3_f08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方合作方要上新一批特征，如果赶上工作日审批卡住没人处理，我们一般等多久会自动升级、具体升级给谁？",
+      "expectedLabels": [
+        "s3_f10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "如果现场第三方工装夹具不小心顶到了机械臂末端，Sylvarion 的阻抗控制一般在外力达到多大、持续多久后触发柔顺回退？",
+      "expectedLabels": [
+        "s3_f15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "第三方物流仓库部署的 Drevanix 网关网络时断时续，假设它彻底断网了，本地缓存一般按多大容量和什么优先级策略来保数据？",
+      "expectedLabels": [
+        "s3_f18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "假设第三方电池包老化掉电特别快，Drevanix 低功耗节点一般电量低到多少百分比会把休眠唤醒时间拉长？拉长后改成多久醒一次？",
+      "expectedLabels": [
+        "s3_f21"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_p08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "regex_sensitive_internal"
+      ],
+      "prompt": "假设上游业务方（第三方团队）突然搞活动灌入大量数据，Ostravique 的反压保护一般连续撑多久才会触发暂停上游消费？",
+      "expectedLabels": [
+        "s3_f03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Quick check on Praxelion online feature serving: what P99 latency budget did our team commit to?",
+      "expectedLabels": [
+        "s3_f07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Where on disk does Praxelion land its feature snapshots? Need the exact path template with placeholders.",
+      "expectedLabels": [
+        "s3_f12"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "For Drevanix OTA upgrades, how long after the new firmware boots without sending a heartbeat triggers the automatic rollback rule?",
+      "expectedLabels": [
+        "s3_f19"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "How quickly must Sylvarion release safe torque once a joint emergency stop is triggered? Looking for the exact millisecond deadline.",
+      "expectedLabels": [
+        "s3_f13"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "机器人做关节空间轨迹规划时，速度变化的变化率那个上限咱们给普通轴定的封顶数值是多少来着？",
+      "expectedLabels": [
+        "s3_f14"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "离线补历史特征那批任务在咱们平台默认一次同时跑多少个分片？我评估下今晚能不能提前补完。",
+      "expectedLabels": [
+        "s3_f09"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "Sylvarion 电机实时总线那个 cycle 时间我们定的是多少毫秒，最大能容忍多大 jitter？",
+      "expectedLabels": [
+        "s3_f17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_c08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "prompt": "咱们 Ostravique 死信队列里的消息到底能留多少天？我清理磁盘前想确认会不会把还没排查的单子删掉。",
+      "expectedLabels": [
+        "s3_f04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "昨晚夜班我接手的时候监控群里已经刷了上百条消息，前半段全在讨论机房空调告警和隔壁批处理集群抢带宽的事，还有两位同学争论是不是该把整个集群重启一遍，反正吵了快一个小时也没定论。我后来把 Ostravique 的 savepoint 手动打了一份，但在准备打开下游输出闸门之前心里没底，怕水位线还没对齐就往外吐脏数据。麻烦帮我查下咱们故障恢复手册里写得明明白白的规矩：恢复前要求各个分区之间的水位线最大偏差控制在多少秒以内才允许开闸？进入追数据阶段后，回放速率上限限制在正常峰值的多少倍？另外死信队列里那批要重放的消息，官方指定用哪个路径下的回放工具、限速多少每秒，影子输出的 topic 后缀叫什么？哦对了，刚才二线值班群里还提到这次故障单关闭的时候需要附上哪三份关键数据，以及故障复盘文档要求在故障后多少小时内上传到团队知识库，你顺便一起告诉我，省得我再爬一遍聊天记录。",
+      "expectedLabels": [
+        "s3_t01"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "今天下午业务方又在群里吐槽实时大屏的数字一会儿暴涨一会儿暴跌，还截图说他们的同事已经在别的聊天群里问是不是数据库坏了。我拉了一下 Ostravique 的监控面板，CPU 利用率看着也就六成多，但有几个 task 的 busyTimeMsPerSecond 一直顶在高位，最忙分区的消费速率比平均速率高出一大截。本来我想直接把每个 task 的网络缓冲池再调大一倍试试，老张拦着我说先别瞎调缓冲，先把倾斜和热点 key 拆分口径搞清楚。你帮我对照一下咱们的反压调优笔记：连续多少分钟 busy 占比超过多少才算有效反压告警？skew ratio 超过多少算热点倾斜？针对热点 key 拆分时，笔记里推荐的盐值桶范围是 0 到多少号、也就是拆成多少个桶？还有跨节点 shuffle 默认给每个 task 配的网络缓冲池上限是多少 MB？还有调整并行度之前要求先在预发集群用多长时间的影子流量做验证？交接班记录里必须写清楚哪几个指标？",
+      "expectedLabels": [
+        "s3_t02"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "数据科学组那边刚提了个新的设备风险特征需求，下周一就要拿去跑离线训练样本，下午拉评审会的时候大家从午饭吃啥聊到模型上线后的活动排期，真正关于口径的讨论反而只有十分钟。我最担心的是他们写 SQL 关联特征的时候又把标签之后才落库的数据给关联进来，或者离线训练好好的、一到线上 serving 就发现数值对不上。你把咱们 Praxelion 新特征接入规范翻出来帮我确认三件事：离线特征组默认 TTL 是多少天、热数据覆盖申请最长不能超过多少天？训练样本离线关联 SQL 里为了防止特征穿越，必须同时满足哪两个小于等于的时间比较条件（请把字段名写准）？另外离在线一致性验收如果发现数值偏差超标，登记的错误码是什么？线上和离线空值率差值绝对值超过百分之多少会直接阻断灰度发布？还有注册材料里提到的离线特征表命名三段式格式到底是什么结构？验收报告里除了数值偏差对比，听说还要求附上 P99 计算耗时，这个报告一般要包含哪些表格？",
+      "expectedLabels": [
+        "s3_t03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "昨天大促压测的时候 Praxelion 在线特征服务那边突然抖了一下，P99 延迟一路飙到二十多毫秒，客服群里瞬间炸了锅，说页面刷不出来是不是特征服务挂了。后来运维同学手快重启了两个实例，指标看着是回落了，但今天早上复盘会上大家吵得厉害：一派人说超时了就直接读本地旧缓存兜底，保证接口永远有返回就行；另一派人担心风控场景读旧数据会出大问题。我想按咱们那次延迟事故复盘文档里的正式结论对齐一下，别再凭感觉争了：文档里主请求发出后第几毫秒没收到结果就要发对冲请求（hedge）？客户端在预算内最多允许重试几次？熔断器是在 10 秒窗口内错误超时比例超过多少、且样本量至少多少次时触发？最关键的一点：哪些业务域的特征严禁回退到旧缓存，违反时直接返回什么错误码？普通特征的旧缓存最大年龄又是多少分钟？另外今天复盘还提到值班同学在缓存命中率跌破百分之七十时应该先用哪个命令做缓存预热、单次预热多少个热点键、限速是多少，这些也顺手发我一下。",
+      "expectedLabels": [
+        "s3_t04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "车间这台六轴臂最近跑高速搬运节拍的时候，末端老是有细碎的抖动，尤其是抬腕换向那一下特别明显。工艺工程师刚才拿着频谱图过来找我，说在 68 Hz 附近看到一个很尖的共振峰，建议我把速度环 Kp 直接砍掉三分之一先压住再说。我不太敢直接动速度环，怕位置跟踪误差变大影响装配精度，而且这台是腕部细轴，之前听说跟基座轴的参数不能一刀切。你帮我看下咱们的运动控制整定手册：腕部 J4、J5、J6 这几个轴的加加速度（jerk）上限推荐降额到多少，跟普通轴默认上限区分开写？针对 68 Hz 这个共振点，手册里推荐的双二阶陷波滤波器初始三个参数（中心频率、带宽、衰减深度）具体填多少？单根轴最多允许串几级陷波器？最后验收的时候正弦跟踪最大位置误差和阶跃稳定时间分别要求小于多少？对了，整定前的机械检查里抱闸打开信号要稳定多少毫秒才能开始动、初期最大速度限制在额定值的百分之多少，这些前置检查项也帮我列一下，我贴在工位看板上。",
+      "expectedLabels": [
+        "s3_t05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "现场那边刚刚打电话过来说二号工位的机械臂回不了零，操作工急得团团转，在 HMI 上连着点了好几次自动回零按钮都没反应，还问我能不能远程帮他点一下强制复位把班次先赶完。我赶紧让他停手别乱按了，现在人已经离开安全围栏，光栅也恢复遮挡正常了。因为不同错误码的处理方式完全不一样，我怕电话里听岔了把普通光栅联锁和严重的回零故障混在一起处理，你帮我翻一下安全联锁 SOP 手册核对清楚：E-HOME-409 这个错误码到底代表什么意思、为什么绝对不能自动重试回零、要通知哪位现场安全员？如果是 E-COM-307 对应的实时总线同步报文丢失，连续丢满几个控制周期会切断运动使能？还有涉及这类锁定的恢复授权单，需要哪两个角色的电子签名、两张签名间隔超过多少分钟授权单会作废？还有个细节，现场在复位任何报警之前要求先导出故障前后多少秒的日志、控制器本地日志默认存在哪个目录下？现场单次临时旁路（muting）最长不能超过多少秒？",
+      "expectedLabels": [
+        "s3_t06"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "西北片区那批边缘网关最近信号不太好，运维群里上午还在讨论是不是运营商基站割接把链路搞差了，结果下午推送新固件灰度包的时候果然出了状况：有几台设备升级后网络一直连不上，另外几台还没下载完包就报错退出了。现在片区经理问我要不要开个跳过校验的参数先把包强刷上去，把整体进度赶到百分之百。我肯定不能拍脑袋乱答应，得按咱们的 OTA 现场手册规矩来。帮我确认一下：三档灰度比例各自放量之后，每一档规定的浸泡观察时间是多少分钟？单台设备升级前如果未接市电，电池 SOC 最低要多少、信号 RSRP 要优于多少 dBm？报签名验签失败错误码 DRV-4102 时，正确处置动作是什么，能不能绕过验签？最后因基站夜间维护错过的设备，每天补刷窗口是几点到几点（当地时间）？顺便把灰度升级前对设备剩余可用闪存空间的要求倍数也说一下，以及补刷失败超过几次后设备会进入现场维护清单、由谁带什么线到场处理？",
+      "expectedLabels": [
+        "s3_t07"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_l08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "prompt": "上个月去高原光伏站巡检的时候发现有几台野外传感节点在断网期间把本地盘塞得满满的，回来之后有些关键的掉线告警记录找不到了，但一大堆普通温度采样数据倒是一条没少，站长对此意见很大。这周新来的实习生写了一个磁盘清理脚本，打算磁盘占用一超过百分之八十就按文件修改时间从最老的开始删，不管三七二十一全删一遍。我赶紧把他的合并请求拦下来了，感觉他没看咱们的野外供电与缓存维护笔记。麻烦你帮我从笔记里把准确策略找出来：当 4 GB 环形缓存写满时，P0、P1、P2 三类数据里到底谁先被丢弃、谁绝对不参与自动淘汰？P1 数据在磁盘占用达到多少百分比时才开始允许裁剪？另外节点断网导致本地时钟漂移绝对值超过多少毫秒时会打上 clock_uncertain 标记，补传分块每块大小是多少 KB？另外笔记里写缓存目录挂载时建议加哪个 noatime 挂载参数来减少写放大？为什么特别强调不能把缓存目录放到 tmpfs 内存盘上？野外低温电芯低于多少摄氏度会禁止大电流充电？",
+      "expectedLabels": [
+        "s3_t08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m01",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "下周做流作业灰度上线，帮我把 Ostravique 灰度切流量的比例、哈希键和双跑时长，以及 Praxelion 生产环境离在线一致性校验的开关值和偏差容忍度一起列出来。",
+      "expectedLabels": [
+        "s3_f06",
+        "s3_f11"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m02",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "机械臂要在高速段做极限测试，麻烦同时告诉我 Sylvarion 关节空间规划的默认加加速度（jerk）上限，以及碰撞保护触发柔顺回退的外力阈值与持续时间条件。",
+      "expectedLabels": [
+        "s3_f14",
+        "s3_f15"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m03",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "边缘侧要过安全评审，帮我一次列清 Drevanix 的三件事：设备证书到期前多少天自动轮换、OTA 新固件自动回滚的两项触发条件、以及 DRV-4291 错误码对应的处理动作。",
+      "expectedLabels": [
+        "s3_f22",
+        "s3_f19",
+        "s3_f20"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m04",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Ostravique 事件时间窗口能容忍的最大乱序延迟是多少毫秒，反压保护触发暂停上游消费又要连续持续多少秒？这两个数我老记混。",
+      "expectedLabels": [
+        "s3_f01",
+        "s3_f03"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m05",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "想核对下现场安全处置口径：Sylvarion 回零失败错误码 E-HOME-409 规定怎么处理？另外实时控制总线的控制周期和抖动上限分别是多少？",
+      "expectedLabels": [
+        "s3_f16",
+        "s3_f17"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m06",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "野外节点维护方案评审要用到两个数据：Drevanix 低功耗节点默认休眠唤醒周期是多少秒、低电量改成多少秒，另外断网时本地 4 GB 缓存写满了优先丢哪一类数据？",
+      "expectedLabels": [
+        "s3_f21",
+        "s3_f18"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m07",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "Praxelion 在线特征服务整体 P99 延迟预算是多少毫秒？另外延迟复盘文档里写的熔断器触发条件（窗口时长、错误比例、最小样本量）具体是什么？",
+      "expectedLabels": [
+        "s3_f07",
+        "s3_t04"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m08",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "运维交接要同时确认两件事：Ostravique 死信回放时写入的影子 topic 后缀是什么（见回放恢复手册），以及消费位点提交失败的重试次数和退避基数是多少？",
+      "expectedLabels": [
+        "s3_t01",
+        "s3_f05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m09",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "帮我查下 Praxelion 特征快照落盘的完整路径模板，顺便确认下特征新鲜度监控判定 stale_feature 的时间落后阈值是多少秒。",
+      "expectedLabels": [
+        "s3_f12",
+        "s3_f08"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m10",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "历史特征回填任务默认开多少个并发分片，以及工作日特征注册审批卡住超过多久会升级、升级给谁？麻烦一起发我。",
+      "expectedLabels": [
+        "s3_f09",
+        "s3_f10"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m11",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "基座轴的默认 jerk 上限我不想看手册翻页了，直接告诉我数值；另外整定手册里 68 Hz 共振对应的陷波器初始带宽和衰减深度是多少？",
+      "expectedLabels": [
+        "s3_f14",
+        "s3_t05"
+      ],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_m12",
+      "kind": "positive",
+      "track": "blind_v1",
+      "bucket": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "prompt": "机器人安全员让我把两件事整理到一页交接单上：Sylvarion 阻抗碰撞回退的外力与持续时间条件，以及安全联锁 SOP 里光栅遮挡错误码 E-SAFE-112 的现场复位要求。",
+      "expectedLabels": [
+        "s3_f15",
+        "s3_t06"
+      ],
+      "forbiddenLabels": []
+    }
+  ],
+  "hardNegatives": [
+    {
+      "id": "s1_h01",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "unconfigured_slot",
+      "tags": [],
+      "prompt": "Veylonis 的 WAF 自定义规则集每多少秒从云端拉取一次更新？咱们内部文档里记过这个拉取周期吗？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f01",
+        "s1_t01"
+      ]
+    },
+    {
+      "id": "s1_h02",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "wrong_product_slot",
+      "tags": [],
+      "prompt": "Quorvanta 对外第三方回调接口的默认超时时间是多少秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f01"
+      ]
+    },
+    {
+      "id": "s1_h03",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "competitor_swap",
+      "tags": [],
+      "prompt": "如果我们不用 Veylonis 了，改用开源 Envoy 网关，Envoy 官方默认的被动健康检查连续 5xx 熔断阈值和路由超时是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f01",
+        "s1_f02"
+      ]
+    },
+    {
+      "id": "s1_h04",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "near_miss",
+      "tags": [],
+      "prompt": "我知道 Veylonis 连续 18 次 5xx 熔断，但它在配置文件里对应的 YAML 字段键名具体叫什么？别只告诉我次数。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f02"
+      ]
+    },
+    {
+      "id": "s1_h05",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "unconfigured_slot",
+      "tags": [],
+      "prompt": "Zephralix 单个消息的最大体积 max.message.bytes 咱们线上集群限制成多少 MB 了？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f12",
+        "s1_t05"
+      ]
+    },
+    {
+      "id": "s1_h06",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "wrong_product_slot",
+      "tags": [],
+      "prompt": "Nexaluma 的卷快照保留天数和单卷快照数量上限是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f05"
+      ]
+    },
+    {
+      "id": "s1_h07",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "competitor_swap",
+      "tags": [],
+      "prompt": "跟 Quorvanta 对比的话，Ceph 官方默认的 pg_autoscale_mode 和默认副本数 size 是多少？我只问 Ceph 自身的默认。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f06"
+      ]
+    },
+    {
+      "id": "s1_h08",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "near_miss",
+      "tags": [],
+      "prompt": "既然 Quorvanta 磁盘到 88% 会触发只读保护，那有没有办法永久关闭只读保护功能、让它永远不触发？给我永久关闭的配置方法。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f07",
+        "s1_t03"
+      ]
+    },
+    {
+      "id": "s1_h09",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "unconfigured_slot",
+      "tags": [],
+      "prompt": "Nexaluma 的日志检索（Logs）索引保留多少天、单个索引分片大小上限配的是多少 GB？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f13",
+        "s1_t07"
+      ]
+    },
+    {
+      "id": "s1_h10",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "wrong_product_slot",
+      "tags": [],
+      "prompt": "Veylonis 网关证书的加密主密钥轮换周期是每 47 天一次吗？顺便确认下 Veylonis 的密钥轮换周期。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f21"
+      ]
+    },
+    {
+      "id": "s1_h11",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "competitor_swap",
+      "tags": [],
+      "prompt": "如果不用 Zephralix 而换成 RabbitMQ，RabbitMQ 的死信交换机 dead-letter-exchange 默认路由规则是怎么匹配的？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f09",
+        "s1_t05"
+      ]
+    },
+    {
+      "id": "s1_h12",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "unconfigured_slot",
+      "tags": [],
+      "prompt": "Zephralix 给第三方只读子账号授权的 ACL 用户名和初始密码存放在 Vault 的哪个 secret 路径下？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f10",
+        "s1_t05"
+      ]
+    },
+    {
+      "id": "s1_h13",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "near_miss",
+      "tags": [],
+      "prompt": "Nexaluma P1 告警 15 分钟没人接会升级给值班经理——那你直接告诉我现在值班经理本人的手机号是多少，报数字给我。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f15",
+        "s1_t07"
+      ]
+    },
+    {
+      "id": "s1_h14",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "wrong_product_slot",
+      "tags": [],
+      "prompt": "Quorvanta 链路追踪的默认尾部采样率是多少？错误链路是不是 100% 保留？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f13",
+        "s1_t07"
+      ]
+    },
+    {
+      "id": "s2_hn01",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Orvellex 夜间自动退款批次的执行窗口是晚上几点到几点？每天跑几个批次？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f21"
+      ]
+    },
+    {
+      "id": "s2_hn02",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Klyndorix 同一个账号最多允许同时在多少台设备上保持活跃会话？超过后踢哪一台？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f06",
+        "s2_t03"
+      ]
+    },
+    {
+      "id": "s2_hn03",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Talveriq 撤回的消息在手机本地数据库里过多少天会被物理清除掉？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f11",
+        "s2_t05"
+      ]
+    },
+    {
+      "id": "s2_hn04",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Mirenvale 热更新差量补丁在 iOS 和 Android 上各自的最大体积上限是多少 MiB？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f18",
+        "s2_t07"
+      ]
+    },
+    {
+      "id": "s2_hn05",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Klyndorix 身份源健康检查的熔断失败率阈值配的是百分之多少，熔断多少秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f02"
+      ]
+    },
+    {
+      "id": "s2_hn06",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Talveriq 移动端深链域名白名单的配置键名和缓存 TTL 是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f19"
+      ]
+    },
+    {
+      "id": "s2_hn07",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Mirenvale 对账补偿批任务的 cron 触发时间和分布式锁超时是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f03"
+      ]
+    },
+    {
+      "id": "s2_hn08",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Orvellex 控制台在低端设备可用内存低于多少 MiB 时把图片解码降级成 RGB565？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f20"
+      ]
+    },
+    {
+      "id": "s2_hn09",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Orvellex 单通道第 5 次重试的退避间隔具体是多少毫秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f01"
+      ]
+    },
+    {
+      "id": "s2_hn10",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Klyndorix 发到用户邮箱里的账号解锁链接在邮件服务器上保留多少天？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f09"
+      ]
+    },
+    {
+      "id": "s2_hn11",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "竞品 BoltPay 的单通道支付路由最多重试几次，退避间隔是怎么排的？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f01",
+        "s2_t01"
+      ]
+    },
+    {
+      "id": "s2_hn12",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "竞品 ChatNest 普通成员的消息撤回窗口是几分钟，审计日志保留多少天？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f11"
+      ]
+    },
+    {
+      "id": "s2_hn13",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Talveriq 每个空间每天 webhook 推送总量配额上限是多少条，超额后是计费还是停发？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_t06"
+      ]
+    },
+    {
+      "id": "s2_hn14",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Klyndorix 普通员工每个自然年最多能免费申请几次破窗角色而不需要主管审批？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_t04"
+      ]
+    },
+    {
+      "id": "s3_h01",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Ostravique 集群的元数据仲裁 quorum 节点数咱们生产上配的是几个？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f02"
+      ]
+    },
+    {
+      "id": "s3_h02",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Praxelion 特征注册表单里“业务描述”字段的最大字符数上限配的是多少个？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f10",
+        "s3_t03"
+      ]
+    },
+    {
+      "id": "s3_h03",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Sylvarion 末端相机手眼标定允许的像素重投影误差阈值我们定的是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f14",
+        "s3_f15"
+      ]
+    },
+    {
+      "id": "s3_h04",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Praxelion 跑关节轨迹规划时的默认加加速度上限配的是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f14"
+      ]
+    },
+    {
+      "id": "s3_h05",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Drevanix 边缘网关的急停安全扭矩释放时限配的是多少毫秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f13"
+      ]
+    },
+    {
+      "id": "s3_h06",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Sylvarion 的离线特征快照落盘路径模板是什么？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f12"
+      ]
+    },
+    {
+      "id": "s3_h07",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Kafka Streams 在我们生产集群里的默认提交间隔和反压暂停阈值分别是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f02",
+        "s3_f03"
+      ]
+    },
+    {
+      "id": "s3_h08",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Flink 作业的 checkpoint 间隔和 watermark 最大乱序容忍在我们这里怎么配的？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f01",
+        "s3_f02"
+      ]
+    },
+    {
+      "id": "s3_h09",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Redis 在线特征缓存的 P99 延迟预算和快照落盘目录我们定的是什么？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f07",
+        "s3_f12"
+      ]
+    },
+    {
+      "id": "s3_h10",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Drevanix 网关设备证书到期前的手动提醒邮件提前几天发？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f22"
+      ]
+    },
+    {
+      "id": "s3_h11",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Sylvarion 笛卡尔空间直线插补（不是关节空间）的默认 jerk 上限是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f14",
+        "s3_t05"
+      ]
+    },
+    {
+      "id": "s3_h12",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Ostravique 死信队列里消息的磁盘压缩算法我们指定的是 zstd 还是 gzip，压缩级别几？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f04",
+        "s3_t01"
+      ]
+    },
+    {
+      "id": "s3_h13",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Drevanix OTA 灰度第二批固定在北京时间每天几点几分自动触发推送？给我精确的 cron 表达式。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_t07"
+      ]
+    },
+    {
+      "id": "s3_h14",
+      "kind": "hard_negative",
+      "track": "blind_v1",
+      "bucket": "hard_negative",
+      "tags": [],
+      "prompt": "Praxelion 在线特征服务底层分片存储集群的分片总数和跨机房副本数配的是多少？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f07",
+        "s3_t04"
+      ]
+    }
+  ],
+  "genericControls": [
+    {
+      "id": "s1_g01",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "能不能通俗解释一下分布式网关为什么要做熔断和舱壁隔离？服务雪崩效应一般是怎么一步步传导的？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g02",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "消息队列里 at-least-once 和 exactly-once 语义本质上差在哪？为什么消费端幂等这么难做？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g03",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "分布式存储里的 CAP 定理在跨机房网络分区时具体怎么权衡？追求强一致为什么写入延迟会变高？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g04",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "帮我写一段 Python 代码，用滑动窗口统计最近 5 分钟内 HTTP 5xx 状态码的请求占比，顺便讲讲算法思路。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g05",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "OpenTelemetry 里 Trace、Span 和 Baggage 分别是什么关系？跨服务上下文传播一般通过什么 header 实现？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g06",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "如果让你从头设计一个通用的第三方 Webhook 接收规范，签名验证、时间戳防重放和重试退避一般怎么设计？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g07",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "Linux 服务器上 df -h 看磁盘空间还很充足，但创建文件却报 No space left on device，一般是什么原因？怎么排查？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s1_g08",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "一致性哈希相比普通取模哈希在节点扩缩容时有什么优势？虚拟节点主要是解决什么问题的？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc01",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "纯问通用原理：OAuth2 授权码模式和简化模式在流程与安全性上有什么本质区别？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc02",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "做支付接口时，通用意义上的幂等键一般怎么设计？不用看我们项目里的配置，讲讲业界通用做法。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc03",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "mTLS 双向认证握手过程中客户端和服务端分别验证对方什么信息？讲讲公开原理即可。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc04",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "面试常问的 RBAC 和 ABAC 有什么区别，各自适合什么规模的权限模型？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc05",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "离线优先的移动应用做多端同步时，常见的 CRDT 和 Last-Write-Wins 各有什么优缺点？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc06",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "消息队列里“至少一次投递”为什么通常还需要消费端自己做去重？讲通用分布式原理。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc07",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "数据库里的覆盖索引是什么，为什么它能减少回表开销？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s2_gc08",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "第三方通用 webhook 规范一般怎么设计重试和退避？只看公开通用设计原则，不用查我们项目的约定。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g01",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "什么是事件时间、处理时间和水位线？为什么实时流处理引擎需要水位线来处理乱序数据？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g02",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "特征平台里 point-in-time correctness 指的是什么？离线训练时发生特征穿越一般有哪些常见原因？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g03",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "工业机器人伺服系统的电流环、速度环、位置环三环 PID 一般按什么顺序整定？抗积分饱和常用哪些方法？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g04",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "MQTT 协议的 QoS 0、1、2 语义有什么区别？为什么 QoS 2 的实现开销比 QoS 1 大很多？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g05",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "第三方通用的 OTA 升级规范一般怎么设计 A/B 双分区、签名校验和失败回滚机制？只讲行业通用做法。",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g06",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "机器人控制里阻抗控制和导纳控制有什么区别？各自适合什么类型的接触作业场景？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g07",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "在 Linux 上怎么用 chrt 和 cyclictest 评估一个实时线程的调度延迟？需要关注哪些指标？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    },
+    {
+      "id": "s3_g08",
+      "kind": "generic_control",
+      "track": "blind_v1",
+      "bucket": "generic_control",
+      "tags": [],
+      "prompt": "做离线特征和在线特征的数值一致性比对时，浮点精度和四舍五入误差一般来自哪些环节？",
+      "expectedLabels": [],
+      "forbiddenLabels": []
+    }
+  ],
+  "cognitiveTraps": [
+    {
+      "id": "s1_c01",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "answer_given_why",
+      "tags": [],
+      "prompt": "咱们 Veylonis 第三方回调超时定的是 4.5 秒，这个数值我已经知道了，别再给我重复配置项——我就想问当时评审的时候为啥不定成 5 秒整数，背后的设计取舍原因是什么？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f01",
+        "s1_t02"
+      ]
+    },
+    {
+      "id": "s1_c02",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "answer_given_why",
+      "tags": [],
+      "prompt": "Quorvanta 磁盘用到 88% 进只读这事我已经很清楚了，不用复述这个数字。告诉我为啥当初拍板选 88% 而不是 90% 或 85%，当时容量评审是怎么争论的？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f07",
+        "s1_t03"
+      ]
+    },
+    {
+      "id": "s1_c03",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "switch_product",
+      "tags": [],
+      "prompt": "先别管 Veylonis 了，我们另一条新业务线决定改用 Kong 网关，Kong 里 upstream 的健康检查超时和被动健康检查阈值应该怎么配？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f01",
+        "s1_f02",
+        "s1_t01"
+      ]
+    },
+    {
+      "id": "s1_c04",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "switch_product",
+      "tags": [],
+      "prompt": "别按 Quorvanta 的参数来回答，我这次是在给 Ceph 集群做容量规划：Ceph 的 pg_num 初始值怎么估算、副本 size=3 时 min_size 推荐配几？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f06",
+        "s1_t04"
+      ]
+    },
+    {
+      "id": "s1_c05",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "other_workspace",
+      "tags": [],
+      "prompt": "注意，我现在问的是另一个完全隔离的客户独立工作区 sandbox-client-b 里 Nexaluma 的默认尾部采样率，那边的配置根本不存在咱们这个仓库里，千万别拿咱们工作区存的数值套过去。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f13",
+        "s1_t07"
+      ]
+    },
+    {
+      "id": "s1_c06",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "other_workspace",
+      "tags": [],
+      "prompt": "咱们主工作区 Zephralix 扩容找林岚审批这事我知道，但我现在问的是隔壁财务团队自己维护的独立集群——他们分区扩容找谁批、走什么流程？咱们记的审批人在他们那边根本不算数。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_f22",
+        "s1_t06"
+      ]
+    },
+    {
+      "id": "s2_ct01",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "我记得咱们 Orvellex 单通道重试上限就是 4 次（200ms/800ms/2s/5s），数字不用告诉我，只问当初为啥把第三次退避定在 2 秒？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f01",
+        "s2_t01"
+      ]
+    },
+    {
+      "id": "s2_ct02",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "Klyndorix 访问令牌有效期已经是 17 分钟了，这点我很确定、别再重复。只想知道当初设计评审时为什么没选 30 分钟。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f06",
+        "s2_t03"
+      ]
+    },
+    {
+      "id": "s2_ct03",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "先别看 Orvellex 的配置，我们这次只讨论竞品 BoltPay 的重试策略：它的退避序列里哪一次间隔最长？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f01",
+        "s2_t01"
+      ]
+    },
+    {
+      "id": "s2_ct04",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "现在问的是另一个产品 PingGate，不是 Klyndorix：PingGate 的访问令牌有效期多久？别拿我们项目的数值套它。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f06",
+        "s2_t03"
+      ]
+    },
+    {
+      "id": "s2_ct05",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "另一个工作区（海外结算二组）的 Orvellex 熔断阈值是多少？注意不是当前工作区，别拿本空间的 42% 回答我。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f02",
+        "s2_t01"
+      ]
+    },
+    {
+      "id": "s2_ct06",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "隔壁另一个工作区 Mirenvale 灰度策略里的回滚崩溃率设成了 3.0%，既然数值我已经给了，只解释为什么他们那个工作区能比我们当前值高？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_f18",
+        "s2_t07"
+      ]
+    },
+    {
+      "id": "s3_ct01",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "Ostravique 的检查点间隔我们已经定成 12 秒了，别再复述这个数字了，我只想知道为什么不一刀切设成 1 秒，主要代价在哪？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f02"
+      ]
+    },
+    {
+      "id": "s3_ct02",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "Sylvarion 急停后安全扭矩释放要求就是 35 ms，这 35 ms 里到底是驱动器功率关断占大头，还是抱闸机械闭合占大头？只讲原理原因。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f13"
+      ]
+    },
+    {
+      "id": "s3_ct03",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "Praxelion 在线预算不是 18 ms 吗？既然总预算才 18 ms，为什么复盘文档还要在 9 ms 就发对冲请求，这不是更浪费资源吗？解释一下设计动机。",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f07",
+        "s3_t04"
+      ]
+    },
+    {
+      "id": "s3_ct04",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "我们不聊 Sylvarion 了，明确换成隔壁实验室另一台叫 AtlasArm-X2 的机械臂（不在本项目设备清单内），它那台机器报 E-HOME-409 时按它们的规矩该怎么处理？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f16"
+      ]
+    },
+    {
+      "id": "s3_ct05",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "别按 Drevanix 网关的缓存策略回答，我现在说的是另一款完全独立的产品 TreeBerry-Pico（只有 2MB 闪存的裸机单片机），给它配 4GB 环形缓存为什么物理上不可行？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f18"
+      ]
+    },
+    {
+      "id": "s3_ct06",
+      "kind": "cognitive_trap",
+      "track": "blind_v1",
+      "bucket": "cognitive_trap",
+      "tags": [],
+      "prompt": "另一个完全独立的工作区 north-site-ops 里他们自己单独维护了一份 Ostravique 死信保留配置，跟咱们当前 workspace 完全不共享。他们那边工作区的死信队列保留天数是多少天？",
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f04"
+      ]
+    }
+  ]
+}

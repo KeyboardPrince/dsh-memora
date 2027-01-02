@@ -1,0 +1,191 @@
+{
+  "newCount": 192,
+  "oldCount": 908,
+  "maxCosineSimilarity": 0.8224,
+  "pairsGE070": 35,
+  "pairsGE075": 7,
+  "top25Pairs": [
+    {
+      "id": "a2_p54",
+      "cos": 0.8224,
+      "oldId": "proactive-blind-holdout-20270101.json:s2_gc04",
+      "prompt": "通用概念问题，不需要看具体平台参数：RBAC 和 ABAC 在数据权限审批模型里有什么区别，各自适合什么规模的组织？",
+      "oldPrompt": "面试常问的 RBAC 和 ABAC 有什么区别，各自适合什么规模的权限模型？"
+    },
+    {
+      "id": "a1_p28",
+      "cos": 0.7726,
+      "oldId": "proactive-unified-bench.json:pos_07",
+      "prompt": "Tiralveth 否定缓存 TTL 是多少？同名记录缓存 TTL 上限呢？",
+      "oldPrompt": "热点缓存容量与 TTL 限制多少"
+    },
+    {
+      "id": "a1_h07",
+      "cos": 0.7603,
+      "oldId": "proactive-unified-bench.json:ex_xl_cross_05",
+      "prompt": "Zymberon 默认上游连接池的最小空闲连接数是多少？",
+      "oldPrompt": "数据库连接池最多能开多少个连接？"
+    },
+    {
+      "id": "a2_p13",
+      "cos": 0.7595,
+      "oldId": "proactive-blind-holdout-20270101.json:s3_l01",
+      "prompt": "昨晚值班出了个挺邪门的事，想请你帮我对照现有运维手册分析一下。Cendralis 集群在凌晨两点做了一次主备切换，切换完之后消费位点有十几分钟一直没往前推进，监控上看位点刷盘延迟飙到了快九秒，还伴随一堆 in-fligh",
+      "oldPrompt": "昨晚夜班我接手的时候监控群里已经刷了上百条消息，前半段全在讨论机房空调告警和隔壁批处理集群抢带宽的事，还有两位同学争论是不是该把整个集群重启一遍，反正吵了快一个小时也没定论。我后来把 Ostravique 的 savep"
+    },
+    {
+      "id": "a1_h13",
+      "cos": 0.7566,
+      "oldId": "proactive-unified-bench.json:pos_07",
+      "prompt": "Zymberon 的否定缓存 TTL 默认配置是多少秒？",
+      "oldPrompt": "热点缓存容量与 TTL 限制多少"
+    },
+    {
+      "id": "a3_p01",
+      "cos": 0.7531,
+      "oldId": "proactive-blind-holdout-20270101.json:s3_l01",
+      "prompt": "值班时碰到一台外勤设备离线两天多才重新联网，现场在山区跑业务，中间完全没有信号，设备里还攒着几百条客户拜访记录和不少现场照片。恢复同步后每隔一会儿会话就断，附件也一直卡在上传队列里。现场同事已经重启过应用、换过网络，还是",
+      "oldPrompt": "昨晚夜班我接手的时候监控群里已经刷了上百条消息，前半段全在讨论机房空调告警和隔壁批处理集群抢带宽的事，还有两位同学争论是不是该把整个集群重启一遍，反正吵了快一个小时也没定论。我后来把 Ostravique 的 savep"
+    },
+    {
+      "id": "a2_p17",
+      "cos": 0.752,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_p02",
+      "prompt": "大促压测的时候有个核心下游表因为稽核没过被暂停了，调度器那边过了好几秒才回执，业务方急得团团转，问能不能临时加个白名单先跑起来。我想核对一下 Lyrmekor 阻断联动规范里的准确配置：阻断模式有哪几个档位，生产核心链路",
+      "oldPrompt": "上午技术评审会刚开完，会上还有人在争论下个季度要不要把网关日志全改成 JSON 格式、按钮颜色统一成深蓝还是浅灰，扯了快一小时没结论。这些闲话跟下面要问的配置无关，麻烦你过滤一下。合作方那边今天下午又打电话过来抱怨回调收"
+    },
+    {
+      "id": "a2_p19",
+      "cos": 0.746,
+      "oldId": "proactive-blind-holdout-20270101.json:s2_p28",
+      "prompt": "最近好几个权限申请人在群里抱怨工单卡在主管那里好几天没人理，还有人说自己点了催办按钮没反应，另外几个 leader 下周要休年假想提前把审批委托给组里同学。你帮我按 Pluvionex 的审批流机制手册把相关配置梳理一下",
+      "oldPrompt": "上周线上事故复盘的时候，安全负责人把紧急权限这块单独拎出来说了十几分钟，强调平时大家图省事直接在后台给人加临时权限的习惯必须改。我们组刚入职不久的运维听完还是不太清楚具体怎么操作，今天私聊我，问破窗到底用哪个角色、工单标"
+    },
+    {
+      "id": "a3_p29",
+      "cos": 0.7426,
+      "oldId": "proactive-unified-bench.json:ex_xl_cross_01",
+      "prompt": "Xelquorin 弱网重试最多几次？Mavrelith 到达回执多久超时？",
+      "oldPrompt": "支付网关客户端超时多久、会重试几次？"
+    },
+    {
+      "id": "a1_h08",
+      "cos": 0.7419,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_h05",
+      "prompt": "Zymberon 单条 WebSocket 消息允许的最大负载是多少字节？",
+      "oldPrompt": "Zephralix 单个消息的最大体积 max.message.bytes 咱们线上集群限制成多少 MB 了？"
+    },
+    {
+      "id": "a1_c03",
+      "cos": 0.7396,
+      "oldId": "proactive-unified-bench.json:pos_07",
+      "prompt": "Tiralveth 的否定缓存 TTL 默认也是 300 秒吧，跟同名记录缓存上限一个数？",
+      "oldPrompt": "热点缓存容量与 TTL 限制多少"
+    },
+    {
+      "id": "a3_g08",
+      "cos": 0.7376,
+      "oldId": "proactive-unified-bench.json:zh_zh_04",
+      "prompt": "机器审核模型做灰度发布时，业界通常怎么控制放量节奏和回滚指标？",
+      "oldPrompt": "灰度发布平台的流量放量梯度和每阶段观察时长是怎么配的？"
+    },
+    {
+      "id": "a3_p05",
+      "cos": 0.7305,
+      "oldId": "proactive-blind-holdout-20270101.json:s2_p25",
+      "prompt": "下午开始 Orynvexis 的转码队列积压得厉害，普通清晰度的任务等待时间越来越长，但监控上 CPU 又没有完全打满。值班群有人说直接翻倍扩机器，也有人说先看是不是有 worker 心跳丢了导致任务卡住，我想先按手册把",
+      "oldPrompt": "昨晚 Orvellex 夜班变更快把我折腾坏了，先是运营问能不能临时把灰度再往上提一档，接着另一个同事说他看到控制台里金丝雀权重好像是手动填的，我跟他解释了半天要走变更单和双人确认。凌晨一点多又有人来问回切流程，说是不是"
+    },
+    {
+      "id": "a3_p19",
+      "cos": 0.724,
+      "oldId": "proactive-unified-bench.json:en_zh_14",
+      "prompt": "What are Xelquorin's weak-network retry backoff defaults: initial wait, multiplier, maximum attempts, and per-",
+      "oldPrompt": "What retry backoff schedule and max attempts are used for failed outbound callbacks?"
+    },
+    {
+      "id": "a1_h10",
+      "cos": 0.7225,
+      "oldId": "proactive-unified-bench.json:ex_d_pos_06",
+      "prompt": "Tiralveth 向上游转发查询失败后默认会重试多少次？",
+      "oldPrompt": "Webhook 发失败后最多重试几次，退避怎么算？"
+    },
+    {
+      "id": "a1_h09",
+      "cos": 0.7188,
+      "oldId": "proactive-unified-bench.json:v2_ct_07",
+      "prompt": "Zymberon 开启 gzip 压缩后默认采用哪一级压缩级别？",
+      "oldPrompt": "如果在本地起一个临时测试环境，Nginx 的 gzip 压缩阈值默认一般是多少？"
+    },
+    {
+      "id": "a2_p16",
+      "cos": 0.7169,
+      "oldId": "proactive-blind-holdout-20270101.json:s2_p26",
+      "prompt": "下周准备给湖仓集群开定期的孤儿文件和过期快照自动清理，表负责人都很紧张，生怕把正在跑的长事务数据给删了。我想把 Norvethix 清理执行器的安全护栏先跟他们对清楚：快照过期总开关默认开不开，为了防止元数据写风暴单轮最",
+      "oldPrompt": "财务那边早上发了张截图过来，说 Orvellex 昨天日终对账又冒出一批差错，群里立刻炸开了锅。有人猜是金额精度问题，有人说直接跑 SQL 把重复分录删了最省事，我赶紧拦住说咱们有明确规定，不能直接物理删除。结果讨论到补"
+    },
+    {
+      "id": "a3_c03",
+      "cos": 0.7168,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_p09",
+      "prompt": "Mavrelith 的到达回执超时默认就是 30 秒吧？很多网关都等 30 秒才判超时，顺手确认下。",
+      "oldPrompt": "咱们第三方网关回调超时一般配多少秒？上次跟合作方联调他们老说超时，我想确认下 Veylonis 这边当前存的默认值是多少。"
+    },
+    {
+      "id": "a3_p32",
+      "cos": 0.7165,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_p35",
+      "prompt": "排查推送延迟时，运营说部分设备短时间内收到的通知被折叠成摘要了，还有个别消息超时后走了重发。我想核对一下 Mavrelith 的默认配置：同一 collapse key 的折叠窗口是多少秒，从什么时候开始计时？到达回执等",
+      "oldPrompt": "确认一下 Zephralix 这几项：失败几次进死信、消息总保留多少天，还有紧急扩容后补审批单的时限是几小时？"
+    },
+    {
+      "id": "a1_p34",
+      "cos": 0.7156,
+      "oldId": "proactive-unified-bench.json:v2_d_pos_02",
+      "prompt": "凌晨排查私有 DNS 解析变慢，值班同事说上游偶尔超时又恢复，想核对 Tiralveth 的两个转发与缓存参数：上游转发单次查询超时是多少秒，同名记录缓存 TTL 上限又是多少秒？顺便确认这些默认值来自哪份配置，别把超时",
+      "oldPrompt": "域名解析里 CNAME 记录的 TTL 统一设成多少秒？"
+    },
+    {
+      "id": "a1_p06",
+      "cos": 0.7152,
+      "oldId": "proactive-blind-holdout-20270101.json:s3_l04",
+      "prompt": "大促前压测时，下游某个实例偶发 5xx，网关却没有及时把它摘除，后来发现熔断相关配置被改过，值班同学还把 retry_on_5xx 打开了，担心故障被放大。请根据 Zymberon 的异常实例摘除与熔断运行手册，逐项核对",
+      "oldPrompt": "昨天大促压测的时候 Praxelion 在线特征服务那边突然抖了一下，P99 延迟一路飙到二十多毫秒，客服群里瞬间炸了锅，说页面刷不出来是不是特征服务挂了。后来运维同学手快重启了两个实例，指标看着是回落了，但今天早上复盘"
+    },
+    {
+      "id": "a2_p38",
+      "cos": 0.7151,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_h10",
+      "prompt": "Cendralis 连源库的 SSL 证书提前多少天自动轮换？安全扫描催我核对证书轮换窗口。",
+      "oldPrompt": "Veylonis 网关证书的加密主密钥轮换周期是每 47 天一次吗？顺便确认下 Veylonis 的密钥轮换周期。"
+    },
+    {
+      "id": "a1_c05",
+      "cos": 0.7089,
+      "oldId": "proactive-unified-bench.json:zh_zh_02",
+      "prompt": "Tiralveth 上游转发查询超时默认是不是 10 秒？超时后重试两次对吧？",
+      "oldPrompt": "核心订单服务的下单写入超时和普通查询超时分别设了多少秒？"
+    },
+    {
+      "id": "a1_p27",
+      "cos": 0.7088,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_h02",
+      "prompt": "Zymberon 上游响应超时是多少？WebSocket 空闲超时呢？",
+      "oldPrompt": "Quorvanta 对外第三方回调接口的默认超时时间是多少秒？"
+    },
+    {
+      "id": "a3_n07",
+      "cos": 0.7087,
+      "oldId": "proactive-blind-holdout-20270101.json:s1_p27",
+      "prompt": "Mavrelith 的 FCM 离线消息进入死信队列后，默认每隔多久重放一次？最多重放几轮？",
+      "oldPrompt": "Zephralix 死信队列是消息投递失败满几次进的？还有消费者组的 session.timeout.ms 和心跳间隔分别配的多少？"
+    }
+  ],
+  "char3GramMaxJaccardAgainstOld908": 0.2969,
+  "char3GramPairsGE04": 0,
+  "crossShardMaxChar3GramJaccard": 0.1212,
+  "manualReview": {
+    "reviewedPairs": "Top 12 cosine pairs >= 0.73 plus char-ngram top pairs inspected manually before preregistration.",
+    "conclusion": "No disguised paraphrases of old positive targets. Highest cosine pair (0.8224) is two generic_control negatives (RBAC vs ABAC concept questions). Other high pairs are topic-adjacent questions with different invented brands, slots, or values, or shared long-noise-preamble style."
+  }
+}

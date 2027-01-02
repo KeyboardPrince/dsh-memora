@@ -1,0 +1,74 @@
+{
+  "protocolVersion": "blind-structural-r2-preregister",
+  "frozenAt": "2027-01-01T09:24:59.377Z",
+  "fixturePath": "test/fixtures/proactive-blind-holdout-20270101-r2.json",
+  "fixtureSha256": "320904a9663c30ae84a2a965f0c56a172b45484a152c61c4c3d20f5cb00074c8",
+  "corpusAndDesign": {
+    "authoredBy": "Three brand-new fresh-context subagents (blind2-author-a1/a2/a3), disjoint from blind-1 authors and forbidden from reading test/fixtures/, docs/blind-*, baseline docs, expansion scripts, review reports, or ~/.dsh/mind.",
+    "brandUniverses": {
+      "a1": [
+        "Quenlorix",
+        "Vastrelune",
+        "Zymberon",
+        "Tiralveth"
+      ],
+      "a2": [
+        "Cendralis",
+        "Norvethix",
+        "Lyrmekor",
+        "Pluvionex"
+      ],
+      "a3": [
+        "Xelquorin",
+        "Mavrelith",
+        "Orynvexis",
+        "Thalquora"
+      ]
+    },
+    "counts": {
+      "facts": 66,
+      "topics": 24,
+      "positives": 108,
+      "singleLabelPositives": 72,
+      "multiLabelPositives": 36,
+      "hardNegatives": 42,
+      "genericControls": 24,
+      "cognitiveTraps": 18,
+      "total": 192
+    },
+    "tagCounts": {
+      "multi_intent": 36,
+      "long_topic_code": 24,
+      "regex_sensitive_internal": 24,
+      "crosslingual_paraphrase": 24
+    },
+    "modelScoringBeforeFreeze": "NONE. Only char 3-gram Jaccard and query-embedder cosine similarity were computed on prompt text for decontamination. Neither retrieval nor CE pair scores were run on this fixture before the one-shot preregistered run."
+  },
+  "arms": {
+    "prod_new": "Current production new structure via collectProactiveRerankCandidates + adjudicateProactiveWithRerank (single primary CE, guards ON, multi-query variants max-pooled, maxPairs=24 rows, unsliced base pool, multi-chunk topic rerankKey scoring, global peerKeepRatio/rescueMultiRatio + cluster-scoped topGapAbstain).",
+    "legacy_struct": "Pre-optimization structure via scripts/lib/legacy-rerank-baseline.mjs (single primary CE, guards ON, per-window buildProactiveRecall merged and base sliced to maxClues in multi-window, wide collapsed by ref, maxPairs=8, full-window query, global peerKeepRatio/rescueMultiRatio/topGapAbstain, unscored base auto-keep)."
+  },
+  "primaryComparison": "prod_new - legacy_struct (paired on identical cases; bootstrap resamples share seed and clusters)",
+  "primaryEndpoints": [
+    "comparisons.prod_new_vs_legacy_struct.metrics.f1.pointDelta and .ci95 (target-cluster bootstrap, 5000 resamples, seed 20270102)",
+    "comparisons.prod_new_vs_legacy_struct.metrics.slotRecall.pointDelta and .ci95"
+  ],
+  "secondaryEndpoints": [
+    "comparisons.prod_new_vs_legacy_struct.metrics.multiRecall and caseCoverageAllHit",
+    "comparisons.prod_new_vs_legacy_struct.metrics.negativeInsertionRate (guardrail: lower is better)",
+    "groups.prod_new absolute point and CI: slotPrecision, slotRecall, f1, negativeInsertionRate, multiSlot.allHitRate",
+    "tagMetrics subsets: multi_intent, long_topic_code, regex_sensitive_internal, crosslingual_paraphrase"
+  ],
+  "interpretationRules": [
+    "Structural optimization is judged to improve unseen recall quality if primary paired delta F1 95% CI lower bound > 0; paired slotRecall CI and negativeInsertionRate CI reported alongside without cherry-picking.",
+    "If a primary CI crosses 0, report point estimate with explicit \"not statistically confirmed\" label; no re-tuning or second run permitted.",
+    "Cross-suite comparisons with blind-1 (different brand universes and questions) are descriptive only; prod_new vs legacy_struct on this fixture is the controlled causal comparison."
+  ],
+  "codeHashesAtPreregistration": {
+    "src/proactive.js": "879e0bed2c0b324962485e00029e9a46cb96453bee26069a6e7b170761e4e35a",
+    "src/rerank-pipeline.js": "dc17fd2d664b243dab03b53d6ffef3f4b12b87eb176e06e0393bfede3964506e",
+    "src/rerank-protocol.js": "55f01ea81dd81659758bf2b2b7feca3a4d2ba3e25d7c0bb3a43a83ccf0afeb8d",
+    "scripts/lib/legacy-rerank-baseline.mjs": "6772ebc2944761480d30b610fc708e2321b9b7215e7c47b1d1c4456d86145d33",
+    "scripts/eval-holdout-recall.mjs": "eee0e6d59aaaba9fdeff62f7781808ef36c5079d64268a6654171223c3af4682"
+  }
+}

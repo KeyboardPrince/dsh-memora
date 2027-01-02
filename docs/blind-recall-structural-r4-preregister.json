@@ -1,0 +1,63 @@
+{
+  "createdAt": "2027-01-01T11:53:38.537Z",
+  "fixture": "test/fixtures/proactive-blind-holdout-20270101-r4.json",
+  "fixtureSha256": "dbd5fbac14e0824909fb2a965e4399bf44dd0a64472e32d1bcc401c4d815b88d",
+  "primaryBaseline": "prev_prod",
+  "prevProdProfile": "pre-round4-struct",
+  "primaryComparison": "prod_new - prev_prod (pre-round4-struct: round-3 confirmed production)",
+  "modelId": "asuka812378/bilingual-reranker-small-zh-en-v1",
+  "codeHashes": {
+    "index.js": "64380f077ac673d6d507272f6882cb3e9924b23b9c1323c3104864be06883457",
+    "src/proactive.js": "9a2eedc8a2177f29b357aa30c5c024b5781e82b07297c1cdbeb5d20c5a159369",
+    "src/rerank-pipeline.js": "f4c5fb3e13316d33bbc0473a1da535a5ddca9609c9130a523e08bc63c53c7dbc",
+    "src/rerank-protocol.js": "55f01ea81dd81659758bf2b2b7feca3a4d2ba3e25d7c0bb3a43a83ccf0afeb8d",
+    "scripts/eval-holdout-recall.mjs": "5c47dff592b442f3a89c196c325d757bbb0ddb50cdd472ec98f2389384dc1fb7",
+    "scripts/lib/legacy-rerank-baseline.mjs": "d3869bae7490defdaa25e372feac192bc257e9507717272597d60be82df3cc10",
+    "src/blind-metrics.js": "82c568674b80b0a1940e882804572b30b6b6f73308e78d71d6e85e66016268c9",
+    "src/muse-files.js": "f023e5bce466344b6f5a05e1c28e966c147d0985e4e2c00c5275fead3f5c13db"
+  },
+  "arms": {
+    "prod_new": "当前工作区生产行为：collectRerankCandidatesForTurn（子问题向量宽检索+窗口 limit 8）+ 按最匹配子问题分桶轮转调度 + 按子问题分组独立裁决（护栏用完整题干）+ 同槽位事实覆盖重复专题去重",
+    "prev_prod": "第三轮盲测确认后的生产行为（prevProdProfile=pre-round4-struct）：保留新假设门控与数值确认护栏；使用 legacyWideCollection=true（窗口 wide limit 5、无子问题向量检索）、legacyVariantMajorOrder=true（旧 buildRerankQueryVariants + variant-major 排队）、全局池裁决（不传 ceProbsByQuery）及 disableFactTopicDedup=true",
+    "legacy_struct": "结构优化前的 legacy 收集/裁决基线（legacy-rerank-baseline.mjs，固定 legacyHypotheticalGate=true）"
+  },
+  "countsPlanned": {
+    "totalCases": 192,
+    "positives": 108,
+    "negatives": 84,
+    "brands": 12,
+    "tags": {
+      "multi_intent": 48,
+      "internal_param_value": 24,
+      "crosslingual_paraphrase": 18,
+      "long_topic_code": 18,
+      "hard_negative": 24,
+      "wrong_value_confirmation": 24,
+      "unconfigured_value_confirmation": 18,
+      "hypothetical_generic_control": 18
+    }
+  },
+  "preregisteredCriteria": [
+    {
+      "name": "overallF1DeltaPositiveStable",
+      "rule": "comparisons.prod_new_vs_prev_prod.metrics.f1.ci95[0] > 0"
+    },
+    {
+      "name": "multiIntentRecallDeltaPositiveStable",
+      "rule": "tagMetrics.multi_intent.pairedVsPrevProd.slotRecall.ci95[0] > 0"
+    },
+    {
+      "name": "slotPrecisionNonInferior5pp",
+      "rule": "comparisons.prod_new_vs_prev_prod.metrics.slotPrecision.ci95[0] > -0.05"
+    },
+    {
+      "name": "negativeInsertionNotWorseThan5pp",
+      "rule": "comparisons.prod_new_vs_prev_prod.metrics.negativeInsertionRate.ci95[1] < 0.05"
+    },
+    {
+      "name": "longTopicRecallPreserved",
+      "rule": "tagMetrics.long_topic_code.groups.prod_new.slotRecall >= 0.8 && (tagMetrics.long_topic_code.groups.prod_new.slotRecall - tagMetrics.long_topic_code.groups.prev_prod.slotRecall) >= -0.05"
+    }
+  ],
+  "runPolicy": "ONE-SHOT: run model evaluation exactly once after preregistration. Do not edit any code file, baseline switch, or fixture after preregistration regardless of outcome. Verify fixtureSha256 and all codeHashes unchanged after the run."
+}

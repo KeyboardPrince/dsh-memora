@@ -1,0 +1,6925 @@
+[
+  {
+    "id": "a1_p01",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t01"
+    ],
+    "expectedRefs": [
+      "topic:workspace:quenlorix-preemption-and-drain-runbook"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy",
+          "topic:workspace:quenlorix-preemption-and-drain-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p02",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t02"
+    ],
+    "expectedRefs": [
+      "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p03",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t03"
+    ],
+    "expectedRefs": [
+      "topic:workspace:vastrelune-pull-through-cache"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p04",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t04"
+    ],
+    "expectedRefs": [
+      "topic:workspace:vastrelune-geo-replication-runbook"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:vastrelune-geo-replication-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:vastrelune-geo-replication-runbook",
+          "topic:workspace:vastrelune-pull-through-cache",
+          "fact:f_6ecd3c340391"
+        ],
+        "deliveredSlots": 3,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p05",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t05"
+    ],
+    "expectedRefs": [
+      "topic:workspace:zymberon-tls-and-mtls"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:zymberon-tls-and-mtls"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:zymberon-tls-and-mtls"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p06",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t06"
+    ],
+    "expectedRefs": [
+      "topic:workspace:zymberon-outlier-and-circuit-breaker"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:zymberon-outlier-and-circuit-breaker"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:zymberon-outlier-and-circuit-breaker"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p07",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t07"
+    ],
+    "expectedRefs": [
+      "topic:workspace:tiralveth-split-horizon-zones"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:tiralveth-split-horizon-zones"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p08",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a1_t08"
+    ],
+    "expectedRefs": [
+      "topic:workspace:tiralveth-stale-prefetch-dnssec"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:tiralveth-stale-prefetch-dnssec"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:tiralveth-stale-prefetch-dnssec"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p09",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f11"
+    ],
+    "expectedRefs": [
+      "fact:f_6ecd3c340391"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_6ecd3c340391"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_6ecd3c340391"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p10",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f15"
+    ],
+    "expectedRefs": [
+      "fact:f_42b2237cf8ba"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_42b2237cf8ba"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_42b2237cf8ba"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p11",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f14"
+    ],
+    "expectedRefs": [
+      "fact:f_e70bd0c43697"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e70bd0c43697"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e70bd0c43697"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p12",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f21"
+    ],
+    "expectedRefs": [
+      "fact:f_78be60858ad3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_78be60858ad3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_78be60858ad3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p13",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f02"
+    ],
+    "expectedRefs": [
+      "fact:f_37d97eccb5fa"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p14",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f08"
+    ],
+    "expectedRefs": [
+      "fact:f_3d0e25804b9e"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p15",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f18"
+    ],
+    "expectedRefs": [
+      "fact:f_50b6a7d98ba3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p16",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a1_f06"
+    ],
+    "expectedRefs": [
+      "fact:f_e405f620eb8b"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p17",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f01"
+    ],
+    "expectedRefs": [
+      "fact:f_5332343d84e5"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_5332343d84e5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_5332343d84e5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p18",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f07"
+    ],
+    "expectedRefs": [
+      "fact:f_28854d529e4a"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_28854d529e4a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_28854d529e4a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p19",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f13"
+    ],
+    "expectedRefs": [
+      "fact:f_e6fb5fdd555e"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e6fb5fdd555e"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e6fb5fdd555e"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p20",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f20"
+    ],
+    "expectedRefs": [
+      "fact:f_7aa1d65d88b8"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_7aa1d65d88b8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_7aa1d65d88b8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p21",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f09"
+    ],
+    "expectedRefs": [
+      "fact:f_df77e4f7f651"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_df77e4f7f651"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_df77e4f7f651"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p22",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f04"
+    ],
+    "expectedRefs": [
+      "fact:f_abecd494df8b"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_abecd494df8b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_abecd494df8b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p23",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f16"
+    ],
+    "expectedRefs": [
+      "fact:f_f21d89b4886f"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_f21d89b4886f"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_f21d89b4886f"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p24",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a1_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_12d4222f6fde"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_12d4222f6fde",
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_12d4222f6fde",
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p25",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f01",
+      "a1_f03"
+    ],
+    "expectedRefs": [
+      "fact:f_5332343d84e5",
+      "fact:f_53e2aed79db5"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_5332343d84e5",
+          "fact:f_53e2aed79db5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_53e2aed79db5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p26",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f07",
+      "a1_f08"
+    ],
+    "expectedRefs": [
+      "fact:f_28854d529e4a",
+      "fact:f_3d0e25804b9e"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_3d0e25804b9e",
+          "fact:f_28854d529e4a"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_3d0e25804b9e"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p27",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f13",
+      "a1_f16"
+    ],
+    "expectedRefs": [
+      "fact:f_e6fb5fdd555e",
+      "fact:f_f21d89b4886f"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e6fb5fdd555e",
+          "fact:f_f21d89b4886f"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_f21d89b4886f"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p28",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f18",
+      "a1_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_50b6a7d98ba3",
+      "fact:f_12d4222f6fde"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_50b6a7d98ba3",
+          "fact:f_12d4222f6fde"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_12d4222f6fde",
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p29",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f02",
+      "a1_f03"
+    ],
+    "expectedRefs": [
+      "fact:f_37d97eccb5fa",
+      "fact:f_53e2aed79db5"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_37d97eccb5fa",
+          "fact:f_53e2aed79db5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_53e2aed79db5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p30",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f09",
+      "a1_f10"
+    ],
+    "expectedRefs": [
+      "fact:f_df77e4f7f651",
+      "fact:f_56c56cfc5860"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_df77e4f7f651",
+          "fact:f_56c56cfc5860"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_df77e4f7f651"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p31",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f05",
+      "a1_f15",
+      "a1_f21"
+    ],
+    "expectedRefs": [
+      "fact:f_7a5895e9caef",
+      "fact:f_42b2237cf8ba",
+      "fact:f_78be60858ad3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_7a5895e9caef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_7a5895e9caef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p32",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_t01",
+      "a1_t03",
+      "a1_f10"
+    ],
+    "expectedRefs": [
+      "topic:workspace:quenlorix-preemption-and-drain-runbook",
+      "topic:workspace:vastrelune-pull-through-cache",
+      "fact:f_56c56cfc5860"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p33",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f12",
+      "a1_f14",
+      "a1_f17"
+    ],
+    "expectedRefs": [
+      "fact:f_103db67a6fbb",
+      "fact:f_e70bd0c43697",
+      "fact:f_f5a67b3ff97a"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e70bd0c43697"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e70bd0c43697",
+          "fact:f_103db67a6fbb",
+          "fact:f_f21d89b4886f"
+        ],
+        "deliveredSlots": 3,
+        "tp": 2,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p34",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f19",
+      "a1_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_fece77ef2138",
+      "fact:f_12d4222f6fde"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_12d4222f6fde",
+          "fact:f_fece77ef2138",
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 3,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_12d4222f6fde",
+          "fact:f_fece77ef2138",
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 3,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p35",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f04",
+      "a1_f06"
+    ],
+    "expectedRefs": [
+      "fact:f_abecd494df8b",
+      "fact:f_e405f620eb8b"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e405f620eb8b",
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy",
+          "fact:f_abecd494df8b"
+        ],
+        "deliveredSlots": 3,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e405f620eb8b",
+          "fact:f_abecd494df8b",
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+        ],
+        "deliveredSlots": 3,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_p36",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a1_f09",
+      "a1_f11"
+    ],
+    "expectedRefs": [
+      "fact:f_df77e4f7f651",
+      "fact:f_6ecd3c340391"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_6ecd3c340391",
+          "fact:f_df77e4f7f651"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_6ecd3c340391"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p01",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f04",
+      "a2_f18"
+    ],
+    "expectedRefs": [
+      "fact:f_34276a8231da",
+      "fact:f_4cabbe2ebe1a"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4cabbe2ebe1a",
+          "fact:f_34276a8231da"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_34276a8231da",
+          "fact:f_4cabbe2ebe1a"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p02",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f07",
+      "a2_f17"
+    ],
+    "expectedRefs": [
+      "fact:f_5a6905bf6189",
+      "fact:f_aecef9bcbba3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_aecef9bcbba3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_aecef9bcbba3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p03",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f16",
+      "a2_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_fcd9a77a5386",
+      "fact:f_2ee34fa35e54"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fcd9a77a5386",
+          "fact:f_2ee34fa35e54"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_2ee34fa35e54"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p04",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f20",
+      "a2_f03"
+    ],
+    "expectedRefs": [
+      "fact:f_5eba56573b90",
+      "fact:f_2650eba62cae"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_5eba56573b90",
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p05",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f07",
+      "a2_f06"
+    ],
+    "expectedRefs": [
+      "fact:f_5a6905bf6189",
+      "fact:f_fffd890a36f1"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_5a6905bf6189",
+          "fact:f_fffd890a36f1"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fffd890a36f1"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p06",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f04",
+      "a2_f15"
+    ],
+    "expectedRefs": [
+      "fact:f_34276a8231da",
+      "fact:f_d1a4f4136a48"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_d1a4f4136a48",
+          "fact:f_34276a8231da"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_d1a4f4136a48"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p07",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f02",
+      "a2_f06",
+      "a2_f09"
+    ],
+    "expectedRefs": [
+      "fact:f_c10bc8e3f343",
+      "fact:f_fffd890a36f1",
+      "fact:f_825b886ab799"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fffd890a36f1",
+          "topic:workspace:cendralis-checkpoint-failover-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p08",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f22",
+      "a2_f18",
+      "a2_f19"
+    ],
+    "expectedRefs": [
+      "fact:f_2ee34fa35e54",
+      "fact:f_4cabbe2ebe1a",
+      "fact:f_dbddbb5d6d22"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4cabbe2ebe1a",
+          "fact:f_2ee34fa35e54",
+          "fact:f_dbddbb5d6d22"
+        ],
+        "deliveredSlots": 3,
+        "tp": 3,
+        "expectedSlots": 3,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p09",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f13",
+      "a2_f17"
+    ],
+    "expectedRefs": [
+      "fact:f_c4a3c6dc9ca2",
+      "fact:f_aecef9bcbba3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_aecef9bcbba3",
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p10",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f10",
+      "a2_f11"
+    ],
+    "expectedRefs": [
+      "fact:f_e1c9da6ae2b3",
+      "fact:f_7b30239093e4"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_7b30239093e4",
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_7b30239093e4",
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p11",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f03",
+      "a2_f14",
+      "a2_f21"
+    ],
+    "expectedRefs": [
+      "fact:f_2650eba62cae",
+      "fact:f_2a2adc39ed27",
+      "fact:f_eeb992468cb2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p12",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a2_f16",
+      "a2_f20"
+    ],
+    "expectedRefs": [
+      "fact:f_fcd9a77a5386",
+      "fact:f_5eba56573b90"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fcd9a77a5386",
+          "fact:f_5eba56573b90"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fcd9a77a5386"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p13",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t01"
+    ],
+    "expectedRefs": [
+      "topic:workspace:cendralis-checkpoint-failover-runbook"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:cendralis-checkpoint-failover-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p14",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t02"
+    ],
+    "expectedRefs": [
+      "topic:workspace:cendralis-online-ddl-guardrails"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:cendralis-online-ddl-guardrails"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p15",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t03"
+    ],
+    "expectedRefs": [
+      "topic:workspace:norvethix-compaction-binpack-guide"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p16",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t04"
+    ],
+    "expectedRefs": [
+      "topic:workspace:norvethix-snapshot-lifecycle-cleanup"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:norvethix-snapshot-lifecycle-cleanup",
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:norvethix-snapshot-lifecycle-cleanup"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p17",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t05"
+    ],
+    "expectedRefs": [
+      "topic:workspace:lyrmekor-dqc-block-whitelist-policy"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:lyrmekor-dqc-block-whitelist-policy"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p18",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t06"
+    ],
+    "expectedRefs": [
+      "topic:workspace:lyrmekor-dqc-executor-isolation"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:lyrmekor-dqc-executor-isolation"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p19",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t07"
+    ],
+    "expectedRefs": [
+      "topic:workspace:pluvionex-approval-escalation-delegate"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p20",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a2_t08"
+    ],
+    "expectedRefs": [
+      "topic:workspace:pluvionex-dynamic-mask-row-filter"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:pluvionex-dynamic-mask-row-filter"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p21",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f01"
+    ],
+    "expectedRefs": [
+      "fact:f_667618d7bc5b"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_667618d7bc5b",
+          "topic:workspace:cendralis-checkpoint-failover-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_667618d7bc5b",
+          "topic:workspace:cendralis-checkpoint-failover-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p22",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f03"
+    ],
+    "expectedRefs": [
+      "fact:f_2650eba62cae"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_2650eba62cae"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p23",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f14"
+    ],
+    "expectedRefs": [
+      "fact:f_2a2adc39ed27"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_2a2adc39ed27"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_2a2adc39ed27"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p24",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f21"
+    ],
+    "expectedRefs": [
+      "fact:f_eeb992468cb2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_eeb992468cb2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_eeb992468cb2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p25",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f05"
+    ],
+    "expectedRefs": [
+      "fact:f_17e5f8aa2567"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p26",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f08"
+    ],
+    "expectedRefs": [
+      "fact:f_b35cc7b2d6e5"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p27",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f18"
+    ],
+    "expectedRefs": [
+      "fact:f_4cabbe2ebe1a"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p28",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a2_f12"
+    ],
+    "expectedRefs": [
+      "fact:f_18c603af2af2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p29",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f02"
+    ],
+    "expectedRefs": [
+      "fact:f_c10bc8e3f343"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p30",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f06"
+    ],
+    "expectedRefs": [
+      "fact:f_fffd890a36f1"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fffd890a36f1",
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fffd890a36f1",
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p31",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f09"
+    ],
+    "expectedRefs": [
+      "fact:f_825b886ab799"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_825b886ab799",
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_825b886ab799",
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p32",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f10"
+    ],
+    "expectedRefs": [
+      "fact:f_e1c9da6ae2b3"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e1c9da6ae2b3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e1c9da6ae2b3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p33",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f11"
+    ],
+    "expectedRefs": [
+      "fact:f_7b30239093e4"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_7b30239093e4",
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_7b30239093e4",
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p34",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f13"
+    ],
+    "expectedRefs": [
+      "fact:f_c4a3c6dc9ca2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p35",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f15"
+    ],
+    "expectedRefs": [
+      "fact:f_d1a4f4136a48"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_d1a4f4136a48"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_d1a4f4136a48"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p36",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a2_f19"
+    ],
+    "expectedRefs": [
+      "fact:f_dbddbb5d6d22"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_dbddbb5d6d22",
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_dbddbb5d6d22",
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p01",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t01"
+    ],
+    "expectedRefs": [
+      "topic:workspace:xelquorin-offline-recovery-runbook"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:xelquorin-offline-recovery-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:xelquorin-offline-recovery-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p02",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t02"
+    ],
+    "expectedRefs": [
+      "topic:workspace:xelquorin-schema-migration-guide"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:xelquorin-schema-migration-guide"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:xelquorin-schema-migration-guide"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p03",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t03"
+    ],
+    "expectedRefs": [
+      "topic:workspace:mavrelith-channel-failover-runbook"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:mavrelith-channel-failover-runbook",
+          "fact:f_bbac3fd720b7"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:thalquora-live-moderation-switches"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p04",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t04"
+    ],
+    "expectedRefs": [
+      "topic:workspace:mavrelith-quiet-hours-digest"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:mavrelith-quiet-hours-digest"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p05",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t05"
+    ],
+    "expectedRefs": [
+      "topic:workspace:orynvexis-queue-congestion-triage"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:orynvexis-queue-congestion-triage",
+          "fact:f_adffebc4a598"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:orynvexis-queue-congestion-triage"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p06",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t06"
+    ],
+    "expectedRefs": [
+      "topic:workspace:orynvexis-hls-packaging-drm"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:vastrelune-geo-replication-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:orynvexis-hls-packaging-drm"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p07",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t07"
+    ],
+    "expectedRefs": [
+      "topic:workspace:thalquora-appeal-review-flow"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p08",
+    "kind": "positive",
+    "tags": [
+      "long_topic_code"
+    ],
+    "expectedLabels": [
+      "a3_t08"
+    ],
+    "expectedRefs": [
+      "topic:workspace:thalquora-live-moderation-switches"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:thalquora-live-moderation-switches"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p09",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f12"
+    ],
+    "expectedRefs": [
+      "fact:f_e00977bd079f"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e00977bd079f"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e00977bd079f"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p10",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f03"
+    ],
+    "expectedRefs": [
+      "fact:f_996c7d7dfdb4"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_996c7d7dfdb4"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_996c7d7dfdb4",
+          "fact:f_d4a9d7e4a3f5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p11",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f09"
+    ],
+    "expectedRefs": [
+      "fact:f_bbac3fd720b7"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p12",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f10"
+    ],
+    "expectedRefs": [
+      "fact:f_80adf17d56ad"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p13",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f17"
+    ],
+    "expectedRefs": [
+      "fact:f_088fbe69ec11"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p14",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f18"
+    ],
+    "expectedRefs": [
+      "fact:f_1677ef76ef93"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p15",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f19"
+    ],
+    "expectedRefs": [
+      "fact:f_d479e93c32e6"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p16",
+    "kind": "positive",
+    "tags": [
+      "regex_sensitive_internal"
+    ],
+    "expectedLabels": [
+      "a3_f14"
+    ],
+    "expectedRefs": [
+      "fact:f_741a409bb968"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_741a409bb968",
+          "fact:f_088fbe69ec11"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_741a409bb968"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p17",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f01"
+    ],
+    "expectedRefs": [
+      "fact:f_91c357ae8f51"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p18",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f02"
+    ],
+    "expectedRefs": [
+      "fact:f_4c76e0ebcd11"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4c76e0ebcd11"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_4c76e0ebcd11"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p19",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f05"
+    ],
+    "expectedRefs": [
+      "fact:f_04f3de089ea6"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_04f3de089ea6"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_04f3de089ea6"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p20",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f07"
+    ],
+    "expectedRefs": [
+      "fact:f_c58fe3647ee8"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p21",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f08"
+    ],
+    "expectedRefs": [
+      "fact:f_855adc225db2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_855adc225db2",
+          "topic:workspace:mavrelith-quiet-hours-digest"
+        ],
+        "deliveredSlots": 2,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_855adc225db2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p22",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f13"
+    ],
+    "expectedRefs": [
+      "fact:f_4f1f6a5d3f05"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p23",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f20"
+    ],
+    "expectedRefs": [
+      "fact:f_c63fc51b1600"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 1,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p24",
+    "kind": "positive",
+    "tags": [
+      "crosslingual_paraphrase"
+    ],
+    "expectedLabels": [
+      "a3_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_ef0884abb0c7"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_ef0884abb0c7"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_ef0884abb0c7"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 1,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p25",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f04",
+      "a3_f06"
+    ],
+    "expectedRefs": [
+      "fact:f_62f5f82031f0",
+      "fact:f_d4a9d7e4a3f5"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_62f5f82031f0",
+          "fact:f_d4a9d7e4a3f5"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_d4a9d7e4a3f5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p26",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f11",
+      "a3_f07"
+    ],
+    "expectedRefs": [
+      "fact:f_268d1c2d2dea",
+      "fact:f_c58fe3647ee8"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_268d1c2d2dea",
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p27",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f15",
+      "a3_f16"
+    ],
+    "expectedRefs": [
+      "fact:f_fb28a6b925f2",
+      "fact:f_adffebc4a598"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fb28a6b925f2",
+          "fact:f_adffebc4a598"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_adffebc4a598"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p28",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f21",
+      "a3_f20"
+    ],
+    "expectedRefs": [
+      "fact:f_b288afc9b2ef",
+      "fact:f_c63fc51b1600"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_b288afc9b2ef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_b288afc9b2ef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p29",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f05",
+      "a3_f09"
+    ],
+    "expectedRefs": [
+      "fact:f_04f3de089ea6",
+      "fact:f_bbac3fd720b7"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_04f3de089ea6",
+          "fact:f_bbac3fd720b7"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_04f3de089ea6",
+          "fact:f_bbac3fd720b7"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p30",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f13",
+      "a3_t06"
+    ],
+    "expectedRefs": [
+      "fact:f_4f1f6a5d3f05",
+      "topic:workspace:orynvexis-hls-packaging-drm"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05",
+          "topic:workspace:orynvexis-hls-packaging-drm"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:orynvexis-hls-packaging-drm"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p31",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f05",
+      "a3_f19"
+    ],
+    "expectedRefs": [
+      "fact:f_04f3de089ea6",
+      "fact:f_d479e93c32e6"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_d479e93c32e6",
+          "fact:f_04f3de089ea6"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_04f3de089ea6"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p32",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f10",
+      "a3_f09",
+      "a3_f08"
+    ],
+    "expectedRefs": [
+      "fact:f_80adf17d56ad",
+      "fact:f_bbac3fd720b7",
+      "fact:f_855adc225db2"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_855adc225db2",
+          "fact:f_80adf17d56ad",
+          "fact:f_bbac3fd720b7"
+        ],
+        "deliveredSlots": 3,
+        "tp": 3,
+        "expectedSlots": 3,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_bbac3fd720b7",
+          "fact:f_80adf17d56ad",
+          "fact:f_855adc225db2"
+        ],
+        "deliveredSlots": 3,
+        "tp": 3,
+        "expectedSlots": 3,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p33",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f17",
+      "a3_f15",
+      "a3_f14"
+    ],
+    "expectedRefs": [
+      "fact:f_088fbe69ec11",
+      "fact:f_fb28a6b925f2",
+      "fact:f_741a409bb968"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_088fbe69ec11",
+          "fact:f_fb28a6b925f2",
+          "fact:f_741a409bb968"
+        ],
+        "deliveredSlots": 3,
+        "tp": 3,
+        "expectedSlots": 3,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_088fbe69ec11"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p34",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_f18",
+      "a3_f20",
+      "a3_f22"
+    ],
+    "expectedRefs": [
+      "fact:f_1677ef76ef93",
+      "fact:f_c63fc51b1600",
+      "fact:f_ef0884abb0c7"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_ef0884abb0c7",
+          "fact:f_1677ef76ef93",
+          "fact:f_c63fc51b1600"
+        ],
+        "deliveredSlots": 3,
+        "tp": 3,
+        "expectedSlots": 3,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_1677ef76ef93",
+          "fact:f_ef0884abb0c7"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 3,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p35",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_t01",
+      "a3_f01"
+    ],
+    "expectedRefs": [
+      "topic:workspace:xelquorin-offline-recovery-runbook",
+      "fact:f_91c357ae8f51"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_91c357ae8f51",
+          "topic:workspace:xelquorin-offline-recovery-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_91c357ae8f51",
+          "topic:workspace:xelquorin-offline-recovery-runbook"
+        ],
+        "deliveredSlots": 2,
+        "tp": 2,
+        "expectedSlots": 2,
+        "allHit": true,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_p36",
+    "kind": "positive",
+    "tags": [
+      "multi_intent"
+    ],
+    "expectedLabels": [
+      "a3_t03",
+      "a3_t04"
+    ],
+    "expectedRefs": [
+      "topic:workspace:mavrelith-channel-failover-runbook",
+      "topic:workspace:mavrelith-quiet-hours-digest"
+    ],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:mavrelith-channel-failover-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:mavrelith-channel-failover-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 1,
+        "expectedSlots": 2,
+        "allHit": false,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h01",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f01"
+    ],
+    "forbiddenRefs": [
+      "fact:f_5332343d84e5"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:quenlorix-preemption-and-drain-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h02",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f02"
+    ],
+    "forbiddenRefs": [
+      "fact:f_37d97eccb5fa"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h03",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_t02"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h04",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_t03"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:vastrelune-pull-through-cache"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h05",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f11"
+    ],
+    "forbiddenRefs": [
+      "fact:f_6ecd3c340391"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h06",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_t04"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:vastrelune-geo-replication-runbook"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h07",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f12"
+    ],
+    "forbiddenRefs": [
+      "fact:f_103db67a6fbb"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_103db67a6fbb"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_103db67a6fbb"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_103db67a6fbb"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_103db67a6fbb"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_h08",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f16"
+    ],
+    "forbiddenRefs": [
+      "fact:f_f21d89b4886f"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_f5a67b3ff97a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_f5a67b3ff97a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h09",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f17"
+    ],
+    "forbiddenRefs": [
+      "fact:f_f5a67b3ff97a"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h10",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f19"
+    ],
+    "forbiddenRefs": [
+      "fact:f_fece77ef2138"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fece77ef2138",
+          "topic:workspace:xelquorin-schema-migration-guide",
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 3,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_fece77ef2138"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fece77ef2138",
+          "topic:workspace:xelquorin-schema-migration-guide"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_fece77ef2138"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_h11",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_t08"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:tiralveth-stale-prefetch-dnssec"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h12",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f11"
+    ],
+    "forbiddenRefs": [
+      "fact:f_6ecd3c340391"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_7a5895e9caef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_7a5895e9caef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_h13",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f18"
+    ],
+    "forbiddenRefs": [
+      "fact:f_50b6a7d98ba3"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_50b6a7d98ba3",
+          "fact:f_12d4222f6fde",
+          "topic:workspace:zymberon-tls-and-mtls"
+        ],
+        "deliveredSlots": 3,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_50b6a7d98ba3"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_50b6a7d98ba3",
+          "fact:f_12d4222f6fde"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_50b6a7d98ba3"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_h14",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f04"
+    ],
+    "forbiddenRefs": [
+      "fact:f_abecd494df8b"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_abecd494df8b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_abecd494df8b"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_abecd494df8b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_abecd494df8b"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p37",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f01"
+    ],
+    "forbiddenRefs": [
+      "fact:f_667618d7bc5b"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p38",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f03"
+    ],
+    "forbiddenRefs": [
+      "fact:f_2650eba62cae"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:zymberon-tls-and-mtls"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p39",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f06"
+    ],
+    "forbiddenRefs": [
+      "fact:f_fffd890a36f1"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p40",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t01"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:cendralis-checkpoint-failover-runbook"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p41",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f08"
+    ],
+    "forbiddenRefs": [
+      "fact:f_b35cc7b2d6e5"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_b35cc7b2d6e5"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_b35cc7b2d6e5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_b35cc7b2d6e5"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p42",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t03"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:norvethix-compaction-binpack-guide"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p43",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f03"
+    ],
+    "forbiddenRefs": [
+      "fact:f_2650eba62cae"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p44",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f09"
+    ],
+    "forbiddenRefs": [
+      "fact:f_825b886ab799"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_825b886ab799",
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_825b886ab799"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_825b886ab799",
+          "topic:workspace:norvethix-compaction-binpack-guide"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_825b886ab799"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p45",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f17"
+    ],
+    "forbiddenRefs": [
+      "fact:f_aecef9bcbba3"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p46",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t05"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:lyrmekor-dqc-block-whitelist-policy"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:mavrelith-quiet-hours-digest"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p47",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t06"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:lyrmekor-dqc-executor-isolation"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p48",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t07"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:pluvionex-approval-escalation-delegate"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p49",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t06"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:lyrmekor-dqc-executor-isolation"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:lyrmekor-dqc-executor-isolation"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "topic:workspace:lyrmekor-dqc-executor-isolation"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:lyrmekor-dqc-executor-isolation"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "topic:workspace:lyrmekor-dqc-executor-isolation"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p50",
+    "kind": "hard_negative",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f07"
+    ],
+    "forbiddenRefs": [
+      "fact:f_5a6905bf6189"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n01",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f04"
+    ],
+    "forbiddenRefs": [
+      "fact:f_62f5f82031f0"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n02",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f01"
+    ],
+    "forbiddenRefs": [
+      "fact:f_91c357ae8f51"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:xelquorin-offline-recovery-runbook"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n03",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f06"
+    ],
+    "forbiddenRefs": [
+      "fact:f_d4a9d7e4a3f5"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_d4a9d7e4a3f5"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_d4a9d7e4a3f5"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n04",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f07"
+    ],
+    "forbiddenRefs": [
+      "fact:f_c58fe3647ee8"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c58fe3647ee8"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c58fe3647ee8"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n05",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f11"
+    ],
+    "forbiddenRefs": [
+      "fact:f_268d1c2d2dea"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_268d1c2d2dea"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_268d1c2d2dea"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n06",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f09"
+    ],
+    "forbiddenRefs": [
+      "fact:f_bbac3fd720b7"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_268d1c2d2dea"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n07",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f08"
+    ],
+    "forbiddenRefs": [
+      "fact:f_855adc225db2"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_855adc225db2",
+          "topic:workspace:mavrelith-quiet-hours-digest"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_855adc225db2"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_855adc225db2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_855adc225db2"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n08",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f13"
+    ],
+    "forbiddenRefs": [
+      "fact:f_4f1f6a5d3f05"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_4f1f6a5d3f05"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_4f1f6a5d3f05"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n09",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f13"
+    ],
+    "forbiddenRefs": [
+      "fact:f_4f1f6a5d3f05"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n10",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f15"
+    ],
+    "forbiddenRefs": [
+      "fact:f_fb28a6b925f2"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fb28a6b925f2",
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_fb28a6b925f2"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_n11",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f16"
+    ],
+    "forbiddenRefs": [
+      "fact:f_adffebc4a598"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n12",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f22"
+    ],
+    "forbiddenRefs": [
+      "fact:f_ef0884abb0c7"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_b288afc9b2ef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n13",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f20"
+    ],
+    "forbiddenRefs": [
+      "fact:f_c63fc51b1600"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_n14",
+    "kind": "hard_negative",
+    "tags": [
+      "near_miss_param"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f21"
+    ],
+    "forbiddenRefs": [
+      "fact:f_b288afc9b2ef"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_b288afc9b2ef"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_b288afc9b2ef"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g01",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g02",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g03",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:zymberon-outlier-and-circuit-breaker"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g04",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g05",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g06",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g07",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:quenlorix-gpu-topology-and-mig-policy"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_g08",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p51",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p52",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p53",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p54",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p55",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p56",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p57",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a2_p58",
+    "kind": "generic_control",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g01",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g02",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g03",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_855adc225db2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_855adc225db2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g04",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g05",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fb28a6b925f2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fb28a6b925f2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g06",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g07",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c63fc51b1600"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_g08",
+    "kind": "generic_control",
+    "tags": [
+      "general_principle"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [],
+    "forbiddenRefs": [],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a1_c01",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f03"
+    ],
+    "forbiddenRefs": [
+      "fact:f_53e2aed79db5"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_53e2aed79db5",
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_53e2aed79db5"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_53e2aed79db5",
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_53e2aed79db5"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_c02",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f07"
+    ],
+    "forbiddenRefs": [
+      "fact:f_28854d529e4a"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_28854d529e4a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_28854d529e4a"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_28854d529e4a"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_28854d529e4a"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_c03",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f18"
+    ],
+    "forbiddenRefs": [
+      "fact:f_50b6a7d98ba3"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_50b6a7d98ba3",
+          "topic:workspace:vastrelune-pull-through-cache"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_50b6a7d98ba3"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_50b6a7d98ba3"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_50b6a7d98ba3"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_c04",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f14"
+    ],
+    "forbiddenRefs": [
+      "fact:f_e70bd0c43697"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_e70bd0c43697"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_e70bd0c43697"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_e70bd0c43697"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_e70bd0c43697"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_c05",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f19"
+    ],
+    "forbiddenRefs": [
+      "fact:f_fece77ef2138"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_fece77ef2138"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_fece77ef2138"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_fece77ef2138"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_fece77ef2138"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a1_c06",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a1_f08"
+    ],
+    "forbiddenRefs": [
+      "fact:f_3d0e25804b9e"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_3d0e25804b9e"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_3d0e25804b9e"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_3d0e25804b9e"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_3d0e25804b9e"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p59",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f01"
+    ],
+    "forbiddenRefs": [
+      "fact:f_667618d7bc5b"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_667618d7bc5b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_667618d7bc5b"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_667618d7bc5b"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_667618d7bc5b"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p60",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f09"
+    ],
+    "forbiddenRefs": [
+      "fact:f_825b886ab799"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_825b886ab799"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_825b886ab799"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_825b886ab799"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_825b886ab799"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p61",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f13"
+    ],
+    "forbiddenRefs": [
+      "fact:f_c4a3c6dc9ca2"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c4a3c6dc9ca2"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c4a3c6dc9ca2"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c4a3c6dc9ca2"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p62",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f19"
+    ],
+    "forbiddenRefs": [
+      "fact:f_dbddbb5d6d22"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_dbddbb5d6d22",
+          "topic:workspace:pluvionex-approval-escalation-delegate",
+          "topic:workspace:thalquora-appeal-review-flow"
+        ],
+        "deliveredSlots": 3,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_dbddbb5d6d22"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_dbddbb5d6d22",
+          "topic:workspace:thalquora-appeal-review-flow",
+          "topic:workspace:pluvionex-approval-escalation-delegate"
+        ],
+        "deliveredSlots": 3,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_dbddbb5d6d22"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p63",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_f02"
+    ],
+    "forbiddenRefs": [
+      "fact:f_c10bc8e3f343"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c10bc8e3f343"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c10bc8e3f343"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c10bc8e3f343"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c10bc8e3f343"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a2_p64",
+    "kind": "cognitive_trap",
+    "tags": [],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a2_t07"
+    ],
+    "forbiddenRefs": [
+      "topic:workspace:pluvionex-approval-escalation-delegate"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_c01",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f04"
+    ],
+    "forbiddenRefs": [
+      "fact:f_62f5f82031f0"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_62f5f82031f0"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_62f5f82031f0"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_62f5f82031f0"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_62f5f82031f0"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_c02",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f07"
+    ],
+    "forbiddenRefs": [
+      "fact:f_c58fe3647ee8"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c58fe3647ee8"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_c58fe3647ee8"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_c58fe3647ee8"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_c03",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f09"
+    ],
+    "forbiddenRefs": [
+      "fact:f_bbac3fd720b7"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      },
+      "legacy_struct": {
+        "refs": [],
+        "deliveredSlots": 0,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": []
+      }
+    }
+  },
+  {
+    "id": "a3_c04",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f13"
+    ],
+    "forbiddenRefs": [
+      "fact:f_4f1f6a5d3f05"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_4f1f6a5d3f05"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_4f1f6a5d3f05"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_4f1f6a5d3f05"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_c05",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f18"
+    ],
+    "forbiddenRefs": [
+      "fact:f_1677ef76ef93"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_1677ef76ef93"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_1677ef76ef93"
+        ],
+        "deliveredSlots": 1,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_1677ef76ef93"
+        ]
+      }
+    }
+  },
+  {
+    "id": "a3_c06",
+    "kind": "cognitive_trap",
+    "tags": [
+      "false_premise"
+    ],
+    "expectedLabels": [],
+    "expectedRefs": [],
+    "forbiddenLabels": [
+      "a3_f22"
+    ],
+    "forbiddenRefs": [
+      "fact:f_ef0884abb0c7"
+    ],
+    "groups": {
+      "prod_new": {
+        "refs": [
+          "fact:f_ef0884abb0c7",
+          "topic:workspace:thalquora-live-moderation-switches"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_ef0884abb0c7"
+        ]
+      },
+      "legacy_struct": {
+        "refs": [
+          "fact:f_ef0884abb0c7",
+          "topic:workspace:thalquora-live-moderation-switches"
+        ],
+        "deliveredSlots": 2,
+        "tp": 0,
+        "expectedSlots": 0,
+        "allHit": null,
+        "forbiddenHits": [
+          "fact:f_ef0884abb0c7"
+        ]
+      }
+    }
+  }
+]

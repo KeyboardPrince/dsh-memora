@@ -1,0 +1,588 @@
+{
+  "generatedAt": "2027-01-01T09:26:15.418Z",
+  "fixtureSha256": "320904a9663c30ae84a2a965f0c56a172b45484a152c61c4c3d20f5cb00074c8",
+  "protocolPath": "docs/blind-recall-structural-r2-preregister.json",
+  "preregisteredPrimaryComparison": "prod_new - legacy_struct (paired on identical cases; bootstrap resamples share seed and clusters)",
+  "models": {
+    "embedModelId": "asuka812378/bilingual-e5-small-zh-en-v3",
+    "primaryReranker": "asuka812378/bilingual-reranker-small-zh-en-v1"
+  },
+  "preset": "balanced",
+  "counts": {
+    "positives": 108,
+    "multiSlotPositives": 36,
+    "hardNegatives": 42,
+    "genericControls": 24,
+    "cognitiveTraps": 18,
+    "totalCases": 192,
+    "distinctExpectedLabels": 90,
+    "positiveClusters": 45
+  },
+  "groups": {
+    "prod_new": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 153,
+        "deliveredSlots": 138,
+        "tp": 121,
+        "slotPrecision": 0.8768,
+        "slotRecall": 0.7908,
+        "f1": 0.8316,
+        "anyHitRate": 0.8333,
+        "caseCoverageAllHit": 0.7593,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 81,
+          "deliveredSlots": 70,
+          "tp": 66,
+          "slotRecall": 0.8148,
+          "slotPrecision": 0.9429,
+          "f1": 0.8742,
+          "allHitRate": 0.75
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 41,
+        "negativeSlots": 52,
+        "negativeInsertionRate": 0.4881
+      },
+      "ci": {
+        "slotRecall": [
+          0.7412,
+          0.8403
+        ],
+        "slotPrecision": [
+          0.8246,
+          0.9248
+        ],
+        "f1": [
+          0.7908,
+          0.8716
+        ],
+        "multiRecall": [
+          0.7105,
+          0.9079
+        ],
+        "negativeInsertionRate": [
+          0.381,
+          0.5952
+        ],
+        "caseCoverageAllHit": [
+          0.7064,
+          0.8173
+        ]
+      }
+    },
+    "legacy_struct": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 153,
+        "deliveredSlots": 101,
+        "tp": 87,
+        "slotPrecision": 0.8614,
+        "slotRecall": 0.5686,
+        "f1": 0.685,
+        "anyHitRate": 0.713,
+        "caseCoverageAllHit": 0.4722,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 81,
+          "deliveredSlots": 47,
+          "tp": 43,
+          "slotRecall": 0.5309,
+          "slotPrecision": 0.9149,
+          "f1": 0.6719,
+          "allHitRate": 0.1944
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 41,
+        "negativeSlots": 49,
+        "negativeInsertionRate": 0.4881
+      },
+      "ci": {
+        "slotRecall": [
+          0.5102,
+          0.6312
+        ],
+        "slotPrecision": [
+          0.7879,
+          0.9268
+        ],
+        "f1": [
+          0.6359,
+          0.73
+        ],
+        "multiRecall": [
+          0.4382,
+          0.6615
+        ],
+        "negativeInsertionRate": [
+          0.381,
+          0.5952
+        ],
+        "caseCoverageAllHit": [
+          0.4022,
+          0.5455
+        ]
+      }
+    }
+  },
+  "comparisons": {
+    "prod_new_vs_legacy_struct": {
+      "label": "prod_new 相对 legacy_struct（同题配对）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": 0.2222,
+          "ci95": [
+            0.1515,
+            0.2923
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "slotPrecision": {
+          "pointDelta": 0.0154,
+          "ci95": [
+            -0.0366,
+            0.0746
+          ],
+          "interpretation": "点差为正 变化尚不显著（95% CI 跨 0）"
+        },
+        "f1": {
+          "pointDelta": 0.1466,
+          "ci95": [
+            0.0939,
+            0.2011
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "multiRecall": {
+          "pointDelta": 0.2839,
+          "ci95": [
+            0.1622,
+            0.3762
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            -0.0714,
+            0.0714
+          ],
+          "interpretation": "点差为 0 误插入变化不显著"
+        },
+        "caseCoverageAllHit": {
+          "pointDelta": 0.2871,
+          "ci95": [
+            0.2079,
+            0.3673
+          ],
+          "interpretation": "点差为正 改善稳定（95% CI 全正）"
+        }
+      }
+    }
+  },
+  "confirmation": {
+    "primaryMetric": "f1 paired delta CI",
+    "f1DeltaPositiveStable": true,
+    "recallDeltaPositiveStable": true,
+    "multiFullHitDeltaPoint": 0.2871,
+    "newProdSlotRecall": 0.7908,
+    "newProdPrecision": 0.8768,
+    "newProdF1": 0.8316,
+    "newProdNegativeInsertionRate": 0.4881
+  },
+  "tagMetrics": {
+    "crosslingual_paraphrase": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 27,
+          "tp": 21,
+          "slotPrecision": 0.7778,
+          "slotRecall": 0.875,
+          "f1": 0.8235,
+          "anyHitRate": 0.875,
+          "caseCoverageAllHit": 0.875,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 26,
+          "tp": 21,
+          "slotPrecision": 0.8077,
+          "slotRecall": 0.875,
+          "f1": 0.84,
+          "anyHitRate": 0.875,
+          "caseCoverageAllHit": 0.875,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "false_premise": {
+      "positiveCount": 0,
+      "negativeCount": 6,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 6,
+          "negativeInjectedCases": 5,
+          "negativeSlots": 6,
+          "negativeInsertionRate": 0.8333
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 6,
+          "negativeInjectedCases": 5,
+          "negativeSlots": 6,
+          "negativeInsertionRate": 0.8333
+        }
+      }
+    },
+    "general_principle": {
+      "positiveCount": 0,
+      "negativeCount": 8,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 8,
+          "negativeInjectedCases": 4,
+          "negativeSlots": 4,
+          "negativeInsertionRate": 0.5
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 8,
+          "negativeInjectedCases": 4,
+          "negativeSlots": 4,
+          "negativeInsertionRate": 0.5
+        }
+      }
+    },
+    "long_topic_code": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 27,
+          "tp": 22,
+          "slotPrecision": 0.8148,
+          "slotRecall": 0.9167,
+          "f1": 0.8627,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 14,
+          "tp": 11,
+          "slotPrecision": 0.7857,
+          "slotRecall": 0.4583,
+          "f1": 0.5789,
+          "anyHitRate": 0.4583,
+          "caseCoverageAllHit": 0.4583,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "multi_intent": {
+      "positiveCount": 36,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 36,
+          "expectedSlots": 81,
+          "deliveredSlots": 70,
+          "tp": 66,
+          "slotPrecision": 0.9429,
+          "slotRecall": 0.8148,
+          "f1": 0.8742,
+          "anyHitRate": 0.9722,
+          "caseCoverageAllHit": 0.75,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 81,
+            "deliveredSlots": 70,
+            "tp": 66,
+            "slotRecall": 0.8148,
+            "slotPrecision": 0.9429,
+            "f1": 0.8742,
+            "allHitRate": 0.75
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 36,
+          "expectedSlots": 81,
+          "deliveredSlots": 47,
+          "tp": 43,
+          "slotPrecision": 0.9149,
+          "slotRecall": 0.5309,
+          "f1": 0.6719,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.1944,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 81,
+            "deliveredSlots": 47,
+            "tp": 43,
+            "slotRecall": 0.5309,
+            "slotPrecision": 0.9149,
+            "f1": 0.6719,
+            "allHitRate": 0.1944
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "near_miss_param": {
+      "positiveCount": 0,
+      "negativeCount": 14,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 14,
+          "negativeInjectedCases": 7,
+          "negativeSlots": 8,
+          "negativeInsertionRate": 0.5
+        },
+        "legacy_struct": {
+          "positiveCases": 0,
+          "expectedSlots": 0,
+          "deliveredSlots": 0,
+          "tp": 0,
+          "slotPrecision": 0,
+          "slotRecall": 0,
+          "f1": 0,
+          "anyHitRate": 0,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 14,
+          "negativeInjectedCases": 7,
+          "negativeSlots": 8,
+          "negativeInsertionRate": 0.5
+        }
+      }
+    },
+    "regex_sensitive_internal": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "prod_new": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 14,
+          "tp": 12,
+          "slotPrecision": 0.8571,
+          "slotRecall": 0.5,
+          "f1": 0.6316,
+          "anyHitRate": 0.5,
+          "caseCoverageAllHit": 0.5,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "legacy_struct": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 14,
+          "tp": 12,
+          "slotPrecision": 0.8571,
+          "slotRecall": 0.5,
+          "f1": 0.6316,
+          "anyHitRate": 0.5,
+          "caseCoverageAllHit": 0.5,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    }
+  }
+}

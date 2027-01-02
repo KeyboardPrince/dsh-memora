@@ -1,0 +1,50 @@
+{
+  "protocolVersion": "blind-recall-round5",
+  "createdAt": "2027-01-01T13:59:36.375Z",
+  "purpose": "Fifth fresh one-shot blind confirmation (round-5) comparing round-5 production candidate (canonical clean sub-question list, multi-group-only wide rescue, postposed confirmation exemption + stronger value/unit premise guard + unit-token entity filter + full-body topic dedup) against exact round-4 production baseline (pre-round5-struct). Preregistered after fixture SHA and code hashes frozen; model evaluation runs exactly once on this fixture.",
+  "fixture": "test/fixtures/proactive-blind-holdout-20270101-r5.json",
+  "fixtureSha256": "85d6275c00e359be5c6b99891c50af65b40f61b7ac6ef619339984da65995bfb",
+  "modelId": "asuka812378/bilingual-reranker-small-zh-en-v1",
+  "preset": "balanced",
+  "prevProdProfile": "pre-round5-struct",
+  "primaryBaseline": "prev_prod",
+  "primaryComparison": "prod_new - prev_prod",
+  "codeHashes": {
+    "index.js": "64380f077ac673d6d507272f6882cb3e9924b23b9c1323c3104864be06883457",
+    "src/proactive.js": "d0558609b271789280bf83badd5e7054f77082ee6d9db03a2db4ab9aafd7cced",
+    "src/rerank-pipeline.js": "08619287dda00a4c8d7a150ca965f07cdb6099718114ee97f7c99b49c02de532",
+    "src/rerank-protocol.js": "55f01ea81dd81659758bf2b2b7feca3a4d2ba3e25d7c0bb3a43a83ccf0afeb8d",
+    "scripts/eval-holdout-recall.mjs": "0437d4d33111dcc120613e9ca65da2a0fb2617864bb61a817177725de112b9fa",
+    "scripts/lib/legacy-rerank-baseline.mjs": "247ae6bc410082092883f3f1d2cd1efa886a005dd0a76cba08bb6ebcb02a672d",
+    "src/blind-metrics.js": "82c568674b80b0a1940e882804572b30b6b6f73308e78d71d6e85e66016268c9",
+    "src/muse-files.js": "f023e5bce466344b6f5a05e1c28e966c147d0985e4e2c00c5275fead3f5c13db"
+  },
+  "decontaminationFile": "docs/blind-recall-round5-decontamination.json",
+  "preregisteredCriteria": [
+    {
+      "id": "overallF1StableImprovement",
+      "description": "Overall F1 improves over round-4 production with paired 95% CI strictly above 0.",
+      "check": "comp.prod_new_vs_prev_prod.f1.pointDelta > 0 && comp.prod_new_vs_prev_prod.f1.ci95[0] > 0"
+    },
+    {
+      "id": "multiIntentRecallStableGain",
+      "description": "multi_intent subset slot recall improves with paired 95% CI strictly above 0.",
+      "check": "tag.multi_intent.pairedVsPrevProd.slotRecall.pointDelta > 0 && tag.multi_intent.pairedVsPrevProd.slotRecall.ci95[0] > 0"
+    },
+    {
+      "id": "slotPrecisionNonInferior2pp",
+      "description": "Overall slot precision point delta not worse than -2 percentage points.",
+      "check": "comp.prod_new_vs_prev_prod.slotPrecision.pointDelta >= -0.02"
+    },
+    {
+      "id": "negativeInsertionNotMateriallyWorse",
+      "description": "Overall negative insertion rate point delta <= +3pp AND wrong_value_confirmation negativeInsertionRate in prod_new <= prev_prod.",
+      "check": "comp.prod_new_vs_prev_prod.negativeInsertionRate.pointDelta <= 0.03 && tag.wrong_value_confirmation.groups.prod_new.negativeInsertionRate <= tag.wrong_value_confirmation.groups.prev_prod.negativeInsertionRate"
+    },
+    {
+      "id": "confirmationAndLongBackgroundRecallGainWithoutTopicHarm",
+      "description": "correct_value_confirmation slot recall point gain >= +10pp AND long_background_single slot recall point gain > 0 AND manual_runbook prod_new slotRecall >= prev_prod - 0.10 (topic answers not materially suppressed).",
+      "check": "tag.correct_value_confirmation.pairedVsPrevProd.slotRecall.pointDelta >= 0.10 && tag.long_background_single.pairedVsPrevProd.slotRecall.pointDelta > 0 && tag.manual_runbook.groups.prod_new.slotRecall >= tag.manual_runbook.groups.prev_prod.slotRecall - 0.10"
+    }
+  ]
+}

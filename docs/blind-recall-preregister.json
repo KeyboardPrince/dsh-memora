@@ -1,0 +1,78 @@
+{
+  "createdAt": "2027-01-01T08:15:22.529Z",
+  "fixturePath": "test/fixtures/proactive-blind-holdout-20270101.json",
+  "fixtureSha256": "18d45c49f07607972df7a78e1cfe50a12ecd49713b27fbf131c6e301d171b65c",
+  "frozenDevBaseline": {
+    "fixturePath": "test/fixtures/proactive-unified-bench.json",
+    "fixtureSha256": "6a6b3f1e532d8c12d6e317d69db44c6362578ae2c33515ef2381435a1991e6a0",
+    "note": "proactive-unified-bench.json (550 cases) is frozen as the sample-internal development baseline; not modified during blind evaluation and not used to tune any rule for this run."
+  },
+  "blindDesign": {
+    "authoredBy": "三个全新上下文的独立子代理（互不可见、看不到 550 旧题库与本会话历史）各自编写 1/3 分片，并被明确禁止读取 test/fixtures/、unified-expansion 脚本、基线 JSON 与审查报告。",
+    "shardBrandUniverses": {
+      "s1": [
+        "Veylonis",
+        "Quorvanta",
+        "Zephralix",
+        "Nexaluma"
+      ],
+      "s2": [
+        "Orvellex",
+        "Klyndorix",
+        "Talveriq",
+        "Mirenvale"
+      ],
+      "s3": [
+        "Ostravique",
+        "Praxelion",
+        "Sylvarion",
+        "Drevanix"
+      ]
+    },
+    "corpusSummary": {
+      "facts": 66,
+      "topics": 24,
+      "positives": 108,
+      "multiSlotPositives": 36,
+      "singleSlotPositives": 72,
+      "hardNegatives": 42,
+      "genericControls": 24,
+      "cognitiveTraps": 18,
+      "regexSensitiveInternalPositives": 24,
+      "longTopicCodeMultiWindowPositives": 24
+    },
+    "preRunUsageDisclosure": "正式跑分前只对盲测题计算过一次 embedQuery 向量用于与旧题库做余弦去污染检查；尚未对任何盲测用例做过检索召回或 Cross-Encoder 打分。"
+  },
+  "groups": {
+    "A": "A_primary_only_guards_on: 仅主 CE 裁决（无二级模型），新正则硬护栏开启",
+    "B": "B_dual_ce_guards_on: 主+二级 CE（修复后 adjudicator），新正则硬护栏开启",
+    "C": "C_dual_ce_new_guards_off: 与 B 相同但 disableNewGuards=true（关闭 isHypotheticalGenericQuestion、hasUnmatchedConfigKey 与裁决层 hasConflictingSubjectEntity 三道新正则硬门控；v1.1.0 既有的 hasConflictingTechEntity 竞品互斥保留）",
+    "D": "D_prod_primary_timeout_fallback: 模拟生产 index.js 主 CE 超时回退路径，直接取 selectRerankFallbackBaseItems(snapNorm.baseItems, 1)（强词面命中 specificHits>=2 去重后最多 1 条）",
+    "secondaryTimeoutEquivalence": "修复后的 index.js 中，二级模型未就绪/超时/失败时 secondaryCeProbsByRef 为 null，代码路径与 A 完全相同（脚本逐题断言输出与 A 一致，记 report.secondaryTimeoutFallbackEqualsA）"
+  },
+  "metrics": {
+    "slotMicro": "slotPrecision = sum(tp)/sum(deliveredUniqueRefs), slotRecall = sum(tp)/sum(expectedSlots), F1",
+    "multiSlot": "positives with >=2 expectedLabels: slotRecall and F1, plus caseCoverageAllHit (case 的所有目标 ref 全部命中比例)",
+    "negativeInsertion": "负例题中至少注入 1 条 ref 的题目占比（负例总数 84）",
+    "clusterBootstrap": {
+      "method": "positive 按共享 expectedLabels 的连通分量作为不重叠目标记忆聚类簇重采样；negative 按题目独立有放回重采样；跨组复用完全相同的抽样索引做配对比较",
+      "reps": 5000,
+      "seed": 20270101,
+      "ci": "2.5% / 97.5% 百分位区间"
+    }
+  },
+  "decisionRule": {
+    "secondaryAdvantageRequires": {
+      "f1CiLowAbove": 0,
+      "minRecallPointGain": 0.03,
+      "minMultiRecallPointGain": 0.05,
+      "maxNegInsertionGain": 0.03
+    },
+    "worseIf": {
+      "f1CiUpperBelow": 0,
+      "orRecallDropAtLeast": 0.05
+    },
+    "naturalLanguage": "在跑盲测前固定判定规则，跑完后不因结果好坏修改代码、阈值、模型权重或盲测题：\n1) 若 B 相对 A 的配对 ΔF1 95% 区间上限 < 0，或 B 相对 A 的召回点估计下降 ≥ 0.05（ΔRecall ≤ -0.05），判为二级稳定更差（secondary_worse_recommend_removal），建议从主线移除或永久关闭并清理依赖。\n2) 若未判为更差，且同时满足：ΔF1 的 95% 配对区间下限 > 0、ΔRecall 点估计 ≥ +0.03、多槽位召回 ΔmultiRecall 点估计 ≥ +0.05、负例注入率增量 ≤ +0.03，才判定二级存在值得成本的明显优势（此时才讨论是否值得 570.7 MB 模型体积与延迟）。\n3) 其余一切情况均判定为“盲测未见题上没有稳定收益（no_stable_secondary_advantage）”，维持二级模型默认关闭；若二级无正向收益且增加成本，建议进一步彻底移除运行时依赖或仅保留无默认行为的实验开关，最终按数据结论在报告中给出。"
+  },
+  "oneShotCommitment": "除因进程崩溃/环境异常导致评测未产出结果而做的机械排障（并在报告中如实披露）外，只运行一次模型评估；不根据结果回调阈值、正则、模型参数或修改测试标签。"
+}

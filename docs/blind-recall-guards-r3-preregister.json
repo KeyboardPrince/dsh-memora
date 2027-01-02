@@ -1,0 +1,32 @@
+{
+  "createdAt": "2027-01-01T10:31:10.910Z",
+  "round": 3,
+  "purpose": "One-shot blind confirmation of (1) narrowed hypothetical/generic gate for internal config questions and (2) value-confirmation premise guard against wrong/unconfigured asserted values.",
+  "fixture": "test/fixtures/proactive-blind-holdout-20270101-r3.json",
+  "fixtureSha256": "dc4773477ab111393dae5973f6236a35f81566c6b895afae8f58b68482c3d06f",
+  "primaryBaseline": "prev_prod",
+  "primaryComparison": "prod_new - prev_prod",
+  "secondaryComparison": "prod_new - legacy_struct",
+  "primaryRerankerModelId": "asuka812378/bilingual-reranker-small-zh-en-v1",
+  "armDefinitions": {
+    "prod_new": "Current production structure plus narrowed hypothetical gate and value-confirmation guard.",
+    "prev_prod": "Same structural improvements and existing Phase-1/entity guards, but legacyHypotheticalGate=true and disableValueConfirmationGuard=true.",
+    "legacy_struct": "Pre-structural baseline with legacy collector/adjudicator and legacy gate."
+  },
+  "preregisteredPassCriteria": {
+    "overallF1DeltaPositiveStable": "comparisons.prod_new_vs_prev_prod.metrics.f1.ci95[0] > 0",
+    "overallRecallDeltaPositiveStable": "comparisons.prod_new_vs_prev_prod.metrics.slotRecall.ci95[0] > 0",
+    "negativeInsertionReducedStable": "comparisons.prod_new_vs_prev_prod.metrics.negativeInsertionRate.ci95[1] < 0",
+    "regexInternalRecallDeltaPositiveStable": "tagMetrics.regex_sensitive_internal.pairedVsPrevProd.slotRecall.ci95[0] > 0"
+  },
+  "decontaminationFile": "docs/blind-recall-guards-r3-decontamination.json",
+  "codeHashes": {
+    "index.js": "d002e2f3ce6028043c2c71d37dfa11b0afa9f76c14d368f8ecd2a8fd625ccb3f",
+    "src/proactive.js": "8ab4dcea98864e702d2faadaa18d54a7476b9e3a86159369ccffe4e71c5fcf44",
+    "src/rerank-pipeline.js": "8ddb419990cb0a9d46e0c47863e321e2e805bf3141d8894d4121f60633db8dda",
+    "src/rerank-protocol.js": "55f01ea81dd81659758bf2b2b7feca3a4d2ba3e25d7c0bb3a43a83ccf0afeb8d",
+    "scripts/eval-holdout-recall.mjs": "5226b2e365fbe5626f7b8dec17f60bd26a1fc58929f01fbb48ef2766fccadbda",
+    "scripts/lib/legacy-rerank-baseline.mjs": "d3869bae7490defdaa25e372feac192bc257e9507717272597d60be82df3cc10"
+  },
+  "note": "Run exactly once after SHA verification. No parameter, prompt-guard, or threshold edits after model run. Frozen r1 and r2 blind fixtures are never run here."
+}

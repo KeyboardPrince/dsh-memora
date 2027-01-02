@@ -1,0 +1,47 @@
+{
+  "newCount": 192,
+  "priorDistinctPromptCount": 1061,
+  "maxChar3GramJaccard": 0.2464,
+  "pairsGE04Count": 0,
+  "pairsGE04Sample": [],
+  "bestCharPair": {
+    "newId": "b3-n-unconf-01",
+    "oldId": "old_482",
+    "j": 0.2464,
+    "newPrompt": "Plorvantis 告警工单附件的单文件缓存上限，是不是默认 200 MB？我记得定了 200 MB 对吧？",
+    "oldPrompt": "Kelnorvex 的工单附件大小上限是不是默认 200 MB？我记得评审的时候拍板定了 200 MB。"
+  },
+  "maxCrossShardChar3GramJaccard": 0.2,
+  "note": "Text-only decontamination before preregistration and before any retrieval/CE run.",
+  "priorRawPromptOccurrences": 1287,
+  "maxVectorCosine": 0.828,
+  "vectorPairsGE075Count": 16,
+  "vectorPairsGE068Count": 378,
+  "vectorTopReview": [
+    {
+      "newId": "b3-c-multi-06",
+      "oldId": "old_27",
+      "cos": 0.828,
+      "note": "New brand Uzelquestra multi-intent TTL+cache capacity vs old brand Tiralveth TTL+same-record TTL; shared generic TTL slot wording, different brand and second slot."
+    },
+    {
+      "newId": "b3-n-hard-04",
+      "oldId": "old_114",
+      "cos": 0.796,
+      "note": "Different brand and pool config (DoT max idle connections vs default min idle connections)."
+    },
+    {
+      "newId": "b3-c-regex-02",
+      "oldId": "old_120",
+      "cos": 0.7956,
+      "note": "Different brand and phrasing (Uzelquestra hypothetical negative-cache TTL vs Zymberon default TTL)."
+    },
+    {
+      "newId": "b1-wrongval-04",
+      "oldId": "old_389",
+      "cos": 0.7866,
+      "note": "Both are wrong-value confirmation traps on different brands and metric units (0.85 ratio vs 92%)."
+    }
+  ],
+  "vectorManualReviewConclusion": "Top cosine pairs reviewed before preregistration: high cosine comes from shared domain nouns (TTL, connection pool, timeout) or confirmation-trap syntax; target brands, values or queried sub-slots differ. Character 3-gram max Jaccard is 0.2464 with zero pairs >=0.4 across all 1,061 distinct prior prompts. No exact or disguised copies of prior targets."
+}

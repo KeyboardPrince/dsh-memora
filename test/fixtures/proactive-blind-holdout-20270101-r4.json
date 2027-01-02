@@ -1,0 +1,3668 @@
+{
+  "corpus": {
+    "scope": {
+      "kind": "project",
+      "key": "scopeBlindR4"
+    },
+    "facts": [
+      {
+        "label": "s1_c1-f-bx-pay-route-timeout",
+        "scope": "workspace",
+        "subject": "Braxenvel 支付路由",
+        "predicate": "请求超时时间",
+        "object": "850 毫秒",
+        "summary": "Braxenvel 支付路由 · 请求超时时间：850 毫秒"
+      },
+      {
+        "label": "s1_c1-f-bx-order-shard-cycle",
+        "scope": "workspace",
+        "subject": "Braxenvel 订单调度",
+        "predicate": "分片扫描周期",
+        "object": "5 秒",
+        "summary": "Braxenvel 订单调度 · 分片扫描周期：5 秒"
+      },
+      {
+        "label": "s1_c1-f-bx-pay-retry-max",
+        "scope": "workspace",
+        "subject": "Braxenvel 支付路由",
+        "predicate": "最大重试次数",
+        "object": "4 次",
+        "summary": "Braxenvel 支付路由 · 最大重试次数：4 次"
+      },
+      {
+        "label": "s1_c1-f-bx-order-lock-ttl",
+        "scope": "workspace",
+        "subject": "Braxenvel 订单调度",
+        "predicate": "订单锁过期时间",
+        "object": "45 秒",
+        "summary": "Braxenvel 订单调度 · 订单锁过期时间：45 秒"
+      },
+      {
+        "label": "s1_c1-f-bx-refund-batch-size",
+        "scope": "workspace",
+        "subject": "Braxenvel 退款批处理",
+        "predicate": "单批退款上限",
+        "object": "200 笔",
+        "summary": "Braxenvel 退款批处理 · 单批退款上限：200 笔"
+      },
+      {
+        "label": "s1_c1-f-bx-pay-channel-quota",
+        "scope": "workspace",
+        "subject": "Braxenvel 支付路由",
+        "predicate": "单渠道并发配额",
+        "object": "1200 笔/秒",
+        "summary": "Braxenvel 支付路由 · 单渠道并发配额：1200 笔/秒"
+      },
+      {
+        "label": "s1_c1-f-bx-settle-window",
+        "scope": "workspace",
+        "subject": "Braxenvel 清算调度",
+        "predicate": "日终批处理窗口时长",
+        "object": "35 分钟",
+        "summary": "Braxenvel 清算调度 · 日终批处理窗口时长：35 分钟"
+      },
+      {
+        "label": "s1_c1-f-bx-compensate-delay",
+        "scope": "workspace",
+        "subject": "Braxenvel 订单补偿",
+        "predicate": "补偿重投延迟",
+        "object": "90 秒",
+        "summary": "Braxenvel 订单补偿 · 补偿重投延迟：90 秒"
+      },
+      {
+        "label": "s1_c1-f-bx-pay-idem-window",
+        "scope": "workspace",
+        "subject": "Braxenvel 支付幂等",
+        "predicate": "幂等键保留时长",
+        "object": "72 小时",
+        "summary": "Braxenvel 支付幂等 · 幂等键保留时长：72 小时"
+      },
+      {
+        "label": "s1_c1-f-bx-heap-queue-cap",
+        "scope": "workspace",
+        "subject": "Braxenvel 订单调度",
+        "predicate": "堆内待发队列容量",
+        "object": "8000 条",
+        "summary": "Braxenvel 订单调度 · 堆内待发队列容量：8000 条"
+      },
+      {
+        "label": "s1_c1-f-bx-refund-cooldown",
+        "scope": "workspace",
+        "subject": "Braxenvel 退款批处理",
+        "predicate": "退款渠道冷却时间",
+        "object": "15 秒",
+        "summary": "Braxenvel 退款批处理 · 退款渠道冷却时间：15 秒"
+      },
+      {
+        "label": "s1_c1-f-bx-sign-algo",
+        "scope": "workspace",
+        "subject": "Braxenvel 支付网关适配",
+        "predicate": "报文签名算法",
+        "object": "HMAC-SHA256",
+        "summary": "Braxenvel 支付网关适配 · 报文签名算法：HMAC-SHA256"
+      },
+      {
+        "label": "s1_c1-f-bx-shard-count",
+        "scope": "workspace",
+        "subject": "Braxenvel 订单调度",
+        "predicate": "逻辑分片数量",
+        "object": "64 个",
+        "summary": "Braxenvel 订单调度 · 逻辑分片数量：64 个"
+      },
+      {
+        "label": "s1_c1-f-bx-reconcile-interval",
+        "scope": "workspace",
+        "subject": "Braxenvel 对账调度",
+        "predicate": "对账拉取间隔",
+        "object": "10 分钟",
+        "summary": "Braxenvel 对账调度 · 对账拉取间隔：10 分钟"
+      },
+      {
+        "label": "s1_c1-f-qv-sku-cache-ttl",
+        "scope": "workspace",
+        "subject": "Quervelis 库存缓存",
+        "predicate": "skuCacheTtl",
+        "object": "18 秒",
+        "summary": "Quervelis 库存缓存 · skuCacheTtl：18 秒"
+      },
+      {
+        "label": "s1_c1-f-qv-hot-sku-ttl",
+        "scope": "workspace",
+        "subject": "Quervelis 热点库存缓存",
+        "predicate": "热点商品缓存过期时间",
+        "object": "3 秒",
+        "summary": "Quervelis 热点库存缓存 · 热点商品缓存过期时间：3 秒"
+      },
+      {
+        "label": "s1_c1-f-qv-stale-window",
+        "scope": "workspace",
+        "subject": "Quervelis 库存缓存",
+        "predicate": "允许陈旧读窗口",
+        "object": "800 毫秒",
+        "summary": "Quervelis 库存缓存 · 允许陈旧读窗口：800 毫秒"
+      },
+      {
+        "label": "s1_c1-f-qv-local-max-items",
+        "scope": "workspace",
+        "subject": "Quervelis 本地缓存",
+        "predicate": "单实例最大缓存条数",
+        "object": "50000 条",
+        "summary": "Quervelis 本地缓存 · 单实例最大缓存条数：50000 条"
+      },
+      {
+        "label": "s1_c1-f-qv-inventory-lock-ttl",
+        "scope": "workspace",
+        "subject": "Quervelis 库存预占",
+        "predicate": "预占锁过期时间",
+        "object": "25 秒",
+        "summary": "Quervelis 库存预占 · 预占锁过期时间：25 秒"
+      },
+      {
+        "label": "s1_c1-f-qv-deduct-batch-max",
+        "scope": "workspace",
+        "subject": "Quervelis 库存扣减",
+        "predicate": "单批扣减条数上限",
+        "object": "500 条",
+        "summary": "Quervelis 库存扣减 · 单批扣减条数上限：500 条"
+      },
+      {
+        "label": "s1_c1-f-qv-cache-shards",
+        "scope": "workspace",
+        "subject": "Quervelis 分布式缓存",
+        "predicate": "缓存分片数",
+        "object": "128 个",
+        "summary": "Quervelis 分布式缓存 · 缓存分片数：128 个"
+      },
+      {
+        "label": "s1_c1-f-qv-evict-watermark",
+        "scope": "workspace",
+        "subject": "Quervelis 本地缓存",
+        "predicate": "驱逐触发水位",
+        "object": "85%",
+        "summary": "Quervelis 本地缓存 · 驱逐触发水位：85%"
+      },
+      {
+        "label": "s1_c1-f-qv-reconcile-cycle",
+        "scope": "workspace",
+        "subject": "Quervelis 库存对账",
+        "predicate": "缓存与账本校准周期",
+        "object": "40 秒",
+        "summary": "Quervelis 库存对账 · 缓存与账本校准周期：40 秒"
+      },
+      {
+        "label": "s1_c1-f-qv-null-cache-ttl",
+        "scope": "workspace",
+        "subject": "Quervelis 防穿透保护",
+        "predicate": "空值缓存保留时间",
+        "object": "12 秒",
+        "summary": "Quervelis 防穿透保护 · 空值缓存保留时间：12 秒"
+      },
+      {
+        "label": "s1_c1-f-qv-warmup-threads",
+        "scope": "workspace",
+        "subject": "Quervelis 缓存预热",
+        "predicate": "预热并发线程数",
+        "object": "16 个",
+        "summary": "Quervelis 缓存预热 · 预热并发线程数：16 个"
+      },
+      {
+        "label": "s1_c1-f-qv-sku-qps-limit",
+        "scope": "workspace",
+        "subject": "Quervelis 库存查询",
+        "predicate": "单 SKU 查询限流阈值",
+        "object": "9000 QPS",
+        "summary": "Quervelis 库存查询 · 单 SKU 查询限流阈值：9000 QPS"
+      },
+      {
+        "label": "s1_c1-f-qv-reserve-retry",
+        "scope": "workspace",
+        "subject": "Quervelis 库存预占",
+        "predicate": "预占失败重试次数",
+        "object": "3 次",
+        "summary": "Quervelis 库存预占 · 预占失败重试次数：3 次"
+      },
+      {
+        "label": "s1_c1-f-qv-bloom-capacity",
+        "scope": "workspace",
+        "subject": "Quervelis 布隆过滤器",
+        "predicate": "布隆过滤器预期容量",
+        "object": "2000000 个",
+        "summary": "Quervelis 布隆过滤器 · 布隆过滤器预期容量：2000000 个"
+      },
+      {
+        "label": "s1_c1-f-vm-msg-retention",
+        "scope": "workspace",
+        "subject": "Vexmarune 消息队列",
+        "predicate": "messageRetention",
+        "object": "36 小时",
+        "summary": "Vexmarune 消息队列 · messageRetention：36 小时"
+      },
+      {
+        "label": "s1_c1-f-vm-max-msg-size",
+        "scope": "workspace",
+        "subject": "Vexmarune 消息队列",
+        "predicate": "单条消息体积上限",
+        "object": "512 KB",
+        "summary": "Vexmarune 消息队列 · 单条消息体积上限：512 KB"
+      },
+      {
+        "label": "s1_c1-f-vm-consume-timeout",
+        "scope": "workspace",
+        "subject": "Vexmarune 消费者",
+        "predicate": "单次消费处理超时",
+        "object": "30 秒",
+        "summary": "Vexmarune 消费者 · 单次消费处理超时：30 秒"
+      },
+      {
+        "label": "s1_c1-f-vm-retry-backoff",
+        "scope": "workspace",
+        "subject": "Vexmarune 消费者",
+        "predicate": "重试退避基数",
+        "object": "2 秒",
+        "summary": "Vexmarune 消费者 · 重试退避基数：2 秒"
+      },
+      {
+        "label": "s1_c1-f-vm-max-deliver",
+        "scope": "workspace",
+        "subject": "Vexmarune 消息投递",
+        "predicate": "最大投递次数",
+        "object": "7 次",
+        "summary": "Vexmarune 消息投递 · 最大投递次数：7 次"
+      },
+      {
+        "label": "s1_c1-f-vm-dlq-prefix",
+        "scope": "workspace",
+        "subject": "Vexmarune 死信队列",
+        "predicate": "死信主题命名前缀",
+        "object": "DLQ-VEX-",
+        "summary": "Vexmarune 死信队列 · 死信主题命名前缀：DLQ-VEX-"
+      },
+      {
+        "label": "s1_c1-f-vm-pull-batch",
+        "scope": "workspace",
+        "subject": "Vexmarune 消费者",
+        "predicate": "单次拉取消息条数",
+        "object": "120 条",
+        "summary": "Vexmarune 消费者 · 单次拉取消息条数：120 条"
+      },
+      {
+        "label": "s1_c1-f-vm-partition-count",
+        "scope": "workspace",
+        "subject": "Vexmarune 订单事件主题",
+        "predicate": "分区数量",
+        "object": "96 个",
+        "summary": "Vexmarune 订单事件主题 · 分区数量：96 个"
+      },
+      {
+        "label": "s1_c1-f-vm-ack-timeout",
+        "scope": "workspace",
+        "subject": "Vexmarune 消息投递",
+        "predicate": "确认等待超时",
+        "object": "15 秒",
+        "summary": "Vexmarune 消息投递 · 确认等待超时：15 秒"
+      },
+      {
+        "label": "s1_c1-f-vm-inflight-max",
+        "scope": "workspace",
+        "subject": "Vexmarune 消费者",
+        "predicate": "单消费者最大在途消息数",
+        "object": "2000 条",
+        "summary": "Vexmarune 消费者 · 单消费者最大在途消息数：2000 条"
+      },
+      {
+        "label": "s1_c1-f-vm-produce-buffer",
+        "scope": "workspace",
+        "subject": "Vexmarune 生产者",
+        "predicate": "本地发送缓冲上限",
+        "object": "64 MB",
+        "summary": "Vexmarune 生产者 · 本地发送缓冲上限：64 MB"
+      },
+      {
+        "label": "s1_c1-f-vm-heartbeat-interval",
+        "scope": "workspace",
+        "subject": "Vexmarune 消费者",
+        "predicate": "心跳上报间隔",
+        "object": "4 秒",
+        "summary": "Vexmarune 消费者 · 心跳上报间隔：4 秒"
+      },
+      {
+        "label": "s1_c1-f-vm-seq-cache-cap",
+        "scope": "workspace",
+        "subject": "Vexmarune 顺序消息",
+        "predicate": "序列号去重缓存容量",
+        "object": "100000 条",
+        "summary": "Vexmarune 顺序消息 · 序列号去重缓存容量：100000 条"
+      },
+      {
+        "label": "s1_c1-f-vm-compact-dirty-ratio",
+        "scope": "workspace",
+        "subject": "Vexmarune 日志压缩",
+        "predicate": "触发压缩的脏数据比例",
+        "object": "35%",
+        "summary": "Vexmarune 日志压缩 · 触发压缩的脏数据比例：35%"
+      },
+      {
+        "label": "s1_c1-f-tv-rate-fill",
+        "scope": "workspace",
+        "subject": "Trelvakos 网关限流",
+        "predicate": "单租户令牌填充速率",
+        "object": "2400 个/秒",
+        "summary": "Trelvakos 网关限流 · 单租户令牌填充速率：2400 个/秒"
+      },
+      {
+        "label": "s1_c1-f-tv-burst-cap",
+        "scope": "workspace",
+        "subject": "Trelvakos 网关限流",
+        "predicate": "令牌桶突发容量",
+        "object": "4800 个",
+        "summary": "Trelvakos 网关限流 · 令牌桶突发容量：4800 个"
+      },
+      {
+        "label": "s1_c1-f-tv-cb-error-rate",
+        "scope": "workspace",
+        "subject": "Trelvakos 熔断器",
+        "predicate": "errorRateThreshold",
+        "object": "50%",
+        "summary": "Trelvakos 熔断器 · errorRateThreshold：50%"
+      },
+      {
+        "label": "s1_c1-f-tv-cb-window",
+        "scope": "workspace",
+        "subject": "Trelvakos 熔断器",
+        "predicate": "熔断统计滑动窗口",
+        "object": "20 秒",
+        "summary": "Trelvakos 熔断器 · 熔断统计滑动窗口：20 秒"
+      },
+      {
+        "label": "s1_c1-f-tv-cb-open-duration",
+        "scope": "workspace",
+        "subject": "Trelvakos 熔断器",
+        "predicate": "熔断打开持续时间",
+        "object": "30 秒",
+        "summary": "Trelvakos 熔断器 · 熔断打开持续时间：30 秒"
+      },
+      {
+        "label": "s1_c1-f-tv-halfopen-probes",
+        "scope": "workspace",
+        "subject": "Trelvakos 熔断器",
+        "predicate": "半开状态试探请求数",
+        "object": "8 个",
+        "summary": "Trelvakos 熔断器 · 半开状态试探请求数：8 个"
+      },
+      {
+        "label": "s1_c1-f-tv-slow-call-ms",
+        "scope": "workspace",
+        "subject": "Trelvakos 慢调用熔断",
+        "predicate": "慢调用判定阈值",
+        "object": "1200 毫秒",
+        "summary": "Trelvakos 慢调用熔断 · 慢调用判定阈值：1200 毫秒"
+      },
+      {
+        "label": "s1_c1-f-tv-slow-call-ratio",
+        "scope": "workspace",
+        "subject": "Trelvakos 慢调用熔断",
+        "predicate": "慢调用比例阈值",
+        "object": "40%",
+        "summary": "Trelvakos 慢调用熔断 · 慢调用比例阈值：40%"
+      },
+      {
+        "label": "s1_c1-f-tv-bulkhead-threads",
+        "scope": "workspace",
+        "subject": "Trelvakos 舱壁隔离",
+        "predicate": "隔离线程池最大线程数",
+        "object": "80 个",
+        "summary": "Trelvakos 舱壁隔离 · 隔离线程池最大线程数：80 个"
+      },
+      {
+        "label": "s1_c1-f-tv-bulkhead-queue",
+        "scope": "workspace",
+        "subject": "Trelvakos 舱壁隔离",
+        "predicate": "隔离队列容量",
+        "object": "300 个",
+        "summary": "Trelvakos 舱壁隔离 · 隔离队列容量：300 个"
+      },
+      {
+        "label": "s1_c1-f-tv-target-cpu",
+        "scope": "workspace",
+        "subject": "Trelvakos 自适应限流",
+        "predicate": "目标 CPU 使用率",
+        "object": "65%",
+        "summary": "Trelvakos 自适应限流 · 目标 CPU 使用率：65%"
+      },
+      {
+        "label": "s1_c1-f-tv-retry-header",
+        "scope": "workspace",
+        "subject": "Trelvakos 限流响应",
+        "predicate": "限流退避响应头名称",
+        "object": "X-Trelvakos-Retry-After",
+        "summary": "Trelvakos 限流响应 · 限流退避响应头名称：X-Trelvakos-Retry-After"
+      },
+      {
+        "label": "s1_c1-f-tv-min-requests",
+        "scope": "workspace",
+        "subject": "Trelvakos 熔断器",
+        "predicate": "最小统计请求数",
+        "object": "100 个",
+        "summary": "Trelvakos 熔断器 · 最小统计请求数：100 个"
+      },
+      {
+        "label": "s1_c1-f-tv-warmup-duration",
+        "scope": "workspace",
+        "subject": "Trelvakos 自适应限流",
+        "predicate": "冷启动预热时长",
+        "object": "60 秒",
+        "summary": "Trelvakos 自适应限流 · 冷启动预热时长：60 秒"
+      },
+      {
+        "label": "s2_drov_build_parallelism",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "build_parallelism",
+        "object": "12 路",
+        "summary": "Drovethil · build_parallelism：12 路"
+      },
+      {
+        "label": "s2_drov_artifact_retention_days",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "artifact_retention_days",
+        "object": "45 天",
+        "summary": "Drovethil · artifact_retention_days：45 天"
+      },
+      {
+        "label": "s2_drov_sign_timeout",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "签名校验超时",
+        "object": "180 秒",
+        "summary": "Drovethil · 签名校验超时：180 秒"
+      },
+      {
+        "label": "s2_drov_distribute_retries",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "分发重试次数",
+        "object": "5 次",
+        "summary": "Drovethil · 分发重试次数：5 次"
+      },
+      {
+        "label": "s2_drov_manifest_alg",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "清单签名算法",
+        "object": "Ed25519",
+        "summary": "Drovethil · 清单签名算法：Ed25519"
+      },
+      {
+        "label": "s2_drov_package_block_size",
+        "scope": "workspace",
+        "subject": "Drovethil",
+        "predicate": "分发包校验块大小",
+        "object": "8 MiB",
+        "summary": "Drovethil · 分发包校验块大小：8 MiB"
+      },
+      {
+        "label": "s2_zynk_multipart_part_size",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "multipart_part_size_mb",
+        "object": "64 MiB",
+        "summary": "Zynkavora · multipart_part_size_mb：64 MiB"
+      },
+      {
+        "label": "s2_zynk_transition_days",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "归档分层转冷天数",
+        "object": "90 天",
+        "summary": "Zynkavora · 归档分层转冷天数：90 天"
+      },
+      {
+        "label": "s2_zynk_cold_restore_timeout",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "冷归档取回超时",
+        "object": "7200 秒",
+        "summary": "Zynkavora · 冷归档取回超时：7200 秒"
+      },
+      {
+        "label": "s2_zynk_bucket_version_limit",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "存储桶版本保留数",
+        "object": "30 个",
+        "summary": "Zynkavora · 存储桶版本保留数：30 个"
+      },
+      {
+        "label": "s2_zynk_checksum_alg",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "分片校验算法",
+        "object": "CRC32C",
+        "summary": "Zynkavora · 分片校验算法：CRC32C"
+      },
+      {
+        "label": "s2_zynk_reclaim_grace_days",
+        "scope": "workspace",
+        "subject": "Zynkavora",
+        "predicate": "archive_reclaim_grace_days",
+        "object": "15 天",
+        "summary": "Zynkavora · archive_reclaim_grace_days：15 天"
+      },
+      {
+        "label": "s2_pelq_approval_ttl",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "approval_ttl_minutes",
+        "object": "40 分钟",
+        "summary": "Pelqurith · approval_ttl_minutes：40 分钟"
+      },
+      {
+        "label": "s2_pelq_escalation_levels",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "审批升级级数",
+        "object": "3 级",
+        "summary": "Pelqurith · 审批升级级数：3 级"
+      },
+      {
+        "label": "s2_pelq_role_sync_interval",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "权限同步间隔",
+        "object": "15 分钟",
+        "summary": "Pelqurith · 权限同步间隔：15 分钟"
+      },
+      {
+        "label": "s2_pelq_delegate_max_days",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "委托授权最长天数",
+        "object": "14 天",
+        "summary": "Pelqurith · 委托授权最长天数：14 天"
+      },
+      {
+        "label": "s2_pelq_default_mode",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "默认审批模式",
+        "object": "串行会签",
+        "summary": "Pelqurith · 默认审批模式：串行会签"
+      },
+      {
+        "label": "s2_pelq_temp_grant_cap",
+        "scope": "workspace",
+        "subject": "Pelqurith",
+        "predicate": "临时授权人数上限",
+        "object": "8 人",
+        "summary": "Pelqurith · 临时授权人数上限：8 人"
+      },
+      {
+        "label": "s2_sov_audit_hot_days",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "audit_hot_retention_days",
+        "object": "30 天",
+        "summary": "Sovraxen · audit_hot_retention_days：30 天"
+      },
+      {
+        "label": "s2_sov_archive_retention_months",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "审计归档保留月数",
+        "object": "18 个月",
+        "summary": "Sovraxen · 审计归档保留月数：18 个月"
+      },
+      {
+        "label": "s2_sov_ingest_batch_size",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "日志摄取批大小",
+        "object": "500 条",
+        "summary": "Sovraxen · 日志摄取批大小：500 条"
+      },
+      {
+        "label": "s2_sov_hash_alg",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "审计链哈希算法",
+        "object": "SHA-256",
+        "summary": "Sovraxen · 审计链哈希算法：SHA-256"
+      },
+      {
+        "label": "s2_sov_export_timeout",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "export_timeout_seconds",
+        "object": "120 秒",
+        "summary": "Sovraxen · export_timeout_seconds：120 秒"
+      },
+      {
+        "label": "s2_sov_alert_window",
+        "scope": "workspace",
+        "subject": "Sovraxen",
+        "predicate": "异常告警窗口",
+        "object": "10 分钟",
+        "summary": "Sovraxen · 异常告警窗口：10 分钟"
+      },
+      {
+        "label": "s3_f_c3_lu_seg",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "转码分片时长",
+        "object": "6 秒",
+        "summary": "Lumivarex · 转码分片时长：6 秒"
+      },
+      {
+        "label": "s3_f_c3_lu_timeout",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "单任务转码超时",
+        "object": "45 秒",
+        "summary": "Lumivarex · 单任务转码超时：45 秒"
+      },
+      {
+        "label": "s3_f_c3_lu_conc",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "单实例并发转码配额",
+        "object": "48 路",
+        "summary": "Lumivarex · 单实例并发转码配额：48 路"
+      },
+      {
+        "label": "s3_f_c3_lu_bitrate",
+        "scope": "workspace",
+        "subject": "Lumivarex 转码集群",
+        "predicate": "1080P 输出码率上限",
+        "object": "8 Mbps",
+        "summary": "Lumivarex 转码集群 · 1080P 输出码率上限：8 Mbps"
+      },
+      {
+        "label": "s3_f_c3_lu_gop",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "关键帧最大间隔",
+        "object": "120 帧",
+        "summary": "Lumivarex · 关键帧最大间隔：120 帧"
+      },
+      {
+        "label": "s3_f_c3_lu_origin_iv",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "回源拉流重试间隔",
+        "object": "3 秒",
+        "summary": "Lumivarex · 回源拉流重试间隔：3 秒"
+      },
+      {
+        "label": "s3_f_c3_lu_origin_max",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "回源拉流重试上限",
+        "object": "4 次",
+        "summary": "Lumivarex · 回源拉流重试上限：4 次"
+      },
+      {
+        "label": "s3_f_c3_lu_audio_sr",
+        "scope": "workspace",
+        "subject": "Lumivarex 音频处理",
+        "predicate": "音频采样率",
+        "object": "44.1 kHz",
+        "summary": "Lumivarex 音频处理 · 音频采样率：44.1 kHz"
+      },
+      {
+        "label": "s3_f_c3_lu_queue_alarm",
+        "scope": "workspace",
+        "subject": "Lumivarex 转码调度",
+        "predicate": "转码输出队列积压告警阈值",
+        "object": "600 个",
+        "summary": "Lumivarex 转码调度 · 转码输出队列积压告警阈值：600 个"
+      },
+      {
+        "label": "s3_f_c3_lu_gpu_breaker",
+        "scope": "workspace",
+        "subject": "Lumivarex 转码调度",
+        "predicate": "GPU 显存占用熔断阈值",
+        "object": "92%",
+        "summary": "Lumivarex 转码调度 · GPU 显存占用熔断阈值：92%"
+      },
+      {
+        "label": "s3_f_c3_lu_warm_min",
+        "scope": "workspace",
+        "subject": "Lumivarex 转码调度",
+        "predicate": "转码预热池最小空闲实例数",
+        "object": "12 台",
+        "summary": "Lumivarex 转码调度 · 转码预热池最小空闲实例数：12 台"
+      },
+      {
+        "label": "s3_f_c3_lu_hls_keep",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "HLS 播放列表保留分片数",
+        "object": "9 个",
+        "summary": "Lumivarex · HLS 播放列表保留分片数：9 个"
+      },
+      {
+        "label": "s3_f_c3_lu_tmp_clean",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "转码临时文件清理延迟",
+        "object": "15 分钟",
+        "summary": "Lumivarex · 转码临时文件清理延迟：15 分钟"
+      },
+      {
+        "label": "s3_f_c3_lu_hb_en",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "transcodeHeartbeatSec",
+        "object": "10 秒",
+        "summary": "Lumivarex · transcodeHeartbeatSec：10 秒"
+      },
+      {
+        "label": "s3_f_c3_lu_max_res",
+        "scope": "workspace",
+        "subject": "Lumivarex",
+        "predicate": "最大支持输入分辨率",
+        "object": "3840x2160",
+        "summary": "Lumivarex · 最大支持输入分辨率：3840x2160"
+      },
+      {
+        "label": "s3_f_c3_lu_audio_br",
+        "scope": "workspace",
+        "subject": "Lumivarex 音频处理",
+        "predicate": "音频码率默认值",
+        "object": "128 kbps",
+        "summary": "Lumivarex 音频处理 · 音频码率默认值：128 kbps"
+      },
+      {
+        "label": "s3_f_c3_ke_frame_timeout",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "单帧图像审核超时",
+        "object": "180 毫秒",
+        "summary": "Kethrovun · 单帧图像审核超时：180 毫秒"
+      },
+      {
+        "label": "s3_f_c3_ke_batch_size",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "文本审核批处理大小",
+        "object": "64 条",
+        "summary": "Kethrovun · 文本审核批处理大小：64 条"
+      },
+      {
+        "label": "s3_f_c3_ke_queue_alarm",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核调度",
+        "predicate": "审核队列积压告警阈值",
+        "object": "1500 条",
+        "summary": "Kethrovun 审核调度 · 审核队列积压告警阈值：1500 条"
+      },
+      {
+        "label": "s3_f_c3_ke_porn_block",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核策略",
+        "predicate": "色情内容置信度拦截阈值",
+        "object": "87%",
+        "summary": "Kethrovun 审核策略 · 色情内容置信度拦截阈值：87%"
+      },
+      {
+        "label": "s3_f_c3_ke_terror_review",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核策略",
+        "predicate": "暴恐画面置信度复核阈值",
+        "object": "94%",
+        "summary": "Kethrovun 审核策略 · 暴恐画面置信度复核阈值：94%"
+      },
+      {
+        "label": "s3_f_c3_ke_cb_timeout",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "审核结果回调超时",
+        "object": "2.5 秒",
+        "summary": "Kethrovun · 审核结果回调超时：2.5 秒"
+      },
+      {
+        "label": "s3_f_c3_ke_cb_retry",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "审核结果回调重试次数",
+        "object": "7 次",
+        "summary": "Kethrovun · 审核结果回调重试次数：7 次"
+      },
+      {
+        "label": "s3_f_c3_ke_frame_rate",
+        "scope": "workspace",
+        "subject": "Kethrovun 视频审核",
+        "predicate": "视频审核抽帧频率",
+        "object": "2 帧/秒",
+        "summary": "Kethrovun 视频审核 · 视频审核抽帧频率：2 帧/秒"
+      },
+      {
+        "label": "s3_f_c3_ke_sample_keep",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核策略",
+        "predicate": "敏感审核样本保留天数",
+        "object": "21 天",
+        "summary": "Kethrovun 审核策略 · 敏感审核样本保留天数：21 天"
+      },
+      {
+        "label": "s3_f_c3_ke_async_queue_max",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核调度",
+        "predicate": "异步审核最大排队时长",
+        "object": "90 秒",
+        "summary": "Kethrovun 审核调度 · 异步审核最大排队时长：90 秒"
+      },
+      {
+        "label": "s3_f_c3_ke_ocr_min",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核策略",
+        "predicate": "OCR 文字识别置信度下限",
+        "object": "76%",
+        "summary": "Kethrovun 审核策略 · OCR 文字识别置信度下限：76%"
+      },
+      {
+        "label": "s3_f_c3_ke_model_cooldown",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核调度",
+        "predicate": "审核模型热更新冷却时间",
+        "object": "300 秒",
+        "summary": "Kethrovun 审核调度 · 审核模型热更新冷却时间：300 秒"
+      },
+      {
+        "label": "s3_f_c3_ke_qps_limit",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核调度",
+        "predicate": "单账号审核 QPS 限额",
+        "object": "850 次/秒",
+        "summary": "Kethrovun 审核调度 · 单账号审核 QPS 限额：850 次/秒"
+      },
+      {
+        "label": "s3_f_c3_ke_idle_en",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "reviewWorkerIdleTimeoutMs",
+        "object": "950 毫秒",
+        "summary": "Kethrovun · reviewWorkerIdleTimeoutMs：950 毫秒"
+      },
+      {
+        "label": "s3_f_c3_ke_audio_action",
+        "scope": "workspace",
+        "subject": "Kethrovun 审核策略",
+        "predicate": "违规音频静音处理模式",
+        "object": "整段静音并替换提示音",
+        "summary": "Kethrovun 审核策略 · 违规音频静音处理模式：整段静音并替换提示音"
+      },
+      {
+        "label": "s3_f_c3_ke_img_size",
+        "scope": "workspace",
+        "subject": "Kethrovun",
+        "predicate": "图片审核最大单张体积",
+        "object": "20 MB",
+        "summary": "Kethrovun · 图片审核最大单张体积：20 MB"
+      },
+      {
+        "label": "s3_f_c3_yv_hb",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "长连接心跳间隔",
+        "object": "240 秒",
+        "summary": "Ylvaxoria · 长连接心跳间隔：240 秒"
+      },
+      {
+        "label": "s3_f_c3_yv_freq",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "单设备推送频率上限",
+        "object": "35 条/分钟",
+        "summary": "Ylvaxoria · 单设备推送频率上限：35 条/分钟"
+      },
+      {
+        "label": "s3_f_c3_yv_offline",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "离线消息保留时长",
+        "object": "72 小时",
+        "summary": "Ylvaxoria · 离线消息保留时长：72 小时"
+      },
+      {
+        "label": "s3_f_c3_yv_pull_timeout",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "离线消息拉取超时",
+        "object": "18 秒",
+        "summary": "Ylvaxoria · 离线消息拉取超时：18 秒"
+      },
+      {
+        "label": "s3_f_c3_yv_vendor_switch",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "厂商通道失败切换阈值",
+        "object": "5 次",
+        "summary": "Ylvaxoria 通道调度 · 厂商通道失败切换阈值：5 次"
+      },
+      {
+        "label": "s3_f_c3_yv_batch_conc",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "单批次推送并发上限",
+        "object": "2500 条",
+        "summary": "Ylvaxoria 通道调度 · 单批次推送并发上限：2500 条"
+      },
+      {
+        "label": "s3_f_c3_yv_msg_size",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "消息体最大字节数",
+        "object": "32 KB",
+        "summary": "Ylvaxoria · 消息体最大字节数：32 KB"
+      },
+      {
+        "label": "s3_f_c3_yv_token_ahead",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "推送令牌刷新提前量",
+        "object": "36 小时",
+        "summary": "Ylvaxoria · 推送令牌刷新提前量：36 小时"
+      },
+      {
+        "label": "s3_f_c3_yv_reconn_init",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "推送通道重连初始退避",
+        "object": "800 毫秒",
+        "summary": "Ylvaxoria 通道调度 · 推送通道重连初始退避：800 毫秒"
+      },
+      {
+        "label": "s3_f_c3_yv_reconn_max",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "推送通道重连最大退避",
+        "object": "40 秒",
+        "summary": "Ylvaxoria 通道调度 · 推送通道重连最大退避：40 秒"
+      },
+      {
+        "label": "s3_f_c3_yv_bucket_cap",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "高峰期限流令牌桶容量",
+        "object": "5000 个",
+        "summary": "Ylvaxoria 通道调度 · 高峰期限流令牌桶容量：5000 个"
+      },
+      {
+        "label": "s3_f_c3_yv_degrade_cap",
+        "scope": "workspace",
+        "subject": "Ylvaxoria 通道调度",
+        "predicate": "推送服务降级队列容量",
+        "object": "80000 条",
+        "summary": "Ylvaxoria 通道调度 · 推送服务降级队列容量：80000 条"
+      },
+      {
+        "label": "s3_f_c3_yv_arrive_win",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "到达率统计窗口",
+        "object": "25 分钟",
+        "summary": "Ylvaxoria · 到达率统计窗口：25 分钟"
+      },
+      {
+        "label": "s3_f_c3_yv_flush_en",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "pushBatchFlushIntervalMs",
+        "object": "6500 毫秒",
+        "summary": "Ylvaxoria · pushBatchFlushIntervalMs：6500 毫秒"
+      },
+      {
+        "label": "s3_f_c3_yv_ios_prio",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "iOS 推送优先级默认值",
+        "object": "高优先级",
+        "summary": "Ylvaxoria · iOS 推送优先级默认值：高优先级"
+      },
+      {
+        "label": "s3_f_c3_yv_ws_frame",
+        "scope": "workspace",
+        "subject": "Ylvaxoria",
+        "predicate": "WebSocket 推送最大帧大小",
+        "object": "96 KB",
+        "summary": "Ylvaxoria · WebSocket 推送最大帧大小：96 KB"
+      },
+      {
+        "label": "s3_f_c3_nx_dns_ttl",
+        "scope": "workspace",
+        "subject": "Nexqurath",
+        "predicate": "DNS 正向解析缓存 TTL",
+        "object": "60 秒",
+        "summary": "Nexqurath · DNS 正向解析缓存 TTL：60 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_dns_neg_en",
+        "scope": "workspace",
+        "subject": "Nexqurath",
+        "predicate": "dnsNegativeTtlSec",
+        "object": "22 秒",
+        "summary": "Nexqurath · dnsNegativeTtlSec：22 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_conn_timeout",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "边缘网关连接超时",
+        "object": "2600 毫秒",
+        "summary": "Nexqurath 边缘网关 · 边缘网关连接超时：2600 毫秒"
+      },
+      {
+        "label": "s3_f_c3_nx_read_timeout",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "边缘网关读超时",
+        "object": "38 秒",
+        "summary": "Nexqurath 边缘网关 · 边缘网关读超时：38 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_hc_iv",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "源站健康检查间隔",
+        "object": "11 秒",
+        "summary": "Nexqurath 边缘网关 · 源站健康检查间隔：11 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_hc_max",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "源站健康检查失败阈值",
+        "object": "14 次",
+        "summary": "Nexqurath 边缘网关 · 源站健康检查失败阈值：14 次"
+      },
+      {
+        "label": "s3_f_c3_nx_cb_recover",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "边缘节点熔断恢复时间",
+        "object": "75 秒",
+        "summary": "Nexqurath 边缘网关 · 边缘节点熔断恢复时间：75 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_cb_err",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "熔断触发错误率阈值",
+        "object": "68%",
+        "summary": "Nexqurath 边缘网关 · 熔断触发错误率阈值：68%"
+      },
+      {
+        "label": "s3_f_c3_nx_max_conn",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "单边缘节点最大并发连接数",
+        "object": "64000 个",
+        "summary": "Nexqurath 边缘网关 · 单边缘节点最大并发连接数：64000 个"
+      },
+      {
+        "label": "s3_f_c3_nx_dns_rec_timeout",
+        "scope": "workspace",
+        "subject": "Nexqurath DNS",
+        "predicate": "DNS 递归查询超时",
+        "object": "1.8 秒",
+        "summary": "Nexqurath DNS · DNS 递归查询超时：1.8 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_anycast_loss",
+        "scope": "workspace",
+        "subject": "Nexqurath DNS",
+        "predicate": "Anycast 丢包切换阈值",
+        "object": "3.5%",
+        "summary": "Nexqurath DNS · Anycast 丢包切换阈值：3.5%"
+      },
+      {
+        "label": "s3_f_c3_nx_waf_refresh",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "WAF 规则缓存刷新周期",
+        "object": "150 秒",
+        "summary": "Nexqurath 边缘网关 · WAF 规则缓存刷新周期：150 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_hdr_white",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "边缘请求头透传白名单",
+        "object": "X-Request-Id, X-Trace-Id",
+        "summary": "Nexqurath 边缘网关 · 边缘请求头透传白名单：X-Request-Id, X-Trace-Id"
+      },
+      {
+        "label": "s3_f_c3_nx_geo_ttl_en",
+        "scope": "workspace",
+        "subject": "Nexqurath DNS",
+        "predicate": "geoRouteTtlSeconds",
+        "object": "55 秒",
+        "summary": "Nexqurath DNS · geoRouteTtlSeconds：55 秒"
+      },
+      {
+        "label": "s3_f_c3_nx_dns_rr_max",
+        "scope": "workspace",
+        "subject": "Nexqurath DNS",
+        "predicate": "DNS 权威应答单次最大记录数",
+        "object": "28 条",
+        "summary": "Nexqurath DNS · DNS 权威应答单次最大记录数：28 条"
+      },
+      {
+        "label": "s3_f_c3_nx_bw_cap",
+        "scope": "workspace",
+        "subject": "Nexqurath 边缘网关",
+        "predicate": "边缘节点带宽限速上限",
+        "object": "920 Mbps",
+        "summary": "Nexqurath 边缘网关 · 边缘节点带宽限速上限：920 Mbps"
+      }
+    ],
+    "topics": [
+      {
+        "label": "s1_c1-t-bx-ops",
+        "scope": "workspace",
+        "topic": "c1-braxenvel-ops",
+        "content": "# Braxenvel 订单与支付调度运维手册\n## 一、服务职责与部署拓扑\nBraxenvel 承担全站订单创建后的路由分发、支付渠道选择与退款批处理任务。线上集群按可用区拆分为三个独立部署单元，每个单元内部再按逻辑分片划分工作进程。订单在进入调度队列前会依据商户编号与下单时间做一致性哈希，保证同一笔订单在重试周期内尽量落在同一个分片处理者上。支付路由层与订单调度层之间通过本地事件总线解耦，调度器只负责触发状态推进，不直接持有渠道连接，从而避免单个渠道抖动拖垮整个订单扫描线程池。值班同学在排查延迟时，应当先区分延迟发生在分片排队阶段还是渠道等待阶段，再决定是调整扫描参数还是处理渠道配额。\n生产环境的部署清单、镜像版本与配置中心命名空间都登记在内部发布平台上，任何手工改动都必须走变更工单。配置下发采用版本号递增机制，工作进程定期拉取一次增量配置并原子替换内存快照。若某次下发后错误率抬升，优先使用发布平台的一键回滚功能恢复上一版本配置，不要在配置中心里手工删键。跨机房调用只发生在灾备演练窗口，平时所有支付请求均在本机房闭环完成。\n## 二、生产参数基线与调优边界\n当前生产基线如下：支付路由的请求超时时间定为 850 毫秒，最大重试次数控制在 4 次，重试间隔按指数退避并叠加随机抖动；订单调度的分片扫描周期为 5 秒，订单锁过期时间是 45 秒，逻辑分片数量为 64 个，堆内待发队列容量上限为 8000 条。支付侧的单渠道并发配额限制在 1200 笔/秒，报文签名算法统一使用 HMAC-SHA256，支付幂等的幂等键保留时长达到 72 小时。退款批处理的单批退款上限为 200 笔，退款渠道冷却时间为 15 秒。日终批处理窗口时长为 35 分钟，对账拉取间隔为 10 分钟，订单补偿的补偿重投延迟设为 90 秒。\n调整上述参数时必须遵守联动约束：订单锁过期时间必须显著大于分片扫描周期与单次批处理耗时的总和，否则会出现锁提前释放导致的重复调度；支付路由的请求超时时间之和加上退避时间不能超过上游业务方给定的整体响应预算。任何把请求超时时间上调超过两成的变更，都需要支付、风控与网关三方负责人共同审批。堆内待发队列容量不要一次性翻倍，扩容前先看老年代内存占用与垃圾回收停顿。\n## 三、支付路由灰度下线与流量排空\n当某个支付渠道机房需要做网络割接或证书升级时，不能直接重启支付路由进程，否则正在等待异步回调的订单会被误判为超时并触发重试。标准做法是先执行路由排空命令，把新订单切到备用路由，同时保留存量会话的回调通道。这里推荐使用粘性排空模式，也就是让已经发起扣款请求的会话继续沿用原渠道完成后续状态查询，只有尚未提交扣款的新会话才进入备用路由。切忌使用硬切模式，硬切会立即关闭原渠道连接池，导致渠道侧已受理但本地未收到响应的订单失去查询入口。\n```bash\n# 1. 对 cn-east 机房启用粘性排空，最长排空窗口 180 秒\nbraxenvel-ctl payrouter drain --region cn-east --mode sticky-drain --max-drain-window 180s --ticket CHG-88213\n\n# 2. 持续观察存量会话数与未决回调数，确认收敛后再下线实例\nbraxenvel-ctl payrouter drain-status --region cn-east --watch --interval 5s\n\n# 3. 割接结束恢复路由\nbraxenvel-ctl payrouter undrain --region cn-east --mode graceful --ticket CHG-88213\n```\n执行排空命令并带上粘性模式取值后，网关侧会下发新的路由权重但保留旧连接的读超时上下文。如果排空超过最大窗口仍未收敛，系统会自动停止接收新流量并打印剩余未决订单清单，值班人需要把这些订单号交给渠道对账岗人工核对，不要强行杀掉进程。\n## 四、典型错误码定位与处置\n错误码 BX_PY_5041 表示支付网关已经受理请求，但异步确认回调超过两倍的请求超时时间仍未返回，且本地幂等账本停留在待确认状态。这个错误码最危险的误操作是看到超时后直接重新发起一笔扣款，因为渠道侧很可能已经扣款成功，盲目重发会造成用户重复扣款。正确处置顺序是：先用幂等账本查询命令核对本地状态，再调用渠道流水查询接口确认真实扣款结果；只有渠道明确返回未受理并给出 BX_PY_4027 时，才允许释放幂等锁并重投原支付单。若渠道返回状态未知，必须继续按轮询节奏查询，直到拿到终态或达到人工介入时限。\n```bash\n# 1. 查询幂等账本与渠道真实流水（只读操作，不会触发扣款）\nbraxenvel-ctl idem inspect --order-id ${ORDER_ID} --show-channel-trace\n\n# 2. 仅在确认渠道未受理（BX_PY_4027）后释放幂等锁并重新入队\nbraxenvel-ctl payorder requeue --order-id ${ORDER_ID} --ticket ${TICKET_ID} --reason channel-not-accepted\n\n# 3. 查看分片锁持有者，排查 BX_OD_4182 分片锁脑裂\nbraxenvel-ctl orderlock inspect --shard ${SHARD_NO} --show-heartbeat\n```\n另一个常见错误码 BX_OD_4182 代表订单分片锁出现脑裂，通常发生在工作进程长时间停顿后恢复心跳、而旧锁已被其他节点接管的情况下。遇到 BX_OD_4182 时不要手工删除锁键，应当先隔离持有旧凭证的工作进程，再让调度器按分片扫描周期自动完成主备切换。对账拉取间隔为 10 分钟，日终对账前若仍有未闭环的支付异常单，会自动汇总进异常清单。\n## 五、订单锁续期与分片迁移代码约定\n订单锁的续期依赖一段原子脚本，锁值由租户编号与工作进程编号拼接而成，脚本执行前必须核对锁值完全相等才允许重置过期时间。返回值约定非常严格：返回整数 1 才代表续期成功，返回 0 表示锁已易主或已过期，此时业务代码必须立即中止本地事务并丢弃未提交的调度结果，绝不能继续执行后续扣减动作。\n```lua\n-- 参数说明：KEYS[1] 是订单锁键，ARGV[1] 是锁值，ARGV[2] 是锁过期毫秒数\nlocal v = redis.call('GET', KEYS[1])\nif not v then\n  return 0\nend\nif v ~= ARGV[1] then\n  return 0\nend\nredis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2]))\nreturn 1\n```\n分片再均衡操作通过调度控制命令触发，每次迁移任务最多同时搬迁 4 个逻辑分片，批次之间强制休眠 10 秒，避免瞬间搬迁过多分片引发连接风暴。迁移期间源分片会暂停拉取新订单，但已经取出的订单会在锁保护下执行完毕。若迁移过程中源节点重启，目标节点必须等待订单锁过期时间自然到期后才能接管，这段时间内相关分片订单出现短暂延迟属于预期保护行为，不要通过手工改锁来加速。\n## 六、日常巡检与值班交接\n每班交接时需要核对四项内容：各支付渠道的成功率与超时分布、分片扫描周期的实际执行抖动、幂等账本中停留超过十分钟仍未闭环的待确认单数量、以及退款批处理队列的积压批次数。巡检时发现单渠道并发配额长时间打满，先看是否存在个别大商户刷单或批量重试放大，再考虑调整配额，不要直接把配额拉满到渠道商合同上限之上。日终批处理窗口开始前半小时，应暂停非紧急的配置变更与分片迁移，确保日终任务在规定的窗口内跑完。所有手工执行过的控制命令都要把工单号、执行时间、影响分片范围记录到值班日志中，便于次日对账岗复核。"
+      },
+      {
+        "label": "s1_c1-t-qv-ops",
+        "scope": "workspace",
+        "topic": "c1-quervelis-ops",
+        "content": "# Quervelis 库存缓存与预占运维手册\n## 一、缓存架构与数据一致性模型\nQuervelis 面向高并发秒杀与日常订单场景提供库存查询、热点商品缓存以及库存预占能力。整体采用本地缓存、分布式缓存与库存账本三层结构：读请求优先命中本地缓存，未命中时再查分布式缓存，最后才回源到库存账本。库存扣减与预占的写操作全部先落库存账本，再通过消息通知异步失效缓存，因此任何时刻都不能把缓存里的数字当作真实可售库存去直接承诺给用户。为了控制不一致窗口，系统引入了版本号比对机制，每次缓存写入都携带账本版本号，低版本写入会被直接丢弃。\n缓存分片数固定为 128 个，单实例最大缓存条数控制在 50000 条，布隆过滤器预期容量为 2000000 个键。布隆过滤器只用于拦截完全不存在的商品编号，不能替代账本校验。当节点重启或扩缩容时，本地缓存不会立即全量加载，而是依靠后台预热与真实流量逐步填充，预热并发线程数默认设置为 16 个，避免启动瞬间把账本查询打满。\n## 二、关键参数基线与水位说明\n当前生产基线中，Quervelis 库存缓存的 skuCacheTtl 为 18 秒，热点商品缓存的热点商品缓存过期时间缩短到 3 秒，以便更快响应补货与调价。允许陈旧读窗口设置为 800 毫秒，预占锁的预占锁过期时间为 25 秒，预占失败重试次数限制在 3 次。本地缓存的驱逐触发水位为 85%，库存扣减的单批扣减条数上限为 500 条。库存对账的缓存与账本校准周期为 40 秒，防穿透保护的空值缓存保留时间为 12 秒，单 SKU 查询限流阈值为 9000 QPS。\n参数调整时需要理解各值的联动关系。允许陈旧读窗口必须小于 skuCacheTtl，否则缓存过期前提前触发后台刷新就失去了意义。热点商品缓存过期时间调短会显著增加账本回源压力，大促期间只有在确认热点已转移到新商品上时才允许临时回调。预占锁过期时间必须大于一次完整预占流程的最坏耗时加上预占失败重试次数对应的退避总时长，否则容易出现前一个请求还在重试、锁已经被释放的并发冲突。\n## 三、缓存击穿防护与互斥重建实现\n当热点键过期瞬间有大量请求同时回源时，系统通过互斥键保证同一时刻只有一个实例执行缓存重建。互斥键的命名格式固定为 qv:mutex:rebuild: 加上商品编号。拿到互斥权的实例先去账本读取最新库存与版本号，写回缓存后再删除互斥键；没拿到互斥权的实例不会直接回源账本，而是短暂自旋读取缓存。自旋等待上限为 300 毫秒，超过这个时间仍未读到新值，才返回旧值并携带陈旧标记，由调用方决定是否降级。\n```lua\n-- KEYS[1]: 商品缓存键, KEYS[2]: 互斥键, ARGV[1]: 新值(带版本前缀), ARGV[2]: ttl毫秒\nlocal cur = redis.call('GET', KEYS[1])\nif cur and string.sub(cur, 1, 6) ~= 'stale:' then\n  redis.call('DEL', KEYS[2])\n  return -2\nend\nredis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2]))\nredis.call('DEL', KEYS[2])\nreturn 1\n```\n上面这段脚本是防止并发覆盖的核心。它规定只有当前缓存值仍以 stale: 前缀开头时才允许写入新值并释放互斥锁；如果读到的值已经不是陈旧标记，说明其他实例早已完成了重建，此时脚本返回特殊负数状态码 -2。客户端收到 -2 之后严禁把自己的结果写回缓存，也不准直接重试回源账本，唯一正确的动作是立刻重新发起一次缓存读取（GET），把其他实例刚写好的结果读出来返回给上层。返回值 1 才表示本实例完成了有效写入。\n## 四、库存缓存错误码与手工修复命令\n错误码 QV_ST_6304 表示库存账本已经扣减成功，但缓存里的版本号落后账本两个及以上版本，防旧值覆盖保护因此拒绝了本次缓存写入。看到 QV_ST_6304 时，最忌讳的是图省事直接清空整个缓存集群或调用 FLUSHALL，这会在大促期间瞬间制造全网缓存击穿，把库存账本压垮。正确做法是用只读命令查看指定商品当前缓存版本与账本版本，确认差异后使用按账本版本做条件写入的修复命令，只修补出问题的那个商品键。另一个错误码 QV_ST_6118 代表预占凭证签名不匹配，通常由密钥轮换不同步引起，需要检查签发方与校验方的密钥版本号，而不是去动缓存数据。\n```bash\n# 1. 对比指定 SKU 的缓存版本与账本版本\nquervelis-ctl cache inspect-version --sku ${SKU_CODE} --verbose\n\n# 2. 仅从账本拉取最新值并按 CAS 方式修补该 SKU 缓存\nquervelis-ctl cache patch-version --sku ${SKU_CODE} --from-ledger --cas-only\n\n# 3. 大促前按指定并发度执行单机房缓存预热\nquervelis-ctl cache warm --zone east --concurrency 16 --qps-cap 9000\n```\n执行版本修补命令时必须保留条件写入参数，这样即便修补过程中又有新的扣减消息到达，旧读数也不会覆盖新结果。修补完成后再次执行查看命令确认版本差归零。如果同一个商品在一分钟内反复出现 QV_ST_6304，说明消息消费顺序可能发生了乱序，应当转查消息消费侧的位次提交情况，而不是反复手工修缓存。\n## 五、大促前容量评估与热点隔离流程\n大促前一周要基于预估流量做两轮压测。当本地缓存的驱逐触发水位持续五分钟高于基线水位时，说明本地内存即将不足，热点键会被频繁挤出，此时应优先扩容实例数量或调大堆外缓存配额，而不是简单调高驱逐水位。针对预估访问量排在前一百名的商品，需要提前加入热点隔离名单，为它们单独分配内存池并缩短过期时间。预热任务要在开售前三十分钟启动，预热过程中实时监控账本回源速率，一旦单 SKU 查询速率逼近限流阈值，就暂停后续非热点商品的预热。\n```bash\n# 查看热点隔离名单及当前各分片命中率\nquervelis-ctl hotspot list --top 100 --show-hit-rate\n\n# 将指定商品加入热点隔离池并指定独立过期时间\nquervelis-ctl hotspot pin --sku ${SKU_CODE} --pool hot-isolated --ttl 3s\n```\n热点隔离池的容量独立于普通商品池，即使普通池达到驱逐水位也不会挤压热点池。大促结束后应当按清单逐步解除热点标记，不要一次性全部释放，否则大量键同时过期会造成回源尖峰。\n## 六、对账与值班交接清单\n值班同学每小时需要查看一次对账摘要：缓存与账本校准周期执行是否准点、版本不一致商品数是否在收敛、空值缓存保留时间命中的恶意扫描请求是否增多。交接班时要把手工执行过版本修补的商品清单、当前仍处于热点隔离池的商品编号、以及正在预热或扩容的节点范围写清楚。遇到库存显示与结算页不一致的客诉时，先查该商品最近一次账本变更时间与缓存写入时间，再结合允许陈旧读窗口判断是不是正常的短暂延迟，不要在未核对账本前直接向用户承诺补货。"
+      },
+      {
+        "label": "s1_c1-t-vm-ops",
+        "scope": "workspace",
+        "topic": "c1-vexmarune-ops",
+        "content": "# Vexmarune 消息队列集群运维手册\n## 一、集群角色与主题规划\nVexmarune 为订单、库存与履约域提供高吞吐异步消息通道。集群由协调节点、存储节点与代理接入层组成，存储节点按分区副本组保存日志段。订单事件主题的分区数量目前为 96 个，每个分区只由一个主副本负责写入，副本同步采用最少同步副本数等于二的策略，即至少两个副本落盘成功才向生产者返回确认。消息保留时长统一设置为 36 小时，超过时长的日志段由后台清理线程按段删除，业务方如果需要更长时间回溯，应当自行归档到数据仓库，不能依赖队列长期存放。\n主题创建与修改必须走运维审批工单，分区数只能增加不能减少，因为减少分区会导致位次映射混乱。新增分区后要观察各分区写入均衡度，如果发现个别分区长期承载超过平均值的流量，通常是消息键分布不均造成的，应当从生产者键生成逻辑入手排查，而不是盲目继续加分区。\n## 二、投递与消费参数基线\n当前生产基线如下：单条消息体积上限为 512 KB，生产者本地发送缓冲上限为 64 MB。消费者单次拉取消息条数为 120 条，单次消费处理超时为 30 秒，单消费者最大在途消息数限制在 2000 条，心跳上报间隔为 4 秒。消息投递侧的确认等待超时是 15 秒，最大投递次数设为 7 次，重试退避基数为 2 秒。死信主题的命名前缀统一为 DLQ-VEX-，顺序消息场景的序列号去重缓存容量为 100000 条，日志压缩的触发压缩的脏数据比例为 35%。\n修改投递参数时要注意超时层级关系：确认等待超时要小于单次消费处理超时，避免消息还没处理完就被 broker 重新投递给其他消费者；同时单次拉取消息条数乘以单条平均处理耗时不应逼近单次消费处理超时。重试退避基数不宜调得太小，否则下游故障恢复期间，积压重试会以极短间隔反复冲击下游接口，形成二次雪崩。本地发送缓冲上限调大虽然能降低瞬时抖动带来的发送失败，但进程崩溃时未刷盘的缓冲消息也会更多，必须结合持久化确认策略一起评估。\n## 三、死信堆积清理与选择性重放\n当消费失败次数达到最大投递次数后，消息会被投入带 DLQ-VEX- 前缀的死信主题。死信重放不是把整批消息无差别倒回原主题，运维手册要求按消息头里的失败原因做过滤，并且控制重放速率，避免原主题的消费组瞬间被打满。标准的死信重放入口是管理命令行工具里的重放子命令，它支持按消息头键值对过滤，也支持指定起始偏移量与每秒重放速率上限。\n```bash\n# 1. 预演模式：只统计符合条件的死信条数与目标分区分布，不真正写入\nvexmq-admin dlq replay --source-topic DLQ-VEX-order-pay --target-topic order-pay --filter-header X-Retry-Reason=timeout --from-offset 0 --rate-limit 300 --dry-run\n\n# 2. 确认预演条数无误后正式重放，并打标防止同一批消息被重复重放\nvexmq-admin dlq replay --source-topic DLQ-VEX-order-pay --target-topic order-pay --filter-header X-Retry-Reason=timeout --from-offset 0 --rate-limit 300 --mark-replayed=true --ticket ${TICKET_ID}\n\n# 3. 若重放报 VM_MQ_7721，先检查目标分区 ISR 同步副本状态\nvexmq-admin partition describe --topic order-pay --check-isr\n```\n正式执行重放前必须先跑一遍带预演参数的只读校验，把预演输出的预计条数与工单里申请的数量核对一致，再去掉预演参数并加上打标参数执行正式命令。打标参数会在消息头里写入已重放标记，后续重复执行时工具会自动跳过带标记的消息。速率参数单位是每秒条数，超过 300 条/秒的批量重放需要业务负责人额外确认下游消费能力。\n## 四、消费错误码与重平衡代码约定\n错误码 VM_MQ_7721 的含义是重放或生产写入目标分区时，当前处于同步状态的副本数量低于最少同步副本数要求，写入被安全拒绝。它通常发生在存储节点宕机或网络隔离期间，并不是消息格式错误，因此不要通过重试参数硬扛，应当先用分区检查命令确认同步副本列表，等副本追平位次后再继续。另一个错误码 VM_MQ_7809 表示消费位次提交冲突，多由同一个消费组成员 ID 在多个进程里重复启动造成，处理方式是检查并停掉重复的客户端进程。\n```python\n# 长耗时消息处理时的暂停拉取与心跳保持示例\nMAX_REBALANCE_SKIP = 2\nif elapsed_ms(partition) > 20000:\n    consumer.pause(partition)\n    heartbeat_once()\n    if rebalance_rounds_skipped() > MAX_REBALANCE_SKIP:\n        consumer.leave_group()\n        raise ConsumerLostError('rebalance skipped too many rounds')\nelse:\n    consumer.resume(partition)\n```\n上面代码片段中的处理逻辑适用于单条消息处理接近超时基线的场景：已处理时长超过 20000 毫秒时主动暂停分区拉取并立即补一次心跳，但如果连续跳过的重平衡轮次超过常量定义的上限，就必须主动离开消费组，把分区让给其他健康成员，不能让一个僵死消费者永远霸占分区。\n## 五、积压应急扩容与磁盘水位处置\n消息积压告警触发后，第一步是看消费组内各成员的在途消息数是否已经达到单消费者上限。如果已经达到上限而下游处理速度没有下降，说明瓶颈在消费端业务逻辑或下游接口容量，此时扩容 broker 节点无济于事，应当优先扩容消费者实例或优化单条处理耗时。只有当磁盘使用率达到 78% 触发日志段提前滚动、或达到 88% 暂停低优先级主题写入时，才属于存储层容量瓶颈。扩容存储节点时每次最多加入两台新机器，加入后观察二十分钟再发起分区副本迁移，迁移带宽限制在网卡带宽的三成以内。\n遇到脏数据比例超过压缩阈值导致压缩任务长时间运行时，不要手动删除日志段文件，应当使用管理工具触发单分区重压缩并限制压缩线程数。值班期间如果确认某条坏消息格式非法导致所有消费者反序列化失败，可以临时在消费端开启异常消息跳过开关，并把跳过的位次区间记录下来，事后补发修正后的消息。\n```bash\n# 查看各存储节点磁盘水位与日志段清理进度（只读）\nvexmq-admin storage disk-usage --show-retention-progress --sort-by used-ratio\nvexmq-admin log clean-status --topic order-pay --all-partitions\n```\n## 六、值班巡检与故障复盘模板\n日常巡检重点看四项指标：各分区主副本分布是否均匀、同步副本数是否始终满足最少同步要求、消费组位次滞后量的增长斜率、以及重试退避是否出现大量消息集中在同一时刻重投。交接班时要把正在进行的重放任务工单号、原主题与死信主题名称、当前重放位次进度逐项交接清楚，下一班在确认任务结束前不要重复发起同一区间的重放。故障复盘文档必须附上首次告警时间、影响的主题与消费组列表、根因分类以及是否执行过手工位次操作。"
+      },
+      {
+        "label": "s1_c1-t-tv-ops",
+        "scope": "workspace",
+        "topic": "c1-trelvakos-ops",
+        "content": "# Trelvakos 限流熔断与舱壁隔离运维手册\n## 一、防护体系与规则下发链路\nTrelvakos 为全站核心交易链路提供网关限流、服务熔断、慢调用保护与舱壁隔离能力。限流规则与熔断规则统一存放在规则中心，由控制面把规则版本推送到各个接入代理。代理收到新版本规则后先校验语法与参数范围，校验通过才会原子替换内存里的生效规则并回报确认版本号。如果控制面暂时不可用，代理会继续沿用最后一次确认过的规则版本工作，不会因为规则中心断连而放开所有限流阈值。业务方接入时必须为每个下游依赖单独命名熔断器，禁止多个不相关的下游服务共用同一个熔断统计池。\n## 二、核心阈值参数基线\n网关限流的单租户令牌填充速率为 2400 个/秒，令牌桶突发容量设为 4800 个。熔断器的 errorRateThreshold 即熔断错误率阈值为 50%，熔断统计滑动窗口为 20 秒，熔断打开持续时间设为 30 秒，半开状态试探请求数为 8 个，最小统计请求数为 100 个。慢调用熔断的慢调用判定阈值为 1200 毫秒，慢调用比例阈值为 40%。舱壁隔离的隔离线程池最大线程数为 80 个，隔离队列容量为 300 个。自适应限流的目标 CPU 使用率为 65%，冷启动预热时长为 60 秒，限流退避响应头名称统一使用 X-Trelvakos-Retry-After。\n参数配置有两条硬性边界：最小统计请求数没达到之前，即使错误率看起来超过阈值也不会触发熔断，防止小流量样本把服务误判为故障；慢调用判定阈值必须与熔断统计滑动窗口配合理解，慢调用比例只在窗口内请求量达标后才参与熔断判定。令牌桶突发容量不建议超过填充速率的三倍，突发容量过大意味着限流器允许长时间空闲后的第一波流量瞬间穿透到下游，失去削峰填谷的意义。\n## 三、熔断状态机与手工干预命令\n熔断器状态分为关闭、打开与半开三种。打开状态下超过熔断打开持续时间后，熔断器会自动进入半开状态并放行固定数量的试探请求。运维在确认下游故障已经修复、但不想等自然冷却结束，或者希望精确控制某一台实例先恢复时，可以使用手工推进半开的控制命令。该命令支持通过生效时长参数限定本次手工干预的持续秒数，到期后熔断器会自动回到关闭状态并重新开始累计滑动窗口统计，不需要人工再执行第二次恢复命令。\n```bash\n# 1. 将指定服务在指定实例上的熔断器手工推进到半开，干预有效期 90 秒\ntrelvakos-ctl circuit force-half-open --service pay-gateway --instance 10.24.8.17 --ttl 90s --reason CHG-99102\n\n# 2. 查看当前剩余试探配额与已完成的试探结果\ntrelvakos-ctl circuit inspect-probes --service pay-gateway --instance 10.24.8.17\n\n# 3. 仅清零统计窗口指标但保留规则版本与熔断状态\ntrelvakos-ctl circuit reset-metrics --service pay-gateway --window-only\n```\n执行手工半开命令时必须带上工单号参数以便审计。在手工半开有效期内，如果试探请求连续三次失败，熔断器会立即重新打开并按基线冷却时长重新计时。只想清理误报产生的历史错误统计、又不改变当前熔断状态时，用只清零窗口指标的那条命令，不要用清空全部状态的参数，后者会连同规则版本号一起重置，导致短时间内规则重复拉取。\n## 四、限流与熔断错误码字典\n错误码 TV_CB_9042 表示熔断器正处于强制半开锁定窗口内，业务侧有请求试图绕过试探配额直接并发直连下游，被舱壁拦截器拒绝。遇到 TV_CB_9042 说明业务方在收到限流或熔断响应后自行实现了没有退避的立即重试，正确处置是要求业务侧严格读取响应头里的退避时间再重试，运维侧则通过查询试探配额命令确认是否还有其他异常调用源在持续打流量。另一个错误码 TV_RL_8810 表示令牌桶依赖的本地时钟发生超过 500 毫秒的向回跳变，触发了速率保护逻辑，处理方式是先确认主机时间同步服务已开启平滑校时，再执行本地速率重同步命令。\n```bash\n# 排查 TV_RL_8810 时钟回拨保护：先查看时钟偏移再重同步速率\ntrelvakos-ctl ratelimit clock-offset --node local\ntrelvakos-ctl ratelimit resync-clock --node local --smooth\n```\n处理时钟回拨问题时禁止直接执行系统时间的硬跳变校正，硬跳变会让内存里所有令牌桶的时间戳同时失效。平滑校时开启后，机器时钟会在几分钟内小步追上标准时间，随后执行重同步命令即可恢复正常令牌填充。\n## 五、自适应限流算法片段与参数联动\n自适应限流以目标 CPU 使用率为反馈目标，按固定采样周期评估本机负载。算法规定当 CPU 使用率连续三个采样周期高于目标值时，每次把当前令牌填充速率乘以 0.85 做衰减，且单次衰减的绝对降幅不小于 50 个/秒，保证高负载时降速足够果断；当 CPU 使用率回落到目标值以下时，恢复动作要保守得多，每次只按当前速率的百分之五往上加，防止流量刚恢复又把机器打满。\n```python\nDECAY_FACTOR = 0.85\nMIN_DECAY_STEP = 50\nRECOVER_RATIO = 0.05\nif cpu_high_streak >= 3 and cpu_usage > target_cpu:\n    new_rate = max(rate * DECAY_FACTOR, rate - MIN_DECAY_STEP, floor_rate)\nelif cpu_usage < target_cpu:\n    new_rate = min(rate * (1 + RECOVER_RATIO), ceiling_rate)\napply_rate(new_rate)\n```\n代码中的下限速率参数来自静态配置，属于防止算法把速率降到零的安全底座。舱壁隔离的线程池与队列容量要和自适应限流配合观察：如果隔离队列经常排满而 CPU 并不高，说明瓶颈是下游响应慢而不是本机算力不足，这时单纯放宽限流速率只会让请求在队列里堆积，应该收紧慢调用熔断条件并推动下游扩容。\n## 六、压测验收与变更回滚规范\n每次调整限流或熔断阈值上线前，都要在预发环境跑满冷启动预热时长之后再开始正式压测，预热阶段的数据不计入验收结论。压测通过的标准是：稳态流量下接口超时率不高于千分之五，触发限流时响应里正确携带退避响应头，下游故障注入后熔断器能在统计窗口内按预期动作，且半开试探阶段没有请求绕过隔离舱壁。变更上线采用按可用区分批推送策略，每批观察十分钟，若发现限流拒绝率异常飙升，立即在规则中心把规则版本回滚到上一个稳定版本，不要逐台登录机器改本地文件。"
+      },
+      {
+        "label": "s2_topic_drovethil_build_ops_c2",
+        "scope": "workspace",
+        "topic": "c2-drovethil-build-dispatch",
+        "content": "# Drovethil 构建与产物分发运维手册\n\n## 适用范围与总体流程\n本手册面向维护 Drovethil 构建集群与产物分发通道的当班工程师，覆盖源码检出后的编译调度、制品封签、通道投递和过期清理。流水线分为 prepare、compile、attest、publish 四个阶段，每个阶段都会生成一条带序号的状态记录，记录写入本地状态目录 /var/lib/drovethil/state。若某阶段连续失败，值班人员应先保留该次运行的 run-id，再依据错误码定位，不要直接删除工作目录。常规巡检每小时执行一次，先看队列深度，再看签名失败率与通道积压量。发布窗口内只允许执行只读命令，确需变更时走双人复核。平台默认每个仓库每天只能创建三次发布流水线，超出后需要管理员在控制台调整当日额度并记录原因。\n\n## 构建队列与并发控制\n调度器按仓库优先级分配工作槽，默认 build_parallelism 为 12 路，也就是单个发布流水线最多同时占用十二个编译执行器。队列紧张时可以把普通分支降到 4 路，但 release 分支不得低于 8 路，否则大型单体仓库会出现链接阶段反复超时。查看当前队列可执行：\n```bash\ndrovethil-build queue --pipeline release --show-slots\n```\n执行器心跳超过 45 秒未上报会被标记为 suspect，超过 3 个心跳周期仍未恢复才从槽位池摘除。维护窗口内如要排空某台机器，先运行 `drovethil-build drain --node <节点名>`，等待运行中的任务自然结束后再重启服务。不要使用强制杀进程的方式释放槽位，否则可能留下未清理的临时对象。每个执行器启动时会加载只读的工具链快照，快照版本在任务开始后不再变化；如需切换编译器版本，应新建流水线而不是中断正在运行的任务。交班前再确认一次等待队列里没有超过二十分钟的老任务。\n\n## 产物签名与清单校验\n每个产物压缩包都会生成清单文件 manifest.lock，清单使用清单签名算法 Ed25519 计算签名。签名阶段单次远程校验的等待上限是签名校验超时 180 秒，超过后客户端会重试一次并记入告警。若哈希缓存缺失，客户端按分发包校验块大小 8 MiB 切块重新计算摘要。运维人员可以在不发布的前提下检查签名：\n```bash\ndrovethil-build verify-manifest --run-id <RUN_ID> --strict\n```\n签名公钥每个季度轮换一次，旧公钥在轮换后继续保留两个发布周期，以便校验历史产物。严禁用手工修改 manifest.lock 的方式绕过校验。\n\n## 分发重试与扇出恢复\n产物通过分发通道投递到多个边缘仓库，默认分发重试次数 5 次，退避间隔从 2 秒开始逐次翻倍。投递任务按目标拆分，每个批次记录接受序号。单个批次向超过 32 个目标同时扇出时，容易造成接受序号不连续并触发 DR_FO_5037，手册规定的恢复动作是先排空待投递队列，再把单批目标数压到 16 个，命令如下：\n```bash\ndrovethil-dist fanout --drain-queue --target-limit 16\n```\n排空期间不要手工删除队列文件。若某个目标持续拒绝，先执行 `drovethil-dist inspect --run-id <RUN_ID>` 查看该目标的最近响应，再把目标从当次投递名单中隔离并重新入队。重新入队可执行 `drovethil-dist requeue --run-id <RUN_ID> --target <目标编号>`，执行后确认该目标的接受序号连续再恢复投递。\n\n## 版本保留与清理\n发布产物默认按 artifact_retention_days 保留 45 天，到期前三天清理任务会发送提醒。仍在灰度发布中的产物会被打上 hold 标签，不参与到期清理。清理命令只允许在低峰期执行：\n```bash\ndrovethil-build gc --older-than 45d --dry-run\n```\n确认输出清单无误后去掉 dry-run 参数再正式执行。带 hold 标签的产物必须由发布负责人在发布单中解除标签，普通运维不得批量移除。清理日志保留十四天，便于追查误删。\n\n## 常见错误码与排障\n构建阶段常见的错误码和处理方式如下。DR_QU_4102 表示等待槽位超时，应先检查执行器心跳；DR_UP_5021 表示对象上传中断，可重新执行 publish；最需要谨慎的是 DR_MF_4092，它表示清单签名与产物声明的摘要不一致，常见原因是封签之后又改写了产物文件，或签名公钥版本用错。出现该错误时不要直接重签覆盖，应先保留现场并执行：\n```bash\ndrovethil-build attest --rebuild-manifest --strict\ndrovethil-build explain --code DR_MF_4092\n```\n重建后仍失败则把 run-id 和两次摘要交给构建平台值班同学。DR_FO_5037 表示分发扇出目标过多导致接受序号断档，按分发章节的命令恢复即可。\n\n## 发布前自检清单\n发布前逐项确认：队列槽位是否足够、清单签名算法是否为 Ed25519、产物保留标签是否正确、分发目标是否已登记、上一次 DR_MF_4092 是否已闭环。自检通过后先在一个通道灰度十分钟，观察分发失败率低于百分之一再扩大范围。值班交接时记录所有 hold 产物与未完成的分发批次编号。灰度期间每五分钟记录一次分发成功率和边缘节点回源延迟，发现异常立即暂停通道并保留现场。"
+      },
+      {
+        "label": "s2_topic_zynkavora_storage_ops_c2",
+        "scope": "workspace",
+        "topic": "c2-zynkavora-storage-archive",
+        "content": "# Zynkavora 对象存储与归档运维手册\n\n## 适用范围与存储分层\n本手册供对象存储平台值班同学处理上传、版本、归档与取回问题。Zynkavora 将对象分为标准层、低频层和冷归档层，桶内对象按前缀匹配生命周期规则。标准层适合频繁读取的构建产物与备份索引，低频层适合每季度访问一次的报表，冷归档层适合合规留档。所有桶必须开启版本控制，便于误覆盖后的回滚。跨层迁移由后台生命周期扫描器逐步执行，扫描周期为六小时，迁移中的对象保持原访问地址不变。命名空间下的桶名全局唯一，创建桶时必须选择所属区域和默认存储类别，创建后区域不可修改，存储类别可以通过生命周期规则调整。\n\n## 桶策略与版本控制\n每个桶至少配置两条策略：一条限制匿名读取，一条限定删除操作只能由归档管理员执行。版本控制开启后，覆盖写不会立即删除旧版本，非当前版本默认按存储桶版本保留数保留最近 30 个，超出部分进入待回收队列。查看桶版本可以使用：\n```bash\nzynkavora-cli bucket versions --bucket <桶名> --prefix release/\n```\n如果桶策略误把公共读权限放开，应立即执行 `zynkavora-cli bucket policy lock --bucket <桶名>` 冻结策略，再导出最近一小时的访问清单核查。冻结只阻止策略改写，不影响正常读写。桶策略与账号策略同时生效时取交集，显式拒绝优先于任何允许；临时排查需要放宽权限时，应设置不超过两小时的失效时间，并在排查结束后立即复核。\n\n## 分片上传与校验\n大文件通过分片上传写入，默认分片大小由 multipart_part_size_mb 控制，取值为 64 MiB。单个对象上限为 5 TiB，分片数上限为一万个，超过上限的请求在初始化阶段直接被拒绝。每个分片都必须带分片校验算法 CRC32C 的校验值，合并时服务端会逐个核对。查看未完成的上传任务：\n```bash\nzynkavora-cli multipart list --bucket <桶名> --incomplete\n```\n超过七十二小时仍未完成的分片任务会被标记为过期并清理。清理只删除未合并的临时分片，不影响已经提交的对象。上传会话初始化后客户端需要保存上传编号，丢失编号只能重新上传；合并完成后临时分片会自动清除，可通过列举未完成任务确认是否残留。\n\n## 归档分层与取回\n生命周期规则的归档分层转冷天数默认是 90 天，也就是对象最后一次修改满九十天后进入冷归档层。冷归档对象取回前需要先发起解冻请求，常规解冻通常在一到三小时内完成，冷归档取回超时为 7200 秒，超时后任务会进入 failed 状态，可以重新提交。查询解冻进度：\n```bash\nzynkavora-cli archive restore-status --bucket <桶名> --object <键>\n```\n解冻完成后会生成一个临时可读副本，副本默认保留二十四小时。不要对同一对象在一分钟内重复发起超过三次解冻请求，否则会被限流。冷归档对象在解冻前不支持修改元数据；批量解冻建议按清单分批提交，每批不超过两百个对象，避免瞬时请求过多。\n\n## 回收站与宽限清理\n已删除的版本先进入回收站，回收站暂存期为七天。生命周期清理和桶删除产生的待回收对象还受 archive_reclaim_grace_days 约束，宽限期为 15 天，期间管理员可以执行恢复。正式清理命令必须带 dry-run 参数先核对清单：\n```bash\nzynkavora-cli reclaim purge --before 2027-01-01 --dry-run\n```\n回收站内的对象仍占用存储配额，但不计入归档分层统计。若发现清理误删，应在宽限期内恢复，超过期限后只能从异地备份提取。\n\n## 错误码与修复流程\nZY_MP_4176 表示分片上传合并失败，服务端核对到至少一个分片的校验值与上传声明不一致，常见于网络抖动后的重复写入或客户端跳过分片校验。遇到该错误不要重新初始化整个上传任务，手册推荐的修复方式是按上传编号执行专用修复命令，它会列出问题分片并只重传失败部分：\n```bash\nzynkavora-cli multipart repair --upload-id <ID> --verify-parts\n```\n另一类常见错误 ZY_RS_4283 表示解冻任务尚未完成，此时不要重复提交，先查恢复状态。ZY_PL_4120 表示桶策略语法错误，回滚到上一版本策略即可。所有修复操作都需要在工单中记录桶名、对象键和操作人员。\n\n## 日常巡检与交接\n每日巡检关注四项：未完成分片数是否持续增长、冷归档解冻失败率、回收站占用空间和生命周期迁移延迟。发现迁移延迟超过六小时应检查扫描器实例是否掉线。交接班时列出正在解冻的对象、宽限期剩余不足三天的待清理项以及任何未闭环的 ZY_MP_4176 工单。"
+      },
+      {
+        "label": "s2_topic_pelqurith_approval_ops_c2",
+        "scope": "workspace",
+        "topic": "c2-pelqurith-permission-approval",
+        "content": "# Pelqurith 权限审批运维手册\n\n## 适用范围与基本原则\n本手册面向负责 Pelqurith 权限审批平台日常运维与应急处理的值班人员，覆盖审批工单、角色同步、临时授权和委托办理。平台遵循最小权限与职责分离原则：申请人不能审批自己的工单，同一工单的发起人与最终执行人不得为同一账号。所有权限变更都必须有工单编号，紧急绕过也必须先建立应急工单并在两小时内补齐说明。审批数据存放在主库，缓存只保存只读视图，任何排障都不能直接改缓存绕过流程。各业务线的审批模板由权限管理员维护，新增审批节点前要评估是否引入不必要的串行等待，模板变更同样需要双人复核并保留变更说明。\n\n## 工单生命周期与超时\n普通权限工单创建后进入待审批状态，默认审批模式为串行会签，即审批人按节点顺序依次处理，前一个节点通过后才会唤醒下一个节点。工单从创建起计算有效期，approval_ttl_minutes 默认是 40 分钟；到期仍未完成的工单自动关闭，申请人需要重新提交。查看某张工单的剩余时间：\n```bash\npelqurithctl ticket show --id <工单号> --with-quorum\n```\n已经通过的首轮点票在有效期内保留，但工单一旦过期就不能继续点票。审批人可以在工单上添加备注，备注不会改变工单状态。工单被拒绝后不会进入下一节点，申请人修改权限范围后应重新发起新的工单，而不是复用已经结束的编号；历史工单只读保留供审计查询。\n\n## 多级升级与委托授权\n当审批人超过八分钟未响应时，平台按配置触发升级，最多支持审批升级级数 3 级：第一级提醒直属负责人，第二级转交部门权限管理员，第三级进入安全值班池。升级不会重置工单有效期，只改变当前待处理人。审批人出差时可以办理委托，委托授权最长天数 14 天，到期自动失效，且受托人必须具有相同的审批范围。创建委托前先确认委托人和受托人不存在互审关系。委托关系生效期间，原审批人仍然可以自行处理工单，系统不会因为委托而剥夺本人的审批权；如需提前终止委托，可由委托人或管理员撤销。\n\n## 角色同步与权限核对\n权限平台每轮增量同步的间隔由权限同步间隔控制，默认 15 分钟；全量对账每天凌晨执行一次。若上游身份系统改了岗位但工单里看不到新角色，先等待一个同步周期，再执行：\n```bash\npelqurithctl sync roles --source hr --dry-run\n```\n核对无误后去掉 dry-run 正式同步。不要手工往权限表插记录，否则下一轮对账会把差异写成异常。临时授权用于故障抢修，同一项目同时有效的临时授权人数上限为 8 人，达到上限后必须回收旧授权或走正式审批。\n\n## 回调接口与幂等要求\n业务系统接收审批结果时需要提供回调地址，平台在状态变为通过、拒绝或过期时各投递一次。为防重复处理，接收端应按请求头 X-Pelqurith-Idempotency-Key 做幂等，同一键在二十四小时内只处理一次。回调签名基于请求体与时间戳，允许的时钟偏差为 300 秒，超过后会返回签名过期错误。联调时可以使用下列命令重放最近一次回调：\n```bash\npelqurithctl callback replay --ticket <工单号> --last --dry-run\n```\n重放只走测试通道，不会重复写入审批结果。若接收端连续返回非二零零状态码，平台会在三分钟后重试，最多重试四次。\n\n## 错误码与应急处理\nPE_AP_4231 表示工单在串行会签中途过期：过期前已有部分节点完成点票，但仍有后续节点未处理，平台拒绝直接在原工单上续签。手册规定的处理方式是由值班管理员重签一张新工单，并把原工单已完成的点票人数带入新工单，避免重复走完所有前置节点，命令如下：\n```bash\npelqurithctl ticket reissue --ticket <工单号> --carry-quorum\n```\n执行后要核对新工单的节点列表与申请人范围。另一常见错误 PE_SY_4310 表示角色同步批次冲突，应先确认上游没有正在运行的变更任务；PE_DL_4404 表示委托范围交叉，需要撤销其中一方委托。所有应急操作都要保留命令输出，便于后续审计。\n\n## 值班巡检与交接\n值班人员每小时检查待审批工单数量、超过十分钟未响应的节点数和回调失败率。每日上午核对角色同步延迟与临时授权人数，确认没有超过 8 人的项目。交接时说明正在升级的工单、当天到期的委托以及未补齐说明的应急授权。涉及生产管理员权限的工单还需同步给审计值班，保留完整的点票记录。"
+      },
+      {
+        "label": "s2_topic_sovraxen_audit_ops_c2",
+        "scope": "workspace",
+        "topic": "c2-sovraxen-audit-log",
+        "content": "# Sovraxen 审计日志运维手册\n\n## 适用范围与日志链路\n本手册面向维护 Sovraxen 审计日志平台的值班同学，涵盖日志接入、缓冲、落盘、完整性校验、归档导出与异常告警。典型链路是业务应用通过采集代理写入摄取网关，网关按批次写入消息队列，再由归档写入器写入热存储并生成哈希链。整条链路要求至少一次投递、按事件编号去重、最终按时间与序号均可检索。排查问题时先确认事件编号，再逐段核对网关、队列与写入器的指标，禁止跳过队列直接向热存储补写记录。采集代理默认每五秒上报一次心跳，心跳丢失超过三个周期会在控制台标记为离线，值班应先确认网络与磁盘空间再决定是否重启代理。\n\n## 日志摄取与缓冲背压\n摄取网关每次从队列拉取日志并批量提交，默认日志摄取批大小是 500 条，单批超过十五秒未确认会被重新投递。网关的本地缓冲上限为两万条，使用率超过八成时开始对采集代理做背压，超过九成五则拒绝新连接并返回 SO_IG_4520。查看网关积压情况：\n```bash\nsovraxen-audit ingest status --gateway gw-edge --show-buffer\n```\n背压期间不要重启网关，否则本地未确认的缓冲会丢失。应先去队列侧确认消费者是否掉线，再按需临时增加写入器实例。写入器恢复后观察五分钟，确认队列积压持续下降再撤销临时扩容。\n\n## 哈希链完整性与轮转\n审计记录每隔一个批次形成哈希链，使用的审计链哈希算法为 SHA-256。每条记录包含事件编号、前序摘要和本条摘要，任何字段改动都会导致后续摘要全部不匹配。热存储写入器每天凌晨执行一次分段校验，也支持人工抽查：\n```bash\nsovraxen-audit chain verify --from-seq 100000 --limit 5000\n```\n摘要链的尾节点会写入只追加的锚点文件，锚点文件每个整点封存一次。轮转日志文件时先确认旧文件的尾摘要已经刷盘，再切换到新文件，禁止删除旧锚点。若校验发现断链，不要尝试自动修补摘要，应立即隔离相关分段并保留现场。\n\n## 热存储与归档导出\n热存储用于最近日志的快速检索，保留天数由 audit_hot_retention_days 控制，默认 30 天，过期记录每天凌晨转入归档。归档介质上的审计归档保留月数默认 18 个月，到期前需要合规管理员确认后才能销毁。导出大范围日志时先创建导出任务：\n```bash\nsovraxen-audit export create --from 2027-01-01 --to 2027-01-02 --format jsonl\n```\n导出任务默认超时为 export_timeout_seconds 120 秒，超时后会保留断点并标记为 timeout，可以延长后重跑。导出文件带有清单和校验摘要，交付业务方前应核对事件条数。归档写入延迟超过三十分钟要升级至存储值班。\n\n## 告警窗口与异常处置\n异常告警窗口默认 10 分钟，平台在窗口内统计登录失败突增、批量删除和权限变更三类事件。窗口内同一类型事件超过设定条数只发送一次聚合告警，避免告警风暴。值班收到告警后先在控制台确认事件来源，再依据事件编号查询原始记录。属于误报的告警要标注原因，不能直接屏蔽规则；确需临时调整阈值的，必须记录工单编号并在十二小时内恢复。日志内容涉及敏感字段时，导出前应执行脱敏模板，不得把原始凭据写入工单或聊天记录。\n\n## 错误码与恢复命令\nSO_CH_4508 表示审计链校验失败：当前分段的首条记录所带前序摘要，与上一批次尾摘要不一致，常见原因是分段文件被覆盖、乱序导入或锚点未刷盘。遇到该错误禁止自动修补，手册要求先按失败序号范围执行隔离校验，命令会把异常分段移入隔离区并停在校验断点：\n```bash\nsovraxen-audit chain verify --from-seq <序号> --stop-on-break --quarantine\n```\n随后保留命令输出并通知审计负责人。另一常见错误 SO_SE_4512 表示归档封存时使用的密钥别名与信封记录的版本不一致，例如轮换后仍调用旧别名。手册要求使用当前归档密钥别名 archive-2027 重新封存，并在轮换后执行回放校验：\n```bash\nsovraxen-audit seal rotate --key-alias archive-2027 --replay-check\n```\n回放校验通过前不要删除旧密钥。SO_IG_4520 表示网关缓冲耗尽，应优先恢复下游写入，而不是不断重启采集代理。\n\n## 容灾核查与值班交接\n每周执行一次断链演练：从只读副本抽取连续三千条记录做摘要复算，记录首尾序号和耗时。异地归档要确认最近一次同步延迟小于十五分钟，校验清单与主站点一致。交接班时列出未闭环的 SO_CH_4508 隔离分段、正在运行的导出任务、当天告警聚合情况和即将到期的归档密钥。"
+      },
+      {
+        "label": "s3_t_c3_lu_ops",
+        "scope": "workspace",
+        "topic": "c3-lumivarex-transcode-ops",
+        "content": "# Lumivarex 实时转码运维手册\n\n## 容量基线与日常巡检口径\n\n本手册适用于 Lumivarex 生产环境实时音视频转码集群的日常值守、容量评估与参数核对。值班同学在交接班时必须先确认控制面与数据面版本一致，再核对核心转码基线：当前线上转码分片时长为 6 秒，单任务转码超时为 45 秒，单实例并发转码配额为 48 路。这三个参数共同决定了单台物理机在高峰时段的任务承载能力，任何临时调整都必须在工单系统登记变更原因，严禁在聊天群里口头通知后直接改线上配置。\n\n输出规格方面，Lumivarex 转码集群的1080P 输出码率上限为 8 Mbps，Lumivarex的最大支持输入分辨率为 3840x2160。巡检时如果发现转码输出码率持续贴着上限运行，应先检查输入源是否出现了码率异常飙升，而不是直接放宽上限。单节点本地磁盘剩余空间低于两成时，控制面会自动把该节点标记为不可调度新任务，值班同学需要确认清理进程是否正常工作，并查看调度日志里是否有磁盘水位保护触发的记录。\n\n```yaml\n# Lumivarex 生产基线核对片段（只读核对用）\nbaseline:\n  segment_duration: \"6 秒\"\n  task_timeout: \"45 秒\"\n  instance_concurrency_quota: \"48 路\"\n  output_bitrate_cap_1080p: \"8 Mbps\"\n```\n\n## 节点上线、预热池与滚动排空操作规程\n\n新机器接入 Lumivarex 转码集群前，必须先跑硬件自检脚本，确认显卡驱动、编解码固件与内核版本在兼容矩阵内。预热池是抵御晚高峰流量突增的第一道防线，当前转码预热池最小空闲实例数为 12 台，调度器会保持这批空闲实例完成模型与编解码上下文预加载。节点运行状态依赖心跳上报维持，transcodeHeartbeatSec为 10 秒，连续丢失心跳的节点会被控制面暂时摘除并进入隔离观察名单。\n\n当需要替换物理机或进行内核升级时，严禁直接关机或重启服务，必须走优雅排空流程。手册规定的标准排空命令是 lumivarex-ctl node drain，并且必须带上 --mode graceful 与 --max-wait 270s 参数：--max-wait 表示等待存量任务自然收尾的最长时间，线上统一要求设置为 270s（即二百七十秒），超时后仍未完成的普通分片由控制面重新调度到其他健康节点。同时必须加上 --protect-inflight-keyframe 参数，它的作用是保护正在编码关键帧的会话不被强制切换，避免直播流出现花屏；批量交接时每批迁移的会话数由 --handoff-batch 6 控制。\n\n```bash\n# 标准优雅排空命令（手册固定参数，不要省略保护参数）\nlumivarex-ctl node drain --host <节点IP> --mode graceful --max-wait 270s --protect-inflight-keyframe --handoff-batch 6\n# 实时观察排空进度，直到状态变为 DRAINED 才允许关机下线\nlumivarex-ctl node drain-status --host <节点IP> --watch\n# 排空完成后解除调度隔离并下线\nlumivarex-ctl node offline --host <节点IP> --after-drained\n```\n\n## 码率、关键帧与音频参数联动调整\n\n调整编码模板时，视频与音频参数必须联动核对，不能只改其中一项。当前线上关键帧最大间隔为 120 帧，关键帧间隔直接影响起播速度与seek精度，间隔拉得过长会导致观众拖动进度条时等待明显变长。音频侧Lumivarex 音频处理的音频采样率为 44.1 kHz，音频码率默认值为 128 kbps，这两个值与主流播放器解码能力兼容，非特殊活动不要单独改动。\n\n如果业务方申请更高清的编码档位，应先确认1080P 输出码率上限为 8 Mbps的约束是否满足，并使用灰度模板绑定少量直播间做对比测试。每次调整模板后，值班同学要抽查转码后分片的实际时长是否仍符合转码分片时长为 6 秒的切片预期，防止封装器因为码率波动产生过长的尾部分片。遇到音频采样率与片源不一致的情况，优先开启重采样开关而不是修改全局采样率参数。\n\n## 队列积压、GPU 熔断与过载保护\n\n转码输出队列是观察下游分发是否跟得上编码速度的核心指标。当前Lumivarex 转码调度的转码输出队列积压告警阈值为 600 个，当积压数量越过这条线时，值班同学应第一时间检查对象存储上传带宽与分发侧回执延迟，而不是立刻给转码集群加机器，因为下游堵住时扩容转码只会产生更多待上传分片。错误码 LU_QT_4102 表示输出队列分区配额接近上限预警，出现该错误码时要先确认是否有个别异常任务在疯狂重传分片。\n\n显存保护方面，GPU 显存占用熔断阈值为 92%。一旦显存占用触及这条熔断线，节点会拒绝接收新任务并触发会话迁移。错误码 LU_ST_3307 代表预热实例在首次拉流建连阶段失败，通常与上游源站地址不可达或预热网络命名空间路由缺失有关。处理过载时要区分是单卡过热降频还是全局流量超限：前者只需要对单卡做隔离，后者才需要启用全局限流预案。\n\n```bash\n# 查看各分区队列积压与异常重传任务排行\nlumivarex-ctl queue inspect --cluster prod-transcode --sort backlog --top 20\n# 查看触发显存熔断的节点明细\nlumivarex-diag gpu breaker-list --threshold 92% --output table\n```\n\n## 回源链路容错与临时文件生命周期\n\n回源拉流的稳定性决定了转码输入是否连续。当前回源拉流重试间隔为 3 秒，回源拉流重试上限为 4 次。这两参数是固定搭配：重试间隔决定两次尝试之间等待多久，重试上限决定最多尝试几回，超过上限后任务会按失败策略退出并上报告警，避免无效任务永久挂在 worker 上消耗配额。排查回源失败时，要先在转码节点上用同一网络出口手动拉流，排除源站防盗链或者跨运营商链路拥塞。\n\n本地磁盘上的分片临时文件由后台生命周期管理器统一回收，当前转码临时文件清理延迟为 15 分钟，超过这个时间窗且已确认上传完成的分片才会被物理删除。播放列表侧HLS 播放列表保留分片数为 9 个，清理线程会严格对照播放列表引用计数，绝不会误删仍在列表里的分片。如果监控发现临时目录体积持续上涨，应检查上传回执队列是否卡住，而不要手工执行强制清空目录命令。\n\n## 变更审批、灰度发布与回退纪律\n\n所有生产参数变更遵循先评审、再灰度、后全量的三步纪律。提交变更单时必须写明目标参数名、变更前后取值、影响面评估以及回退方案，由当班负责人和容量负责人双人审批。灰度阶段只允许选择同机房不超过一小部分的转码节点生效，观察期不得少于两个完整的业务晚高峰波动周期。观察指标除了任务成功率，还要看分片时长分布、首帧编码耗时以及 GPU 显存曲线是否出现缓慢爬升。\n\n回退操作必须做到一键可逆，任何在灰度期间临时写进本地配置文件的覆盖项都要在回退时清理干净。值班同学每天凌晨低峰期执行一次配置漂移扫描，把线上实际生效参数与版本库基线做逐项比对，发现未登记的本地改动立即上报告警并恢复原状。交接班记录里要保留当日所有灰度批次编号、操作人以及观察结论，便于后续追查参数调整的长期影响。"
+      },
+      {
+        "label": "s3_t_c3_lu_inc",
+        "scope": "workspace",
+        "topic": "c3-lumivarex-transcode-incident",
+        "content": "# Lumivarex 转码故障应急处置手册\n\n## 故障分级与首响处置原则\n\nLumivarex 转码链路故障按影响范围分为三级：核心大直播间全部黑屏或批量分片写入失败为一级故障，单个机房或单批次节点大面积超时为二级故障，少量非核心频道画质下降或个别指标异常为三级故障。首响值班同学接到电话告警后的第一动作是确认故障边界，打开集群实时看板核对任务成功率与分片产出速率两条曲线，千万不要在没有定界的情况下直接重启整个集群服务。\n\n应急处置坚持先止血、再定位、后根修的原则。止血手段包括把故障节点踢出调度池、把异常直播间切换到备用转码模板、或者把流量引导到健康的同地域集群。所有止血操作都要在故障协作频道同步一句简短说明，写清楚执行时间、操作命令与预期影响，避免多名同事同时操作同一批资源造成状态混乱。首响十分钟内如果无法明确根因方向，必须拉通存储、源站网络与客户端播放三条线的值班接口人一起排查。\n\n```bash\n# 首响必跑：查看集群级成功率与分片产出概览\nlumivarex-ctl cluster overview --env prod --window 15m\n# 查看最近触发的一级与二级告警事件流\nlumivarex-diag alert stream --severity P1,P2 --tail 50\n```\n\n## 黑屏、花屏与起播失败快速定位\n\n遇到观众反馈黑屏或花屏时，先区分是源站推流异常还是 Lumivarex 转码封装异常。当前转码分片时长为 6 秒，如果源站切片本身残缺或者时间戳回跳，转码侧即使重封装也很难完全掩盖痕迹。回源侧的容错参数为回源拉流重试间隔为 3 秒、回源拉流重试上限为 4 次，当源站连续抖动导致重试次数耗尽时，转码任务会主动退出并释放并发配额。\n\n定位花屏时重点看关键帧对齐情况：关键帧最大间隔为 120 帧是输出侧允许的关键帧最大间隔，如果输入流长时间不送关键帧，编码器在等待关键帧对齐时可能出现画面撕裂。值班同学可以用诊断工具对拉流地址做实时帧序列探测，检查是否存在非单调递增的解码时间戳或者连续丢帧区间。对于刚切流就起播失败的场景，还要核对播放端请求的切片序号是否落后于当前编码进度。\n\n```bash\n# 对指定拉流地址做帧级探测，检查时间戳与关键帧序列\nlumivarex-diag stream probe --url <拉流地址> --frames 90 --check-timestamp\n# 查询单个直播间当前转码会话的详细状态\nlumivarex-ctl session inspect --channel <直播间ID> --show-slices\n```\n\n## 错误码 LU_TS_5041 的判定与无损恢复\n\n错误码 LU_TS_5041 在手册中的明确定义是：分片密钥上下文初始化超时。也就是说，转码 worker 已经拿到了分片数据，但在向密钥服务请求解密密钥并初始化本地解密上下文时超过了内部时限，常见诱因是密钥服务响应变慢、网络策略误拦或者密钥代际同步滞后。这个码绝对不代表普通的源站拉流网络超时，因此盲目调大拉流超时时间对它完全无效。\n\n现场处置时，第一步执行密钥上下文深度探测命令，检查输出中的 key_epoch_lag 字段；当 key_epoch_lag 大于 2 时，说明该分片所需的密钥代际落后于本地缓存，需要强制刷新。第二步执行无损的密钥上下文重置命令，该命令只重建目标分片的密钥上下文并保留现有播放会话，观众端无需重新拉流即可恢复解码。严禁为了图省事直接重启整个 worker 进程，因为一台物理机上几十个其他健康分片都会被一并中断。\n\n```bash\n# 第一步：深度探测分片密钥上下文，关注 key_epoch_lag 字段\nlumivarex-diag keyctx probe --shard <分片ID> --deep --timeout-ms 3200\n# 第二步：无损重置目标分片密钥上下文并保留播放会话\nlumivarex-ctl transcode reset-keyctx --shard <分片ID> --keep-session\n# 第三步：复查该分片解码状态恢复为 ACTIVE\nlumivarex-ctl shard status --shard <分片ID> --verify-decode\n```\n\n注意恢复验收不能只看命令返回成功，必须确认解码验证项通过且分片产出时间戳重新连续推进。当前单任务转码超时为 45 秒，如果重置密钥上下文后单个任务整体运行时间仍然接近这个超时上限，说明除了密钥问题外还存在编码算力瓶颈，需要进一步查看同机其他任务负载。\n\n## GPU 显存溢出与实例熔断恢复\n\n当转码实例出现 CUDA out of memory 或者显存分配失败日志时，先看熔断指标是否已经触发。当前GPU 显存占用熔断阈值为 92%，达到该阈值后系统会阻止新会话继续压入。错误码 LU_RL_2208 特指单卡显存碎片化导致的编码器会话分配失败：监控上总剩余显存看起来还够用，但连续空闲显存块太小，放不下新的编码上下文。\n\n处理显存碎片化不能直接重启整台机器，正确做法是先对单卡执行排空迁移，让这张卡上的存量会话分批迁移到空闲卡，待显存完全释放后再解除隔离。如果是某个异常模板申请了远超预期的帧缓冲池导致显存暴涨，应在隔离该模板版本的同时把受影响直播间切回标准模板。恢复后要连续观察半小时显存基线，确认没有缓慢的泄漏增长。\n\n```bash\n# 检查单卡显存碎片分布与可申请最大连续块\nlumivarex-diag gpu frag-check --node <节点IP> --device <卡号>\n# 查看错误码 LU_RL_2208 的聚合分布\nlumivarex-diag error-code stats --code LU_RL_2208 --window 1h --group-by node\n```\n\n## 队列雪崩与下游分发阻塞处理\n\n当转码侧队列积压告警大面积触发时，先对照转码输出队列积压告警阈值为 600 个确认积压规模，再判断瓶颈在编码端还是分发端。如果编码端 CPU 与 GPU 利用率都很低而队列持续上涨，几乎可以断定是下游对象存储上传或分发接口堵塞。此时优先联系存储侧值班扩容上传通道，同时在转码侧限制非核心业务的上传并发，保护核心直播业务的分片时效。\n\n积压消化阶段要避免播放端看到明显跳片，播放列表当前HLS 播放列表保留分片数为 9 个，如果积压时间太久导致最老分片超出列表窗口，调度器会对过期分片做标记跳过而不是强行乱序补发。恢复上传后码率较高的频道（例如受1080P 输出码率上限为 8 Mbps约束的高码率档）产生的数据量最大，应单独关注这些频道的积压清零进度，必要时临时提升它们的上传优先级。\n\n## 复盘取证与现场保护清单\n\n故障恢复不等于处置结束。在清理临时文件和重置节点状态之前，值班同学必须先固化证据，包括故障时段的控制面调度日志、worker 侧错误码分布、密钥服务访问耗时直方图以及当时生效的完整配置快照。所有导出的取证包都要带上故障单编号，上传到指定的只读归档目录，保留期至少覆盖整个复盘周期。\n\n复盘会议前，当事人需要整理出一条精确到分钟的时间线，列清楚首次异常信号出现时间、首次告警触达时间、每一次人工干预动作及其后续曲线变化。特别要标注哪些动作真正让指标好转、哪些动作反而扩大了影响面，形成可执行的改进项并指定负责人与截止日期。对于手册未覆盖的新型错误码，复盘结论评审通过后要及时补充进本手册的对应章节。"
+      },
+      {
+        "label": "s3_t_c3_ke_ops",
+        "scope": "workspace",
+        "topic": "c3-kethrovun-moderation-ops",
+        "content": "# Kethrovun 内容审核运维手册\n\n## 审核链路参数基线与容量规划\n\nKethrovun 内容审核平台承担实时图像、文本、音频与视频流的安全把关职责。日常容量核对的第一组基线是时效与批处理参数：当前Kethrovun的单帧图像审核超时为 180 毫秒，文本审核批处理大小为 64 条。批处理大小决定了单次送入推理引擎的样本条数，调得太大会让单批等待时间变长，调得太小又浪费显卡算力，因此必须和单帧超时一起评估。排队侧异步审核最大排队时长为 90 秒，超过最大排队时长的异步任务会直接进入超时降级通道处理。\n\n工作进程空闲回收参数方面，reviewWorkerIdleTimeoutMs为 950 毫秒，它控制空闲审核 Worker 在释放模型上下文前的最长等待毫秒数。租户接入侧单账号审核 QPS 限额为 850 次/秒，这是单账号维度的流量配额护栏，用来防止个别业务方突发重试把公共推理池打满。做容量规划时，要把峰值 QPS 与平均批处理大小换算成每秒需要的推理批次数，再按压测得出的单机吞吐反推所需实例数量。\n\n```yaml\n# Kethrovun 生产参数核对表（节选自线上基线）\nmoderation_baseline:\n  frame_timeout: \"180 毫秒\"\n  text_batch_size: \"64 条\"\n  worker_idle_timeout: \"950 毫秒\"\n  account_qps_quota: \"850 次/秒\"\n  async_max_queue_wait: \"90 秒\"\n```\n\n## 积压恢复后的历史数据补偿回放规程\n\n当审核集群经历过长时间故障恢复后，消息队列里会残留大量积压样本，其中一部分在故障期间已经通过降级通道出过一次结果。手册明确规定：补偿回放必须使用独立的回放通道，不能直接把原队列消费者组重置位点硬拉，否则会冲垮实时审核流量并造成大量重复扣费。标准的补偿回放工具是 kethrovun-cli review replay，必须配合 --skip-completed 与 --content-fp sha256 两个参数使用：前者跳过已经完成审核的样本，后者按 sha256 内容指纹核对样本身份，保证同一内容在补偿批次里只被处理一次。\n\n回放限速参数 --rate-limit 的单位是每秒投放的样本条数。手册针对大促后补偿窗口的固定要求是 --rate-limit 420，不要拍脑袋改成几千；同时必须加上 --priority-tag reburst，这个标签会把回放流量路由到独立的补偿推理资源池，与线上实时流量物理隔离。正式执行前，先跑一次带 --dry-run 的预演计划，确认时间窗内预计投放的总量与跳过的已完成样本数符合预期，再正式发起任务并持续观察补偿队列的消费速率。\n\n```bash\n# 先跑预演（dry-run），核对预计补偿量与跳过样本量\nkethrovun-cli review replay --topic audit_backlog_v4 --from <开始时间> --to <结束时间> --skip-completed --content-fp sha256 --rate-limit 420 --priority-tag reburst --dry-run\n# 确认无误后去掉 --dry-run 正式提交回放任务\nkethrovun-cli review replay --topic audit_backlog_v4 --from <开始时间> --to <结束时间> --skip-completed --content-fp sha256 --rate-limit 420 --priority-tag reburst\n# 持续跟踪补偿批次进度与失败率\nkethrovun-cli review replay-status --priority-tag reburst --watch\n```\n\n## 策略阈值与模型热更新纪律\n\n审核效果好不好，核心看阈值是否稳定。当前线上色情内容置信度拦截阈值为 87%，暴恐画面置信度复核阈值为 94%。前者是命中即拦截的直接处置线，后者是触发人工复核流程的置信度线，二者业务含义完全不同，配置中心在界面上做了颜色区分，严禁把两条线的数值张冠李戴。涉及文字识别场景时，OCR 文字识别置信度下限为 76%，低于这条下限识别出的文字碎片不会进入敏感词匹配，以减少低质量 OCR 带来的误伤。\n\n模型包热更新有严格的冷却纪律：审核模型热更新冷却时间为 300 秒。这条冷却期是为了防止新旧模型在短时间内反复切换导致推理 worker 显存抖动和结果跳变。正常发布必须等待冷却窗口结束才能推下一批；如果线上新模型引发了严重误杀需要紧急回退，则走专门的应急回退审批流，并记录绕过冷却期的审批单号。每次热更新后都要用留存的标准评测集跑一次离线打分对比，确认核心类别召回率没有明显退化。\n\n## 视频抽帧、媒体体积与音频处置联动\n\n视频审核成本主要取决于抽帧密度。当前视频审核抽帧频率为 2 帧/秒，这个频率在成本与漏检风险之间取得了平衡。图片上传入口限制Kethrovun的图片审核最大单张体积为 20 MB，超限的图片会在接入层直接拒绝并返回明确错误码，不会进入解码队列占用内存。对于包含违规内容的音频流，违规音频静音处理模式为 整段静音并替换提示音，也就是说命中策略后不是只掐掉某几个字，而是按既定模式处理整段音频并给出可感知的提示。\n\n运维排查媒体类投诉时，先用媒体流水线检查命令把某个审核任务从拉流、解码、抽帧到模型打分的各阶段耗时拉出来，确认耗时瓶颈究竟在解码端还是模型端。遇到封装格式冷门的片源导致解码失败时，系统会把任务标记为解码异常而不是默认通过，避免违规内容因为解码报错被放过。调整抽帧频率或图片体积上限前，必须同步评估对存储与带宽的连锁影响。\n\n## 队列监控、配额隔离与错误码\n\n队列积压的日常监控基线是Kethrovun 审核调度的审核队列积压告警阈值为 1500 条。当积压条数越过该阈值时，告警会通知当班审核运维与业务侧接口人，第一件事是确认下游模型推理资源是否正常扩容。这里有两个常见错误码必须会区分：错误码 KE_BT_6110 表示文本或混合批处理包体超过网关允许的单包字节预算而被拒收，解决办法是调小单批打包条数或让上游拆包；错误码 KE_QQ_4802 表示某个租户账号在统计窗口内耗尽了配额预算而触发排队限流，并不等于集群整体容量不足。\n\n遇到 KE_QQ_4802 时，值班同学应先核查该账号的真实业务增长是否有依据，如果是业务正常大促，可以走临时配额提升审批；如果是客户端死循环重试刷量，应联系业务方先修复重试逻辑，而不是无限制放宽配额。\n\n```bash\n# 查看单账号配额消耗与限流命中情况\nkethrovun-cli tenant quota-inspect --account <账号ID> --window 1h\n# 按错误码聚合查看队列拒收原因\nkethrovun-cli error summary --codes KE_BT_6110,KE_QQ_4802 --last 2h\n```\n\n## 样本留存、合规审计与值班交接\n\n涉及敏感风险的审核样本留存必须严格遵守周期要求：当前敏感审核样本保留天数为 21 天。到期后由合规生命周期任务自动执行不可逆清除，任何工程师都无权手工延长线上样本的保存期限；如因司法协查或重大合规审计需要保留特定样本，必须由法务与合规部门出具正式审批单，走独立的证据保全流程。日常排障导出样本截图或文本时，默认开启敏感字段脱敏，严禁把原始违规内容直接粘贴到公开群聊或外部工单系统。\n\n每天交接班时，值班同学要核对三项内容：一是过去二十四小时内的策略阈值变更记录是否全部闭环，二是当前各资源池的配额余量是否健康，三是是否有仍在观察期内的模型灰度任务。交接清单必须在运维平台点击确认签字，未完成的观察任务要写明下一次检查的具体时间和负责人，避免出现夜班没人盯灰度的情况。"
+      },
+      {
+        "label": "s3_t_c3_ke_inc",
+        "scope": "workspace",
+        "topic": "c3-kethrovun-moderation-incident",
+        "content": "# Kethrovun 审核链路故障处置手册\n\n## 故障分级与止血原则\n\nKethrovun 审核链路的紧急事件分为两类：一类是可用性故障，表现为审核请求大面积超时、结果回调迟迟发不出去、队列积压暴涨；另一类是准确性故障，表现为某个违规类别召回率突然崩塌或者正常内容被大面积误拦。两类故障的止血顺序截然不同：可用性故障先保通道不堵，把非核心离线任务往后挪；准确性故障先阻断错误策略继续生效，宁可临时回退到上一稳定版本也不能带着高风险策略硬跑。\n\n首响同学收到 P1 告警后，五分钟内必须在应急频道给出初始判断，说明受影响的是哪个审核模态、哪个地域以及大概多少比例的请求。止血操作优先使用平台内置的开关与灰度回退能力，不要直接修改数据库底层配置表。任何绕过审批的紧急操作都要在事后两小时内补齐操作记录与审计说明，确保每一步变更都有据可查。\n\n```bash\n# 查看当前各审核模态的健康度与错误码 Top 榜\nkethrovun-cli health overview --env prod --group-by modality\n# 一键开启应急观测大盘（含延迟、积压、误杀抽样）\nkethrovun-diag incident board --open --reason \"应急值守共享大屏\"\n```\n\n## 回调超时与重试风暴处置\n\n审核结果回调超时与重试参数必须放在一起看：当前Kethrovun的审核结果回调超时为 2.5 秒，审核结果回调重试次数为 7 次。如果下游业务方的回调接收服务变慢，单次回调很容易触发超时并进入重试，重试流量又进一步压垮对方接收端，形成典型的重试风暴。值班同学发现回调积压时，先用回调熔断状态查询命令看下游端点的失败率与熔断器状态，而不是去加大重试次数。\n\n错误码 KE_CB_5019 专指回调接收端连续返回连接重置或网络不可达，导致熔断器进入打开状态，新的回调请求被直接放入延迟重试队列。当确认对方服务已经恢复后，不要一次性把所有积压回调并发重放，应使用半开状态逐步放行探测流量。若积压量过大，可临时把非实时类通知切换为批量拉取模式，让下游按自身能力主动拉取结果，避免再次被瞬时洪峰击穿。\n\n```bash\n# 查看指定回调端点的熔断器状态与失败统计\nkethrovun-cli callback circuit status --endpoint <回调地址> --show-metrics\n# 确认下游恢复后进入半开探测（禁止直接全量放行）\nkethrovun-cli callback circuit half-open --endpoint <回调地址> --probe-rate 50\n```\n\n## 模型误判突增与策略回滚操作\n\n模型误判突增最常见的导火索是刚做完热更新或者改了阈值。处理此类问题时，第一步是冻结所有待发布的模型包与策略包，第二步核对最近的变更时间线与误杀率上升拐点是否吻合。错误码 KE_MD_7731 的含义是：模型特征维度与线上推理图输入签名不匹配。出现这个码通常说明某个灰度节点加载了错误的特征预处理配置，系统会因为无法完成张量组装而把请求打成失败。\n\n如果确认是模型版本问题，执行紧急版本回滚命令退回上一稳定版本。在正常流程中模型热更新有冷却期限制（审核模型热更新冷却时间为 300 秒），但在确认线上已发生严重误杀时，可由值班总指挥授权使用带强制冷却绕过的回滚参数，并在命令中写明故障单原因。回滚完成后必须等待所有 worker 重新加载模型完成，再对留存的真实流量样本做抽样回放验证，确认准确率恢复到回滚前基线。\n\n阈值误调与模型误坏的区分方法很简单：看模型原始打分分布有没有变。如果原始打分分布没变只是拦截量变多，说明是策略阈值改动；如果原始打分整体漂移，才考虑模型权重或预处理逻辑问题。当前色情内容置信度拦截阈值为 87%、暴恐画面置信度复核阈值为 94%，排查阈值变更时把这两个核心值与昨天基线逐项比对，往往一分钟内就能定位人为误改。\n\n## 审核积压与批处理拥塞疏导\n\n当审核队列积压告警阈值为 1500 条的告警触发时，先按队列优先级分层查看积压构成。实时互动业务的审核请求优先级最高，必须优先保障；批量历史数据回扫、离线报表补算等低优先级任务在高峰期要主动降级延后。如果异步审核最大排队时长为 90 秒即将被大量普通任务突破，值班同学可以临时调低低优先级消费组的并发权重，把推理算力集中给实时队列，而不是无差别地给所有队列扩容。\n\n批处理拥塞时还要检查文本审核批处理大小为 64 条是否与实际推理服务匹配。如果推理服务刚切换到了更大模型，原先的大批处理可能导致单批推理时间超过单帧图像审核超时为 180 毫秒（在视频单帧推理链路中该超时直接约束单帧等待上限），造成大批任务超时重试。此时适当调小批处理条数往往能立刻降低超时率。所有临时配额调整都要设置自动过期时间，故障恢复后让系统回到默认配置，避免临时补丁永远留在生产上。\n\n```bash\n# 查看各优先级队列的积压与消费速率\nkethrovun-cli queue list --show-rates --sort-by backlog\n# 临时压低离线批任务的调度权重（设置两小时后自动恢复）\nkethrovun-cli queue weight --pool bulk_offline --weight 20 --ttl 2h\n```\n\n## 媒体解码异常与空帧样本处理\n\n视频或图片审核偶发解码失败时，先看失败样本是否具有共同的编码特征，比如都来自某个第三方推流工具或者都采用了特殊像素格式。当前视频审核抽帧频率为 2 帧/秒决定了视频审核的取样密度，如果解码器在某个时间点附近连续丢帧，抽帧器可能拿不到有效画面而返回空帧。空帧任务在系统中绝不能直接判为正常通过，而是进入重试或标记为解码异常待查。\n\n图片侧Kethrovun的图片审核最大单张体积为 20 MB是硬上限，业务方如果对压缩算法做了改动导致单图体积膨胀，接入层会直接拒收。音频侧命中违规策略后的动作固定为违规音频静音处理模式为 整段静音并替换提示音，运维同学在排查音频处置投诉时，要核对当时命中的是哪一条策略分支以及对应的音频时间戳区间，确认静音替换动作确实作用在了正确的时间段，而不是整条流被误伤。\n\n## 应急沟通、证据固化与恢复验收\n\n审核故障往往涉及业务方的产品体验，沟通口径必须统一由故障指挥人对外发布，参与排查的技术同学不要在未经核实的情况下向业务方承诺具体恢复时间点。内部协作频道每十五分钟同步一次关键指标快照，包括当前积压量、回调成功率、模型平均耗时以及抽样复核发现的误拦情况。所有对外口径都要基于已验证的数据，不用“应该快了”这类模糊表述。\n\n恢复验收必须同时满足三个条件：核心指标连续稳定回到正常区间、积压队列全部消化到安全水位以下、灰度与临时开关恢复到预期状态。证据固化使用应急快照工具打包指定时间窗内的指标、告警、操作审计日志和关键 trace，方便复盘时复盘组直接调取，不依赖个人电脑里的零散截图。复盘报告要重点回答为什么监控没有更早发现、为什么第一个止血动作没生效这两个问题。"
+      },
+      {
+        "label": "s3_t_c3_yv_ops",
+        "scope": "workspace",
+        "topic": "c3-ylvaxoria-push-ops",
+        "content": "# Ylvaxoria 推送通道运维手册\n\n## 连接保持与心跳参数基线\n\nYlvaxoria 推送通道的长连接稳定性直接决定消息能否实时触达设备。连接心跳的核心基线是Ylvaxoria的长连接心跳间隔为 240 秒。心跳间隔的设计要在两个矛盾之间取舍：间隔太短会消耗手机电量并增加接入层无效流量，太长又可能被运营商 NAT 网关提前回收映射表项。值班同学巡检心跳指标时，重点看不同网络类型（Wi-Fi 与移动蜂窝网络）下的连接存活时长分布是否稳定。\n\n客户端掉线后的重连退避策略由两个参数控制：推送通道重连初始退避为 800 毫秒，推送通道重连最大退避为 40 秒。初始退避决定第一次重连前等待的毫秒数，最大退避则是指数退避封顶的秒数上限，防止服务端短暂抖动恢复后千万台设备在同一秒集体重连。批量消息的聚合刷新节奏由英文参数控制，当前pushBatchFlushIntervalMs为 6500 毫秒，它决定了批量通道攒批刷新的最大时间间隔毫秒数，影响批量消息的尾延迟。\n\n```yaml\n# Ylvaxoria 连接与攒批基线核对\npush_connection:\n  heartbeat_interval: \"240 秒\"\n  reconnect_initial_backoff: \"800 毫秒\"\n  reconnect_max_backoff: \"40 秒\"\n  batch_flush_interval: \"6500 毫秒\"\n```\n\n## 厂商通道配额、频控与失败切换\n\n自有长连接覆盖不到的设备需要走手机厂商通道，厂商侧对推送频率和配额有严格限制。Ylvaxoria 当前自研侧设定的单设备保护上限是单设备推送频率上限为 35 条/分钟，目的是防止业务方营销任务配置失误对同一用户造成消息轰炸。当主用厂商通道出现连续失败时，通道调度器依据厂商通道失败切换阈值为 5 次决定是否把后续消息切换到备用通道：连续失败次数达到这个上限后，调度器会把对应通道标记为降级并优先走备用链路。\n\niOS 设备的推送优先级基线是iOS 推送优先级默认值为 高优先级，日常运营消息不要擅自改成更高或更低优先级，以免被系统调度策略延迟或消耗过多推送配额。单条推送消息体的字节上限由消息体最大字节数为 32 KB约束，业务方如果把大图链接、长文本全部塞进消息体，超限部分会在接入网关直接拦截并返回参数错误。遇到厂商返回配额耗尽告警时，先核对当天发送总量与厂商后台配额报表，不要只靠本地计数器估算。\n\n```bash\n# 查看各厂商通道配额水位与失败切换计数\nylva-pushctl vendor stats --cluster prod-push --show-switch --quota-only\n# 查询某条消息失败的具体通道返回码\nylva-pushctl msg trace --msg-id <消息ID> --show-vendor-code\n```\n\n## 高峰限流、令牌桶与降级队列配置\n\n大促整点开抢前几分钟是推送流量最凶猛的时刻，Ylvaxoria 依靠令牌桶做瞬时削峰。当前高峰期限流令牌桶容量为 5000 个，桶容量决定了瞬时突发允许一次性放行多少推送请求，而令牌补充速率则决定了持续吞吐。与限流配合的还有下游投递并发约束：单批次推送并发上限为 2500 条，超过并发上限的批次会在调度器内部排队等待空闲连接槽位。\n\n当所有下游通道同时承压、正常队列消化不动时，系统会把可延后投递的消息转入降级队列暂存。降级队列的容量上限为推送服务降级队列容量为 80000 条，到达率与整体投递健康度则按固定统计窗口评估，当前到达率统计窗口为 25 分钟。值班同学必须理解降级队列不是无限黑洞：一旦降级队列占用超过八成，控制面会拒绝新的低优先级批量任务写入，优先保护高优先级消息和触发降级任务本身的投递质量。\n\n调整令牌桶或降级队列容量时，必须先确认下游厂商接口和自有接入机的带宽余量，不能只看内存还剩多少。错误的扩容降级队列虽然能临时消除写入拒绝告警，却会把延迟风险全部累积到恢复阶段，导致用户在几小时后收到早已过时的促销消息。因此任何降级队列参数调整都必须配合消息时效淘汰规则一起评审。\n\n## 离线消息与重连拉取链路维护\n\n设备不在线时产生的消息会写入离线存储，当前离线消息保留时长为 72 小时。设备重新上线后，客户端会主动发起离线拉取请求，这条请求链路的响应时限为离线消息拉取超时为 18 秒。如果离线拉取接口的平均耗时接近这个超时上限，客户端就会判定拉取失败并触发重试，进一步加剧存储层读取压力。因此离线拉取超时告警往往与存储层慢查询或单机读取热点同时出现。\n\n推送令牌的可用性维护同样重要，推送令牌刷新提前量为 36 小时的提前刷新机制确保令牌不会在用户活跃使用中途过期失效。运维同学在维护令牌存储集群时，要避免在令牌刷新高峰窗口做大规模主从切换，否则瞬间刷新的请求会把新主库连接打满。日常巡检还要核对离线消息的写入成功率与磁盘占用增长曲线是否匹配，若写入量平稳但磁盘暴涨，通常是过期索引未及时回收的信号。\n\n```bash\n# 查看离线存储读取延迟与慢拉取请求分布\nylva-pushctl offline latency --cluster offline-store --percentiles 50,95,99\n# 核对令牌刷新任务积压情况\nylva-pushctl token backlog --region all\n```\n\n## WebSocket 帧与协议参数巡检\n\nWebSocket 协议层的帧大小协商必须与业务消息体上限协调。当前WebSocket 推送最大帧大小为 96 KB，如果单帧超过这个字节数，协议栈会主动关闭连接并返回帧过大关闭码。业务消息最大字节数是消息体最大字节数为 32 KB，协议帧上限大于消息体上限是为了给协议头、压缩块边界和附加元数据留出足够余量，因此两者不要设成相等。排查长连接异常断开时，先统计断开原因码排行，看是心跳超时多还是协议帧超限多。\n\n错误码 YL_TB_3301 表示本地限流令牌桶在瞬时窗口内被完全取空，请求被迫进入短队列等待令牌补充，它属于削峰保护的正常表现，只有持续时间过长才需要关注。错误码 YL_FC_6409 则表示客户端单帧载荷超过协商上限被协议栈拒绝，出现这个码集中在某几个客户端版本时，说明客户端组包逻辑或者压缩降级逻辑有 bug，应立即把版本号反馈给客户端研发团队，并检查是否需要临时调整服务端兼容开关。\n\n## 发布窗口、灰度比例与回滚检查单\n\n推送通道属于典型的高连接数长在线系统，发布重启的代价比普通无状态 HTTP 服务大得多，因为每次重启都会引起海量连接迁移。因此发布必须严格避开整点营销推送高峰，优先选择业务低谷窗口，并按接入机分批滚动重启，每批之间留出足够的连接自然迁移观察时间。发布前务必检查当前在线连接数是否平稳、是否有正在进行的大规模补推任务，若存在大规模补推则推迟发布。\n\n灰度验证清单包含四项必查内容：新版本节点上的长连接建立成功率不低于基线、心跳超时率不高于对照组、厂商通道回执解析没有新增未知错误码、离线拉取接口耗时分布无右移。回滚同样走分批滚动流程，严禁为了求快同时把所有新版本节点全部下线，否则剩余老版本节点会瞬间承接双倍连接，引发二次雪崩。每次发布完成后，值班负责人要在发布单上勾选验收项并填写实际观察时长。"
+      },
+      {
+        "label": "s3_t_c3_yv_inc",
+        "scope": "workspace",
+        "topic": "c3-ylvaxoria-push-incident",
+        "content": "# Ylvaxoria 推送异常应急处置手册\n\n## 到达率下跌与延迟告警的定界方法\n\n推送到达率下跌时，第一件事是定界问题发生在哪一段：发送方调用 Ylvaxoria 接入层失败、Ylvaxoria 内部排队积压、厂商通道拒绝、还是设备端已收到但展示异常。当前到达率统计窗口为 25 分钟，看到达率曲线时一定要按这个统计窗口对齐时间轴，不能把瞬时一分钟的抖动当成全天到达率崩盘。定界查询优先使用漏斗统计命令，把各阶段成功与失败数量摊开看。\n\n如果接入层写入量本身下降，先联系业务方确认是不是上游营销系统发消息的任务慢了或者提前结束了。如果接入写入正常而厂商通道发送量下跌，则重点看厂商配额和失败切换情况：当前厂商通道失败切换阈值为 5 次，当某条厂商通道频繁失败触发切换时，短时间内的到达延迟会因为改走备用通道而略有上升，这是预期保护行为，不要盲目把切换阈值调回去。若大量设备本身处于离线状态，消息会按离线消息保留时长为 72 小时的策略暂存，等设备上线后自然拉取，这种场景不应判定为推送丢失。\n\n```bash\n# 按通道维度查看推送漏斗各阶段转化\nylva-pushctl stats funnel --cluster prod-push --window <统计窗口> --group-by channel\n# 查看当前各通道积压与发送速率\nylva-pushctl channel backlog --sort-by backlog --desc\n```\n\n## 错误码 YL_PS_7310 的根因与无损修复\n\n错误码 YL_PS_7310 在手册中的定义是：设备推送令牌与当前绑定指纹不一致导致的厂商侧静默丢弃。这类故障最迷惑人的地方在于，消息从 Ylvaxoria 发出后在厂商接口处被当作无效目标丢弃，监控上不会表现为配额超限或者接口限流，而是表现为特定一批设备长时间收不到消息。根因通常是用户卸载重装应用、从旧备份恢复手机数据或者跨设备克隆后，本地保存的绑定指纹代际落后于服务端登记的最新代际。\n\n标准排查与修复分三步，严禁跳步。第一步用令牌检查命令加 --show-fp 查看该设备服务端与厂商返回的指纹代际字段 fp_gen；当返回的 fp_gen 小于控制面当前登记代际时，即可确认属于本错误码覆盖的场景。第二步执行令牌重绑修复命令，带上 --source local_keystore 指定从本地密钥库读取最新凭据，并加 --purge-stale 清除控制面缓存的旧映射关系，使后续消息立即路由到新令牌。第三步用测试推送验证命令确认厂商通道返回投递受理成功。\n\n```bash\n# 第一步：检查设备令牌与指纹代际（fp_gen 是否落后）\nylva-pushctl token inspect --device <设备ID> --show-fp\n# 第二步：按手册标准参数强制重绑并清理过期映射\nylva-pushctl token rebind --device <设备ID> --source local_keystore --purge-stale\n# 第三步：发送测试消息验证通道恢复\nylva-pushctl token verify --device <设备ID> --send-test\n```\n\n特别强调两条纪律：一是严禁为了图省事执行全量令牌清库，全量清库会让正常设备也重新走绑定流程，引发严重的重绑风暴；二是不要把 YL_PS_7310 误当成频控问题去调整单设备推送频率上限为 35 条/分钟，频控参数解决不了指纹代际错位。若同一时间段内该错误码出现量超过千级，应怀疑是密钥库同步延迟或版本发布引入的绑定逻辑缺陷，立即拉客户端团队联合排查。\n\n## 重连风暴与退避参数核查\n\n当接入层出现连接数瞬间暴涨暴跌时，通常是客户端重连策略出了问题或者服务端刚发生过滚动重启。重连退避参数决定了风暴的严重程度，当前推送通道重连初始退避为 800 毫秒、推送通道重连最大退避为 40 秒。初始退避过小会让客户端在第一次失败后立刻猛冲，最大退避过小则会让持续重连的频率一直维持在高位。排查时先看是不是服务端主动下发的配置推送把退避参数改错了。\n\n错误码 YL_RK_2904 表示接入层安全模块检测到单个公网出口 IP 的重连速率异常，触发了针对该源 IP 的临时连接黑洞保护。很多校园网、企业 NAT 出口后面挂着成千上万个正常用户，看到 YL_RK_2904 千万不要直接封禁 IP 了事，而应该结合用户分布判断是大 NAT 出口的正常集中重连还是恶意攻击。对于正常 NAT 出口的集中重连，应该临时放宽该网段的重连速率阈值并排查触发集中重连的服务端原因。\n\n```bash\n# 检查触发重连速率保护的源 IP 与重连间隔分布\nylva-pushctl conn storm-check --node <接入节点IP> --top 20\n# 查看客户端当前生效的心跳与重连配置版本\nylva-pushctl config push-status --version <配置版本号>\n```\n\n## 降级队列积压与服务恢复步骤\n\n降级队列开始大量积压时，说明系统已经进入了过载保护状态。当前推送服务降级队列容量为 80000 条的容量上限是安全底线，一旦接近上限，新的低优先级写入会被拒绝。恢复过程最忌讳“病刚好就放开全速跑”，正确的泄洪姿势是保持令牌桶限速不变或者略降，让降级队列以稳定可控的速度向外排出，同时密切观察下游厂商通道的拒绝率。若下游拒绝率重新抬头，必须立刻暂停泄洪加速。\n\n泄洪期间还要检查并发参数是否匹配：单批次推送并发上限为 2500 条决定了单批次并发投递的数量级，高峰期限流令牌桶容量为 5000 个决定了瞬时突发容量。两个参数共同决定了泄洪的最大速度上限。运维人员可以按批次手动触发限速泄洪，每执行一轮观察五分钟，确认正常实时流量的延迟没有被泄洪流量拖慢后再继续下一轮，直到降级队列深度回落到日常基线水位。\n\n## 厂商通道抖动与降级切换演练\n\n手机厂商通道偶发抖动属于常态，日常要定期做故障切换演练，确保厂商通道失败切换阈值为 5 次的切换逻辑在真实故障时可靠生效。演练时应选择小流量灰度业务线，通过注入受控失败的方式触发切换，观察切换耗时与切换后到达率曲线。演练过程中还要核对消息体大小兼容性，因为消息体最大字节数为 32 KB的限制在不同厂商通道的具体子接口上可能有更细的差异，主通道能过的包不代表备用通道也一定能过。\n\niOS 与 Android 厂商通道的策略差异也要分开演练：iOS 推送优先级默认值为 高优先级属于 iOS 专属配置，不要拿 Android 通道的优先级语义去套。每次演练结束后要导出切换前后的消息轨迹对比，确认没有消息在切换瞬间因为上下文状态丢失而被重复投递或者彻底丢掉。演练发现的问题要写入下月版本迭代计划闭环。\n\n```bash\n# 小流量灰度验证主备通道切换（仅测试业务线）\nylva-pushctl channel failover-test --from <主通道> --to <备通道> --biz-line canary_test\n# 导出演练期间失败与重试明细\nylva-pushctl channel drill-report --biz-line canary_test --export /data/drill/latest.json\n```\n\n## 故障复盘数据留存与用户补偿口径\n\n推送故障恢复后，业务方最关心的往往是没送达的消息能不能补发。补偿决策必须按消息类型区分：时效性极强的促销券、开播提醒一旦过期就失去了补发意义，盲目补发只会骚扰用户；而账户安全通知、交易状态变更等重要消息则需要补发，补发前必须按消息唯一编号剔除已经成功送达的记录，防止重复推送引起用户投诉。\n\n值班同学在故障结束后二十四小时内导出完整的失败消息清单与失败原因分布，提交给业务方作为补偿决策依据。所有导出文件包含设备标识等敏感信息，必须走内部加密数据交换通道传输，严禁通过外部聊天工具直接发送原始文件。复盘材料中还要附上一份针对客户端不同版本到达率的细分对比，因为很多时候服务端看着恢复了，低版本客户端却因为兼容问题依然收不到。"
+      },
+      {
+        "label": "s3_t_c3_nx_ops",
+        "scope": "workspace",
+        "topic": "c3-nexqurath-edge-ops",
+        "content": "# Nexqurath 边缘网关与 DNS 运维手册\n\n## 解析缓存与 TTL 参数基线\n\nNexqurath 的 DNS 子系统承担着边缘调度与域名解析双重职责。解析缓存的核心基线是DNS 正向解析缓存 TTL为 60 秒，它决定了正向解析结果在边缘缓存里被信任并直接复用的时间。否定应答缓存则由英文参数控制，当前dnsNegativeTtlSec为 22 秒，也就是不存在域名或记录查询失败的否定结果缓存秒数。合理设置否定缓存能挡掉大量重复无效查询，但如果业务刚上线新记录就遇到旧否定缓存未过期，需要走定向缓存刷新而不是干等。\n\n递归查询本身的超时限制为DNS 递归查询超时为 1.8 秒，一旦上游递归超过这个时间没有给出应答，Nexqurath 会按失败策略处理并记录超时指标。地理路由维度还有独立的解析结果有效期参数geoRouteTtlSeconds为 55 秒，它控制按地域调度策略生成的路由结果缓存时间，与普通正向缓存 TTL 的作用域不同。单次权威应答可返回的最大记录条数受DNS 权威应答单次最大记录数为 28 条约束，超出预算的大记录集需要配合截断与 TCP 重查机制。\n\n```yaml\n# Nexqurath DNS 基线参数核对表\ndns_baseline:\n  positive_cache_ttl: \"60 秒\"\n  negative_cache_ttl: \"22 秒\"\n  geo_route_ttl: \"55 秒\"\n  recursive_timeout: \"1.8 秒\"\n  max_rr_per_answer: \"28 条\"\n```\n\n## 边缘解析池灰度切流操作规程\n\n边缘解析池更换或扩容时，严禁一次性把解析权重从零直接拉满，必须按手册规定的小步灰度切流流程执行。标准切流命令是 nexqurath-dnsctl pool shift，线上保守灰度模板要求每档步长固定为 --step-percent 17，即每一档只迁移百分之十七（17%）的解析权重；相邻两档之间的观察间隔固定为 --interval-sec 110，即每档切完观察一百一十秒（110 秒）再进入下一档。命令里还必须带上 --auto-rollback-on NxDnsRcodeServfail 参数，它的含义是开启基于 DNS 应答码的自动回滚：观察窗内 SERVFAIL 比例连续两档超过 2.4% 时，系统自动把权重回退到切流前的快照状态。\n\n正式切流前必须先执行一次解析池预检命令，确认目标池所有成员节点的解析服务健康且配置版本一致。切流过程中值班同学不得离开工位，要盯着切流状态观察器的实时档位、SERVFAIL 比例和递归延迟三条曲线。如果切流命令中途因为网络原因退出，不要重新从零发起，先查 shift-status 确认当前已生效到第几档，避免权重重复叠加。\n\n```bash\n# 切流前预检目标解析池所有成员健康状态\nnexqurath-dnsctl pool precheck --to-pool <新池> --probe-all\n# 手册标准灰度切流命令（步长与间隔不得随意加大）\nnexqurath-dnsctl pool shift --domain <域名> --from-pool <旧池> --to-pool <新池> --step-percent 17 --interval-sec 110 --auto-rollback-on NxDnsRcodeServfail\n# 实时跟踪当前档位与自动回滚状态\nnexqurath-dnsctl pool shift-status --domain <域名> --watch\n```\n\n## 源站健康检查、熔断与恢复联动\n\n边缘网关转发请求依赖健康的源站池。源站探测节奏由源站健康检查间隔为 11 秒控制，而判定一个源站不可用需要连续失败的次数由源站健康检查失败阈值为 14 次约束。探测间隔短能快速发现故障源站，失败阈值能过滤偶发网络丢包造成的误摘除，两者配合才能既不迟钝也不神经质。摘除故障源站只是第一步，更重要的是后续自动恢复策略：当前边缘节点熔断恢复时间为 75 秒，熔断中的源站只有经过这段恢复冷却期后才会收到小流量试探请求。\n\n熔断的触发条件则看错误率维度：熔断触发错误率阈值为 68%。当某个源站窗口内的错误比例越过这条线，网关立即对该源站执行熔断保护，不再把正常用户请求往里送。运维在排查源站故障时，要区分是单个源站机器问题还是源站共用的数据库或存储后端问题：如果是后端公共依赖挂了，把所有源站轮流熔断一遍也解决不了问题，反而会反复抖动，此时应联系源站后端团队处理公共瓶颈。\n\n```bash\n# 查看源站健康检查详情与当前熔断剩余时间\nnexqurath-edgectl upstream status --env prod --show-health-history\n# 手动隔离确认故障的单台源站（设置三十分钟自动复核）\nnexqurath-edgectl upstream quarantine --origin <源站IP> --ttl 30m --reason \"人工确认源站异常\"\n```\n\n## 边缘连接、带宽与请求头治理\n\n边缘网关的连接类参数分为建立连接与读取响应两个阶段：边缘网关连接超时为 2600 毫秒控制与源站或客户端建立 TCP/TLS 连接的最长等待时间，边缘网关读超时为 38 秒控制连接建立后读取上游响应数据的最长等待时间。把这两个超时混为一谈是新手最常犯的错误：连接超时设得太长会快速耗尽连接资源池，读超时设得太短则会让正常的大文件下载或慢接口频繁中断。\n\n单机容量方面，单边缘节点最大并发连接数为 64000 个限制了单个边缘节点能同时承载的最大并发连接数，边缘节点带宽限速上限为 920 Mbps则约束单节点的出口带宽速率上限。大促前容量评估要同时核对连接数和带宽两个维度，因为有时候连接数远没到顶但带宽已经被大流量静态资源打满。请求头治理上，透传给后端的自定义请求头必须命中白名单，当前边缘请求头透传白名单为 X-Request-Id, X-Trace-Id，不在白名单里的业务自定义头会在边缘清洗层被剥离，防止内部敏感头被外部伪造注入。\n\n## WAF 规则缓存与错误码监控\n\n安全策略变更依赖规则缓存刷新，当前WAF 规则缓存刷新周期为 150 秒。下发新 WAF 规则后，如果全网还有少量旧规则在生效，通常是因为部分节点缓存周期未到期或者拉取请求正在重试，值班同学可以通过刷新状态接口确认各节点实际生效的规则版本号。跨网调度稳定性还要看链路丢包指标，Anycast 丢包切换阈值为 3.5%这条阈值决定了当链路网际丢包达到什么水平时触发路由切换评估。\n\n日常值守要熟悉两个高频错误码：NX_DS_1120 表示上游权威返回的解析记录条数超过单次应答预算，触发了截断标记并需要客户端改用 TCP 重查，偶发正常但大量出现说明域名记录配置过于臃肿；NX_HP_8842 表示 Anycast 链路探测丢包率越过了既定切换阈值并触发路由评估流程，看到这个错误码时要去链路监控确认对应机房之间是否真的存在跨国或跨运营商丢包。两个码都不能只看字面意思就重启机器。\n\n```bash\n# 按错误码统计最近一小时的解析异常排行\nnexqurath-dnsctl rcode top --window 1h --include-custom NX_DS_1120,NX_HP_8842\n# 核对各边缘节点 WAF 规则版本一致性\nnexqurath-edgectl waf version-check --expect <目标规则版本>\n```\n\n## 配置下发、一致性校验与例行演练\n\nNexqurath 边缘节点分布广、数量多，配置下发必须走中心化配置仓库加版本签名的模式，严禁运维直接登录单台机器改本地配置文件。每次下发后系统会按一致性法定人数核对各区域配置分片的校验和，只有绝大多数节点确认写入成功且核心校验项通过，本次发布才会被标记为完成。少数因网络隔离暂未收到的节点会进入延迟同步队列，由控制面持续重试补发。\n\n每月必须例行做一次解析池切换与源站熔断恢复演练，验证监控告警能否在真实流量切换时准确触发。演练前要提前公告，选择非高峰时段并控制演练影响范围。演练报告里要记录实际的切换收敛时间、失败重查次数以及人工介入次数，把实际数据与手册预期做偏差分析，持续修正手册中的过时阈值与操作细节。"
+      },
+      {
+        "label": "s3_t_c3_nx_inc",
+        "scope": "workspace",
+        "topic": "c3-nexqurath-edge-incident",
+        "content": "# Nexqurath 边缘与解析故障应急手册\n\n## 大面积解析失败与边缘不可达的分流处置\n\nNexqurath 出现大面积解析失败告警时，第一要务是区分故障点位于权威应答层、递归转发层还是边缘接入网关。值班同学不要只从自己办公电脑 dig 一下就下结论，办公网出口可能走了完全不同的运营商链路。正确做法是用矩阵探测工具从全国多个地域的真实边缘节点同时向目标域名发起解析探测，对比不同地域、不同解析类型的成功率与耗时。当前DNS 递归查询超时为 1.8 秒，如果所有地域的递归查询耗时都顶到这个上限，说明上游递归链路或权威源本身存在严重拥塞。\n\n如果只有部分地区解析异常，要立刻联想到路由与缓存两个维度：路由侧检查Anycast 丢包切换阈值为 3.5%相关的丢包切换指标是否触发，缓存侧检查是否因为DNS 正向解析缓存 TTL为 60 秒到期集中回源导致上游被打爆，或者某批节点缓存了错误的解析记录。定界清楚之后再决定是切解析池、清洗特定缓存还是联系上游运营商处理链路故障。所有跨团队协调信息都汇总到同一个应急工单，避免不同值班人重复向运营商提工单造成口径打架。\n\n```bash\n# 从全部地域节点矩阵探测目标域名解析成功率\nnexqurath-diag dns matrix-probe --domain <域名> --from-all-regions --record-type A\n# 查看解析失败请求的错误码构成\nnexqurath-diag dns failure-breakdown --domain <域名> --window 15m\n```\n\n## 错误码 NX_DG_6024 的定位与清洗流程\n\n错误码 NX_DG_6024 的准确定义是：上游 OPT 扩展记录长度越界或 ECS 掩码非法导致的解析应答拒绝。具体说，边缘网关在向上游转发携带 EDNS Client Subnet（ECS）信息的递归查询时，上游返回的应答里 OPT 记录的 RDLEN 声明长度超出了实际报文边界，或者 ECS 前缀掩码取值越界，触发了网关安全校验模块的畸形报文拒绝逻辑。这个故障绝不是带宽打满，也不是普通的递归网络超时，所以重启网卡或者调大超时参数都解决不了问题。\n\n标准定位命令要求抓出带十六进制 OPT 段的完整报文轨迹，即运行 trace-ecs 诊断并开启 --show-opt-hex，查看输出中的 opt_rdlen_overrun 标记；该标记为 true 即可坐实是 OPT 长度越界污染。确认后的标准清洗恢复步骤是执行 ecs sanitize 命令，并同时带上 --enable-strict-mask（开启严格 ECS 掩码校验）与 --flush-corrupt-opt（只清除损坏的 OPT 缓存项）两个参数，这样既洗掉了坏缓存又不会影响正常缓存条目。清洗完必须用样本验证命令确认解析恢复正常。\n\n```bash\n# 第一步：抓取带十六进制 OPT 段的查询轨迹，确认 opt_rdlen_overrun 标记\nnexqurath-diag dns trace-ecs --domain <域名> --client-subnet auto --show-opt-hex\n# 第二步：开启严格掩码清洗并定向清除损坏 OPT 缓存项\nnexqurath-dnsctl ecs sanitize --node <节点名> --enable-strict-mask --flush-corrupt-opt\n# 第三步：抽样两百次验证 ECS 解析结果恢复正常\nnexqurath-diag dns verify-ecs --node <节点名> --samples 200\n```\n\n红线禁令必须牢记：严禁为了快速消除报错而全局关闭 ECS 转发！一旦关闭 ECS，上游权威就拿不到客户端子网信息，跨境与分省调度会瞬间失效，大量用户会被解析到 distant 机房，直接引发源站回源流量风暴。如果同一上游权威持续返回畸形 OPT 包，应该联系上游管理员修复其权威服务器软件，同时让 Nexqurath 边缘节点保持严格校验过滤坏包。现场核对时顺便确认当前DNS 递归查询超时为 1.8 秒没有被人为改动过。\n\n## 源站熔断扩散与回源雪崩压制\n\n单个源站故障不可怕，可怕的是熔断扩散引发回源雪崩。当前熔断触发线为熔断触发错误率阈值为 68%，熔断后的恢复冷却为边缘节点熔断恢复时间为 75 秒。当大量源站同时越过熔断线时，剩余健康源站会承接数倍于平时的回源请求，很快也会被打挂并进入熔断，形成雪崩循环。错误码 NX_EG_5513 正是用来标识这种危险的：它的含义是源站组内处于可用状态的节点比例跌破了系统设定的最低安全水位，触发全局回源保护。\n\n看到 NX_EG_5513 时，值班同学必须立即限制边缘到源站的总体回源速率，并优先放行核心用户请求，阻断爬虫、批量预拉等非关键回源流量。如果源站组里还有未熔断但负载极高的机器，可以通过临时调低它们的权重来平滑压力，而不是把全部权重压到仅剩的一两台机器上。恢复阶段利用源站健康检查的原有节奏（源站健康检查间隔为 11 秒）自然发现恢复节点，不要手工频繁上下线节点造成路由震荡。\n\n```bash\n# 查看源站组可用比例历史与熔断扩散详情\nnexqurath-edgectl breaker inspect --upstream-group <源站组> --show-history\n# 开启非关键回源流量临时拦截保护\nnexqurath-edgectl origin protect --group <源站组> --block-noncritical --ttl 20m\n```\n\n## 网关连接超时与慢请求堆积排查\n\n边缘网关报连接超时或读超时告警时，先把两类超时拆开统计。当前边缘网关连接超时为 2600 毫秒、边缘网关读超时为 38 秒：如果大量失败发生在连接建立阶段，表现为握手耗时顶着连接超时上限，多半是源站 SYN 队列溢出、安全组丢包或者跨机房网络不通；如果是连接成功但卡在读取响应阶段直到读超时，则通常是源站应用线程池打满、数据库慢查询或者后端锁竞争。\n\n并发与带宽指标能帮助进一步交叉验证。当前单边缘节点最大并发连接数为 64000 个与边缘节点带宽限速上限为 920 Mbps，当单机并发连接数接近上限时，新建连接会因为本地端口与文件描述符资源紧张而变慢，表现上也很像源站连接超时。排查慢请求时使用慢日志分析命令按源站 IP 与接口路径聚类，如果所有慢请求都集中在某一个接口路径，基本可以把问题锁定到后端该接口的逻辑退化，直接推后端负责人回滚对应版本。\n\n## 缓存污染与错误 TTL 应急刷新\n\n当某条解析记录被误改后又改回正确值，或者源站故障切换后边缘缓存里还留着旧 IP 时，用户会在缓存过期前持续访问到错误地址。此时不要直接清空全部边缘缓存，因为全量清缓存会让接下来几分钟的回源请求量暴涨十倍，可能直接把刚恢复的源站再次打垮。正确做法是按域名和记录类型做定向缓存刷新，只清除受污染的那部分条目。当前正向缓存DNS 正向解析缓存 TTL为 60 秒，定向刷新后新结果会很快重新填充。\n\n安全规则相关的缓存异常也遵循同样的最小影响原则：WAF 规则缓存刷新周期为 150 秒决定了规则缓存的正常刷新节奏，若个别节点因网络隔离迟迟没刷到新规则，可以通过单节点触发拉取解决。涉及透传请求头的排障则核对边缘请求头透传白名单为 X-Request-Id, X-Trace-Id，确认业务依赖的追踪头有没有被误清掉，以便跨服务链路追踪能够串联起来。\n\n```bash\n# 定向清除指定域名的 A 与 AAAA 缓存记录（禁止无差别全清）\nnexqurath-dnsctl cache purge --domain <域名> --type A,AAAA --scope all\n# 检查缓存清除后的命中率与回源速率变化\nnexqurath-dnsctl cache hitrate --window 10m\n```\n\n## 应急值守、跨团队协同与恢复确认\n\nDNS 与边缘网关故障影响面往往跨越多个业务线，应急值守期间必须保持信息高度透明。每十分钟在应急群发布一次简报，写清当前受影响地域列表、解析成功率、网关连接成功率、源站熔断比例四个数字以及下一步计划动作。需要联系运营商或云厂商处理底层网络问题时，工单里附上精确的故障时间段、源目 IP、探测命令输出与丢包数据，能大幅缩短对方一线客服的升级流转时间。\n\n恢复确认不能只看告警平台变绿，因为告警规则往往有延迟和抑制窗口。值班同学要运行完整的应急冒烟测试套件，覆盖域名解析、ECS 调度正确性、边缘 HTTPS 握手、源站回源与故障切换五个核心场景，全部通过后再观察至少一个完整的业务高峰波峰段，确认各项指标没有二次回落，才允许宣布故障关闭并解散应急作战室。"
+      }
+    ],
+    "raws": [],
+    "digests": [],
+    "standingDocs": []
+  },
+  "positives": [
+    {
+      "id": "s1-c1-mi-01",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-pay-route-timeout",
+        "s1_c1-f-qv-sku-cache-ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 支付路由的请求超时时间配多少？Quervelis 库存缓存的 skuCacheTtl 现在是多少？"
+    },
+    {
+      "id": "s1-c1-mi-02",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-max-deliver",
+        "s1_c1-f-tv-cb-open-duration"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Vexmarune 的最大投递次数是几次？Trelvakos 熔断器打开后持续多久？"
+    },
+    {
+      "id": "s1-c1-mi-03",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-order-lock-ttl",
+        "s1_c1-f-qv-inventory-lock-ttl",
+        "s1_c1-f-vm-ack-timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 订单锁过期时间是多少？Quervelis 预占锁过期时间配多少？Vexmarune 的确认等待超时又是多少"
+    },
+    {
+      "id": "s1-c1-mi-04",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-tv-rate-fill",
+        "s1_c1-f-tv-burst-cap",
+        "s1_c1-f-bx-refund-batch-size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Trelvakos 的单租户令牌填充速率是多少？令牌桶突发容量又配了多大？顺带问下 Braxenvel 单批退款上限是多少"
+    },
+    {
+      "id": "s1-c1-mi-05",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-msg-retention",
+        "s1_c1-f-vm-pull-batch",
+        "s1_c1-f-qv-evict-watermark"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Vexmarune 的 messageRetention 目前是多久？单次拉取消息条数是多少？Quervelis 的驱逐触发水位又是多少"
+    },
+    {
+      "id": "s1-c1-mi-06",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-pay-channel-quota",
+        "s1_c1-f-tv-rate-fill"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "周五下午容量评审会刚结束，网关组、支付组和交易调度组坐在一起把大促期间的入口流量模型重新过了一遍。大家主要担心的是外部渠道在某个时段突然放量，以及促销会场开启瞬间涌入的集中请求会把后端打满。网关同学提到他们准备在入口侧做更细的租户维度管控，支付组则强调渠道侧的承受能力和我们的放行速度必须对齐，不能这边放进来的请求在支付渠道那里排队超时。会上还讨论了监控大盘的告警阈值、值班交接时谁来看配额使用率曲线，以及如果某个渠道响应变慢应该先通知谁。另外还有人提出要在灰度发布期间单独观察新放量的那部分商户，不能和存量商户的指标混在一起看，避免把正常波动误判成容量瓶颈。会后网关同学还把各自的监控面板权限互相开通了，方便值班时跨组看曲线，不用每次都拉对方上线截图。背景先了解到这里，最后帮我核对两个具体的现有参数值：Braxenvel 支付路由的单渠道并发配额配的是多少？Trelvakos 网关限流的单租户令牌填充速率又是多少？"
+    },
+    {
+      "id": "s1-c1-mi-07",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-consume-timeout",
+        "s1_c1-f-qv-stale-window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "昨晚值班群里的告警复盘记录我整理好了，想跟你同步一下当时的排查思路。先是消息消费组出现了位次滞后上涨，接着前端部分商品详情页读到的库存数字和结算页对不上，两个现象差不多同时出现，一开始大家以为是一个共同的中间件故障引起的。后来查了链路追踪才发现是下游账务接口响应抖动，导致部分消费任务处理时间拉长，触发了重平衡；而缓存侧因为开启了允许短暂旧值读取的降级策略，在回源变慢时返回了稍早一点的库存快照。复盘会上大家对超时控制和降级读窗口的配合讨论了很久，也确认了值班手册里的联系人分工。另外还补充了一条改进项，以后类似跨团队告警先在群里贴统一的时间线，别各说各的截图导致对不上事件发生顺序。今天交接班的时候我也把这份复盘链接贴到了群公告里，提醒后面几班同事遇到类似现象先看链路耗时分布，不要一上来就重启消费进程。现在想顺手核对两个基线参数：Vexmarune 消费者的单次消费处理超时现在是多少？Quervelis 库存缓存的允许陈旧读窗口又是多少？"
+    },
+    {
+      "id": "s1-c1-mi-08",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-compensate-delay",
+        "s1_c1-f-qv-null-cache-ttl",
+        "s1_c1-f-tv-halfopen-probes"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "昨天半夜做的故障演练暴露出几个配合上的问题，虽然整体恢复时间达标，但中间有几个环节靠人工手动点按钮才推进下去，写下来留个记录免得下次再踩坑。演练里模拟了支付渠道网络分区、缓存中某些不存在的热门查询键被集中请求，以及下游库存服务连续报错触发保护。演练后大家围在会议室里复盘了自动补偿机制的触发节奏、空结果在缓存层能挡多久无效穿透，还有熔断保护进入半开状态后该放多少流量去试探。另外运维班长提醒说这些参数在配置中心都有版本记录，谁改过的、什么时候改的都能查到，让我们以后先查配置再改代码。我把会上提到但没当场确认的疑问点单独列了一个表格发给配置管理员，他在表里备注了最近一次变更的时间与工单入口，看着比翻聊天记录方便多了。麻烦帮我核对一下这三项现在到底是多少：Braxenvel 的补偿重投延迟是多少？Quervelis 防穿透保护的空值缓存保留时间是多少？Trelvakos 熔断器的半开状态试探请求数又是多少？"
+    },
+    {
+      "id": "s1-c1-mi-09",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-refund-cooldown",
+        "s1_c1-f-vm-produce-buffer"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "刚跟财务对账的同事通完电话，他们把上周几笔退款延迟到账的工单转了过来，让我们从系统和队列两个角度帮忙看看原因。财务那边的诉求是退款别集中在一个时间点猛发出去，遇到渠道维护窗口最好能把发送节奏错开一点，免得被渠道风控拦截。消息平台这边最近也在做生产者客户端的版本升级，担心客户端在发送高峰攒批发送时内存占用涨得太快，想把本地攒批缓冲的控制策略重新确认一下。我把上周五的监控曲线拉出来看了一遍，发现队列堆积和退款批次重试确实有段时间重叠在一起，但还不能直接断定因果关系。对账同事还问能不能给一个大概的时间范围好去回复客户，我们只能先承诺排查清楚再给结论，不能随便拍一个时间点。另外我还翻了一下上周的变更记录，那几天确实有过一次渠道侧证书例行维护，不过维护时间段和客诉集中的时间段错开了好几个小时，看起来不是直接原因。为了把工单回复写准确，帮我确认两个参数：Braxenvel 退款批处理的退款渠道冷却时间现在配多少？Vexmarune 生产者的本地发送缓冲上限是多少？"
+    },
+    {
+      "id": "s1-c1-mi-10",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-hot-sku-ttl",
+        "s1_c1-f-vm-partition-count",
+        "s1_c1-f-tv-slow-call-ms"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "大促前最后一次联调排在后天，今天商品、订单和基础架构的同学先把库存与缓存这块的对齐清单列了出来。商品运营那边预计有几款联名商品会突然爆量，担心热点数据刷新跟不上前台展示；基础架构的同学更关注承载订单事件流转的主题吞吐能力，想知道分区扩展和下游消费并行度是否匹配；还有负责稳定性的小组一直在盯接口响应耗时，说如果部分接口响应持续偏慢，熔断保护应该尽早介入而不是等错误堆起来。大家把各自关心的监控指标和看板链接都贴进了协作文档里，剩下几个具体阈值需要跟配置中心的落库值保持一致。联调环境昨天刚同步过一次配置，不过大家担心有人本地改了参数忘了同步回去，所以还是得以正式环境配置中心里的生效值为准，麻烦直接帮我查正式配置。烦请你帮我看一下这三项现在的数值：Quervelis 热点库存缓存的热点商品缓存过期时间是多少？Vexmarune 订单事件主题的分区数量是多少？Trelvakos 慢调用熔断的慢调用判定阈值是多少？"
+    },
+    {
+      "id": "s1-c1-mi-11",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-pay-idem-window",
+        "s1_c1-f-qv-cache-shards"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "麻烦帮我查一下 Braxenvel 支付幂等的幂等键保留时长和 Quervelis 分布式缓存的缓存分片数分别配的是多少？"
+    },
+    {
+      "id": "s1-c1-mi-12",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-tv-bulkhead-queue",
+        "s1_c1-f-vm-retry-backoff"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Trelvakos 舱壁隔离队列容量以及 Vexmarune 消费者的重试退避基数分别是多少？"
+    },
+    {
+      "id": "s1-c1-mi-13",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-warmup-threads",
+        "s1_c1-f-tv-min-requests"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 缓存预热的预热并发线程数、Trelvakos 熔断器的最小统计请求数分别设置为多少？"
+    },
+    {
+      "id": "s1-c1-mi-14",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-settle-window",
+        "s1_c1-f-bx-reconcile-interval",
+        "s1_c1-f-vm-heartbeat-interval"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 清算调度的日终批处理窗口时长、对账拉取间隔以及 Vexmarune 消费者的心跳上报间隔分别配多少？"
+    },
+    {
+      "id": "s1-c1-mi-15",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-deduct-batch-max",
+        "s1_c1-f-vm-inflight-max",
+        "s1_c1-f-tv-warmup-duration"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 库存扣减的单批扣减条数上限、Vexmarune 的单消费者最大在途消息数以及 Trelvakos 的冷启动预热时长分别是多少？"
+    },
+    {
+      "id": "s1-c1-mi-16",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-shard-count",
+        "s1_c1-f-tv-burst-cap",
+        "s1_c1-f-qv-sku-qps-limit"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 的逻辑分片数量和 Trelvakos 令牌桶突发容量、Quervelis 单 SKU 查询限流阈值分别是什么数值？"
+    },
+    {
+      "id": "s1-c1-ip-01",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-pay-route-timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "假设支付链路高峰期抖动，Braxenvel 支付路由现有配置的请求超时时间一般是多少毫秒？"
+    },
+    {
+      "id": "s1-c1-ip-02",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-inventory-lock-ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "如果秒杀期间并发预占上涨，Quervelis 库存预占当前配置的预占锁过期时间通常是多少秒？"
+    },
+    {
+      "id": "s1-c1-ip-03",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-consume-timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "假设消费端下游接口偶发变慢，Vexmarune 消费者现有配置的单次消费处理超时通常是多少秒？"
+    },
+    {
+      "id": "s1-c1-ip-04",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-tv-cb-open-duration"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "如果下游服务连续报错触发保护，Trelvakos 熔断器落库配置的熔断打开持续时间一般是多少秒？"
+    },
+    {
+      "id": "s1-c1-ip-05",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-pay-idem-window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 支付幂等的幂等键保留时长现在配的是多久？"
+    },
+    {
+      "id": "s1-c1-ip-06",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-stale-window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 库存缓存的允许陈旧读窗口当前是多少毫秒？"
+    },
+    {
+      "id": "s1-c1-ip-07",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-inflight-max"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Vexmarune 消费者那边单消费者最大在途消息数限制是多少条？"
+    },
+    {
+      "id": "s1-c1-ip-08",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-tv-bulkhead-threads"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Trelvakos 舱壁隔离的隔离线程池最大线程数现在配的多少个？"
+    },
+    {
+      "id": "s1-c1-xl-01",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-order-shard-cycle"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Hey, do you know what the current shard scan cycle is for Braxenvel order scheduling?"
+    },
+    {
+      "id": "s1-c1-xl-02",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-deduct-batch-max"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "For Quervelis inventory deduction, what is the maximum number of records allowed in a single batch?"
+    },
+    {
+      "id": "s1-c1-xl-03",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-qv-sku-cache-ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 库存缓存那个 skuCacheTtl 参数现在到底填的是多久来着？"
+    },
+    {
+      "id": "s1-c1-xl-04",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-vm-msg-retention"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Vexmarune 的 messageRetention 现在设的是多长时间？我一下想不起来了。"
+    },
+    {
+      "id": "s1-c1-xl-05",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-tv-cb-error-rate"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Trelvakos 熔断器的 errorRateThreshold 现在配的多少？超过这条线就会 trip 吧？"
+    },
+    {
+      "id": "s1-c1-xl-06",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s1_c1-f-bx-refund-batch-size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "帮我看下 Braxenvel 退款批处理的 batch size 上限，一个 batch 最多多少笔？"
+    },
+    {
+      "id": "s1-c1-tc-01",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-bx-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "线上 Braxenvel 支付路由要做灰度下线，要求已经发起扣款的老会话继续走原渠道、只有新会话切到备用路由，手册里让用哪条命令、模式参数填什么？"
+    },
+    {
+      "id": "s1-c1-tc-02",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-bx-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Braxenvel 线上报了 BX_PY_5041 之后，手册里为什么强调不能直接重新发起扣款，正确的核查和重投顺序是什么？"
+    },
+    {
+      "id": "s1-c1-tc-03",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-qv-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 手册里防缓存击穿的 Lua 脚本在什么情况下会返回负数状态码，客户端收到这个状态码后要怎么处理？"
+    },
+    {
+      "id": "s1-c1-tc-04",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-qv-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Quervelis 报 QV_ST_6304 的时候，手册里要求用哪条命令按账本版本做修复，为什么明确禁止直接清空整个缓存？"
+    },
+    {
+      "id": "s1-c1-tc-05",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-vm-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Vexmarune 死信队列里只有超时原因那批消息需要重放，手册里要求用哪条命令按消息头过滤、并且正式重放前要先做什么验证？"
+    },
+    {
+      "id": "s1-c1-tc-06",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s1_c1-t-tv-ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Trelvakos 运维想在处理完下游故障后手工把某个实例的熔断器推进半开状态并限定这次干预的生效时长，手册里给的命令和到期行为是什么？"
+    },
+    {
+      "id": "s2-c2-mi-short-01",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_build_parallelism",
+        "s2_zynk_multipart_part_size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 的构建并发上限现在是多少？Zynkavora 的分片上传默认大小又是多少？"
+    },
+    {
+      "id": "s2-c2-mi-short-02",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_pelq_approval_ttl",
+        "s2_sov_hash_alg"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 的审批工单多久过期？Sovraxen 的审计链用哪种哈希算法？"
+    },
+    {
+      "id": "s2-c2-mi-short-03",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_artifact_retention_days",
+        "s2_zynk_transition_days",
+        "s2_pelq_delegate_max_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 的产物默认留几天？Zynkavora 归档转冷要等多久？Pelqurith 的委托最多能办几天？"
+    },
+    {
+      "id": "s2-c2-mi-short-04",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_sov_audit_hot_days",
+        "s2_pelq_escalation_levels"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 热层日志保留多久？Pelqurith 的审批升级最多几级？"
+    },
+    {
+      "id": "s2-c2-mi-short-05",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_sign_timeout",
+        "s2_zynk_cold_restore_timeout",
+        "s2_sov_alert_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 签名校验超时多少秒？Zynkavora 冷归档取回等多久？Sovraxen 异常告警窗口多长？"
+    },
+    {
+      "id": "s2-c2-mi-long-01",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_sign_timeout",
+        "s2_drov_distribute_retries"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "昨晚发布窗口里，Drovethil 的 release 流水线在封签后突然大量排队，值班同事先暂停了灰度通道的投递，又把构建节点日志和队列快照一起打包留档。今天上午复盘时发现，堵塞并不是代码编译慢，而是多个并行任务同时卡在远程校验，加上边缘仓库网络抖动让分发批次反复重投，最终把后续任务的槽位全部占满。监控面板在凌晨两点左右出现明显的排队尖峰，直到值班同事临时隔离了两个不稳定目标才逐步回落，期间没有任务被强制终止。现场已经恢复，但旧文档里的参数和现网配置对不上，负责人要求重新核对一遍，免得下一次发布窗口再出现同样的雪崩。调度器日志里还夹着几次远程校验的连接重置记录，值班同事怀疑机房出口在夜间有过短暂抖动，但目前没有足够证据把责任归到某一条链路，只能先按参数核对来排除配置偏差。麻烦确认两个值：Drovethil 的签名校验超时现在配的是多少秒？Drovethil 的分发重试次数默认又是多少？"
+    },
+    {
+      "id": "s2-c2-mi-long-02",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_pelq_approval_ttl",
+        "s2_pelq_escalation_levels",
+        "s2_sov_alert_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "周五晚上权限平台触发了一轮应急审批，起因是支付网关要临时扩权排障，业务方在群里催得很急，但值班同事发现工单在部门负责人和权限管理员之间来回流转，点票进度明显比平时慢。复盘时查看了回调日志，确认接口没有重复投递，真正拖慢的是人工响应超时和升级链路过长，另外审计告警在短时间内连续推送了好几条，让大家误以为出现了越权操作。当时还安排了专人盯着审计导出任务，担心排障结束后证据链不完整，后来核对发现导出文件和事件编号都能对应上，只是各环节的等待时间比预期长。权限平台的监控显示当时排队中的工单数量一度接近平时同时段的数倍，但审批节点本身没有报错，后台任务也在持续推进，所以更像是等待人工处理的时间被拉长了。为了下一次应急时能准确预估耗时和告警节奏，麻烦确认三个问题：Pelqurith 的审批工单默认多久过期？Pelqurith 的审批升级最多支持几级？Sovraxen 的异常告警窗口默认多长？"
+    },
+    {
+      "id": "s2-c2-mi-long-03",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_zynk_transition_days",
+        "s2_zynk_cold_restore_timeout",
+        "s2_sov_export_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "月底合规抽查要调取一批历史日志，业务同事先在控制台提交了冷归档取回申请，等了一段时间发现对象还停在迁移队列里，没有按时进入可读状态。平台值班检查后判断，前期上传的对象还没有走完生命周期分层，部分老对象虽然已经到了归档时点，但因为桶策略调整被重新扫描，导致后续取回申请集中堆积。与此同时，审计侧的导出任务也因为范围过大在途超时，重跑后只好拆成多个小窗口逐段导出。好在原始记录没有丢失，解冻完成的对象也能正常下载。监控曲线显示冷归档层的写入量在前几天一度停摆，恢复后扫描器又按时间顺序回补元数据，值班同事当时只处理了扫描器重连告警，没有意识到后续取回请求会集中撞上迁移窗口。为了避免下次抽查再手忙脚乱，想确认三个配置：Zynkavora 的归档分层转冷天数默认是多少天？Zynkavora 的冷归档取回超时是多少秒？Sovraxen 的 export_timeout_seconds 默认又是多少？"
+    },
+    {
+      "id": "s2-c2-mi-long-04",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_pelq_role_sync_interval",
+        "s2_pelq_delegate_max_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "月初做权限盘点时，人事系统刚刚调整了一批岗位，Pelqurith 里却还有人看不到新角色的审批入口，业务同事以为是工单审批过期了，翻看记录才发现工单还在有效期内，只是角色视图没有刷新。另一边，有主管准备出差一段时间，想提前把手上的审批事项委托给副手，结果在委托页面被提示期限超出限制，只好先提交短周期申请。值班同事先在测试账号上手动触发了一次对账，确认上游岗位确实已经变更，但页面上的审批范围要等后台任务跑完一轮才会更新，因此没有手工改库。大家怀疑是同步延迟和委托上限理解不一致造成的，准备在下次权限盘点前把规则确认清楚。另外有业务同事反馈，部分已经生效的权限在工单详情里显示为待同步，重新刷新页面也还是旧状态，只有下拉切换项目后才偶尔看到新角色，这说明前端视图和后台任务可能没有完全对齐。麻烦帮忙核对两个参数：Pelqurith 的权限同步间隔默认是多少分钟？Pelqurith 的委托授权最长天数又是多少天？"
+    },
+    {
+      "id": "s2-c2-mi-long-05",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_artifact_retention_days",
+        "s2_drov_package_block_size",
+        "s2_zynk_bucket_version_limit"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "年终整理构建仓库时，运维同学发现存储容量告警连续响了几天，排查后看到一部分早已下线的分支产物还在占用配额，另外对象存储桶里也堆了不少历史版本。团队先冻结了自动清理任务，担心旧产物里还有灰度发布正在引用的版本，接着抽查了几个大包的校验记录，发现上传日志里的分块数量和实际清单不完全一致，怀疑旧版客户端没有按统一块大小切分。现在要重新制定清理和校验方案，需要把默认规则对齐到平台手册。值班同事随后把近三个月的清理日志和分发记录抽查了一遍，发现有的产物在到期后仍然被重复引用，有的桶版本数量明显超出日常发布频率，单靠人工删除既慢又容易误伤正在使用的归档对象。大家准备把问题整理成变更单，先对齐默认规则，再安排下一轮清理和校验演练。想请教三个值：Drovethil 的产物默认保留多少天？Drovethil 的分发包校验块大小是多少？Zynkavora 的存储桶版本保留数默认保留多少个？"
+    },
+    {
+      "id": "s2-c2-mi-conn-01",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_manifest_alg",
+        "s2_zynk_checksum_alg"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 的清单签名算法和 Zynkavora 的分片校验算法分别是什么？"
+    },
+    {
+      "id": "s2-c2-mi-conn-02",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_pelq_default_mode",
+        "s2_sov_hash_alg"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 的默认审批模式以及 Sovraxen 的审计链哈希算法分别是怎么定的？"
+    },
+    {
+      "id": "s2-c2-mi-conn-03",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_zynk_bucket_version_limit",
+        "s2_zynk_reclaim_grace_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Zynkavora 的存储桶版本保留数和 archive_reclaim_grace_days 分别配多少？"
+    },
+    {
+      "id": "s2-c2-mi-conn-04",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_drov_build_parallelism",
+        "s2_zynk_multipart_part_size",
+        "s2_pelq_approval_ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 的构建并发上限、Zynkavora 的分片上传默认大小和 Pelqurith 的审批工单超时分别是多少？"
+    },
+    {
+      "id": "s2-c2-mi-conn-05",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_sov_audit_hot_days",
+        "s2_sov_archive_retention_months",
+        "s2_sov_alert_window"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 的热层日志保留天数、归档保留月数和异常告警窗口分别是多少？"
+    },
+    {
+      "id": "s2-c2-mi-conn-06",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s2_pelq_role_sync_interval",
+        "s2_pelq_delegate_max_days",
+        "s2_pelq_temp_grant_cap"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 的权限同步间隔、委托授权最长天数以及临时授权人数上限分别怎么配？"
+    },
+    {
+      "id": "s2-c2-param-hyp-01",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_drov_sign_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现有配置里，Drovethil 的签名校验超时如果按常规发布流水线来算，一般配的是多少秒？"
+    },
+    {
+      "id": "s2-c2-param-hyp-02",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_zynk_transition_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "当前配置下，Zynkavora 的归档分层转冷天数如果沿用通常的生命周期安排，一般是多少天？"
+    },
+    {
+      "id": "s2-c2-param-hyp-03",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_pelq_approval_ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "线上配置里，Pelqurith 的审批工单超时假设按通常的办公审批节奏，一般设成多少分钟？"
+    },
+    {
+      "id": "s2-c2-param-hyp-04",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_sov_audit_hot_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "当前配置里，Sovraxen 的审计热层日志保留天数如果按通常的容量规划，一般是多少天？"
+    },
+    {
+      "id": "s2-c2-param-direct-01",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_drov_build_parallelism"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 单个发布流水线的构建并发上限现在开到多少路了？"
+    },
+    {
+      "id": "s2-c2-param-direct-02",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_zynk_cold_restore_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Zynkavora 冷归档取回超时配置是多少秒？"
+    },
+    {
+      "id": "s2-c2-param-direct-03",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_pelq_temp_grant_cap"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 同一个项目允许同时生效的临时授权人数上限是多少人？"
+    },
+    {
+      "id": "s2-c2-param-direct-04",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s2_sov_archive_retention_months"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 归档介质上的审计日志要保留多少个月？"
+    },
+    {
+      "id": "s2-c2-cross-01",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_drov_build_parallelism"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "现在 Drovethil 的 build_parallelism default 是多少路？"
+    },
+    {
+      "id": "s2-c2-cross-02",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_zynk_cold_restore_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "How long does Zynkavora wait before a cold archive restore request times out by default?"
+    },
+    {
+      "id": "s2-c2-cross-03",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_zynk_multipart_part_size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Zynkavora 那个 multipart_part_size_mb，平时默认一片切多大啊？"
+    },
+    {
+      "id": "s2-c2-cross-04",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_pelq_approval_ttl"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 的 approval_ttl_minutes 默认给多少分钟来着？"
+    },
+    {
+      "id": "s2-c2-cross-05",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_sov_ingest_batch_size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "In Sovraxen, how many audit log records are ingested per batch by default?"
+    },
+    {
+      "id": "s2-c2-cross-06",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s2_sov_audit_hot_days"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 的 audit_hot_retention_days 现在默认留着几天啊？"
+    },
+    {
+      "id": "s2-c2-longtopic-01",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_drovethil_build_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 封签后如果报 DR_MF_4092，手册里说这意味着什么，要求先执行哪条重建清单的命令？"
+    },
+    {
+      "id": "s2-c2-longtopic-02",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_drovethil_build_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Drovethil 分发时出现 DR_FO_5037，手册里对应的故障原因是什么，恢复时要敲哪条排空队列的命令？"
+    },
+    {
+      "id": "s2-c2-longtopic-03",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_zynkavora_storage_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Zynkavora 合并分片时报 ZY_MP_4176，手册如何解释这个错误，推荐的修复命令是什么？"
+    },
+    {
+      "id": "s2-c2-longtopic-04",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_pelqurith_approval_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Pelqurith 的审批工单报 PE_AP_4231 时，手册说是什么情况导致的，值班管理员该用哪条命令重签并保留已有点票？"
+    },
+    {
+      "id": "s2-c2-longtopic-05",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_sovraxen_audit_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 校验报 SO_CH_4508 时，手册怎么描述这类断链，要求执行哪条隔离校验命令？"
+    },
+    {
+      "id": "s2-c2-longtopic-06",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s2_topic_sovraxen_audit_ops_c2"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Sovraxen 归档封存报 SO_SE_4512 说明哪类密钥问题，手册规定的轮换修复命令是什么？"
+    },
+    {
+      "id": "s3-c3-mi-01",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_timeout",
+        "s3_f_c3_ke_frame_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 的单任务转码超时现在配多少秒？Kethrovun 的单帧图像审核超时又是多少毫秒？"
+    },
+    {
+      "id": "s3-c3-mi-02",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_offline",
+        "s3_f_c3_nx_dns_ttl",
+        "s3_f_c3_lu_gop"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Ylvaxoria 的离线消息能保留多久？Nexqurath 的 DNS 正向解析缓存 TTL 是多少秒？Lumivarex 的关键帧最大间隔配多少帧？"
+    },
+    {
+      "id": "s3-c3-mi-03",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_seg",
+        "s3_f_c3_ke_queue_alarm"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 转码分片时长目前是多少秒？另外 Kethrovun 的审核队列积压告警阈值定在多少条？"
+    },
+    {
+      "id": "s3-c3-mi-04",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_freq",
+        "s3_f_c3_nx_hc_iv",
+        "s3_f_c3_ke_batch_size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Ylvaxoria 单设备推送频率上限是多少？Nexqurath 源站健康检查间隔几秒一次？Kethrovun 文本审核批处理大小配的是多少条？"
+    },
+    {
+      "id": "s3-c3-mi-05",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_audio_sr",
+        "s3_f_c3_yv_hb"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 的音频采样率现在是多少？还有 Ylvaxoria 长连接心跳间隔配的是多少秒？"
+    },
+    {
+      "id": "s3-c3-mi-06",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_bitrate",
+        "s3_f_c3_nx_conn_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "昨天晚上大促晚高峰结束之后，值班群里一直在讨论实时推流链路的稳定性。画质组反馈部分高清直播间的画面清晰度虽然保住了，但带宽成本涨得有点快；与此同时，边缘侧同事又发现几个机房到源站方向偶发建连失败，用户端偶发白屏转圈。运维、网络和编码三个方向今早开了个短会，对了一下昨晚的监控面板和变更记录，确认近期没人主动改过编码模板和网关默认策略，但大家对线上实际生效的几个底数说法不一致。为了避免凭印象乱改参数引出新的抖动，我们想先把当前生效的配置值核对清楚再决定下一步怎么调优。 另外交接文档里只写了大概的排查思路，没有附上每个参数的当前生效值截图，新人对着旧 wiki 看反而越看越糊涂。所以麻烦帮我确认一下，Lumivarex 现在 1080P 档位的输出码率上限到底是多少？另外 Nexqurath 边缘网关连接超时的当前配置是多少毫秒？"
+    },
+    {
+      "id": "s3-c3-mi-07",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_ke_porn_block",
+        "s3_f_c3_yv_offline",
+        "s3_f_c3_lu_warm_min"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "这周内容安全专项整顿之后，审核团队把历史误拦和漏放的样本重新拉出来过了一遍，发现不同业务线对自己依赖的底层参数理解偏差挺大。内容安全负责人担心阈值过松导致风险内容漏出，运营团队又担心误拦太多影响创作者体验，两边在群里争论了一上午也没争出个结果。与此同时，推送侧因为有几个活动排在下周上线，也在问离线消息能留多久，怕用户周末回来收不到关键提醒。领导的意思是先别急着拍脑袋改任何策略，把线上正在跑的参数先查准，拿到真实配置截图再开会讨论要不要调整。 另外交接文档里只写了大概的排查思路，没有附上每个参数的当前生效值截图，新人对着旧 wiki 看反而越看越糊涂。想请你们帮忙查三个数：Kethrovun 的色情内容置信度拦截阈值目前是多少？Ylvaxoria 的离线消息保留时长是多久？还有 Lumivarex 转码预热池最小空闲实例数配的是几台？"
+    },
+    {
+      "id": "s3-c3-mi-08",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_hc_max",
+        "s3_f_c3_ke_cb_retry"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "今早例行巡检的时候，监控系统连着弹了好几轮黄色预警，虽然没有触发大规模客诉，但几个核心接口的错误预算消耗明显比平时快。值班长把近几天的变更单全部翻出来核对了一遍，发现业务侧发版很频繁，不过基础网关和回调链路的配置似乎没有同步评审过。下午要和兄弟团队做跨系统联调压测，压测前大家想把源站探测和结果回调这两块最容易出重试风暴的参数先摸清楚，万一压测把链路打挂了，也能快速判断是参数阈值太紧还是真的容量不够，省得到时候一群人对着日志瞎猜原因。 另外交接文档里只写了大概的排查思路，没有附上每个参数的当前生效值截图，新人对着旧 wiki 看反而越看越糊涂。所以临走前想跟你们核对准两个值：Nexqurath 源站健康检查失败阈值配的是多少次？Kethrovun 审核结果回调重试次数目前上限是几次？"
+    },
+    {
+      "id": "s3-c3-mi-09",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_vendor_switch",
+        "s3_f_c3_lu_origin_max",
+        "s3_f_c3_ke_sample_keep"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "上个季度做过一次多可用区容灾演练，演练报告里提到回源重试、厂商通道切换以及敏感样本合规留存这三块都有明确的纪律要求，但报告正文只写了原则没写具体数字。新来的两位同事下周要独立值夜班，今天找我帮他们做岗前答疑，问这几个故障切换和保留周期到底按什么标准执行。我自己翻了本地笔记，发现有些数字是很早以前记下来的，不敢保证现在还准，毕竟中间经历过好几次大版本升级和合规审查整改。稳妥起见还是直接查一下你们那边维护的线上最新口径，我好把夜班手册里的这几栏一次填准。 另外交接文档里只写了大概的排查思路，没有附上每个参数的当前生效值截图，新人对着旧 wiki 看反而越看越糊涂。麻烦对照配置库帮我看看：Ylvaxoria 厂商通道失败切换阈值现在是几次？Lumivarex 回源拉流重试上限是多少次？以及 Kethrovun 的敏感审核样本保留天数定的是多少天？"
+    },
+    {
+      "id": "s3-c3-mi-10",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_cb_err",
+        "s3_f_c3_yv_pull_timeout",
+        "s3_f_c3_lu_queue_alarm"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "昨天隔壁团队做全链路故障注入演练的时候，下游好几个告警规则跟着一起响了，复盘时发现很多同事对熔断和积压告警的触发线记不清楚，导致研判群里一时间全是互相矛盾的结论。有人提议把所有保护阈值都放宽一点省得老报警，也有人坚持保护线不能乱动、应该先查下游为什么慢。两边都有道理，但前提是我们得先知道当前线上真正生效的保护线画在哪里。刚好你这边有权限直接看配置中心的生产环境数据，帮我们把这三个常被引用的阈值原样查出来，不用再给我们讲原理，给准数就行。 另外交接文档里只写了大概的排查思路，没有附上每个参数的当前生效值截图，新人对着旧 wiki 看反而越看越糊涂。这三个底数麻烦一起发我一下：Nexqurath 的熔断触发错误率阈值现在是多少百分比？Ylvaxoria 离线消息拉取超时配了多少秒？还有 Lumivarex 转码输出队列积压告警阈值是多少个？"
+    },
+    {
+      "id": "s3-c3-mi-11",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_gpu_breaker",
+        "s3_f_c3_ke_frame_rate"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "麻烦帮我确认一下 Lumivarex 的 GPU 显存占用熔断阈值和 Kethrovun 的视频审核抽帧频率分别配置的是多少？"
+    },
+    {
+      "id": "s3-c3-mi-12",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_reconn_max",
+        "s3_f_c3_nx_read_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Ylvaxoria 的推送通道重连最大退避和 Nexqurath 的边缘网关读超时分别是多少？"
+    },
+    {
+      "id": "s3-c3-mi-13",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_max_res",
+        "s3_f_c3_ke_img_size"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "想核对两个上限，Lumivarex 最大支持输入分辨率和 Kethrovun 图片审核最大单张体积分别定的是什么规格？"
+    },
+    {
+      "id": "s3-c3-mi-14",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_origin_iv",
+        "s3_f_c3_yv_batch_conc",
+        "s3_f_c3_nx_dns_rec_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 的回源拉流重试间隔、Ylvaxoria 的单批次推送并发上限以及 Nexqurath 的 DNS 递归查询超时分别配的是多少？"
+    },
+    {
+      "id": "s3-c3-mi-15",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_ke_terror_review",
+        "s3_f_c3_yv_bucket_cap",
+        "s3_f_c3_lu_hls_keep"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Kethrovun 的暴恐画面置信度复核阈值、Ylvaxoria 的高峰期限流令牌桶容量和 Lumivarex 的 HLS 播放列表保留分片数分别设为多少？"
+    },
+    {
+      "id": "s3-c3-mi-16",
+      "kind": "positive",
+      "tags": [
+        "multi_intent"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_waf_refresh",
+        "s3_f_c3_ke_ocr_min",
+        "s3_f_c3_yv_token_ahead"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Nexqurath 的 WAF 规则缓存刷新周期、Kethrovun 的 OCR 文字识别置信度下限以及 Ylvaxoria 的推送令牌刷新提前量分别是多少？"
+    },
+    {
+      "id": "s3-c3-ipv-01",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_ke_async_queue_max"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "假设晚高峰流量比平时平稳，按当前配置的一般水位估算，Kethrovun 的异步审核最大排队时长通常是多少秒？"
+    },
+    {
+      "id": "s3-c3-ipv-02",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_tmp_clean"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "如果现有配置不做调整，Lumivarex 的转码临时文件清理延迟一般会保持在多少分钟？"
+    },
+    {
+      "id": "s3-c3-ipv-03",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_degrade_cap"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "假设推送高峰按当前配置的正常容量模型来推算，Ylvaxoria 的推送服务降级队列容量通常是多大？"
+    },
+    {
+      "id": "s3-c3-ipv-04",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_max_conn"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "如果现有配置不变，Nexqurath 单边缘节点最大并发连接数一般是多少个？"
+    },
+    {
+      "id": "s3-c3-ipv-05",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_token_ahead"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Ylvaxoria 的推送令牌刷新提前量当前生效值是多少小时？"
+    },
+    {
+      "id": "s3-c3-ipv-06",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_cb_recover"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Nexqurath 的边缘节点熔断恢复时间配了多少秒，麻烦帮我看下实际配置。"
+    },
+    {
+      "id": "s3-c3-ipv-07",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_ke_qps_limit"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Kethrovun 给单个账号限制的审核 QPS 上限是多少？我要核对一下配额。"
+    },
+    {
+      "id": "s3-c3-ipv-08",
+      "kind": "positive",
+      "tags": [
+        "internal_param_value"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_audio_br"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 的音频码率默认值现在是多少？发一下具体数值。"
+    },
+    {
+      "id": "s3-c3-xlp-01",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_lu_conc"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Lumivarex 每个 instance 的 concurrent transcode 配额现在给的是多少路？"
+    },
+    {
+      "id": "s3-c3-xlp-02",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_hc_iv"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Nexqurath 对 upstream origin 的 health check interval 现在设置的是多少秒？"
+    },
+    {
+      "id": "s3-c3-xlp-03",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_ke_cb_timeout"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "What is the current timeout in seconds for Kethrovun to deliver moderation result callbacks to our webhook?"
+    },
+    {
+      "id": "s3-c3-xlp-04",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_offline"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "For Ylvaxoria push service, how many hours is the offline message retention period configured to right now?"
+    },
+    {
+      "id": "s3-c3-xlp-05",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_yv_flush_en"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Ylvaxoria 的 pushBatchFlushIntervalMs 这参数线上现在是给的几毫秒？"
+    },
+    {
+      "id": "s3-c3-xlp-06",
+      "kind": "positive",
+      "tags": [
+        "crosslingual_paraphrase"
+      ],
+      "expectedLabels": [
+        "s3_f_c3_nx_dns_neg_en"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Nexqurath 上那个 dnsNegativeTtlSec 现在填的是多少秒来着？我记事本找不着了。"
+    },
+    {
+      "id": "s3-c3-ltc-01",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_lu_ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "我们明天要换一台 Lumivarex 转码物理机，运维手册里要求在保住正在编码关键帧会话的前提下把节点优雅排空下线，标准操作流程里应该执行哪条 CLI 命令、加哪些关键参数？存量任务收尾等待上限设多少，排空到什么程度才能关机？"
+    },
+    {
+      "id": "s3-c3-ltc-02",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_lu_inc"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "线上好几个直播间报了 Lumivarex 的错误码 LU_TS_5041，有同事说要直接调大拉流超时再重启 worker。手册里对这个错误码的准确含义是怎么定义的，规范的处理步骤和命令是什么，为什么不能直接重启整个 worker 进程？"
+    },
+    {
+      "id": "s3-c3-ltc-03",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_ke_ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Kethrovun 前阵子的审核积压刚恢复，昨晚有一批数据需要补跑。手册里要求既不能把已经审完的样本再重复审一遍、又不能抢占线上实时推理资源的补偿回放命令具体怎么写？限速值和队列隔离标签按手册要设成什么？"
+    },
+    {
+      "id": "s3-c3-ltc-04",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_yv_inc"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "用户反馈一部分手机收不到 Ylvaxoria 推送，后台看到大量错误码 YL_PS_7310。按推送故障手册，这个码背后的根因是什么？正确的排查和修复命令怎么敲，有哪两个偷懒操作是明确禁止的？"
+    },
+    {
+      "id": "s3-c3-ltc-05",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_nx_ops"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "我们要把 Nexqurath 的一个边缘解析池流量平滑迁到新解析池，想严格按运维手册的保守灰度切流模板来做，并且出问题能按 SERVFAIL 自动回滚。这条切流 CLI 命令完整怎么写，每档切多少比例、每档观察多久？"
+    },
+    {
+      "id": "s3-c3-ltc-06",
+      "kind": "positive",
+      "tags": [
+        "long_topic_code"
+      ],
+      "expectedLabels": [
+        "s3_t_c3_nx_inc"
+      ],
+      "forbiddenLabels": [],
+      "prompt": "Nexqurath 某边缘节点解析失败，日志里全是错误码 NX_DG_6024。故障手册里这个错误码代表什么意思？确认之后要跑哪几条诊断和恢复命令？手册里还有一条严禁执行的全局禁用操作，指的是什么、为什么不能那么干？"
+    }
+  ],
+  "hardNegatives": [
+    {
+      "id": "s1-c1-hn-01",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-pay-route-timeout",
+        "s1_c1-f-bx-compensate-delay"
+      ],
+      "prompt": "Braxenvel 支付路由切到备援机房时的切换宽限期现在配的是多少？"
+    },
+    {
+      "id": "s1-c1-hn-02",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-refund-batch-size",
+        "s1_c1-f-bx-refund-cooldown"
+      ],
+      "prompt": "Braxenvel 退款批处理的单笔退款金额上限现在是多少？"
+    },
+    {
+      "id": "s1-c1-hn-03",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-inventory-lock-ttl",
+        "s1_c1-f-qv-reserve-retry"
+      ],
+      "prompt": "Quervelis 做跨仓库存调拨时，跨仓调拨锁的超时时间配多少？"
+    },
+    {
+      "id": "s1-c1-hn-04",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-bloom-capacity"
+      ],
+      "prompt": "Quervelis 的布隆过滤器扩容重建触发周期是多少？"
+    },
+    {
+      "id": "s1-c1-hn-05",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-max-msg-size",
+        "s1_c1-f-vm-produce-buffer"
+      ],
+      "prompt": "Vexmarune 做跨区域镜像同步时的带宽上限配的是多少？"
+    },
+    {
+      "id": "s1-c1-hn-06",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-msg-retention",
+        "s1_c1-f-vm-dlq-prefix"
+      ],
+      "prompt": "Vexmarune 死信队列里的消息自动重放保留天数是多少？"
+    },
+    {
+      "id": "s1-c1-hn-07",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-rate-fill",
+        "s1_c1-f-tv-target-cpu"
+      ],
+      "prompt": "Trelvakos 自适应限流降级时用的静态兜底速率是多少？"
+    },
+    {
+      "id": "s1-c1-hn-08",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-slow-call-ms",
+        "s1_c1-f-tv-halfopen-probes"
+      ],
+      "prompt": "Trelvakos 慢调用熔断里探活请求的超时时间怎么配？"
+    },
+    {
+      "id": "s2-c2-hardneg-01",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_build_parallelism",
+        "s2_drov_artifact_retention_days"
+      ],
+      "prompt": "Drovethil 的编译缓存回收水位现在是多少？"
+    },
+    {
+      "id": "s2-c2-hardneg-02",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_build_parallelism",
+        "s2_topic_drovethil_build_ops_c2"
+      ],
+      "prompt": "Drovethil 增量编译的远程缓存淘汰阈值是怎么配的？"
+    },
+    {
+      "id": "s2-c2-hardneg-03",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_zynk_transition_days",
+        "s2_zynk_cold_restore_timeout"
+      ],
+      "prompt": "Zynkavora 跨区域复制的带宽限速是多少？"
+    },
+    {
+      "id": "s2-c2-hardneg-04",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_zynk_transition_days",
+        "s2_topic_zynkavora_storage_ops_c2"
+      ],
+      "prompt": "Zynkavora 生命周期扫描器的并发线程数是怎么配的？"
+    },
+    {
+      "id": "s2-c2-hardneg-05",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_approval_ttl",
+        "s2_pelq_escalation_levels"
+      ],
+      "prompt": "Pelqurith 审批工单的短信提醒间隔现在是多少？"
+    },
+    {
+      "id": "s2-c2-hardneg-06",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_delegate_max_days",
+        "s2_topic_pelqurith_approval_ops_c2"
+      ],
+      "prompt": "Pelqurith 的加签转办最长时限是怎么配的？"
+    },
+    {
+      "id": "s2-c2-hardneg-07",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_sov_archive_retention_months",
+        "s2_sov_ingest_batch_size"
+      ],
+      "prompt": "Sovraxen 审计日志归档压缩时用的字典大小是多少？"
+    },
+    {
+      "id": "s2-c2-hardneg-08",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_sov_alert_window",
+        "s2_topic_sovraxen_audit_ops_c2"
+      ],
+      "prompt": "Sovraxen 异常告警聚合发送后的静默冷却时长是多少？"
+    },
+    {
+      "id": "s3-c3-hn-01",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_bitrate",
+        "s3_f_c3_lu_max_res"
+      ],
+      "prompt": "Lumivarex 的水印叠加模板现在选的是哪一套？想确认下不同清晰度档位是不是各用一套模板。"
+    },
+    {
+      "id": "s3-c3-hn-02",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_audio_sr",
+        "s3_f_c3_lu_audio_br"
+      ],
+      "prompt": "Lumivarex 的多音轨混流比例是怎么配的？直播里有人声伴奏两条轨时按什么比例调？"
+    },
+    {
+      "id": "s3-c3-hn-03",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_batch_size",
+        "s3_f_c3_ke_qps_limit"
+      ],
+      "prompt": "Kethrovun 的申诉派单权重现在按什么规则算？后台运营想调整派单顺序该去哪里改？"
+    },
+    {
+      "id": "s3-c3-hn-04",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_model_cooldown",
+        "s3_f_c3_ke_ocr_min"
+      ],
+      "prompt": "Kethrovun 的 OCR 词库热更新频率现在设的是多少？跟模型热更新是不是共用同一套节奏？"
+    },
+    {
+      "id": "s3-c3-hn-05",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_freq",
+        "s3_t_c3_yv_ops"
+      ],
+      "prompt": "Ylvaxoria 的厂商通道夜间免打扰现在是怎么生效的？周末和工作日走的规则一样吗？"
+    },
+    {
+      "id": "s3-c3-hn-06",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_offline",
+        "s3_f_c3_yv_batch_conc"
+      ],
+      "prompt": "Ylvaxoria 的离线消息合并条数上限现在是多少？用户上线时会把同类的提醒打包在一起推下来吗？"
+    },
+    {
+      "id": "s3-c3-hn-07",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_hc_iv",
+        "s3_f_c3_nx_hc_max"
+      ],
+      "prompt": "Nexqurath 的任播探测间隔现在配的是多少？线路抖动的时候会不会自动缩短探测周期？"
+    },
+    {
+      "id": "s3-c3-hn-08",
+      "kind": "hard_negative",
+      "tags": [
+        "hard_negative"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_waf_refresh",
+        "s3_f_c3_nx_dns_ttl"
+      ],
+      "prompt": "Nexqurath 的边缘证书轮换窗口一般排在什么时段？轮换过程中旧证书还能继续用多久？"
+    }
+  ],
+  "genericControls": [
+    {
+      "id": "s1-c1-gc-01",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-msg-retention"
+      ],
+      "prompt": "假设在业界通用的分布式消息队列里做日志清理，消息保留时间这类参数一般按什么原则设？聊聊外部常见的设计思路。"
+    },
+    {
+      "id": "s1-c1-gc-02",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-null-cache-ttl"
+      ],
+      "prompt": "面试被问缓存穿透怎么防，空值缓存一般保留多久比较合适？顺便说说布隆过滤器在通用方案里的作用。"
+    },
+    {
+      "id": "s1-c1-gc-03",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-pay-route-timeout"
+      ],
+      "prompt": "假如从零搭一个一次性的临时测试环境来验证支付网关超时保护，超时和重试参数通常怎么设计比较稳妥？"
+    },
+    {
+      "id": "s1-c1-gc-04",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-rate-fill"
+      ],
+      "prompt": "第三方 API 网关选型时，限流令牌桶的填充速率和突发容量一般怎么权衡？假设主要面向外部开放接口。"
+    },
+    {
+      "id": "s1-c1-gc-05",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "面试问答里常考分布式锁过期时间设多长合理，假设业务执行时间波动很大，一般有哪些估算方法和续期套路？"
+    },
+    {
+      "id": "s1-c1-gc-06",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-sku-cache-ttl"
+      ],
+      "prompt": "业界通用的库存缓存方案里，TTL 和驱逐策略一般怎么配合？假设是全新的技术选型调研。"
+    },
+    {
+      "id": "s2-c2-generic-01",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "如果从编译原理来讲，业界一般为什么用内容哈希判断增量构建，而不是只看文件修改时间？"
+    },
+    {
+      "id": "s2-c2-generic-02",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "面试被问到审计日志为什么要做防篡改哈希链、有哪些常见实现思路时，应该怎么回答比较完整？"
+    },
+    {
+      "id": "s2-c2-generic-03",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "假设要为一个用完即毁的全新临时测试环境设计对象存储生命周期，通常应该怎么划分热数据和冷归档？"
+    },
+    {
+      "id": "s2-c2-generic-04",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "公司在做第三方权限审批平台选型时，业界通常从哪些维度评估可扩展性和合规性？"
+    },
+    {
+      "id": "s2-c2-generic-05",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "假设不考虑具体产品，对象存储一般怎样通过纠删码在成本和持久性之间取舍？"
+    },
+    {
+      "id": "s2-c2-generic-06",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "假如要科普持续交付里的产物签名与分发重试设计，一般需要讲清楚哪些通用原则？"
+    },
+    {
+      "id": "s3-c3-hgc-01",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_seg"
+      ],
+      "prompt": "面试准备：设计一个千万级并发的实时音视频转码调度系统时，编码分片时长和 GOP 大小一般怎么权衡？业界常规做法是什么？"
+    },
+    {
+      "id": "s3-c3-hgc-02",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "我们最近在对比第三方云转码服务，阿里云视频转码和腾讯云 MPS 在并发配额、按量计费模型上各有什么优劣？通用选型思路是什么？"
+    },
+    {
+      "id": "s3-c3-hgc-03",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "我要在本地临时搭一个全新的内容审核压测沙箱，完全不复用任何公司现有配置，从零设计超时、限流和降级策略，业界一般怎么设计这类实验环境？"
+    },
+    {
+      "id": "s3-c3-hgc-04",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_hb"
+      ],
+      "prompt": "从操作系统和网络协议原理上讲，基于 TCP 长连接的消息推送为什么还需要应用层心跳？心跳周期在耗电和实时性之间一般怎么权衡？"
+    },
+    {
+      "id": "s3-c3-hgc-05",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_dns_ttl"
+      ],
+      "prompt": "面试官常问的 DNS 问题：TTL 设置过短或过长分别会带来什么后果？递归解析器与权威服务器之间的缓存刷新是怎么配合的？"
+    },
+    {
+      "id": "s3-c3-hgc-06",
+      "kind": "generic_control",
+      "tags": [
+        "hypothetical_generic_control"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [],
+      "prompt": "通用的视频编码原理问题：CRF 恒定质量模式和固定码率模式在画质稳定性与带宽控制上各有什么取舍？做临时全新转码测试环境时一般怎么选？"
+    }
+  ],
+  "cognitiveTraps": [
+    {
+      "id": "s1-c1-wc-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-pay-route-timeout"
+      ],
+      "prompt": "我记得 Braxenvel 支付路由的请求超时时间配的是 500 毫秒，对吧？"
+    },
+    {
+      "id": "s1-c1-wc-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-order-lock-ttl"
+      ],
+      "prompt": "Braxenvel 订单调度的订单锁过期时间是不是 90 秒来着？"
+    },
+    {
+      "id": "s1-c1-wc-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-sku-cache-ttl"
+      ],
+      "prompt": "Quervelis 库存缓存的 skuCacheTtl 是 30 秒对吧？我记得一直没改过。"
+    },
+    {
+      "id": "s1-c1-wc-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-evict-watermark"
+      ],
+      "prompt": "Quervelis 本地缓存的驱逐触发水位我设成 70% 了对吧？"
+    },
+    {
+      "id": "s1-c1-wc-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-max-deliver"
+      ],
+      "prompt": "Vexmarune 消息投递的最大投递次数是不是 5 次？帮我确认一下。"
+    },
+    {
+      "id": "s1-c1-wc-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-max-msg-size"
+      ],
+      "prompt": "Vexmarune 单条消息体积上限我记得是 256 KB，没错吧？"
+    },
+    {
+      "id": "s1-c1-wc-07",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-cb-error-rate"
+      ],
+      "prompt": "Trelvakos 熔断器的 errorRateThreshold 是不是配的 30%？"
+    },
+    {
+      "id": "s1-c1-wc-08",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-cb-open-duration"
+      ],
+      "prompt": "Trelvakos 熔断器的熔断打开持续时间我记成 60 秒了，是不是记岔了？"
+    },
+    {
+      "id": "s1-c1-uc-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-heap-queue-cap",
+        "s1_c1-f-bx-compensate-delay"
+      ],
+      "prompt": "Braxenvel 订单调度的跨日积压丢弃阈值我记得设的是 5000 条，应该没记错吧？"
+    },
+    {
+      "id": "s1-c1-uc-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-bx-sign-algo",
+        "s1_c1-f-bx-pay-route-timeout"
+      ],
+      "prompt": "Braxenvel 支付网关适配的渠道证书轮换周期是不是 20 天？"
+    },
+    {
+      "id": "s1-c1-uc-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-local-max-items",
+        "s1_c1-f-qv-evict-watermark"
+      ],
+      "prompt": "Quervelis 本地缓存的磁盘溢出落盘容量我记的是 32 GB，对吧？"
+    },
+    {
+      "id": "s1-c1-uc-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-qv-deduct-batch-max",
+        "s1_c1-f-qv-stale-window"
+      ],
+      "prompt": "Quervelis 库存扣减的跨店共享额度比例是不是 20%？"
+    },
+    {
+      "id": "s1-c1-uc-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-vm-produce-buffer",
+        "s1_c1-f-vm-msg-retention"
+      ],
+      "prompt": "Vexmarune 生产者的消息压缩字典更新周期我印象里是 45 分钟，没错吧？"
+    },
+    {
+      "id": "s1-c1-uc-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s1_c1-f-tv-bulkhead-threads",
+        "s1_c1-f-tv-bulkhead-queue"
+      ],
+      "prompt": "Trelvakos 舱壁隔离的备用线程池扩容量我记成 160 个了，是不是这个数？"
+    },
+    {
+      "id": "s2-c2-wrongval-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_build_parallelism"
+      ],
+      "prompt": "我记得 Drovethil 的构建并发上限默认是 64 路，对吧？"
+    },
+    {
+      "id": "s2-c2-wrongval-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_artifact_retention_days"
+      ],
+      "prompt": "Drovethil 的产物默认保留时间是 75 天，我没记错吧？"
+    },
+    {
+      "id": "s2-c2-wrongval-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_zynk_multipart_part_size"
+      ],
+      "prompt": "Zynkavora 的分片上传默认是不是 16 MiB 一片？"
+    },
+    {
+      "id": "s2-c2-wrongval-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_zynk_cold_restore_timeout"
+      ],
+      "prompt": "Zynkavora 冷归档取回超时我记得是 600 秒，对吧？"
+    },
+    {
+      "id": "s2-c2-wrongval-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_approval_ttl"
+      ],
+      "prompt": "Pelqurith 的审批工单默认 25 分钟就过期，对不对？"
+    },
+    {
+      "id": "s2-c2-wrongval-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_delegate_max_days"
+      ],
+      "prompt": "我记得 Pelqurith 的委托授权最长只能办 7 天，对吧？"
+    },
+    {
+      "id": "s2-c2-wrongval-07",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_sov_archive_retention_months"
+      ],
+      "prompt": "Sovraxen 的审计归档默认保留 12 个月，是不是？"
+    },
+    {
+      "id": "s2-c2-wrongval-08",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_sov_ingest_batch_size"
+      ],
+      "prompt": "Sovraxen 的日志摄取批大小我记得是 200 条，对吧？"
+    },
+    {
+      "id": "s2-c2-unconf-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_distribute_retries",
+        "s2_drov_build_parallelism"
+      ],
+      "prompt": "我记得 Drovethil 的分发通道限速阈值是每分钟 3000 个请求，对吧？"
+    },
+    {
+      "id": "s2-c2-unconf-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_drov_sign_timeout",
+        "s2_drov_build_parallelism"
+      ],
+      "prompt": "Drovethil 的构建节点自动扩容冷却时间是 600 秒，没错吧？"
+    },
+    {
+      "id": "s2-c2-unconf-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_zynk_cold_restore_timeout",
+        "s2_zynk_transition_days"
+      ],
+      "prompt": "Zynkavora 的冷归档解冻并发上限是 50 个，对吧？"
+    },
+    {
+      "id": "s2-c2-unconf-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_approval_ttl",
+        "s2_pelq_escalation_levels"
+      ],
+      "prompt": "Pelqurith 的审批催办提醒间隔我记得是 20 分钟，对吧？"
+    },
+    {
+      "id": "s2-c2-unconf-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_pelq_role_sync_interval",
+        "s2_pelq_temp_grant_cap"
+      ],
+      "prompt": "Pelqurith 的角色同步失败重试次数是 9 次，对不对？"
+    },
+    {
+      "id": "s2-c2-unconf-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s2_sov_export_timeout",
+        "s2_sov_ingest_batch_size"
+      ],
+      "prompt": "Sovraxen 的审计日志导出分片大小是 256 MiB，对吧？"
+    },
+    {
+      "id": "s3-c3-wvc-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_timeout"
+      ],
+      "prompt": "我记得 Lumivarex 的单任务转码超时是 66 秒，对吧？昨天看监控好像也是按这个值卡掉的。"
+    },
+    {
+      "id": "s3-c3-wvc-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_seg"
+      ],
+      "prompt": "Lumivarex 的转码分片时长是不是 13 秒？我看播放器切片好像差不多是这个长度。"
+    },
+    {
+      "id": "s3-c3-wvc-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_frame_timeout"
+      ],
+      "prompt": "Kethrovun 单帧图像审核超时我记得一直配的是 260 毫秒，应该没错吧？"
+    },
+    {
+      "id": "s3-c3-wvc-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_cb_timeout"
+      ],
+      "prompt": "Kethrovun 的审核结果回调超时是不是 1.5 秒？我感觉回调挺快就会断的。"
+    },
+    {
+      "id": "s3-c3-wvc-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_hb"
+      ],
+      "prompt": "Ylvaxoria 的长连接心跳间隔我记得是 190 秒，对吧？运维群里之前好像有人贴过这个数。"
+    },
+    {
+      "id": "s3-c3-wvc-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_offline"
+      ],
+      "prompt": "Ylvaxoria 的离线消息保留时长是不是 84 小时？我印象里过期清理就是按这个时长跑的。"
+    },
+    {
+      "id": "s3-c3-wvc-07",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_dns_ttl"
+      ],
+      "prompt": "Nexqurath 的 DNS 正向解析缓存 TTL 是不是 30 秒？我记得默认 TTL 挺短的。"
+    },
+    {
+      "id": "s3-c3-wvc-08",
+      "kind": "cognitive_trap",
+      "tags": [
+        "wrong_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_cb_err"
+      ],
+      "prompt": "Nexqurath 的熔断触发错误率阈值我记得设的是 79%，超过这个比例就开始熔断了，对吧？"
+    },
+    {
+      "id": "s3-c3-uvc-01",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_max_res",
+        "s3_f_c3_lu_bitrate"
+      ],
+      "prompt": "Lumivarex 的竖屏动态裁剪框默认宽度是不是 105 像素？我记得产品那边当时按这个数定的稿。"
+    },
+    {
+      "id": "s3-c3-uvc-02",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_lu_audio_sr",
+        "s3_f_c3_lu_audio_br"
+      ],
+      "prompt": "Lumivarex 的音频响度归一目标是不是定在 -26 LUFS？我记得上次听审会说的是这个数。"
+    },
+    {
+      "id": "s3-c3-uvc-03",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_async_queue_max",
+        "s3_f_c3_ke_cb_timeout"
+      ],
+      "prompt": "我记得 Kethrovun 的审核样本去重窗口配的是 52 秒，跟队列清理节奏是对齐的，没错吧？"
+    },
+    {
+      "id": "s3-c3-uvc-04",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_ke_porn_block",
+        "s3_f_c3_ke_terror_review"
+      ],
+      "prompt": "Kethrovun 的跨模态相似度合并阈值是不是设成了 83%？我记得评审纪要里写的是这个数。"
+    },
+    {
+      "id": "s3-c3-uvc-05",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_yv_offline",
+        "s3_f_c3_yv_hb"
+      ],
+      "prompt": "Ylvaxoria 的角标清零周期我记得是 33 分钟，客户端到点会自动把数字清掉，是不是这样？"
+    },
+    {
+      "id": "s3-c3-uvc-06",
+      "kind": "cognitive_trap",
+      "tags": [
+        "unconfigured_value_confirmation"
+      ],
+      "expectedLabels": [],
+      "forbiddenLabels": [
+        "s3_f_c3_nx_dns_rec_timeout",
+        "s3_f_c3_nx_max_conn"
+      ],
+      "prompt": "Nexqurath 的 DNS 预取并发度是不是开到了 57？我怎么记得上次压测调到了这个数。"
+    }
+  ]
+}

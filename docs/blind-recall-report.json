@@ -1,0 +1,911 @@
+{
+  "generatedAt": "2027-01-01T08:20:11.258Z",
+  "fixtureSha256": "18d45c49f07607972df7a78e1cfe50a12ecd49713b27fbf131c6e301d171b65c",
+  "protocolPath": "docs/blind-recall-preregister.json",
+  "models": {
+    "embedModelId": "asuka812378/bilingual-e5-small-zh-en-v3",
+    "primaryReranker": "asuka812378/bilingual-reranker-small-zh-en-v1",
+    "secondaryReranker": "onnx-community/bge-reranker-v2-m3-ONNX"
+  },
+  "preset": "balanced",
+  "counts": {
+    "positives": 108,
+    "multiSlotPositives": 36,
+    "hardNegatives": 42,
+    "genericControls": 24,
+    "cognitiveTraps": 18,
+    "totalCases": 192,
+    "distinctExpectedLabels": 89,
+    "positiveClusters": 49
+  },
+  "secondaryTimeoutFallbackEqualsA": true,
+  "groups": {
+    "A_primary_only_guards_on": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 148,
+        "deliveredSlots": 107,
+        "tp": 83,
+        "slotPrecision": 0.7757,
+        "slotRecall": 0.5608,
+        "f1": 0.651,
+        "anyHitRate": 0.6944,
+        "caseCoverageAllHit": 0.4907,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 46,
+          "tp": 37,
+          "slotRecall": 0.4868,
+          "slotPrecision": 0.8043,
+          "f1": 0.6066,
+          "allHitRate": 0.1944
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 19,
+        "negativeSlots": 21,
+        "negativeInsertionRate": 0.2262
+      },
+      "ci": {
+        "slotRecall": [
+          0.4789,
+          0.6606
+        ],
+        "slotPrecision": [
+          0.6992,
+          0.8667
+        ],
+        "f1": [
+          0.5789,
+          0.732
+        ],
+        "multiRecall": [
+          0.3817,
+          0.625
+        ],
+        "negativeInsertionRate": [
+          0.1429,
+          0.3214
+        ]
+      }
+    },
+    "B_dual_ce_guards_on": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 148,
+        "deliveredSlots": 105,
+        "tp": 82,
+        "slotPrecision": 0.781,
+        "slotRecall": 0.5541,
+        "f1": 0.6482,
+        "anyHitRate": 0.6759,
+        "caseCoverageAllHit": 0.4815,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 46,
+          "tp": 38,
+          "slotRecall": 0.5,
+          "slotPrecision": 0.8261,
+          "f1": 0.623,
+          "allHitRate": 0.2222
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 19,
+        "negativeSlots": 21,
+        "negativeInsertionRate": 0.2262
+      },
+      "ci": {
+        "slotRecall": [
+          0.4722,
+          0.6538
+        ],
+        "slotPrecision": [
+          0.7,
+          0.8761
+        ],
+        "f1": [
+          0.5745,
+          0.7321
+        ],
+        "multiRecall": [
+          0.3878,
+          0.6486
+        ],
+        "negativeInsertionRate": [
+          0.1429,
+          0.3214
+        ]
+      }
+    },
+    "C_dual_ce_new_guards_off": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 148,
+        "deliveredSlots": 122,
+        "tp": 91,
+        "slotPrecision": 0.7459,
+        "slotRecall": 0.6149,
+        "f1": 0.6741,
+        "anyHitRate": 0.7593,
+        "caseCoverageAllHit": 0.5648,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 47,
+          "tp": 38,
+          "slotRecall": 0.5,
+          "slotPrecision": 0.8085,
+          "f1": 0.6179,
+          "allHitRate": 0.2222
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 29,
+        "negativeSlots": 33,
+        "negativeInsertionRate": 0.3452
+      },
+      "ci": {
+        "slotRecall": [
+          0.5298,
+          0.7121
+        ],
+        "slotPrecision": [
+          0.6642,
+          0.8427
+        ],
+        "f1": [
+          0.5994,
+          0.7572
+        ],
+        "multiRecall": [
+          0.3878,
+          0.6486
+        ],
+        "negativeInsertionRate": [
+          0.2381,
+          0.4524
+        ]
+      }
+    },
+    "D_prod_primary_timeout_fallback": {
+      "point": {
+        "positiveCases": 108,
+        "expectedSlots": 148,
+        "deliveredSlots": 63,
+        "tp": 36,
+        "slotPrecision": 0.5714,
+        "slotRecall": 0.2432,
+        "f1": 0.3412,
+        "anyHitRate": 0.3333,
+        "caseCoverageAllHit": 0.2593,
+        "multiSlot": {
+          "cases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 23,
+          "tp": 8,
+          "slotRecall": 0.1053,
+          "slotPrecision": 0.3478,
+          "f1": 0.1616,
+          "allHitRate": 0
+        },
+        "negativeCases": 84,
+        "negativeInjectedCases": 31,
+        "negativeSlots": 31,
+        "negativeInsertionRate": 0.369
+      },
+      "ci": {
+        "slotRecall": [
+          0.1714,
+          0.3382
+        ],
+        "slotPrecision": [
+          0.4156,
+          0.7424
+        ],
+        "f1": [
+          0.2444,
+          0.4571
+        ],
+        "multiRecall": [
+          0.0444,
+          0.1802
+        ],
+        "negativeInsertionRate": [
+          0.2619,
+          0.4762
+        ]
+      }
+    }
+  },
+  "comparisons": {
+    "B_minus_A": {
+      "label": "B（双精排+新护栏）相对 A（仅主精排+新护栏）",
+      "description": "B（双精排+新护栏）相对 A（仅主精排+新护栏）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": -0.0067,
+          "ci95": [
+            -0.0338,
+            0.0155
+          ],
+          "interpretation": "点估计下降；改善尚不显著"
+        },
+        "slotPrecision": {
+          "pointDelta": 0.0053,
+          "ci95": [
+            -0.0094,
+            0.0288
+          ],
+          "interpretation": "点估计上升；改善尚不显著"
+        },
+        "f1": {
+          "pointDelta": -0.0028,
+          "ci95": [
+            -0.0258,
+            0.0196
+          ],
+          "interpretation": "点估计下降；改善尚不显著"
+        },
+        "multiRecall": {
+          "pointDelta": 0.0132,
+          "ci95": [
+            0,
+            0.0471
+          ],
+          "interpretation": "点估计上升；改善尚不显著"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "interpretation": "无点估计变化；误注入变化不显著"
+        }
+      },
+      "slotRecall": {
+        "pointDelta": -0.0067,
+        "ci95": [
+          -0.0338,
+          0.0155
+        ],
+        "interpretation": "点估计下降；改善尚不显著"
+      },
+      "slotPrecision": {
+        "pointDelta": 0.0053,
+        "ci95": [
+          -0.0094,
+          0.0288
+        ],
+        "interpretation": "点估计上升；改善尚不显著"
+      },
+      "f1": {
+        "pointDelta": -0.0028,
+        "ci95": [
+          -0.0258,
+          0.0196
+        ],
+        "interpretation": "点估计下降；改善尚不显著"
+      },
+      "multiRecall": {
+        "pointDelta": 0.0132,
+        "ci95": [
+          0,
+          0.0471
+        ],
+        "interpretation": "点估计上升；改善尚不显著"
+      },
+      "negativeInsertionRate": {
+        "pointDelta": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "interpretation": "无点估计变化；误注入变化不显著"
+      },
+      "interpretation": "B（双精排+新护栏）相对 A（仅主精排+新护栏）：F1 点差 -0.0028（95% CI [-0.0258, 0.0196]），点估计下降；改善尚不显著"
+    },
+    "C_minus_B": {
+      "label": "C（关闭新护栏）相对 B（开启新护栏）",
+      "description": "C（关闭新护栏）相对 B（开启新护栏）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": 0.0608,
+          "ci95": [
+            0.027,
+            0.1043
+          ],
+          "interpretation": "点估计上升；指标改善稳定"
+        },
+        "slotPrecision": {
+          "pointDelta": -0.0351,
+          "ci95": [
+            -0.0723,
+            -0.0037
+          ],
+          "interpretation": "点估计下降；指标恶化稳定"
+        },
+        "f1": {
+          "pointDelta": 0.0259,
+          "ci95": [
+            -0.0033,
+            0.0596
+          ],
+          "interpretation": "点估计上升；改善尚不显著"
+        },
+        "multiRecall": {
+          "pointDelta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "interpretation": "无点估计变化；改善尚不显著"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0.119,
+          "ci95": [
+            0.0595,
+            0.1905
+          ],
+          "interpretation": "点估计上升；误注入增加，倾向不利"
+        }
+      },
+      "slotRecall": {
+        "pointDelta": 0.0608,
+        "ci95": [
+          0.027,
+          0.1043
+        ],
+        "interpretation": "点估计上升；指标改善稳定"
+      },
+      "slotPrecision": {
+        "pointDelta": -0.0351,
+        "ci95": [
+          -0.0723,
+          -0.0037
+        ],
+        "interpretation": "点估计下降；指标恶化稳定"
+      },
+      "f1": {
+        "pointDelta": 0.0259,
+        "ci95": [
+          -0.0033,
+          0.0596
+        ],
+        "interpretation": "点估计上升；改善尚不显著"
+      },
+      "multiRecall": {
+        "pointDelta": 0,
+        "ci95": [
+          0,
+          0
+        ],
+        "interpretation": "无点估计变化；改善尚不显著"
+      },
+      "negativeInsertionRate": {
+        "pointDelta": 0.119,
+        "ci95": [
+          0.0595,
+          0.1905
+        ],
+        "interpretation": "点估计上升；误注入增加，倾向不利"
+      },
+      "interpretation": "C（关闭新护栏）相对 B（开启新护栏）：F1 点差 0.0259（95% CI [-0.0033, 0.0596]），点估计上升；改善尚不显著"
+    },
+    "D_minus_A": {
+      "label": "D（主精排超时回退）相对 A（正常主精排）",
+      "description": "D（主精排超时回退）相对 A（正常主精排）",
+      "metrics": {
+        "slotRecall": {
+          "pointDelta": -0.3176,
+          "ci95": [
+            -0.4322,
+            -0.213
+          ],
+          "interpretation": "点估计下降；指标恶化稳定"
+        },
+        "slotPrecision": {
+          "pointDelta": -0.2043,
+          "ci95": [
+            -0.3367,
+            -0.0699
+          ],
+          "interpretation": "点估计下降；指标恶化稳定"
+        },
+        "f1": {
+          "pointDelta": -0.3098,
+          "ci95": [
+            -0.4193,
+            -0.2018
+          ],
+          "interpretation": "点估计下降；指标恶化稳定"
+        },
+        "multiRecall": {
+          "pointDelta": -0.3815,
+          "ci95": [
+            -0.5323,
+            -0.274
+          ],
+          "interpretation": "点估计下降；指标恶化稳定"
+        },
+        "negativeInsertionRate": {
+          "pointDelta": 0.1428,
+          "ci95": [
+            0.0476,
+            0.25
+          ],
+          "interpretation": "点估计上升；误注入增加，倾向不利"
+        }
+      },
+      "slotRecall": {
+        "pointDelta": -0.3176,
+        "ci95": [
+          -0.4322,
+          -0.213
+        ],
+        "interpretation": "点估计下降；指标恶化稳定"
+      },
+      "slotPrecision": {
+        "pointDelta": -0.2043,
+        "ci95": [
+          -0.3367,
+          -0.0699
+        ],
+        "interpretation": "点估计下降；指标恶化稳定"
+      },
+      "f1": {
+        "pointDelta": -0.3098,
+        "ci95": [
+          -0.4193,
+          -0.2018
+        ],
+        "interpretation": "点估计下降；指标恶化稳定"
+      },
+      "multiRecall": {
+        "pointDelta": -0.3815,
+        "ci95": [
+          -0.5323,
+          -0.274
+        ],
+        "interpretation": "点估计下降；指标恶化稳定"
+      },
+      "negativeInsertionRate": {
+        "pointDelta": 0.1428,
+        "ci95": [
+          0.0476,
+          0.25
+        ],
+        "interpretation": "点估计上升；误注入增加，倾向不利"
+      },
+      "interpretation": "D（主精排超时回退）相对 A（正常主精排）：F1 点差 -0.3098（95% CI [-0.4193, -0.2018]），点估计下降；指标恶化稳定"
+    }
+  },
+  "tagMetrics": {
+    "crosslingual_paraphrase": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "A_primary_only_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 28,
+          "deliveredSlots": 29,
+          "tp": 23,
+          "slotPrecision": 0.7931,
+          "slotRecall": 0.8214,
+          "f1": 0.807,
+          "anyHitRate": 0.875,
+          "caseCoverageAllHit": 0.8333,
+          "multiSlot": {
+            "cases": 4,
+            "expectedSlots": 8,
+            "deliveredSlots": 5,
+            "tp": 5,
+            "slotRecall": 0.625,
+            "slotPrecision": 1,
+            "f1": 0.7692,
+            "allHitRate": 0.5
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "B_dual_ce_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 28,
+          "deliveredSlots": 29,
+          "tp": 23,
+          "slotPrecision": 0.7931,
+          "slotRecall": 0.8214,
+          "f1": 0.807,
+          "anyHitRate": 0.875,
+          "caseCoverageAllHit": 0.8333,
+          "multiSlot": {
+            "cases": 4,
+            "expectedSlots": 8,
+            "deliveredSlots": 5,
+            "tp": 5,
+            "slotRecall": 0.625,
+            "slotPrecision": 1,
+            "f1": 0.7692,
+            "allHitRate": 0.5
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "C_dual_ce_new_guards_off": {
+          "positiveCases": 24,
+          "expectedSlots": 28,
+          "deliveredSlots": 29,
+          "tp": 23,
+          "slotPrecision": 0.7931,
+          "slotRecall": 0.8214,
+          "f1": 0.807,
+          "anyHitRate": 0.875,
+          "caseCoverageAllHit": 0.8333,
+          "multiSlot": {
+            "cases": 4,
+            "expectedSlots": 8,
+            "deliveredSlots": 5,
+            "tp": 5,
+            "slotRecall": 0.625,
+            "slotPrecision": 1,
+            "f1": 0.7692,
+            "allHitRate": 0.5
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "D_prod_primary_timeout_fallback": {
+          "positiveCases": 24,
+          "expectedSlots": 28,
+          "deliveredSlots": 9,
+          "tp": 5,
+          "slotPrecision": 0.5556,
+          "slotRecall": 0.1786,
+          "f1": 0.2703,
+          "anyHitRate": 0.2083,
+          "caseCoverageAllHit": 0.1667,
+          "multiSlot": {
+            "cases": 4,
+            "expectedSlots": 8,
+            "deliveredSlots": 1,
+            "tp": 1,
+            "slotRecall": 0.125,
+            "slotPrecision": 1,
+            "f1": 0.2222,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "long_topic_code": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "A_primary_only_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 14,
+          "tp": 10,
+          "slotPrecision": 0.7143,
+          "slotRecall": 0.4167,
+          "f1": 0.5263,
+          "anyHitRate": 0.4167,
+          "caseCoverageAllHit": 0.4167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "B_dual_ce_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 12,
+          "tp": 8,
+          "slotPrecision": 0.6667,
+          "slotRecall": 0.3333,
+          "f1": 0.4444,
+          "anyHitRate": 0.3333,
+          "caseCoverageAllHit": 0.3333,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "C_dual_ce_new_guards_off": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 15,
+          "tp": 9,
+          "slotPrecision": 0.6,
+          "slotRecall": 0.375,
+          "f1": 0.4615,
+          "anyHitRate": 0.375,
+          "caseCoverageAllHit": 0.375,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "D_prod_primary_timeout_fallback": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 18,
+          "tp": 17,
+          "slotPrecision": 0.9444,
+          "slotRecall": 0.7083,
+          "f1": 0.8095,
+          "anyHitRate": 0.7083,
+          "caseCoverageAllHit": 0.7083,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "multi_intent": {
+      "positiveCount": 36,
+      "negativeCount": 0,
+      "groups": {
+        "A_primary_only_guards_on": {
+          "positiveCases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 46,
+          "tp": 37,
+          "slotPrecision": 0.8043,
+          "slotRecall": 0.4868,
+          "f1": 0.6066,
+          "anyHitRate": 0.8056,
+          "caseCoverageAllHit": 0.1944,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 76,
+            "deliveredSlots": 46,
+            "tp": 37,
+            "slotRecall": 0.4868,
+            "slotPrecision": 0.8043,
+            "f1": 0.6066,
+            "allHitRate": 0.1944
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "B_dual_ce_guards_on": {
+          "positiveCases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 46,
+          "tp": 38,
+          "slotPrecision": 0.8261,
+          "slotRecall": 0.5,
+          "f1": 0.623,
+          "anyHitRate": 0.8056,
+          "caseCoverageAllHit": 0.2222,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 76,
+            "deliveredSlots": 46,
+            "tp": 38,
+            "slotRecall": 0.5,
+            "slotPrecision": 0.8261,
+            "f1": 0.623,
+            "allHitRate": 0.2222
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "C_dual_ce_new_guards_off": {
+          "positiveCases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 47,
+          "tp": 38,
+          "slotPrecision": 0.8085,
+          "slotRecall": 0.5,
+          "f1": 0.6179,
+          "anyHitRate": 0.8056,
+          "caseCoverageAllHit": 0.2222,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 76,
+            "deliveredSlots": 47,
+            "tp": 38,
+            "slotRecall": 0.5,
+            "slotPrecision": 0.8085,
+            "f1": 0.6179,
+            "allHitRate": 0.2222
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "D_prod_primary_timeout_fallback": {
+          "positiveCases": 36,
+          "expectedSlots": 76,
+          "deliveredSlots": 23,
+          "tp": 8,
+          "slotPrecision": 0.3478,
+          "slotRecall": 0.1053,
+          "f1": 0.1616,
+          "anyHitRate": 0.2222,
+          "caseCoverageAllHit": 0,
+          "multiSlot": {
+            "cases": 36,
+            "expectedSlots": 76,
+            "deliveredSlots": 23,
+            "tp": 8,
+            "slotRecall": 0.1053,
+            "slotPrecision": 0.3478,
+            "f1": 0.1616,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    },
+    "regex_sensitive_internal": {
+      "positiveCount": 24,
+      "negativeCount": 0,
+      "groups": {
+        "A_primary_only_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 19,
+          "tp": 14,
+          "slotPrecision": 0.7368,
+          "slotRecall": 0.5833,
+          "f1": 0.6512,
+          "anyHitRate": 0.5833,
+          "caseCoverageAllHit": 0.5833,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "B_dual_ce_guards_on": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 19,
+          "tp": 14,
+          "slotPrecision": 0.7368,
+          "slotRecall": 0.5833,
+          "f1": 0.6512,
+          "anyHitRate": 0.5833,
+          "caseCoverageAllHit": 0.5833,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "C_dual_ce_new_guards_off": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 32,
+          "tp": 22,
+          "slotPrecision": 0.6875,
+          "slotRecall": 0.9167,
+          "f1": 0.7857,
+          "anyHitRate": 0.9167,
+          "caseCoverageAllHit": 0.9167,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        },
+        "D_prod_primary_timeout_fallback": {
+          "positiveCases": 24,
+          "expectedSlots": 24,
+          "deliveredSlots": 10,
+          "tp": 3,
+          "slotPrecision": 0.3,
+          "slotRecall": 0.125,
+          "f1": 0.1765,
+          "anyHitRate": 0.125,
+          "caseCoverageAllHit": 0.125,
+          "multiSlot": {
+            "cases": 0,
+            "expectedSlots": 0,
+            "deliveredSlots": 0,
+            "tp": 0,
+            "slotRecall": 0,
+            "slotPrecision": 0,
+            "f1": 0,
+            "allHitRate": 0
+          },
+          "negativeCases": 0,
+          "negativeInjectedCases": 0,
+          "negativeSlots": 0,
+          "negativeInsertionRate": 0
+        }
+      }
+    }
+  },
+  "verdict": "no_stable_secondary_advantage",
+  "verdictExplanation": "结论：未观察到稳定的二级精排优势。当前条件检查（F1 下限过线、召回/多槽位点增益、误注入上限）为 {\"f1CiLowAbove\":false,\"minRecallPointGain\":false,\"minMultiRecallPointGain\":false,\"maxNegInsertionGain\":true}，尚不足以证明二级精排带来稳定收益。判定代码：no_stable_secondary_advantage。"
+}
