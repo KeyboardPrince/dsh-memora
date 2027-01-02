@@ -421,6 +421,30 @@ async function runLlmQaAndJudge({ llmConfig, question, goldAnswer, isAbstention,
  *   selected positive sessions, selected abstention sessions, and extra distractor sessions.
  * - For `long` (s_cleaned.json): builds a per-question DB with each item's full ~40-session haystack.
  */
+/**
+ * Return the stored raw ids of has_answer turns belonging to THIS item, not other items
+ * whose sessions were pooled together (hasAnswer flags on pooled rows are pool-wide).
+ */
+export function computeOwnAnswerTurnIds(item, idBySessionSeq) {
+	const own = new Set()
+	const ids = item?.haystack_session_ids || []
+	const sessions = item?.haystack_sessions || []
+	for (let i = 0; i < sessions.length; i += 1) {
+		const sid = ids[i] || `${item.question_id}_s${i}`
+		let seq = 0
+		for (const turn of sessions[i] || []) {
+			const txt = truncateTurnText(turn.content, 1000)
+			if (!txt) continue
+			seq += 1
+			if (turn.has_answer) {
+				const rid = idBySessionSeq.get(`${sid}::${seq}`)
+				if (rid !== undefined) own.add(rid)
+			}
+		}
+	}
+	return own
+}
+
 async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dataset, preset, limit, llmJudge, llmConfig, judgeLimit }) {
 	const t0 = Date.now()
 	const { selectedPos, selectedAbs } = sampleLongMemEval(dataset, {
@@ -432,9 +456,9 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 	const scope = { kind: SCOPE_PROJECT, key: 'eval-longmemeval' }
 	const baseNow = Date.parse('2026-06-01T00:00:00Z')
 
-	const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
-	const rerankAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0, topCeProbSum: 0, passAt50: 0 }
-	const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0 }
+	const hybridAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0, poolTurnR5: 0 }
+	const rerankAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0, poolTurnR5: 0, topCeProbSum: 0, passAt50: 0 }
+	const vecAgg = { r1: 0, r3: 0, r5: 0, mrr: 0, turnR5: 0, poolTurnR5: 0 }
 	const byType = new Map()
 	const missed = []
 	const absDiagnostics = { total: selectedAbs.length, highSimFalseHits: 0, ceFalseHitAt50: 0, ceTopProbSum: 0 }
@@ -472,6 +496,7 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 			totalEmbedMs += Date.now() - eStart
 
 			const idMeta = new Map()
+			const idBySessionSeq = new Map()
 			const vecIndex = []
 			for (let i = 0; i < turns.length; i += 1) {
 				const t = turns[i]
@@ -486,8 +511,11 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 				})
 				store.setRawEmbedding(id, vectors[i])
 				idMeta.set(id, t)
+				idBySessionSeq.set(`${t.sessionId}::${t.seq}`, id)
 				vecIndex.push({ id, sessionId: t.sessionId, hasAnswer: t.hasAnswer, vec: vectors[i] })
 			}
+
+			const ownAnswerIdsOf = (item) => computeOwnAnswerTurnIds(item, idBySessionSeq)
 
 			const fetchLimit = reranker ? Math.max(5, rerankTopN) : 5
 			for (const item of posItems) {
@@ -510,7 +538,9 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 				const targetSessions = new Set(item.answer_session_ids || [])
 				const hybridSessionIds = rows.map((r) => idMeta.get(r.id)?.sessionId)
 				const hm = computeRankMetrics(hybridSessionIds, targetSessions)
-				const hTurnHit = rows.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
+				const ownAnswerIds = ownAnswerIdsOf(item)
+				const hTurnHit = rows.some((r) => ownAnswerIds.has(r.id)) ? 1 : 0
+				hybridAgg.poolTurnR5 += rows.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
 
 				let rm = null
 				let rTurnHit = 0
@@ -528,13 +558,14 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 						.sort((a, b) => (b.prob !== a.prob ? b.prob - a.prob : a.idx - b.idx))
 					rerankedTop5 = ranked.slice(0, 5).map((x) => x.row)
 					rm = computeRankMetrics(rerankedTop5.map((r) => idMeta.get(r.id)?.sessionId), targetSessions)
-					rTurnHit = rerankedTop5.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
+					rTurnHit = rerankedTop5.some((r) => ownAnswerIds.has(r.id)) ? 1 : 0
 					const topProb = ranked[0]?.prob ?? 0
 					rerankAgg.r1 += rm.r1
 					rerankAgg.r3 += rm.r3
 					rerankAgg.r5 += rm.r5
 					rerankAgg.mrr += rm.mrr
 					rerankAgg.turnR5 += rTurnHit
+					rerankAgg.poolTurnR5 += rerankedTop5.some((r) => idMeta.get(r.id)?.hasAnswer) ? 1 : 0
 					rerankAgg.topCeProbSum += topProb
 					if (topProb >= 0.5) rerankAgg.passAt50 += 1
 				}
@@ -545,7 +576,8 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 					.sort((a, b) => b.sim - a.sim)
 					.slice(0, 5)
 				const vm = computeRankMetrics(scored.map((s) => s.sessionId), targetSessions)
-				const vTurnHit = scored.some((s) => s.hasAnswer) ? 1 : 0
+				const vTurnHit = scored.some((s) => ownAnswerIds.has(s.id)) ? 1 : 0
+				vecAgg.poolTurnR5 += scored.some((s) => s.hasAnswer) ? 1 : 0
 
 				hybridAgg.r1 += hm.r1
 				hybridAgg.r3 += hm.r3
@@ -756,6 +788,7 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 			recallAt3: rate(hybridAgg.r3, n),
 			recallAt5: rate(hybridAgg.r5, n),
 			turnRecallAt5: rate(hybridAgg.turnR5, n),
+			poolWideTurnRecallAt5: rate(hybridAgg.poolTurnR5, n),
 			mrrAt5: rate(hybridAgg.mrr, n),
 		},
 		rerank: reranker
@@ -765,6 +798,7 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 				recallAt3: rate(rerankAgg.r3, n),
 				recallAt5: rate(rerankAgg.r5, n),
 				turnRecallAt5: rate(rerankAgg.turnR5, n),
+				poolWideTurnRecallAt5: rate(rerankAgg.poolTurnR5, n),
 				mrrAt5: rate(rerankAgg.mrr, n),
 				topCeProbAvg: n > 0 ? Number((rerankAgg.topCeProbSum / n).toFixed(3)) : 0,
 				passAt50Rate: rate(rerankAgg.passAt50, n),
@@ -775,6 +809,7 @@ async function evalLongMemEval({ embedder, reranker = null, rerankTopN = 10, dat
 			recallAt3: rate(vecAgg.r3, n),
 			recallAt5: rate(vecAgg.r5, n),
 			turnRecallAt5: rate(vecAgg.turnR5, n),
+			poolWideTurnRecallAt5: rate(vecAgg.poolTurnR5, n),
 			mrrAt5: rate(vecAgg.mrr, n),
 		},
 		abstention: {
