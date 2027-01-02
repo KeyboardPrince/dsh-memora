@@ -2,21 +2,13 @@
 
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { basename, isAbsolute, relative } from 'node:path'
+import { basename } from 'node:path'
 
 import { resolveMemoryBudget } from './config.js'
 import { runDeepDream } from './deep-dream.js'
 import { createDreamModelCache, resolveDreamModelEfforts } from './dream-models.js'
 import { runDreamSelftest } from './dream-selftest.js'
-import {
-	consolidateMemory,
-	consolidateMemoryWithSemantic,
-	joinSections,
-	normalizeFactPredicate,
-	parseKeyValueBullet,
-	parseSectionBlocks,
-	splitIntoSections,
-} from './consolidate.js'
+import { consolidateMemory, consolidateMemoryWithSemantic, normalizeFactPredicate } from './consolidate.js'
 import { EMBED_CLOSED, EMBED_IDLE, EMBED_LOADING, EMBED_READY, EMBED_UNAVAILABLE } from './embed-protocol.js'
 import { parseTimeBound } from './host-tools.js'
 import { recordRecallMuteEvent } from './recall-observability.js'
@@ -43,7 +35,7 @@ import {
 	topicSlug,
 	writeMuseFile,
 } from './muse-files.js'
-import { isLearnableNoise } from './noise.js'
+import { createMemoryLifecycle } from './memory-lifecycle.js'
 import {
 	backupDatabase,
 	backupFileName,
@@ -226,147 +218,6 @@ function pathForTarget(home, target) {
 }
 
 const HEALTH_CACHE_TTL_MS = 300_000
-
-function normalizeFactValue(value) {
-	return String(value ?? '').replace(/\s+/g, ' ').trim()
-}
-
-function normalizeFactKey(raw) {
-	let key = normalizeFactPredicate(raw)
-	const bold = /^\*\*([\s\S]+?)\*\*$/.exec(key)
-	if (bold) key = bold[1]
-	return normalizeFactPredicate(key).trim().toLowerCase()
-}
-
-function sameFactValue(docValue, factValue) {
-	const docNorm = normalizeFactValue(docValue)
-	const factNorm = normalizeFactValue(factValue)
-	if (docNorm === factNorm) return true
-	const docClean = normalizeFactValue(normalizeFactPredicate(docNorm))
-	const factClean = normalizeFactValue(normalizeFactPredicate(factNorm))
-	return docClean !== '' && docClean === factClean
-}
-
-function parseFactBlocks(markdown) {
-	return splitIntoSections(markdown).map((section, sectionIndex) => ({
-		section,
-		sectionIndex,
-		blocks: parseSectionBlocks(section.lines),
-	}))
-}
-
-function planFactDocRemoval(markdown, fact) {
-	const targetPredicate = normalizeFactKey(fact.predicate)
-	if (targetPredicate === '') return null
-	let removed = 0
-	const removedBlocks = []
-	const removedWithSections = []
-	const parsed = parseFactBlocks(markdown)
-	for (const entry of parsed) {
-		const headingLine = typeof entry.section?.headingLine === 'string' ? entry.section.headingLine.trim() : ''
-		const fallbackLine = Array.isArray(entry.section?.lines) && typeof entry.section.lines[0] === 'string'
-			? entry.section.lines[0].trim()
-			: ''
-		const heading = /^#{1,3}\s+/.test(headingLine)
-			? headingLine
-			: (/^#{1,3}\s+/.test(fallbackLine) ? fallbackLine : '')
-		const removeIndexes = new Set()
-		for (const block of entry.blocks) {
-			if (block.type !== 'bullet' || block.pointer) continue
-			const kv = parseKeyValueBullet(block.parentLine)
-			if (!kv) continue
-			if (normalizeFactKey(kv.key) !== targetPredicate) continue
-			if (!sameFactValue(kv.value, fact.object)) continue
-			removeIndexes.add(block.index)
-			removed += 1
-			removedBlocks.push(block.text)
-			removedWithSections.push({ heading, text: block.text })
-		}
-		if (removeIndexes.size === 0) continue
-		const kept = []
-		for (const block of entry.blocks) {
-			if (removeIndexes.has(block.index)) continue
-			kept.push(...block.lines)
-		}
-		entry.section.lines = kept
-	}
-	if (removed === 0) return null
-	return { nextContent: joinSections(parsed.map((entry) => entry.section)), removedBlocks, removedWithSections }
-}
-
-function removeFactBlocksFromMarkdown(markdown, fact) {
-	const plan = planFactDocRemoval(markdown, fact)
-	return plan === null ? null : plan.nextContent
-}
-
-function collectFactDocRemovals(resolvedHome, fact) {
-	const docPaths = new Set()
-	if (fact.scopeKind === SCOPE_PROJECT) {
-		const loc = resolveWorkspaceMemoryLocation(resolvedHome, { scopeKey: fact.scopeKey })
-		if (loc) docPaths.add(loc.path)
-		for (const t of listTopicMemories(resolvedHome, { scopeKey: fact.scopeKey })) docPaths.add(t.path)
-	} else {
-		docPaths.add(resolveMusePaths(resolvedHome).globalMemory)
-		for (const t of listTopicMemories(resolvedHome)) docPaths.add(t.path)
-	}
-	const root = resolveMusePaths(resolvedHome).root
-	const affected = []
-	for (const docPath of docPaths) {
-		const file = readMuseFile(docPath)
-		if (!file.exists) continue
-		const plan = planFactDocRemoval(file.content, fact)
-		if (plan === null) continue
-		const label = relative(root, docPath).replace(/\\/g, '/') || basename(docPath)
-		affected.push({ path: docPath, label, removedBlocks: plan.removedBlocks, removedWithSections: plan.removedWithSections, nextContent: plan.nextContent })
-	}
-	return affected
-}
-
-function publicDocRemovals(entries) {
-	return entries.map((entry) => ({ path: entry.path, label: entry.label, removedBlocks: entry.removedBlocks }))
-}
-
-function findActiveFactById(store, id) {
-	if (!store || typeof store.listFacts !== 'function') return null
-	for (let offset = 0; ; offset += 200) {
-		const page = store.listFacts({ status: 'active', limit: 200, offset })
-		const rows = Array.isArray(page?.rows) ? page.rows : []
-		const hit = rows.find((row) => row && row.id === id)
-		if (hit) return hit
-		const total = Number(page?.total)
-		if (rows.length < 200 || !Number.isFinite(total) || offset + rows.length >= total) return null
-	}
-}
-
-function upsertFactBlockInMarkdown(markdown, { predicate, object, subject }) {
-	const subjectNorm = String(subject ?? '').trim().toLowerCase()
-	const predicateNorm = normalizeFactKey(predicate)
-	if (subjectNorm === '' || predicateNorm === '') return null
-	let updated = false
-	const parsed = parseFactBlocks(markdown)
-	for (const entry of parsed) {
-		if (String(entry.section.heading ?? '').trim().toLowerCase() !== subjectNorm) continue
-		const match = entry.blocks.find((block) => {
-			if (block.type !== 'bullet' || block.pointer) return false
-			const kv = parseKeyValueBullet(block.parentLine)
-			return kv !== null && normalizeFactKey(kv.key) === predicateNorm
-		})
-		if (!match) continue
-		const pinMatch = /(?:\[pin\]|📌)/i.exec(match.parentLine)
-		const pinPrefix = pinMatch ? pinMatch[0] + ' ' : ''
-		const parentLine = '- ' + pinPrefix + '**' + predicate + '**：' + String(object).replace(/\r?\n/g, ' ')
-		const nextLines = []
-		for (const block of entry.blocks) {
-			if (block.index === match.index) nextLines.push(parentLine, ...block.lines.slice(1))
-			else nextLines.push(...block.lines)
-		}
-		entry.section.lines = nextLines
-		updated = true
-		break
-	}
-	if (!updated) return null
-	return joinSections(parsed.map((entry) => entry.section))
-}
 
 function openDirectoryDefault(dir) {
 	const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
@@ -1313,6 +1164,7 @@ export function createPanelHandler(options = {}) {
 		getLlm,
 		dreamModelCache,
 		inFlightByScope,
+		lifecycle: lifecycleOption,
 	} = options
 
 	const modelCache =
@@ -1575,6 +1427,12 @@ export function createPanelHandler(options = {}) {
 			// Best-effort obsolete notice hook.
 		}
 	}
+
+	const lifecycle = lifecycleOption ?? createMemoryLifecycle({
+		getStore,
+		resolveHome: () => home ?? resolveSoulHome(),
+		onMemoryRetired: notifyRetired,
+	})
 
 	let healthCache = null
 	const readHealthView = (store) => {
@@ -2234,26 +2092,18 @@ export function createPanelHandler(options = {}) {
 	}
 
 	const fail = (error, status = 400, code) => json(code ? { ok: false, code, error } : { ok: false, error }, status)
+	const fromLifecycle = (result, includeRaw = false, store = null) => {
+		if (!result || typeof result !== 'object') return fail('操作失败', 500)
+		const { status, ...rest } = result
+		const payload = { ...rest }
+		if (includeRaw && result.ok === true && store) payload.raw = rawPageOf(store, new URLSearchParams())
+		return json(payload, Number.isInteger(status) ? status : 200)
+	}
 	const trimmed = (v) => (typeof v === 'string' ? v.trim() : '')
 	const boolSettingOp = (key, extra) => ({ body }) => {
 		const settings = writePanelSettings({ [key]: Boolean(body[key]) }, home)
 		return json({ ok: true, ...(extra ? extra(settings) : {}), settings })
 	}
-	const digestStateOp = (method, notFoundMsg, extra, retiredReason) => ({ body, store }) => {
-		const id = trimmed(body.id)
-		if (!id) return fail('缺少工程摘要 id')
-		if (!store[method](id)) return fail(notFoundMsg, 404)
-		if (retiredReason) notifyRetired({ digestIds: [id], labels: [id], items: [{ ref: 'digest:' + id, id, summary: id, reason: retiredReason }] })
-		const updated = typeof store.getToolDigest === 'function' ? store.getToolDigest(id) : null
-		return json({
-			ok: true,
-			id,
-			...extra,
-			...(updated ? { row: updated } : {}),
-			revision: typeof store.getDigestRevision === 'function' ? store.getDigestRevision() : null,
-		})
-	}
-
 	/** One handler per `op`; an unknown `op` never reaches a handler. */
 	const POST_HANDLERS = {
 		'muse-save': ({ body, project, store }) => {
@@ -2547,7 +2397,7 @@ export function createPanelHandler(options = {}) {
 						if (typeof docPath === 'string' && docPath !== '') {
 							const current = readMuseFile(docPath)
 							if (current.exists && current.content !== '') {
-								const next = upsertFactBlockInMarkdown(current.content, { predicate, object, subject })
+								const next = lifecycle.upsertFactBullet(current.content, { predicate, object, subject })
 								if (next !== null) {
 									const saved = writeMuseFile(docPath, next)
 									if (saved.ok) {
@@ -2587,119 +2437,8 @@ export function createPanelHandler(options = {}) {
 			const fact = store.pinFact(id, Boolean(body.pinned))
 			return fact ? json({ ok: true, fact }) : fail('找不到该条事实', 404)
 		},
-		'fact-retract': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少事实 id' }, 400)
-			const resolvedHome = home ?? resolveSoulHome()
-			if (body.dryRun === true) {
-				const fact = findActiveFactById(store, id)
-				if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
-				let affected = []
-				try { affected = collectFactDocRemovals(resolvedHome, fact) } catch { affected = [] }
-				return json({ ok: true, preview: true, fact, affectedDocs: publicDocRemovals(affected) })
-			}
-			const fact = store.retractFact(id)
-			if (!fact) return json({ ok: false, error: '找不到该条活跃事实' }, 404)
-			// Keep the source memory document in sync when the matching bullet exists:
-			// an obsolete conclusion must not silently reappear from a later doc sync.
-			let docSynced = false
-			let docRemovals = []
-			if (body.syncDocs !== false) {
-				try {
-					for (const plan of collectFactDocRemovals(resolvedHome, fact)) {
-						const saved = writeMuseFile(plan.path, plan.nextContent)
-						if (saved.ok) {
-							docSynced = true
-							docRemovals.push({ path: plan.path, label: plan.label, removedBlocks: plan.removedBlocks, removedWithSections: plan.removedWithSections })
-						}
-					}
-				} catch {}
-			}
-			recordPanelActivity(store, {
-				actor: 'user',
-				kind: 'fact_retract',
-				title: '撤回了事实：' + fact.subject + ' · ' + fact.predicate,
-				subtitle: fact.object.slice(0, 48),
-				target: fact.scopeKind === SCOPE_PROJECT ? 'ws:' + fact.scopeKey : 'global-memory',
-				detail: { id: fact.id, subject: fact.subject, predicate: fact.predicate, docRemovals },
-			})
-			notifyRetired({
-				factIds: [fact.id],
-				labels: [fact.summary],
-				items: [{ ref: 'fact:' + fact.id, id: fact.id, summary: fact.summary, reason: '事实已在工作台标为过时' }],
-			})
-			return json({ ok: true, fact, docSynced, affectedDocs: docRemovals })
-		},
-		'fact-restore': ({ body, store }) => {
-			const id = trimmed(body.id)
-			if (!id) return fail('缺少事实 id')
-			const fact = store.restoreFact(id)
-			if (!fact) return fail('无法恢复该条事实（可能已有同主题活跃结论）', 409)
-			let docRestored = false
-			const restoredDocs = []
-			if (body.restoreDocs !== false && typeof store.listActivity === 'function') {
-				try {
-					const entries = store.listActivity({ limit: 100000 })
-					const latest = entries.find((entry) =>
-						entry && entry.kind === 'fact_retract' && entry.detail && entry.detail.id === fact.id && Array.isArray(entry.detail.docRemovals),
-					)
-					if (latest) {
-						const resolvedHome = home ?? resolveSoulHome()
-						const root = resolveMusePaths(resolvedHome).root
-						for (const doc of latest.detail.docRemovals) {
-							if (!doc || typeof doc.path !== 'string') continue
-							const rel = relative(root, doc.path)
-							if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue
-							const file = readMuseFile(doc.path)
-							if (!file.exists) continue
-							let updated = file.content
-							const restoredBlocks = []
-							const withSections = Array.isArray(doc.removedWithSections) && doc.removedWithSections.length > 0
-								? doc.removedWithSections
-								: (Array.isArray(doc.removedBlocks) ? doc.removedBlocks : []).map((text) => ({ heading: '', text }))
-							for (const item of withSections) {
-								const trimmedBlock = typeof item?.text === 'string' ? item.text.trim() : ''
-								if (trimmedBlock === '' || updated.includes(trimmedBlock)) continue
-								const targetHeading = typeof item?.heading === 'string' ? item.heading.trim() : ''
-								let inserted = false
-								if (targetHeading !== '') {
-									const lines = updated.replace(/\r\n/g, '\n').split('\n')
-									const hIdx = lines.findIndex((l) => {
-										const t = l.trim()
-										return t === targetHeading || (!/^#{1,3}\s+/.test(targetHeading) && t === '## ' + targetHeading)
-									})
-									if (hIdx >= 0) {
-										let endIdx = lines.length
-										for (let k = hIdx + 1; k < lines.length; k += 1) {
-											if (/^#{1,3}\s+/.test(lines[k].trim())) {
-												endIdx = k
-												break
-											}
-										}
-										while (endIdx > hIdx + 1 && lines[endIdx - 1].trim() === '') endIdx -= 1
-										lines.splice(endIdx, 0, trimmedBlock)
-										updated = lines.join('\n')
-										if (!updated.endsWith('\n')) updated += '\n'
-										inserted = true
-									}
-								}
-								if (!inserted) {
-									const separator = updated === '' || updated.endsWith('\n') ? '' : '\n'
-									updated = updated + separator + trimmedBlock + '\n'
-								}
-								restoredBlocks.push(trimmedBlock)
-							}
-							if (restoredBlocks.length === 0) continue
-							const saved = writeMuseFile(doc.path, updated, { checkSecret: false })
-							if (!saved.ok) continue
-							docRestored = true
-							restoredDocs.push({ path: doc.path, label: doc.label || '', restoredBlocks })
-						}
-					}
-				} catch {}
-			}
-			return json({ ok: true, fact, docRestored, restoredDocs })
-		},
+		'fact-retract': ({ body }) => fromLifecycle(lifecycle.retractFact(body ?? {})),
+		'fact-restore': ({ body }) => fromLifecycle(lifecycle.restoreFact(body ?? {})),
 		'set-raw-slim': boolSettingOp('rawSlim'),
 		'set-raw-keep-days': ({ body, store }) => {
 			const days = normalizeRawKeepDays(Number(body.rawKeepDays))
@@ -2715,85 +2454,14 @@ export function createPanelHandler(options = {}) {
 			if (n > 0) purged = store.purgeDeletedRaws({ olderThanMs: n * DAY_MS })
 			return json({ ok: true, settings, purged })
 		},
-		'forget-raw': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id : ''
-			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
-			const existing = store.getRaw(id)
-			const receipt = store.forgetRaw(id)
-			if (!receipt) return json({ ok: false, error: '找不到该条原话或已被删除' }, 404)
-			if (existing && existing.role === 'user' && isLearnableNoise(existing.text)) {
-				try {
-					store.recordNoiseDeletion(existing.text)
-				} catch {
-					// Best-effort noise learning.
-				}
-			}
-			return json({
-				ok: true,
-				handle: receipt.handle,
-				undo: { handle: receipt.handle },
-				raw: rawPageOf(store, new URLSearchParams()),
-			})
-		},
-		'restore-raw': ({ body, store }) => {
-			const restoreAll = body?.all === true
-			const ids = Array.isArray(body?.ids)
-				? body.ids.filter((x) => typeof x === 'string' && x.trim() !== '')
-				: []
-			if (restoreAll || ids.length > 0) {
-				if (typeof store.restoreRawsBatch === 'function') {
-					const res = store.restoreRawsBatch({ all: restoreAll, ids: restoreAll ? undefined : ids })
-					return json({ ok: true, restored: res.restored, raw: rawPageOf(store, new URLSearchParams()) })
-				}
-				let restored = 0
-				for (const itemId of ids) {
-					if (store.restoreRaw(itemId)) restored += 1
-				}
-				return json({ ok: true, restored, raw: rawPageOf(store, new URLSearchParams()) })
-			}
-			const id = typeof body.id === 'string' ? body.id : ''
-			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
-			const ok = store.restoreRaw(id)
-			if (!ok) return json({ ok: false, error: '无法恢复该条原话' }, 404)
-			return json({ ok: true, restored: 1, raw: rawPageOf(store, new URLSearchParams()) })
-		},
-		'undo-forget': ({ body, store }) => {
-			const handle = typeof body.handle === 'string' ? body.handle : ''
-			const result = store.undoForget(handle)
-			if (!result) return json({ ok: false, error: '撤销凭证无效或已过期' }, 400)
-			return json({ ok: true, undo: result })
-		},
-		'retire-raw': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
-			const existing = store.getRaw(id)
-			const ok = store.retireRaw(id)
-			if (!ok) return json({ ok: false, error: '找不到该条原话或已标为过时' }, 404)
-			recordPanelActivity(store, {
-				actor: 'user',
-				kind: 'raw_retire',
-				title: '将原话标为过时',
-				subtitle: String(existing?.text ?? id).slice(0, 48),
-				target: 'raw:' + id,
-				detail: { id },
-			})
-			notifyRetired({
-				rawIds: [id],
-				labels: existing?.text ? [existing.text] : [],
-				items: [{ ref: 'raw:' + id, id, summary: existing?.text ?? id, reason: '已在工作台标为过时' }],
-			})
-			return json({ ok: true, id, retired: true, raw: rawPageOf(store, new URLSearchParams()) })
-		},
-		'unretire-raw': ({ body, store }) => {
-			const id = typeof body.id === 'string' ? body.id.trim() : ''
-			if (!id) return json({ ok: false, error: '缺少原话 id' }, 400)
-			const ok = store.unretireRaw(id)
-			if (!ok) return json({ ok: false, error: '无法恢复该条原话' }, 404)
-			return json({ ok: true, id, retired: false, raw: rawPageOf(store, new URLSearchParams()) })
-		},
-		'digest-delete': digestStateOp('deleteToolDigest', '找不到该条工程摘要', { deleted: true }, '工程摘要已删除'),
-		'digest-retire': digestStateOp('retireToolDigest', '找不到该条工程摘要或已标为过时', { retired: true }, '工程摘要已标为过时'),
-		'digest-unretire': digestStateOp('unretireToolDigest', '无法恢复该条工程摘要', { retired: false }),
+		'forget-raw': ({ body, store }) => fromLifecycle(lifecycle.runPanelOp('forget-raw', body ?? {}), true, store),
+		'restore-raw': ({ body, store }) => fromLifecycle(lifecycle.runPanelOp('restore-raw', body ?? {}), true, store),
+		'undo-forget': ({ body }) => fromLifecycle(lifecycle.undoForget(body ?? {})),
+		'retire-raw': ({ body, store }) => fromLifecycle(lifecycle.runPanelOp('retire-raw', body ?? {}), true, store),
+		'unretire-raw': ({ body, store }) => fromLifecycle(lifecycle.runPanelOp('unretire-raw', body ?? {}), true, store),
+		'digest-delete': ({ body }) => fromLifecycle(lifecycle.runPanelOp('digest-delete', body ?? {})),
+		'digest-retire': ({ body }) => fromLifecycle(lifecycle.runPanelOp('digest-retire', body ?? {})),
+		'digest-unretire': ({ body }) => fromLifecycle(lifecycle.runPanelOp('digest-unretire', body ?? {})),
 		'cleanup-raws': ({ body, store }) => {
 			const dryRun = body.dryRun === true
 			const learned = store.learnedNoiseTokens()
@@ -2857,13 +2525,8 @@ export function createPanelHandler(options = {}) {
 			})
 		},
 		'purge-trash': ({ body, store }) => {
-			const dryRun = body?.dryRun === true
-			const includeCited = body?.includeCited === true
-			const detachDigestRefs = body?.detachDigestRefs !== false
-			const rawIds = Array.isArray(body?.ids)
-				? body.ids.filter((x) => typeof x === 'string' && x.trim() !== '')
-				: null
-			const hasIds = Array.isArray(body?.ids) && rawIds.length > 0
+			const b = body ?? {}
+			const dryRun = b.dryRun === true
 			let trashDays = 30
 			let settingsBroken = false
 			try {
@@ -2873,40 +2536,7 @@ export function createPanelHandler(options = {}) {
 				trashDays = null
 				settingsBroken = true
 			}
-			const res = store.purgeDeletedRawsDetailed({
-				all: !hasIds,
-				ids: hasIds ? rawIds : undefined,
-				includeCited,
-				detachDigestRefs,
-				dryRun,
-			})
-			if (dryRun) {
-				const citedCount = Number(res.citedCount ?? res.skippedCited ?? 0)
-				let citingFactCount = citedCount
-				if (hasIds && rawIds.length === 1 && citedCount > 0 && typeof store.citationsForRawIds === 'function') {
-					const info = store.citationsForRawIds(rawIds, { activeOnly: true, factOnly: true }).get(rawIds[0])
-					if (info) {
-						citingFactCount = Array.isArray(info.citingFacts) && info.citingFacts.length > 0 ? info.citingFacts.length : info.count
-					}
-				}
-				return json({
-					ok: true,
-					dryRun: true,
-					total: Number(res.total ?? 0),
-					purgeable: Number(res.purgeable ?? 0),
-					citedCount,
-					citingFactCount,
-					trashDays,
-					settingsBroken,
-				})
-			}
-			return json({
-				ok: true,
-				purged: res.removed,
-				skippedCited: res.skippedCited,
-				detachedDigests: res.detachedDigests,
-				raw: rawPageOf(store, new URLSearchParams()),
-			})
+			return fromLifecycle(lifecycle.runPanelOp('purge-trash', { ...b, trashDays, settingsBroken }), !dryRun, store)
 		},
 		'consolidate': async ({ body, project, store }) => {
 			const resolvedHome = home ?? resolveSoulHome()

@@ -58,6 +58,7 @@ import {
 	resolveWorkspaceMemoryLocation,
 } from './src/muse-files.js'
 import { MUSE_MAINTAIN_NOTICE, recordSecretBlocked } from './src/muse-tools.js'
+import { createMemoryLifecycle } from './src/memory-lifecycle.js'
 import { isJunkRaw, normalizeAck } from './src/noise.js'
 import { readPanelSettings, readPanelSettingsCached, registerPanel } from './src/panel.js'
 import {
@@ -1653,7 +1654,15 @@ export function apply(ctx, config = {}) {
 		if (typeof auxBackfillTimer.unref === 'function') auxBackfillTimer.unref()
 	}
 
+	const memoryLifecycle = createMemoryLifecycle({
+		getStore,
+		resolveHome: () => resolveSoulHome(),
+		onMemoryRetired,
+		onAuxDirty: scheduleAuxBackfillDebounced,
+	})
+
 	const modelToolRegistrations = createModelToolRegistrations({
+		lifecycle: memoryLifecycle,
 		defineTool,
 		memoryEnabled,
 		memoryWriteEnabled,
@@ -1814,6 +1823,7 @@ export function apply(ctx, config = {}) {
 				scope.effect(
 					() =>
 						registerPanel(scope, {
+							lifecycle: memoryLifecycle,
 							getStore,
 							home: resolveSoulHome(),
 							budgetConfig,

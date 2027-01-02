@@ -1124,8 +1124,8 @@ export function createRawMethods({
 		const maxKeep = Number.isFinite(options.maxKeep) && options.maxKeep >= 0 ? options.maxKeep : null
 		if (hasIds && cleanIds.length === 0) {
 			return dryRun
-				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
-				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true, purgeableIds: [] }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0, removedIds: [] }
 		}
 		const deleted = hasIds
 			? prepare(
@@ -1135,8 +1135,8 @@ export function createRawMethods({
 				.all()
 		if (deleted.length === 0) {
 			return dryRun
-				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
-				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true, purgeableIds: [] }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0, removedIds: [] }
 		}
 
 		const hasTimeOrCapFilter = cutoff !== null || maxKeep !== null
@@ -1149,8 +1149,8 @@ export function createRawMethods({
 		})
 		if (eligible.length === 0) {
 			return dryRun
-				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true }
-				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0 }
+				? { total: 0, purgeable: 0, citedCount: 0, removed: 0, skippedCited: 0, detachedDigests: 0, dryRun: true, purgeableIds: [] }
+				: { removed: 0, skippedCited: 0, detachedDigests: 0, total: 0, removedIds: [] }
 		}
 
 		const eligibleIds = eligible.map((row) => row.id)
@@ -1182,6 +1182,7 @@ export function createRawMethods({
 				skippedCited,
 				detachedDigests: 0,
 				dryRun: true,
+				purgeableIds: doomed.map((row) => row.id),
 			}
 		}
 
@@ -1210,6 +1211,7 @@ export function createRawMethods({
 			}
 
 			let removed = 0
+			const removedIds = []
 			if (doomed.length > 0) {
 				const stmt = prepare('DELETE FROM raw WHERE id = ? AND deleted_at IS NOT NULL')
 				const segDel = prepare('DELETE FROM raw_fts_seg WHERE rowid IN (SELECT value FROM json_each(?))')
@@ -1219,6 +1221,7 @@ export function createRawMethods({
 					const changes = stmt.run(entry.id).changes
 					if (changes > 0) {
 						removed += changes
+						removedIds.push(entry.id)
 						removedRowids.push(entry.rowid)
 						chunkDel.run(entry.id)
 					}
@@ -1226,7 +1229,7 @@ export function createRawMethods({
 				if (removedRowids.length > 0) segDel.run(JSON.stringify(removedRowids))
 			}
 			if (detachedDigests > 0) bumpDigestRevision()
-			return { removed, skippedCited, detachedDigests, total: eligible.length }
+			return { removed, skippedCited, detachedDigests, total: eligible.length, removedIds }
 		})
 		if (doomedIds.length > 0) vecIndex.markDeletedMany(doomedIds)
 		return result
@@ -3751,7 +3754,116 @@ export function createRawMethods({
 		return { unloaded: ids.length, chunksCleared, ids }
 	}
 
+	const FACT_RETRACT_UNDO_PREFIX = 'fact_retract_undo:'
+
+	function getFactRetractUndo(factId) {
+		if (typeof factId !== 'string' || factId === '') return null
+		const raw = getMetaValue(FACT_RETRACT_UNDO_PREFIX + factId)
+		if (!raw) return null
+		try {
+			const parsed = JSON.parse(raw)
+			if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.docRemovals)) return null
+			return parsed
+		} catch {
+			return null
+		}
+	}
+
+	function setFactRetractUndo(factId, receipt) {
+		if (typeof factId !== 'string' || factId === '') return false
+		if (!receipt || typeof receipt !== 'object') return false
+		setMetaValue(FACT_RETRACT_UNDO_PREFIX + factId, JSON.stringify(receipt))
+		return true
+	}
+
+	function findLegacyFactRetractDocRemovals(factId) {
+		if (typeof factId !== 'string' || factId === '') return null
+		let rows = []
+		try {
+			rows = prepare("SELECT detail_json FROM activity WHERE kind = 'fact_retract' ORDER BY id DESC LIMIT 500").all()
+		} catch {
+			return null
+		}
+		for (const row of rows) {
+			try {
+				const detail = JSON.parse(String(row?.detail_json ?? ''))
+				if (detail && detail.id === factId && Array.isArray(detail.docRemovals)) return detail.docRemovals
+			} catch {}
+		}
+		return null
+	}
+
+	function listTrashedRawPreviews() {
+		return prepare('SELECT id, text FROM raw WHERE deleted_at IS NOT NULL').all()
+	}
+
+	function listManageTargets(options = {}) {
+		const kind = options.targetKind
+		const table = kind === 'raw' ? 'raw' : (kind === 'digest' || kind === 'tool_digest' ? 'tool_digest' : 'mem_fact')
+		const isRaw = table === 'raw'
+		const isDigest = table === 'tool_digest'
+		const mode = options.mode || 'trash'
+		const where = []
+		const params = []
+		const likeWord = (word) => '%' + String(word).replace(/[\\%_]/g, '\\$&') + '%'
+		const words = Array.isArray(options.words) ? options.words : []
+		if (isRaw) {
+			where.push(mode === 'trash' || mode === 'trash_raw' ? 'deleted_at IS NULL' : mode === 'retire' || mode === 'retire_raw' ? 'deleted_at IS NULL AND retired_at IS NULL' : '(deleted_at IS NOT NULL OR retired_at IS NOT NULL)')
+			for (const word of words) {
+				where.push("text LIKE ? ESCAPE '\\'")
+				params.push(likeWord(word))
+			}
+		} else if (isDigest) {
+			where.push(mode === 'trash' || mode === 'trash_digest' ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND retired_at IS NULL')
+			for (const word of words) {
+				where.push("(COALESCE(summary, '') || ' ' || COALESCE(task_hint, '') || ' ' || COALESCE(entities, '')) LIKE ? ESCAPE '\\'")
+				params.push(likeWord(word))
+			}
+		} else {
+			where.push('valid_to IS NULL')
+			for (const word of words) {
+				where.push("(COALESCE(summary, '') || ' ' || COALESCE(subject, '') || ' ' || COALESCE(predicate, '') || ' ' || COALESCE(object, '')) LIKE ? ESCAPE '\\'")
+				params.push(likeWord(word))
+			}
+		}
+		if (options.scope === 'global') {
+			where.push('scope_kind = ?')
+			params.push(SCOPE_PERSON)
+		} else if (options.scope === 'project') {
+			where.push('scope_kind = ? AND scope_key = ?')
+			params.push(SCOPE_PROJECT, options.scopeKey)
+		}
+		if (Number.isFinite(options.since)) {
+			where.push(isRaw || isDigest ? 'ts >= ?' : 'valid_from >= ?')
+			params.push(options.since)
+		}
+		if (isRaw && (options.role === 'user' || options.role === 'assistant')) {
+			where.push('role = ?')
+			params.push(options.role)
+		}
+		const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 50
+		const previewExpr = isRaw ? 'text' : 'summary'
+		const tsExpr = table === 'mem_fact' ? 'valid_from' : 'ts'
+		return prepare('SELECT id, ' + previewExpr + ' AS preview, ' + tsExpr + ' AS ts FROM ' + table + ' WHERE ' + where.join(' AND ') + ' ORDER BY ' + tsExpr + ' DESC, rowid DESC LIMIT ?')
+			.all(...params, limit)
+			.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
+	}
+
+	function listScopeRowsByIds(targetKind, ids) {
+		const table = targetKind === 'raw' ? 'raw' : (targetKind === 'digest' || targetKind === 'tool_digest' ? 'tool_digest' : 'mem_fact')
+		const cleanIds = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id !== ''))] : []
+		if (cleanIds.length === 0) return []
+		return prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey FROM ' + table + ' WHERE id IN (SELECT value FROM json_each(?))')
+			.all(JSON.stringify(cleanIds))
+	}
+
 	return {
+		getFactRetractUndo,
+		setFactRetractUndo,
+		findLegacyFactRetractDocRemovals,
+		listTrashedRawPreviews,
+		listManageTargets,
+		listScopeRowsByIds,
 		insertRaw,
 		insertRawBatch,
 		touchRawUsage,

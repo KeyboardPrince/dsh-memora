@@ -7,17 +7,15 @@ import { gateMemoryWrite } from './define-tool.js'
 import { resolveSoulHome } from './identity.js'
 import { recordMemorySearchEvent } from './recall-observability.js'
 import {
-	listTopicMemories,
 	parseTopicAuxRef,
 	readMuseFile,
 	resolveMusePaths,
 	resolveTopicLocation,
 	resolveTopicSectionContent,
-	resolveWorkspaceMemoryLocation,
 	searchMuseNotes,
 	writeMuseFile,
 } from './muse-files.js'
-import { joinSections, normalizeFactPredicate, parseKeyValueBullet, parseSectionBlocks, splitIntoSections } from './consolidate.js'
+import { createMemoryLifecycle } from './memory-lifecycle.js'
 import {
 	museGlobalMemoryTool,
 	museIdentityWriteTool,
@@ -140,73 +138,6 @@ function formatSupplementLines(value) {
 		lines.push('- [' + label + '] ' + body)
 	}
 	return lines
-}
-
-function removeFactFromScopeDocs(home, fact) {
-	if (!home || !fact || typeof fact.predicate !== 'string' || fact.predicate.trim() === '') return 0
-	const normKey = (raw) => {
-		let k = normalizeFactPredicate(raw)
-		const bold = /^\*\*([\s\S]+?)\*\*$/.exec(k)
-		if (bold) k = bold[1]
-		return normalizeFactPredicate(k).trim().toLowerCase()
-	}
-	const normVal = (v) => String(v ?? '').replace(/\s+/g, ' ').trim()
-	const sameVal = (a, b) => {
-		const na = normVal(a)
-		const nb = normVal(b)
-		if (na === nb) return true
-		const ca = normVal(normalizeFactPredicate(na))
-		const cb = normVal(normalizeFactPredicate(nb))
-		return ca !== '' && ca === cb
-	}
-	const targetPred = normKey(fact.predicate)
-	if (targetPred === '') return 0
-
-	const docPaths = new Set()
-	if (fact.scopeKind === SCOPE_PROJECT) {
-		const loc = resolveWorkspaceMemoryLocation(home, { scopeKey: fact.scopeKey })
-		if (loc) docPaths.add(loc.path)
-		for (const t of listTopicMemories(home, { scopeKey: fact.scopeKey })) docPaths.add(t.path)
-	} else {
-		docPaths.add(resolveMusePaths(home).globalMemory)
-		for (const t of listTopicMemories(home)) docPaths.add(t.path)
-	}
-
-	let removedFiles = 0
-	for (const docPath of docPaths) {
-		const file = readMuseFile(docPath)
-		if (!file.exists) continue
-		const parsed = splitIntoSections(file.content).map((section) => ({
-			section,
-			blocks: parseSectionBlocks(section.lines),
-		}))
-		let removed = 0
-		for (const entry of parsed) {
-			const removeIndexes = new Set()
-			for (const block of entry.blocks) {
-				if (block.type !== 'bullet' || block.pointer) continue
-				const kv = parseKeyValueBullet(block.parentLine)
-				if (!kv) continue
-				if (normKey(kv.key) !== targetPred) continue
-				if (!sameVal(kv.value, fact.object)) continue
-				removeIndexes.add(block.index)
-				removed += 1
-			}
-			if (removeIndexes.size === 0) continue
-			const kept = []
-			for (const block of entry.blocks) {
-				if (removeIndexes.has(block.index)) continue
-				kept.push(...block.lines)
-			}
-			entry.section.lines = kept
-		}
-		if (removed > 0) {
-			const nextContent = joinSections(parsed.map((entry) => entry.section))
-			writeMuseFile(docPath, nextContent)
-			removedFiles += 1
-		}
-	}
-	return removedFiles
 }
 
 function formatDateHead(dateStr) {
@@ -542,6 +473,13 @@ export function createModelToolRegistrations(deps) {
 
 	const lastSearchBySession = new Map()
 	let noteWriteVersion = 0
+	const lifecycle = deps.lifecycle ?? createMemoryLifecycle({
+		getStore: deps.getStore,
+		resolveHome: () => deps.home || resolveSoulHome(),
+		onMemoryRetired: deps.onMemoryRetired,
+		onAuxDirty: deps.onAuxDirty,
+		onMutation: () => { noteWriteVersion += 1 },
+	})
 
 	const defineMemoryTool = (definition, isWrite, gateOptions) =>
 		defineTool(
@@ -1716,330 +1654,9 @@ export function createModelToolRegistrations(deps) {
 						output,
 						async execute(args, exec) {
 							const a = args !== null && typeof args === 'object' ? args : {}
-							const isVerifiedConflictRetract =
-								a.action === 'retract_fact' &&
-								a.conflict_verified === true &&
-								Array.isArray(a.ids) &&
-								a.ids.some((id) => typeof id === 'string' && id.trim() !== '') &&
-								typeof a.reason === 'string' &&
-								a.reason.trim() !== ''
-							if (a.user_requested !== true && !isVerifiedConflictRetract) {
-								return {
-									ok: false,
-									code: 'user_requested_required',
-									message:
-										a.action === 'retract_fact' && a.conflict_verified === true
-											? '冲突淘汰 retract_fact 必须同时提供明确的 ids 和 reason。'
-											: '只有用户明确要求时才能清理或删除记忆：请传 user_requested: true。',
-								}
-							}
-							const action = typeof a.action === 'string' ? a.action.trim() : ''
-							const allowed = new Set(['trash_raw', 'retire_raw', 'restore_raw', 'purge_trash', 'trash_digest', 'retire_digest', 'retract_fact'])
-							if (!allowed.has(action)) {
-								return { ok: false, code: 'invalid_action', message: '未知的清理动作：' + (action || '（空）') + '。' }
-							}
-							const store = getStore()
-							if (!store) return { ok: false, code: 'store_unavailable', message: '本地记忆库不可用。' }
-
-							const scope = a.scope === 'project' || a.scope === 'global' ? a.scope : 'all'
 							const session = exec?.agent?.session ?? exec?.session
-							const projectRoot = projectRootForSession(session)
-							if (scope === 'project' && !projectRoot) {
-								return { ok: false, code: 'no_project', message: '当前会话不在项目工作区，无法按 project 范围操作。' }
-							}
-							const explicitIds = Array.isArray(a.ids)
-								? [...new Set(a.ids.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim()))]
-								: []
-							const query = typeof a.query === 'string' ? a.query.trim() : ''
-							let since = null
-							if (a.days !== undefined && a.days !== null) {
-								const days = Number(a.days)
-								if (!Number.isFinite(days) || days <= 0) {
-									return { ok: false, code: 'invalid_days', message: 'days 必须是正数。' }
-								}
-								since = Date.now() - days * DAY_MS
-							}
-							const isRawAction = action === 'trash_raw' || action === 'retire_raw' || action === 'restore_raw'
-							let role = null
-							if (isRawAction && a.role !== undefined && a.role !== null && a.role !== '') {
-								if (a.role !== 'user' && a.role !== 'assistant') {
-									return { ok: false, code: 'invalid_role', message: 'role 只能是 user 或 assistant。' }
-								}
-								role = a.role
-							}
-							if (action !== 'purge_trash' && explicitIds.length === 0 && query === '') {
-								return { ok: false, code: 'missing_targets', message: '请提供 ids 或 query 指定要处理的记录。' }
-							}
-
-							const scopeFilter =
-								scope === 'all'
-									? null
-									: scope === 'global'
-										? { sql: 'scope_kind = ?', args: [SCOPE_PERSON] }
-										: { sql: 'scope_kind = ? AND scope_key = ?', args: [SCOPE_PROJECT, scopeForRoot(projectRoot).key] }
-							const likeWord = (word) => '%' + word.replace(/[\\%_]/g, '\\$&') + '%'
-							const resolveByQuery = () => {
-								const db = store.db
-								if (!db) return []
-								const words = query.split(/\s+/).filter(Boolean)
-								const where = []
-								const params = []
-								if (isRawAction) {
-									where.push(action === 'trash_raw' ? 'deleted_at IS NULL' : action === 'retire_raw' ? 'deleted_at IS NULL AND retired_at IS NULL' : '(deleted_at IS NOT NULL OR retired_at IS NOT NULL)')
-									for (const word of words) {
-										where.push("text LIKE ? ESCAPE '\\'")
-										params.push(likeWord(word))
-									}
-									if (scopeFilter) {
-										where.push(scopeFilter.sql)
-										params.push(...scopeFilter.args)
-									}
-									if (since !== null) {
-										where.push('ts >= ?')
-										params.push(since)
-									}
-									if (role !== null) {
-										where.push('role = ?')
-										params.push(role)
-									}
-									return db
-										.prepare('SELECT id, text AS preview, ts FROM raw WHERE ' + where.join(' AND ') + ' ORDER BY ts DESC, rowid DESC LIMIT ?')
-										.all(...params, 50)
-										.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
-								}
-								if (action === 'trash_digest' || action === 'retire_digest') {
-									where.push(action === 'trash_digest' ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND retired_at IS NULL')
-									for (const word of words) {
-										where.push("(COALESCE(summary, '') || ' ' || COALESCE(task_hint, '') || ' ' || COALESCE(entities, '')) LIKE ? ESCAPE '\\'")
-										params.push(likeWord(word))
-									}
-									if (scopeFilter) {
-										where.push(scopeFilter.sql)
-										params.push(...scopeFilter.args)
-									}
-									if (since !== null) {
-										where.push('ts >= ?')
-										params.push(since)
-									}
-									return db
-										.prepare('SELECT id, summary AS preview, ts FROM tool_digest WHERE ' + where.join(' AND ') + ' ORDER BY ts DESC, rowid DESC LIMIT ?')
-										.all(...params, 50)
-										.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
-								}
-								where.push('valid_to IS NULL')
-								for (const word of words) {
-									where.push("(COALESCE(summary, '') || ' ' || COALESCE(subject, '') || ' ' || COALESCE(predicate, '') || ' ' || COALESCE(object, '')) LIKE ? ESCAPE '\\'")
-									params.push(likeWord(word))
-								}
-								if (scopeFilter) {
-									where.push(scopeFilter.sql)
-									params.push(...scopeFilter.args)
-								}
-								if (since !== null) {
-									where.push('valid_from >= ?')
-									params.push(since)
-								}
-								return db
-									.prepare('SELECT id, summary AS preview, valid_from AS ts FROM mem_fact WHERE ' + where.join(' AND ') + ' ORDER BY valid_from DESC, rowid DESC LIMIT ?')
-									.all(...params, 50)
-									.map((row) => ({ id: row.id, preview: String(row.preview ?? '').slice(0, 120), ts: row.ts }))
-							}
-
-							let matched = []
-							let autoDryRun = false
-							if (action !== 'purge_trash') {
-								if (explicitIds.length > 0) {
-									if (scopeFilter !== null && store.db) {
-										const table = isRawAction ? 'raw' : (action === 'trash_digest' || action === 'retire_digest' ? 'tool_digest' : 'mem_fact')
-										const placeholders = explicitIds.map(() => '?').join(', ')
-										const scopeRows = store.db
-											.prepare('SELECT id, scope_kind AS scopeKind, scope_key AS scopeKey FROM ' + table + ' WHERE id IN (' + placeholders + ')')
-											.all(...explicitIds)
-										for (const sr of scopeRows) {
-											const ok =
-												scope === 'global'
-													? sr.scopeKind === SCOPE_PERSON
-													: sr.scopeKind === SCOPE_PROJECT && sr.scopeKey === scopeFilter.args[1]
-											if (!ok) {
-												return {
-													ok: false,
-													code: 'out_of_scope',
-													message: '指定 ids 包含当前 project/global 范围之外的记录，已拒绝以防跨项目误删。',
-												}
-											}
-										}
-									}
-									matched = explicitIds.map((id) => ({ id }))
-								} else {
-									matched = resolveByQuery()
-									autoDryRun = matched.length > 10 && a.confirm_batch !== true
-								}
-							}
-							const dryRun = a.dry_run === true || autoDryRun
-							if (dryRun) {
-								return {
-									ok: true,
-									action,
-									dry_run: true,
-									preview: true,
-									matched: matched.length,
-									ids: matched.map((item) => item.id),
-									items: matched.slice(0, 10),
-									...(autoDryRun ? { confirm_batch_required: true } : {}),
-									message:
-										'预览（dry_run）：匹配 ' + matched.length + ' 条记录，尚未执行任何更改。' +
-										(autoDryRun ? '超过 10 条，如确认执行请传 confirm_batch: true。' : ''),
-								}
-							}
-
-							const at = Date.now()
-							const reason = typeof a.reason === 'string' ? a.reason.trim() : ''
-							const auditReason = reason || '用户明确要求清理记忆'
-							const affectedIds = []
-							const affectedItems = []
-							let counts = null
-							if (action === 'trash_raw' || action === 'retire_raw') {
-								for (const item of matched) {
-									const before = typeof store.getRaw === 'function' ? store.getRaw(item.id, { includeDeleted: true }) : null
-									const ok = action === 'trash_raw' ? store.softDeleteRaw(item.id, at) : store.retireRaw(item.id, at)
-									if (ok) {
-										affectedIds.push(item.id)
-										affectedItems.push({ id: item.id, summary: String(before?.text ?? item.id).slice(0, 120) })
-									}
-								}
-							} else if (action === 'restore_raw') {
-								for (const item of matched) {
-									let ok = false
-									if (typeof store.restoreRaw === 'function' && store.restoreRaw(item.id)) ok = true
-									if (typeof store.unretireRaw === 'function' && store.unretireRaw(item.id)) ok = true
-									if (ok) affectedIds.push(item.id)
-								}
-							} else if (action === 'trash_digest' || action === 'retire_digest') {
-								const method =
-									action === 'trash_digest'
-										? typeof store.softDeleteToolDigest === 'function'
-											? store.softDeleteToolDigest
-											: store.deleteToolDigest
-										: store.retireToolDigest
-								for (const item of matched) {
-									const before = typeof store.getToolDigest === 'function' ? store.getToolDigest(item.id) : null
-									const ok = typeof method === 'function' ? method.call(store, item.id, at) : false
-									if (ok) {
-										affectedIds.push(item.id)
-										affectedItems.push({ id: item.id, summary: String(before?.summary ?? item.id).slice(0, 120) })
-									}
-								}
-							} else if (action === 'retract_fact') {
-								const home = resolveSoulHome()
-								for (const item of matched) {
-									const fact = store.retractFact(item.id, at)
-									if (!fact) continue
-									try {
-										removeFactFromScopeDocs(home, fact)
-									} catch {
-										// Best-effort Markdown cleanup so syncDocumentLedger does not resurrect the retracted fact.
-									}
-									affectedIds.push(item.id)
-									affectedItems.push({ id: item.id, summary: String(fact.summary ?? item.id).slice(0, 120) })
-								}
-								if (affectedIds.length > 0 && typeof onAuxDirty === 'function') {
-									try {
-										onAuxDirty()
-									} catch {}
-								}
-							} else if (action === 'purge_trash') {
-								let beforeTrashed = []
-								try {
-									if (store.db) beforeTrashed = store.db.prepare('SELECT id, text FROM raw WHERE deleted_at IS NOT NULL').all()
-								} catch {}
-								const res =
-									typeof store.purgeDeletedRawsDetailed === 'function'
-										? store.purgeDeletedRawsDetailed({ all: true, detachDigestRefs: a.force_cited !== false })
-										: { removed: Number(store.purgeDeletedRaws({ all: true }) ?? 0), skippedCited: 0, detachedDigests: 0 }
-								counts = {
-									removed: Number(res?.removed ?? 0),
-									skippedCited: Number(res?.skippedCited ?? 0),
-									detachedDigests: Number(res?.detachedDigests ?? 0),
-								}
-								let remainingIds = null
-								try {
-									if (store.db) remainingIds = new Set(store.db.prepare('SELECT id FROM raw WHERE deleted_at IS NOT NULL').all().map((row) => row.id))
-								} catch {}
-								if (remainingIds !== null) {
-									for (const row of beforeTrashed) {
-										if (remainingIds.has(row.id)) continue
-										affectedIds.push(row.id)
-										affectedItems.push({ id: row.id, summary: String(row.text ?? row.id).slice(0, 120) })
-									}
-								}
-							}
-
-							const affected =
-								action === 'purge_trash'
-									? counts.removed
-									: affectedIds.length
-							const labels = { trash_raw: '移入回收站原话', retire_raw: '标为过时原话', restore_raw: '恢复原话', purge_trash: '彻底清理回收站原话', trash_digest: '移入回收站工程摘要', retire_digest: '标为过时工程摘要', retract_fact: '撤回现行结论' }
-							const actionLabel = labels[action]
-							let message = ''
-							if (action === 'purge_trash') {
-								message = '已' + actionLabel + ' ' + counts.removed + ' 条'
-								if (counts.skippedCited > 0) message += '；另有 ' + counts.skippedCited + ' 条仍被现行时间线结论引用，已保留'
-								if (counts.detachedDigests > 0) message += '；同时解除了 ' + counts.detachedDigests + ' 条工程摘要的引用'
-								message += '。'
-							} else if (affected > 0) {
-								const shown = affectedIds.slice(0, 12).join(', ')
-								message = '已' + actionLabel + ' ' + affected + ' 条：' + shown + (affectedIds.length > 12 ? ' 等' : '') + '。'
-							} else {
-								message = '没有匹配到可' + actionLabel + '的记录。'
-							}
-
-							if (action !== 'purge_trash' && affectedIds.length > 0 && typeof onMemoryRetired === 'function') {
-								const items = affectedItems.map((item) => ({ ...item, reason: auditReason }))
-								try {
-									if (action === 'trash_raw' || action === 'retire_raw') {
-										onMemoryRetired({ rawIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'raw:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
-									} else if (action === 'trash_digest' || action === 'retire_digest') {
-										onMemoryRetired({ digestIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'digest:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
-									} else if (action === 'retract_fact') {
-										onMemoryRetired({ factIds: affectedIds, labels: items.map((i) => i.summary), items: items.map((i) => ({ ref: 'fact:' + i.id, id: i.id, summary: i.summary, reason: i.reason })) })
-									}
-								} catch {}
-							} else if (action === 'purge_trash' && affectedIds.length > 0 && typeof onMemoryRetired === 'function') {
-								try {
-									onMemoryRetired({
-										rawIds: affectedIds,
-										labels: affectedItems.map((i) => i.summary),
-										items: affectedItems.map((i) => ({ ref: 'raw:' + i.id, id: i.id, summary: i.summary, reason: auditReason })),
-									})
-								} catch {}
-							}
-
-							const mutated = action === 'purge_trash' ? counts.removed > 0 || counts.detachedDigests > 0 : affectedIds.length > 0
-							if (mutated) noteWriteVersion += 1
-							let activityId = null
-							if (mutated && typeof store.recordActivity === 'function') {
-								try {
-									activityId = store.recordActivity({
-										actor: 'model',
-										kind: 'manage',
-										title: '清理记忆：' + actionLabel,
-										subtitle: reason !== '' ? reason : message.slice(0, 80),
-										target: action === 'purge_trash' ? 'trash' : affectedIds[0] ? (action.endsWith('_digest') ? 'digest:' : action === 'retract_fact' ? 'fact:' : 'raw:') + affectedIds[0] : '',
-										detail: { action, ids: affectedIds, affected, ...(counts ?? {}), reason: auditReason },
-									})
-								} catch {}
-							}
-							return {
-								ok: true,
-								action,
-								dry_run: false,
-								matched: action === 'purge_trash' ? undefined : matched.length,
-								affected,
-								ids: affectedIds,
-								...(counts ?? {}),
-								...(activityId !== null ? { activityId } : {}),
-								message,
-							}
+							const projectRoot = typeof projectRootForSession === 'function' ? projectRootForSession(session) : undefined
+							return lifecycle.runAction({ args: a, projectRoot })
 						},
 					},
 					(args) => args?.dry_run !== true,

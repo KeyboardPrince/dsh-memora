@@ -7,11 +7,12 @@ import test from 'node:test'
 import { createModelToolRegistrations } from '../src/host-tools.js'
 import { openStore } from '../src/store.js'
 
-function mountManageTool(store, retiredEvents = [], extra = {}) {
+function mountManageTool(store, retiredEvents = [], extra = {}, home) {
 	const registered = new Map()
 	const regs = createModelToolRegistrations({
 		defineTool: (def) => def,
 		memoryEnabled: () => true,
+		home,
 		projectRootForSession: extra.projectRootForSession ?? (() => undefined),
 		getStore: () => store,
 		embedQuery: async () => null,
@@ -69,7 +70,7 @@ test('mind_memory_manage enforces user_requested, batch preview guard, deletion,
 	const store = openStore(join(home, 'mind.db'))
 	const retired = []
 	try {
-		const tool = mountManageTool(store, retired)
+		const tool = mountManageTool(store, retired, {}, home)
 		assert.ok(tool, 'mind_memory_manage tool must be registered')
 
 		const r1 = store.insertRaw({ text: '删除测试目标 Alpha 01', role: 'user' })
@@ -113,7 +114,7 @@ test('mind_memory_manage allows verified conflict retraction for retract_fact wi
 	const store = openStore(join(home, 'mind.db'))
 	const retired = []
 	try {
-		const tool = mountManageTool(store, retired)
+		const tool = mountManageTool(store, retired, {}, home)
 		const f = store.upsertFact({
 			scopeKind: 'project',
 			scopeKey: 'demo',
@@ -166,7 +167,7 @@ test('mind_memory_manage P1-07: scope=project binds strictly to current project 
 				if (session?.id === 's-b') return projB
 				return undefined
 			},
-		})
+		}, home)
 
 		// Outside any project workspace -> no_project
 		const noProj = await tool.execute(
